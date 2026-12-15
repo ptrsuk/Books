@@ -99,7 +99,9 @@ struct LibraryView: View {
                 WorkDetailView(workID: id).environment(model)
             }
         }
-        .searchable(text: $search, prompt: "Title, author, series or narrator")
+        // Always on show: on a phone a search field that hides until the list
+        // is pulled down is easy never to find.
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title, author, series or narrator")
         .refreshable { await model.refreshNow() }
         .alert("New collection", isPresented: $creating) {
             TextField("Name", text: $newName)

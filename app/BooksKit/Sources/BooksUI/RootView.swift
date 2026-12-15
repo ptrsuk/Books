@@ -45,11 +45,11 @@ struct MainView: View {
         @Bindable var model = model
         tabs
             .sheet(isPresented: $model.showPlayer) {
-                PlayerView()
+                PlayerView().environment(model)
             }
             #if os(iOS)
             .fullScreenCover(item: $model.reading) { reading in
-                ReaderScreen(reading: reading)
+                ReaderScreen(reading: reading).environment(model)
             }
             #else
             .sheet(item: $model.reading) { _ in
@@ -62,20 +62,21 @@ struct MainView: View {
     }
 
     @ViewBuilder private var tabs: some View {
-        let tabView = TabView {
-            Tab("Library", systemImage: "books.vertical") {
-                NavigationStack { LibraryView() }
+        @Bindable var model = model
+        let tabView = TabView(selection: $model.tab) {
+            Tab("Library", systemImage: "books.vertical", value: AppModel.TabID.library) {
+                NavigationStack(path: $model.libraryPath) { LibraryView() }
             }
-            Tab("Downloads", systemImage: "arrow.down.circle") {
+            Tab("Downloads", systemImage: "arrow.down.circle", value: AppModel.TabID.downloads) {
                 NavigationStack { DownloadsView() }
             }
-            Tab("Settings", systemImage: "gearshape") {
+            Tab("Settings", systemImage: "gearshape", value: AppModel.TabID.settings) {
                 NavigationStack { SettingsView() }
             }
         }
         #if os(iOS)
         if model.player.book != nil {
-            tabView.tabViewBottomAccessory { MiniPlayer() }
+            tabView.tabViewBottomAccessory { MiniPlayer().environment(model) }
         } else {
             tabView
         }

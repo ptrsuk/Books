@@ -50,7 +50,7 @@ struct LibraryView: View {
         }
         .navigationTitle("Library")
         .navigationDestination(for: String.self) { id in
-            WorkDetailView(workID: id)
+            WorkDetailView(workID: id).environment(model)
         }
         .searchable(text: $search, prompt: "Title, author or series")
         .refreshable { await model.refreshNow() }

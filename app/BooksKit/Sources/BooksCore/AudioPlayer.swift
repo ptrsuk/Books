@@ -109,6 +109,12 @@ public final class AudioPlayer {
         #endif
     }
 
+    /// Silences the output without pausing (used by the app's self-test).
+    public var isMuted: Bool {
+        get { player.isMuted }
+        set { player.isMuted = newValue }
+    }
+
     // MARK: Timeline
 
     public var durationMs: Int64 { offsets.last ?? 0 }

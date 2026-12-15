@@ -52,6 +52,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var latest: Locator?
     @ObservationIgnored private var opened = false
+    @ObservationIgnored var userTouchedControls = false
 
     /// - Parameter save: stores the reader's place (locator, fraction read, finished).
     init(editionID: String, file: URL, save: @escaping (JSON, Double, Bool) -> Void) {
@@ -118,11 +119,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
             self.pageTurns = pageTurns
             // A tap in the middle of the page shows or hides the controls.
             navigator.addObserver(.tap { [weak self] _ in
+                self?.userTouchedControls = true
                 self?.showControls.toggle()
                 return true
             })
             self.navigator = navigator
             state = .ready
+            #if DEBUG
+            ReaderDebug.current = self
+            #endif
+            // Show the controls briefly, then get out of the way of the page.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if self?.userTouchedControls == false { self?.showControls = false }
+            }
         } catch {
             state = .failed("This book could not be shown. \(error.localizedDescription)")
             return
@@ -190,6 +200,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     }
 
     private func applySettings() {
+        userTouchedControls = true
         navigator?.submitPreferences(preferences())
     }
 
@@ -236,4 +247,19 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         // Non-fatal: the page stays where it is.
     }
 }
+
+#if DEBUG
+/// For the app's self-test: reach the open reader without a finger.
+@MainActor
+public enum ReaderDebug {
+    static weak var current: ReaderModel?
+    public static var isOpen: Bool { current?.state == .ready }
+    public static var percent: Double { current?.percent ?? -1 }
+    public static var contentsCount: Int { current?.contents.count ?? -1 }
+    public static func go(fraction: Double) { current?.goToFraction(fraction) }
+    public static func goToContentsEntry(_ index: Int) { if let c = current, c.contents.indices.contains(index) { c.go(to: c.contents[index]) } }
+    public static func setControls(_ shown: Bool) { current?.userTouchedControls = true; current?.showControls = shown }
+    public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }
+}
+#endif
 #endif

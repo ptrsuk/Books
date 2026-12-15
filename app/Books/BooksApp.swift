@@ -13,13 +13,21 @@ struct BooksApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                #if DEBUG
+                .task { if SelfTest.isActive { await SelfTest.run(model) } }
+                #endif
         }
     }
 }
 
 @MainActor
 enum SharedModel {
-    static let instance = AppModel()
+    static let instance: AppModel = {
+        #if DEBUG
+        if SelfTest.isActive { return SelfTest.makeModel() }
+        #endif
+        return AppModel()
+    }()
 }
 
 #if os(iOS)

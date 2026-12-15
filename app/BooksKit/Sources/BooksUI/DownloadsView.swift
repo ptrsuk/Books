@@ -46,7 +46,7 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
-        .navigationDestination(for: String.self) { WorkDetailView(workID: $0) }
+        .navigationDestination(for: String.self) { WorkDetailView(workID: $0).environment(model) }
     }
 
     private func status(_ edition: Edition, _ download: DownloadSummary) -> String {

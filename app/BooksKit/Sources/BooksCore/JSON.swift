@@ -69,7 +69,9 @@ public enum JSON: Codable, Equatable, Hashable, Sendable {
 
     /// Compact JSON text.
     public var text: String {
-        let data = (try? JSONEncoder().encode(self)) ?? Data("null".utf8)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = (try? encoder.encode(self)) ?? Data("null".utf8)
         return String(decoding: data, as: UTF8.self)
     }
 

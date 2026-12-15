@@ -87,7 +87,8 @@ struct CoverView: View {
     }
 
     private var placeholder: some View {
-        let hue = Double(abs(work.id.hashValue % 360)) / 360
+        // A stable colour per title (hashValue changes on every launch).
+        let hue = Double(work.id.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 360) / 360
         return Rectangle()
             .fill(LinearGradient(colors: [Color(hue: hue, saturation: 0.35, brightness: 0.55),
                                           Color(hue: hue, saturation: 0.45, brightness: 0.35)],

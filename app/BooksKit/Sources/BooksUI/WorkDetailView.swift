@@ -34,8 +34,10 @@ struct WorkDetailView: View {
                             Text(plain(description))
                                 .font(.callout)
                                 .lineLimit(expanded ? nil : 6)
-                            Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
-                                .font(.callout)
+                            if description.count > 280 {
+                                Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
+                                    .font(.callout)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

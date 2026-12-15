@@ -34,8 +34,15 @@ public final class AppModel {
     /// screen has that book open to offer a jump.
     public private(set) var incomingProgress: ProgressRow?
 
-    public var reading: Reading?
+    public enum TabID: Hashable { case library, downloads, settings }
+
+    public var reading: Reading? {
+        didSet { if reading?.id != oldValue?.id { incomingProgress = nil } }
+    }
     public var showPlayer = false
+    public var tab = TabID.library
+    /// The work pages open on top of the library list.
+    public var libraryPath: [String] = []
     public var alertMessage: String?
 
     public let player = AudioPlayer()
@@ -55,9 +62,13 @@ public final class AppModel {
     private static let sessionKey = "session"
     private static let lastIdentityKey = "last.identity"
 
-    public init(tokens: TokenStore = KeychainTokenStore(), backgroundDownloads: Bool = true) {
+    @ObservationIgnored private let storageRoot: URL?
+
+    /// - Parameter storageRoot: where to keep the database and downloads; nil for the app's usual place.
+    public init(tokens: TokenStore = KeychainTokenStore(), backgroundDownloads: Bool = true, storageRoot: URL? = nil) {
         self.tokens = tokens
         self.backgroundDownloads = backgroundDownloads
+        self.storageRoot = storageRoot
     }
 
     // MARK: Start-up
@@ -65,7 +76,13 @@ public final class AppModel {
     public func bootstrap() {
         guard phase == .starting else { return }
         do {
-            let files = try LibraryFiles.standard()
+            let files: LibraryFiles
+            if let storageRoot {
+                try FileManager.default.createDirectory(at: storageRoot, withIntermediateDirectories: true)
+                files = LibraryFiles(root: storageRoot)
+            } else {
+                files = try LibraryFiles.standard()
+            }
             self.files = files
             db = try AppDatabase(path: files.databasePath)
         } catch {
@@ -131,6 +148,8 @@ public final class AppModel {
         covers = nil
         reading = nil
         showPlayer = false
+        libraryPath = []
+        tab = .library
     }
 
     // MARK: Signing in and out
@@ -244,11 +263,17 @@ public final class AppModel {
     private func handle(_ event: SyncEngine.Event) {
         switch event {
         case .remoteProgress(let row):
-            if player.book?.edition.id == row.editionID, !player.isPlaying, !player.isWaiting,
-               let position = AudioLocator.positionMs(row.locator) {
-                // Paused here, played on elsewhere: follow quietly.
-                player.seekWithoutSaving(to: position)
-            } else {
+            // Only a book that is open right now needs a decision; anything
+            // else simply opens at the new place next time.
+            if player.book?.edition.id == row.editionID, let position = AudioLocator.positionMs(row.locator) {
+                guard abs(position - player.positionMs) > 15_000 else { break }
+                if player.isPlaying || player.isWaiting {
+                    incomingProgress = row
+                } else {
+                    // Paused here, played on elsewhere: follow quietly.
+                    player.seekWithoutSaving(to: position)
+                }
+            } else if reading?.edition.id == row.editionID {
                 incomingProgress = row
             }
         case .libraryChanged:

@@ -85,7 +85,11 @@ struct ReaderScreen: View {
 
     private var jumpBinding: Binding<Bool> {
         Binding(
-            get: { model.incomingProgress?.editionID == reading.edition.id },
+            get: {
+                guard let row = model.incomingProgress, row.editionID == reading.edition.id, let reader else { return false }
+                // The same page, give or take, is not worth interrupting for.
+                return abs(row.percent - reader.percent) > 0.01
+            },
             set: { if !$0 { model.clearIncomingProgress() } }
         )
     }

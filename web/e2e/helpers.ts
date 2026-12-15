@@ -6,13 +6,19 @@ export const test = base.extend<{ pageLog: void }>({
     async ({ page }, use, info) => {
       const lines: string[] = [];
       page.on("console", (message) => {
-        if (message.type() === "error" || message.type() === "warning") lines.push(`[${message.type()}] ${message.text()}`);
+        // Two warnings every chapter frame gives in Firefox, and which mean nothing here.
+        if (/sandbox attribute|Layout was forced/.test(message.text())) return;
+        if (message.type() === "error" || message.type() === "warning") lines.push(`[${message.type()}] ${message.text().slice(0, 400)}`);
       });
       page.on("pageerror", (error) => lines.push(`[page error] ${error.message}`));
       page.on("requestfailed", (request) => lines.push(`[request failed] ${request.url()} ${request.failure()?.errorText ?? ""}`));
       await use();
-      if (info.status !== info.expectedStatus && lines.length > 0) {
-        console.log(`What the page logged during "${info.title}" (${info.project.name}):\n  ${lines.slice(-40).join("\n  ")}`);
+      if (info.status !== info.expectedStatus) {
+        // The report's files cannot always be fetched, so the log says what was on screen.
+        const screen = await page.locator("body").ariaSnapshot({ timeout: 3000 }).catch(() => "(could not be read)");
+        console.log(
+          `--- "${info.title}" (${info.project.name}) failed.\nOn screen:\n${screen.split("\n").slice(0, 70).join("\n")}\nLogged by the page:\n  ${lines.slice(-25).join("\n  ") || "(nothing)"}\n---`,
+        );
       }
     },
     { auto: true },
@@ -20,9 +26,12 @@ export const test = base.extend<{ pageLog: void }>({
 });
 
 
+/** The account this browser set-up reads as (made in global-setup.ts). */
+export const userFor = (project: string) => `reader-${project}`;
+
 export async function signIn(page: Page) {
   await page.goto("/");
-  await page.getByLabel("User name").fill("reader");
+  await page.getByLabel("User name").fill(userFor(test.info().project.name));
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();

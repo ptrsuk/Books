@@ -11,6 +11,15 @@ export default async function globalSetup(config: FullConfig) {
   if (!login.ok) throw new Error(`Could not sign in to the test server: ${login.status} ${await login.text()}`);
   const { token } = (await login.json()) as { token: string };
   const headers = { authorization: `Bearer ${token}` };
+  // One account per browser set-up, so none sees what another left behind.
+  for (const project of config.projects) {
+    const made = await fetch(new URL("api/users", base), {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ username: `reader-${project.name}`, password: "correct-horse" }),
+    });
+    if (!made.ok && made.status !== 409) throw new Error(`Could not create the test account for ${project.name}: ${made.status}`);
+  }
   await fetch(new URL("api/library/scan", base), { method: "POST", headers });
   const deadline = Date.now() + 60_000;
   for (;;) {

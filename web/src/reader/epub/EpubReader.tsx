@@ -55,6 +55,21 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   return undefined;
 }
 
+/**
+ * Firefox answers `getComputedStyle` with null for a frame that is not being
+ * shown, which Readium's own code does not expect and which stops it part
+ * way through moving between chapters. Hand back an empty style instead.
+ */
+function steadyComputedStyle(frame: Window) {
+  const real = frame.getComputedStyle.bind(frame);
+  const empty = { getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+  try {
+    frame.getComputedStyle = (element: Element, pseudo?: string | null) => real(element, pseudo) ?? empty;
+  } catch {
+    // A browser that will not let it be replaced does not need it.
+  }
+}
+
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
@@ -216,6 +231,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
+        steadyComputedStyle(frame);
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         frame.addEventListener("keydown", onKey);
         for (const other of frames.current) if (other.closed) frames.current.delete(other);

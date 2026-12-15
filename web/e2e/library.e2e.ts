@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openSheet, signIn, test } from "./helpers";
+import { openSheet, signIn, test, userFor } from "./helpers";
 
 test("signs in and lists the library", async ({ page }) => {
   await signIn(page);
@@ -8,9 +8,9 @@ test("signs in and lists the library", async ({ page }) => {
   }
 });
 
-test("a wrong password is refused", async ({ page }) => {
+test("a wrong password is refused", async ({ page }, info) => {
   await page.goto("/");
-  await page.getByLabel("User name").fill("reader");
+  await page.getByLabel("User name").fill(userFor(info.project.name));
   await page.getByLabel("Password").fill("not-the-password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toBeVisible();

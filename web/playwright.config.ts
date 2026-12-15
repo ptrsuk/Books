@@ -12,8 +12,7 @@ export default defineConfig({
   testDir: "e2e",
   testMatch: "*.e2e.ts",
   globalSetup: "./e2e/global-setup.ts",
-  // Every browser signs in to the same account on the same server, so the
-  // tests run one at a time.
+  // One server for everything, so the tests run one at a time.
   workers: 1,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),

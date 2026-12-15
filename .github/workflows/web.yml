@@ -76,7 +76,10 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium firefox webkit
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio
+      # Firefox will not play audio at all on a machine with no sound output.
+      - name: Start a silent sound output
+        run: pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink sink_name=silent && pactl set-default-sink silent
       - name: Build the web reader
         working-directory: web
         run: npx vite build

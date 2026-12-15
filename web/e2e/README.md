@@ -25,5 +25,7 @@ needs `ffmpeg`), then starts the server on port 8097 with a fresh account and
 runs the tests. Set `BOOKS_SERVER_BIN` to use a server binary from elsewhere,
 `PDFIUM_LIB_PATH` as for the server, and `E2E_PORT` to move the port.
 
-Every browser signs in to the same account, so the tests run one at a time
-and none depends on what an earlier one left behind.
+Each browser set-up signs in to its own account, so none sees the reading
+positions or highlights another left. They share one server, so the tests run
+one at a time. When a test fails, what was on screen and what the page logged
+are printed in the output.

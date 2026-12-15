@@ -144,6 +144,7 @@ enum SelfTest {
                 model.openBook(work, edition)
                 _ = await wait("reader to reopen", seconds: 15) { ReaderDebug.isOpen }
                 await pause(3)
+                note("the place on the server's side of things after reopening: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
                 note("reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - before) < 0.02 ? "SAME PLACE" : "MOVED"))")
                 check("a book reopens where it was closed", abs(ReaderDebug.percent - before) < 0.02)
                 check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
@@ -302,6 +303,18 @@ enum SelfTest {
             note("series page: \(series), \(model.snapshot.works.filter { $0.series == series }.count) books")
             model.libraryPath = []
         }
+        // Links, as the widgets and Shortcuts send them.
+        if let work = works.last, let link = URL(string: "books://work/\(work.id)") {
+            let taken = model.open(url: link)
+            await pause(1)
+            check("a link opens a book's page", taken && model.libraryPath == [work.id])
+        }
+        check("an unknown link is refused", model.open(url: URL(string: "books://open/no-such-edition")!) == false)
+        if let link = URL(string: "books://library") {
+            _ = model.open(url: link)
+            check("the library link returns to the library", model.libraryPath.isEmpty && model.tab == .library)
+        }
+        check("there is something to continue for the widgets", !model.continuing.isEmpty || model.snapshot.progress.values.allSatisfy { $0.finished || $0.percent <= 0.001 })
         model.tab = .downloads
         await pause(1.5)
         shot("08-downloads")

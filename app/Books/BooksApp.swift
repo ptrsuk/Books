@@ -27,7 +27,9 @@ enum SharedModel {
         #if DEBUG
         if SelfTest.isActive { return SelfTest.makeModel() }
         #endif
-        return AppModel()
+        let model = AppModel()
+        ContinuePublisher.attach(to: model)
+        return model
     }()
 }
 

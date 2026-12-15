@@ -419,6 +419,54 @@ public struct LiveMessage: Codable, Sendable {
 
 // MARK: Locators
 
+/// A stored map between an ebook and an audiobook of the same work.
+public struct AlignmentSummary: Codable, Equatable, Sendable {
+    public var ebookEditionID: String
+    public var audioEditionID: String
+    public var format: String
+
+    enum CodingKeys: String, CodingKey {
+        case format
+        case ebookEditionID = "ebook_edition_id"
+        case audioEditionID = "audio_edition_id"
+    }
+}
+
+/// The server's answer to "where is this place in the other edition?":
+/// the start of one sentence, in both.
+public struct JumpAnswer: Codable, Equatable, Sendable {
+    public var matched: Bool
+    public var href: String?
+    /// Within the chapter, 0 to 1.
+    public var progression: Double?
+    /// From the start of the whole audiobook.
+    public var audioMs: Int64?
+    /// How far the place asked about is from that sentence: milliseconds
+    /// when asked by time, characters when asked by place.
+    public var distance: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case matched, href, progression, distance
+        case audioMs = "audio_ms"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        matched = try c.decodeIfPresent(Bool.self, forKey: .matched) ?? false
+        href = try c.decodeIfPresent(String.self, forKey: .href)
+        progression = try c.decodeIfPresent(Double.self, forKey: .progression)
+        audioMs = try c.decodeIfPresent(Double.self, forKey: .audioMs).map { Int64($0) }
+        distance = try c.decodeIfPresent(Double.self, forKey: .distance)
+    }
+
+    /// A reader locator for the sentence.
+    public var bookLocator: JSON? {
+        guard matched, let href, let progression else { return nil }
+        return .object(["href": .string(href), "type": .string("application/xhtml+xml"),
+                        "locations": .object(["progression": .number(progression)])])
+    }
+}
+
 public enum AudioLocator {
     public static func make(positionMs: Int64, track: Int, trackPositionMs: Int64) -> JSON {
         .object([

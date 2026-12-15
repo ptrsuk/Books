@@ -303,6 +303,52 @@ enum SelfTest {
             note("series page: \(series), \(model.snapshot.works.filter { $0.series == series }.count) books")
             model.libraryPath = []
         }
+        // Reading to listening and back, at the same sentence (needs a lined-up pair on the server).
+        if let work = works.first(where: { $0.edition(.epub) != nil && $0.edition(.audio) != nil }),
+           let book = work.edition(.epub), let audio = work.edition(.audio) {
+            model.player.isMuted = true
+            model.player.close()
+            model.showPlayer = false
+            model.startDownload(book)
+            _ = await wait("the paired book's download") { model.download(book)?.isComplete == true }
+            model.openBook(work, book)
+            _ = await wait("the paired book to open", seconds: 15) { ReaderDebug.isOpen }
+            if await wait("the pair to be found", seconds: 8, until: { model.counterpart(of: book) != nil }) {
+                ReaderDebug.go(fraction: 0.4)
+                await pause(2.5)
+                ReaderDebug.setControls(true)
+                await pause(1)
+                shot("11-reader-with-listen-button")
+                if let place = ReaderDebug.place {
+                    ReaderDebug.saveNow()
+                    if let reading = model.reading {
+                        model.switchToListening(from: reading, href: place.href, progression: place.progression)
+                    }
+                    _ = await wait("the audiobook to start", seconds: 15) { model.player.book?.edition.id == audio.id && model.player.isPlaying }
+                    let expected = Double(model.player.durationMs) * 0.4
+                    note("switched to listening at \(model.player.positionMs) of \(model.player.durationMs), from \(place.href) \(place.progression)")
+                    check("listening starts near the place in the book",
+                          model.reading == nil && abs(Double(model.player.positionMs) - expected) < Double(model.player.durationMs) * 0.08)
+                    await pause(1.5)
+                    shot("12-player-with-read-button")
+                    // Move on in the audio, then back to the book.
+                    model.player.seek(to: Int64(Double(model.player.durationMs) * 0.7))
+                    await pause(1.5)
+                    model.switchToReading()
+                    _ = await wait("the book to reopen", seconds: 15) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
+                    await pause(3)
+                    note("switched to reading at \(ReaderDebug.percent), \(ReaderDebug.place.map { "\($0.href) \($0.progression)" } ?? "nowhere")")
+                    check("reading opens near the moment in the audio", abs(ReaderDebug.percent - 0.7) < 0.08 && !model.player.isPlaying)
+                    shot("13-reader-after-switch")
+                }
+            } else {
+                note("no lined-up pair on this server; switching not exercised")
+            }
+            model.reading = nil
+            model.player.close()
+            await pause(1)
+        }
+
         // Links, as the widgets and Shortcuts send them.
         if let work = works.last, let link = URL(string: "books://work/\(work.id)") {
             let taken = model.open(url: link)

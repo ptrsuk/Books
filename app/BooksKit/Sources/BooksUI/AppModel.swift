@@ -483,6 +483,7 @@ public final class AppModel {
             return
         }
         reading = Reading(work: work, edition: edition, file: file)
+        checkAlignment(for: edition)
     }
 
     // MARK: Listening
@@ -498,12 +499,13 @@ public final class AppModel {
     }
 
     /// Opens the player on an audiobook, continuing from the saved position.
-    public func listen(_ work: Work, _ edition: Edition, autoplay: Bool = true) {
+    public func listen(_ work: Work, _ edition: Edition, autoplay: Bool = true, startAt: Int64? = nil) {
         if player.book?.edition.id == edition.id {
             showPlayer = true
             if autoplay, !player.isPlaying { player.play() }
             return
         }
+        checkAlignment(for: edition)
         Task {
             guard let detail = await detail(for: edition) else {
                 alertMessage = "This audiobook has not been downloaded, and the server can't be reached."
@@ -514,11 +516,114 @@ public final class AppModel {
             if start == 0, let saved, let duration = detail.durationMs {
                 start = Int64(saved.percent * Double(duration))
             }
-            player.load(.init(work: work, edition: detail), at: saved?.finished == true ? 0 : start, autoplay: autoplay)
+            player.load(.init(work: work, edition: detail), at: startAt ?? (saved?.finished == true ? 0 : start), autoplay: autoplay)
             showPlayer = true
             if let data = await covers?.data(workID: work.id, thumb: false) {
                 player.setArtwork(imageData: data)
             }
+        }
+    }
+
+    // MARK: Switching between reading and listening
+
+    /// Edition id to the id of the edition it is lined up with (both ways).
+    public private(set) var alignedWith: [String: String] = [:]
+    @ObservationIgnored private var alignmentChecked: Set<String> = []
+    /// True while the server is being asked where the other edition's place is.
+    public private(set) var isSwitching = false
+
+    /// Asks the server once whether this edition can be switched with another.
+    public func checkAlignment(for edition: Edition) {
+        guard let api, !alignmentChecked.contains(edition.id) else { return }
+        alignmentChecked.insert(edition.id)
+        Task {
+            guard let maps = try? await api.alignments(editionID: edition.id) else {
+                alignmentChecked.remove(edition.id) // offline: ask again next time
+                return
+            }
+            for map in maps where map.format == "books-align-1" {
+                alignedWith[map.ebookEditionID] = map.audioEditionID
+                alignedWith[map.audioEditionID] = map.ebookEditionID
+                alignmentChecked.formUnion([map.ebookEditionID, map.audioEditionID])
+            }
+        }
+    }
+
+    /// The edition this one can be switched with, if the two are lined up.
+    public func counterpart(of edition: Edition) -> (work: Work, edition: Edition)? {
+        guard let other = alignedWith[edition.id] else { return nil }
+        for work in snapshot.works {
+            if let found = work.editions.first(where: { $0.id == other }) { return (work, found) }
+        }
+        return nil
+    }
+
+    /// Reasons a switch is refused, as shown to the user.
+    private static let notLinedUp = "This part isn't lined up between the book and the audiobook."
+    private static let cannotReach = "Can't reach the server to find the same place."
+
+    /// From the open book to its audiobook, at the sentence on screen.
+    public func switchToListening(from reading: Reading, href: String, progression: Double) {
+        guard let api, let session, let db, !isSwitching, let other = counterpart(of: reading.edition) else { return }
+        isSwitching = true
+        Task {
+            defer { isSwitching = false }
+            guard let answer = try? await api.audioPlace(ebook: reading.edition.id, audio: other.edition.id,
+                                                         href: href, progression: progression) else {
+                alertMessage = Self.cannotReach
+                return
+            }
+            guard answer.matched, let ms = answer.audioMs, (answer.distance ?? 0) <= 3000 else {
+                alertMessage = Self.notLinedUp
+                return
+            }
+            self.reading = nil
+            if player.book?.edition.id == other.edition.id {
+                player.seek(to: ms)
+                player.play()
+                showPlayer = true
+                return
+            }
+            // Move the audiobook's saved place, so it starts there here and on other devices.
+            let detail = await detail(for: other.edition)
+            let duration = detail?.durationMs ?? other.edition.durationMs ?? 0
+            _ = try? db.recordLocalProgress(editionID: other.edition.id,
+                                            locator: AudioLocator.make(positionMs: ms, track: 0, trackPositionMs: ms),
+                                            percent: duration > 0 ? min(1, Double(ms) / Double(duration)) : 0,
+                                            finished: false, deviceID: session.deviceID)
+            schedulePush()
+            listen(other.work, other.edition, startAt: ms)
+        }
+    }
+
+    /// From the audiobook that is loaded to its book, at the sentence being spoken.
+    public func switchToReading() {
+        guard let api, let session, let db, !isSwitching, let book = player.book,
+              let other = counterpart(of: book.edition) else { return }
+        let ms = player.positionMs
+        let fraction = player.durationMs > 0 ? Double(ms) / Double(player.durationMs) : 0
+        isSwitching = true
+        Task {
+            defer { isSwitching = false }
+            guard let answer = try? await api.bookPlace(ebook: other.edition.id, audio: book.edition.id, audioMs: ms) else {
+                alertMessage = Self.cannotReach
+                return
+            }
+            guard let locator = answer.bookLocator, (answer.distance ?? 0) <= 60_000 else {
+                alertMessage = Self.notLinedUp
+                return
+            }
+            player.pause()
+            _ = try? db.recordLocalProgress(editionID: other.edition.id, locator: locator, percent: fraction,
+                                            finished: false, deviceID: session.deviceID)
+            schedulePush()
+            showPlayer = false
+            // Let the player's sheet leave before the book covers the screen.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if downloads?.localFile(editionID: other.edition.id) == nil {
+                alertMessage = "The book is downloading. Open it when it is ready and it will be at this place."
+            }
+            openBook(other.work, other.edition)
         }
     }
 

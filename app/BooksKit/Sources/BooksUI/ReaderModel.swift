@@ -90,6 +90,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     var navigator: (any UIViewController & VisualNavigator)? { epub ?? pdf }
     /// A PDF has fixed pages: no typefaces to choose and no highlights yet.
     var isPDF: Bool { pdf != nil }
+    /// The chapter file and how far through it the page on screen is.
+    var place: (href: String, progression: Double)? {
+        guard !isPDF, let locator = location, let progression = locator.locations.progression else { return nil }
+        return (locator.href.string, progression)
+    }
     /// Drawing on PDF pages; nil for EPUBs.
     @ObservationIgnored private(set) var ink: InkController?
     /// While on, touches on a PDF page draw instead of turning pages.
@@ -742,6 +747,8 @@ public enum ReaderDebug {
         c.addHighlight(at: c.searchHits[index].locator, color: HighlightColor.named(color), note: note)
     }
     public static func toggleBookmark() { current?.toggleBookmark() }
+    public static var place: (href: String, progression: Double)? { current?.place }
+    public static func saveNow() { current?.saveNow() }
     /// Highlights the first match of some words in the open PDF, standing in for a finger.
     public static func highlightPDF(_ words: String, color: String, note: String? = nil) -> Bool {
         guard let c = current, let found = c.pdf?.pdfView?.document?.findString(words, withOptions: .caseInsensitive).dropFirst(105).first else { return false }

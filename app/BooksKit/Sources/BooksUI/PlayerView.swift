@@ -108,6 +108,13 @@ struct PlayerView: View {
                         Button { dismiss() } label: { Image(systemName: "chevron.down") }
                             .accessibilityLabel("Close player")
                     }
+                    if model.counterpart(of: book.edition) != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { model.switchToReading() } label: { Image(systemName: "book") }
+                                .disabled(model.isSwitching)
+                                .accessibilityLabel("Read from here")
+                        }
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button { addBookmark(player) } label: {
                             Image(systemName: justBookmarked ? "bookmark.fill" : "bookmark")

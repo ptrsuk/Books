@@ -40,3 +40,35 @@ test("collections can be made, filled and deleted", async ({ page }, info) => {
   await expect(chip).toHaveCount(0);
   await expect(page.locator(".work")).toHaveCount(4);
 });
+
+test("a big library goes on the page a part at a time, and search still covers all of it", async ({ page }) => {
+  // Two thousand titles, made from the real ones, stand in for a big library.
+  await page.route("**/api/works", async (route) => {
+    const answer = await route.fetch();
+    const real = (await answer.json()) as { works: { id: string; title: string; sort_title: string; editions: { id: string; work_id: string }[] }[] };
+    const works = Array.from({ length: 2000 }, (_, index) => {
+      const from = real.works[index % real.works.length]!;
+      const number = String(index).padStart(4, "0");
+      return {
+        ...from,
+        id: `big-${number}`,
+        title: `Volume ${number}`,
+        sort_title: `volume ${number}`,
+        editions: from.editions.map((edition, at) => ({ ...edition, id: `big-${number}-${at}`, work_id: `big-${number}` })),
+      };
+    });
+    await route.fulfill({ json: { works, total: works.length, library_version: 1 } });
+  });
+  await signIn(page);
+  const titles = page.locator(".work");
+  await expect(titles.first()).toBeVisible();
+  await expect(page.getByText("2000 titles")).toBeVisible();
+  expect(await titles.count()).toBeLessThan(400);
+  const before = await titles.count();
+  await titles.last().scrollIntoViewIfNeeded();
+  await expect.poll(() => titles.count()).toBeGreaterThan(before);
+  // A title far past what is on the page is still found.
+  await page.getByRole("searchbox", { name: "Search the library" }).fill("Volume 1987");
+  await expect(titles).toHaveCount(1);
+  await expect(titles.first()).toContainText("Volume 1987");
+});

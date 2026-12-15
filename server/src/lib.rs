@@ -9,6 +9,7 @@ pub mod covers;
 pub mod db;
 pub mod error;
 pub mod library;
+pub mod notes;
 pub mod scanner;
 pub mod sync;
 pub mod upload;
@@ -153,6 +154,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(health))
         .merge(auth::routes())
         .merge(library::routes())
+        .merge(notes::routes())
         .merge(sync::routes())
         .merge(upload::routes());
     if !state.config.cors_origins.is_empty() {

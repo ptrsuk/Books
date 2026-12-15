@@ -32,6 +32,8 @@ const MAX_LOCATOR_BYTES: usize = 32 * 1024;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// One page's drawing, decoded.
 const MAX_INK_BYTES: usize = 8 * 1024 * 1024;
+/// Largest PNG preview of one page of ink.
+const MAX_INK_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
 /// A whole push request; a few pages of dense ink must fit.
 const MAX_PUSH_BYTES: usize = 48 * 1024 * 1024;
 const MAX_COLLECTION_WORKS: usize = 10_000;
@@ -127,6 +129,9 @@ pub struct InkIn {
     pub format: Option<String>,
     /// The drawing, base64. Not needed when `deleted`.
     pub data: Option<String>,
+    /// Optional picture of the drawing: a transparent PNG, base64, for apps
+    /// that cannot read `format`.
+    pub preview: Option<String>,
     pub updated_at: i64,
     #[serde(default)]
     pub deleted: bool,
@@ -141,6 +146,8 @@ pub struct InkOut {
     pub format: String,
     /// Bytes of the stored drawing.
     pub size: i64,
+    /// Bytes of the stored PNG preview; 0 when there is none.
+    pub preview_size: i64,
     pub updated_at: i64,
     pub server_updated_at: i64,
     pub deleted: bool,
@@ -271,7 +278,7 @@ async fn load_progress(
 }
 
 #[derive(sqlx::FromRow)]
-struct AnnotationRow {
+pub(crate) struct AnnotationRow {
     id: String,
     user_id: String,
     edition_id: String,
@@ -501,8 +508,8 @@ async fn push_annotation(
     }
 }
 
-const INK_COLUMNS: &str = "edition_id, page, format, LENGTH(data) AS size, updated_at, \
-     server_updated_at, deleted, device_id";
+pub(crate) const INK_COLUMNS: &str = "edition_id, page, format, LENGTH(data) AS size, \
+     COALESCE(LENGTH(preview), 0) AS preview_size, updated_at, server_updated_at, deleted, device_id";
 
 async fn load_ink(
     tx: &mut Transaction<'_, Sqlite>,
@@ -551,6 +558,18 @@ async fn push_ink(
             }
         }
     };
+    let preview = match (&item.preview, item.deleted) {
+        (Some(encoded), false) => {
+            if encoded.len() / 4 * 3 > MAX_INK_PREVIEW_BYTES + 3 {
+                return Ok(rejected(&id, "preview_too_large", stored));
+            }
+            match base64::engine::general_purpose::STANDARD.decode(encoded) {
+                Ok(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some(bytes),
+                _ => return Ok(rejected(&id, "preview_not_png", stored)),
+            }
+        }
+        _ => None,
+    };
     let format = item.format.as_deref().unwrap_or("pencilkit");
     if format.is_empty() || format.len() > 32 {
         return Ok(rejected(&id, "unknown_format", stored));
@@ -568,11 +587,11 @@ async fn push_ink(
         }),
         Decision::Applied => {
             sqlx::query(
-                "INSERT INTO ink (user_id, edition_id, page, format, data, updated_at,
+                "INSERT INTO ink (user_id, edition_id, page, format, data, preview, updated_at,
                                   server_updated_at, deleted, device_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT (user_id, edition_id, page) DO UPDATE SET
-                    format = excluded.format, data = excluded.data,
+                    format = excluded.format, data = excluded.data, preview = excluded.preview,
                     updated_at = excluded.updated_at,
                     server_updated_at = excluded.server_updated_at,
                     deleted = excluded.deleted, device_id = excluded.device_id",
@@ -582,6 +601,7 @@ async fn push_ink(
             .bind(item.page)
             .bind(format)
             .bind(data)
+            .bind(preview)
             .bind(item.updated_at)
             .bind(now)
             .bind(item.deleted)

@@ -43,6 +43,7 @@ All settings are environment variables and all are optional.
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |
 | `KOSYNC_ENABLED` | `false` | Serve KOReader's progress sync protocol under `/kosync`, so e-readers running KOReader keep their place with a Books account, and with the Books apps for books this library holds. See "KOReader progress sync" in [api.md](api.md). |
+| `PAIR_FORMATS` | `true` | After each scan, join an ebook and its audiobook that sit in different folders under slightly different titles into one title. See [Library layout](#library-layout). |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
 | `WEB_DIR` | set in the image | Folder holding the built web reader, served at the server's address. Unset, the server is API only. |
@@ -81,6 +82,16 @@ as a fallback.
   title with two editions. So are an ebook and an audiobook that sit
   alone together in one folder when one title begins the other ("Moby-Dick"
   and "Moby Dick, or The Whale") and their authors agree.
+- Wherever they sit, an ebook and an audiobook are also joined after each
+  scan when their main titles match once subtitles, bracketed notes
+  ("(Unabridged)"), case and punctuation are set aside, and they share an
+  author, however the name is written ("J. R. R. Tolkien", "JRR Tolkien",
+  "Tolkien, J.R.R."). The server only does this when nothing is in doubt:
+  both must name an author, their subtitles must not disagree, and no third
+  title by that author may share the main title (volumes of a series often
+  do). A pair it gets wrong can be split on the admin page or with
+  "Correcting metadata" in [api.md](api.md), and stays split; a pair it
+  misses can be joined the same way. `PAIR_FORMATS=false` turns this off.
 - A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
   no embedded cover.
 

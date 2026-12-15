@@ -107,6 +107,95 @@ pub fn same_book(title_a: &str, authors_a: &[String], title_b: &str, authors_b: 
     }
 }
 
+/// A title cut down to what an ebook and its audiobook agree on: the main
+/// title without bracketed notes, and separately its subtitle if it has one.
+/// "Moby-Dick; or, The Whale (Unabridged)" gives ("mobydick", "whale").
+pub fn title_parts(title: &str) -> (String, String) {
+    // Bracketed notes: "(Unabridged)", "[Dramatised]", "(Penguin Classics)".
+    let mut plain = String::new();
+    let mut depth = 0usize;
+    for c in title.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let plain = plain.replace('&', " and ");
+    let lower = plain.to_lowercase();
+    // Where a subtitle starts. " or " only after punctuation, as in the old
+    // double titles; a bare "or" is part of many titles.
+    let cuts = [
+        ": ",
+        " - ",
+        " \u{2013} ",
+        " \u{2014} ",
+        "; or",
+        ", or ",
+        ";",
+    ];
+    let cut = cuts
+        .iter()
+        .filter_map(|mark| lower.find(mark).map(|at| (at, mark.len())))
+        // The earliest mark, and the longest of those that start there.
+        .min_by_key(|(at, length)| (*at, std::cmp::Reverse(*length)));
+    let (main, sub) = match cut {
+        Some((at, length)) if at > 0 => (&lower[..at], &lower[at + length..]),
+        _ => (lower.as_str(), ""),
+    };
+    let sub = sub.trim_start_matches([',', ' ']);
+    (normalise(&sort_title(main)), normalise(&sort_title(sub)))
+}
+
+/// Whether two names are the same person written differently: "J. R. R.
+/// Tolkien", "JRR Tolkien" and "Tolkien, J.R.R." are; "Emily Bronte" and
+/// "Charlotte Bronte" are not.
+pub fn same_person(a: &str, b: &str) -> bool {
+    let words = |name: &str| -> Vec<String> {
+        normalise_person(name)
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let (a, b) = (words(a), words(b));
+    let (Some(last_a), Some(last_b)) = (a.last(), b.last()) else {
+        return false;
+    };
+    if last_a != last_b {
+        return false;
+    }
+    let (given_a, given_b) = (&a[..a.len() - 1], &b[..b.len() - 1]);
+    if given_a.is_empty() || given_b.is_empty() {
+        // A surname alone says too little.
+        return given_a.is_empty() && given_b.is_empty();
+    }
+    // A first name written as initials: "j r r", or run together as "jrr"
+    // (two or three letters with no vowel among them).
+    let is_initials = |given: &[String]| {
+        given.iter().all(|w| w.chars().count() == 1)
+            || (given.len() == 1
+                && (2..=3).contains(&given[0].chars().count())
+                && !given[0].chars().any(|c| "aeiouy".contains(c)))
+    };
+    let initials = |given: &[String]| -> String {
+        if is_initials(given) {
+            given.concat()
+        } else {
+            given.iter().filter_map(|w| w.chars().next()).collect()
+        }
+    };
+    if !is_initials(given_a) && !is_initials(given_b) {
+        // Two written-out first names must be the same name; middle names
+        // come and go.
+        return given_a[0] == given_b[0];
+    }
+    let (ia, ib) = (initials(given_a), initials(given_b));
+    ia.starts_with(&ib) || ib.starts_with(&ia)
+}
+
 /// Compare strings so that "Track 2" sorts before "Track 10".
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -310,6 +399,46 @@ mod tests {
             "Moby-Dick",
             &["Someone Else".to_string()]
         ));
+    }
+
+    #[test]
+    fn titles_split_into_main_and_subtitle() {
+        let parts = |t: &str| {
+            let (main, sub) = title_parts(t);
+            format!("{main}|{sub}")
+        };
+        assert_eq!(parts("Moby-Dick"), "mobydick|");
+        assert_eq!(parts("Moby Dick; or, The Whale"), "mobydick|whale");
+        assert_eq!(
+            parts("Moby Dick, or The Whale (Unabridged)"),
+            "mobydick|whale"
+        );
+        assert_eq!(
+            parts("The Hobbit: There and Back Again"),
+            "hobbit|thereandbackagain"
+        );
+        assert_eq!(
+            parts("Pride & Prejudice [Dramatised]"),
+            "prideandprejudice|"
+        );
+        assert_eq!(parts("Dune Messiah"), "dunemessiah|");
+        assert_eq!(parts("Eats, Shoots or Leaves"), "eatsshootsorleaves|");
+        assert_eq!(parts("Discworld 4 - Mort"), "discworld4|mort");
+    }
+
+    #[test]
+    fn people_written_differently() {
+        assert!(same_person("J. R. R. Tolkien", "JRR Tolkien"));
+        assert!(same_person("Tolkien, J.R.R.", "J.R.R. Tolkien"));
+        assert!(same_person("John Ronald Reuel Tolkien", "J. R. R. Tolkien"));
+        assert!(same_person("George R. R. Martin", "George Martin"));
+        assert!(same_person("Herman Melville", "herman  melville"));
+        assert!(same_person("C. S. Lewis", "CS Lewis"));
+        assert!(!same_person("Emily Bronte", "Charlotte Bronte"));
+        assert!(!same_person("Ian Rankin", "I. M. Banks"));
+        assert!(!same_person("Herman Melville", "Melville"));
+        assert!(!same_person("Jane Austen", "Jane Eyre"));
+        assert!(!same_person("", "Jane Austen"));
     }
 
     #[test]

@@ -20,6 +20,8 @@ Nothing has been released yet. The first release will contain:
   bookmarks, collections and handwritten ink, with a WebSocket nudge.
 - Read and listen in step: alignment maps, a job queue for the optional
   aligner container, and an API to jump between text and audio.
+- An ebook and its audiobook are shown as one title even when they sit in
+  different folders under slightly different titles or author spellings.
 - An optional OPDS catalogue for e-readers and other reading apps.
 - Optional KOReader progress sync: KOReader devices keep their place with a
   Books account, and with the Books apps for books in the library.

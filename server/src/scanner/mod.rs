@@ -77,13 +77,15 @@ pub struct ScanSummary {
     pub relinked: usize,
     pub unchanged: usize,
     pub missing: usize,
+    /// Audiobooks joined to their ebook by title and author after the scan.
+    pub paired: usize,
     pub errors: usize,
     pub duration_ms: u64,
 }
 
 impl ScanSummary {
     fn changed(&self) -> bool {
-        self.added + self.updated + self.relinked + self.missing > 0
+        self.added + self.updated + self.relinked + self.missing + self.paired > 0
     }
 }
 
@@ -609,6 +611,170 @@ async fn apply(
     Ok(outcome)
 }
 
+/// One work as the pairing pass sees it.
+struct PairWork {
+    id: String,
+    /// Corrected or filed by hand: counted, never changed.
+    fixed: bool,
+    subtitle: String,
+    authors: Vec<String>,
+    has_ebook: bool,
+    has_audio: bool,
+}
+
+impl PairWork {
+    fn same_author(&self, other: &PairWork) -> bool {
+        self.authors
+            .iter()
+            .any(|a| other.authors.iter().any(|b| naming::same_person(a, b)))
+    }
+
+    fn subtitles_agree(&self, other: &PairWork) -> bool {
+        let (a, b) = (&self.subtitle, &other.subtitle);
+        a.is_empty() || b.is_empty() || a.starts_with(b.as_str()) || b.starts_with(a.as_str())
+    }
+}
+
+/// An ebook and its audiobook that sit in different folders under slightly
+/// different titles ("Moby-Dick" and "Moby Dick; or, The Whale", by "Herman
+/// Melville" and "Melville, Herman") are still one book. After a scan, join
+/// such a pair into one work when nothing about it is in doubt:
+///
+/// - the main titles are the same once subtitles, bracketed notes, case and
+///   punctuation are set aside, and the subtitles do not disagree;
+/// - both name an author, and one of each is the same person;
+/// - one work has only ebooks and the other only audiobooks;
+/// - no third work by that author shares the main title (the volumes of a
+///   series often do, and then nobody can tell which the audiobook is);
+/// - neither has been corrected or filed by hand.
+///
+/// The audiobook moves into the ebook's work. Returns how many were joined.
+pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
+    type Row = (String, bool, String, String, i64, i64, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT w.id, w.locked, w.title, w.authors,
+                SUM(e.kind IN ('epub', 'pdf')), SUM(e.kind = 'audio'), SUM(e.work_locked)
+         FROM work w JOIN edition e ON e.work_id = w.id
+         WHERE e.missing_since IS NULL
+         GROUP BY w.id",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_title: HashMap<String, Vec<PairWork>> = HashMap::new();
+    for (id, locked, title, authors, ebooks, audio, filed) in rows {
+        let (main, subtitle) = naming::title_parts(&title);
+        // Very short titles ("It", "Us") collide too easily.
+        if main.chars().count() < 3 {
+            continue;
+        }
+        by_title.entry(main).or_default().push(PairWork {
+            id,
+            fixed: locked || filed > 0,
+            subtitle,
+            authors: serde_json::from_str(&authors).unwrap_or_default(),
+            has_ebook: ebooks > 0,
+            has_audio: audio > 0,
+        });
+    }
+
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for works in by_title.values() {
+        if works.len() < 2 {
+            continue;
+        }
+        for ebook in works.iter().filter(|w| w.has_ebook && !w.has_audio) {
+            // Everything else under this title by the same author.
+            let kin: Vec<&PairWork> = works
+                .iter()
+                .filter(|w| w.id != ebook.id && w.same_author(ebook))
+                .collect();
+            let [audio] = kin[..] else { continue };
+            if audio.has_audio
+                && !audio.has_ebook
+                && !audio.fixed
+                && !ebook.fixed
+                && ebook.subtitles_agree(audio)
+            {
+                pairs.push((ebook.id.clone(), audio.id.clone()));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Ok(0);
+    }
+    // The same order every time, whatever order the map gave them in.
+    pairs.sort();
+
+    let now = now_ms();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    for (keep, gone) in &pairs {
+        sqlx::query("UPDATE edition SET work_id = ?, updated_at = ? WHERE work_id = ?")
+            .bind(keep)
+            .bind(now)
+            .bind(gone)
+            .execute(&mut *tx)
+            .await?;
+        // The ebook's details stand; the audiobook's fill any gaps.
+        sqlx::query(
+            "UPDATE work SET
+                series = COALESCE(series, (SELECT series FROM work WHERE id = ?1)),
+                series_index = COALESCE(series_index, (SELECT series_index FROM work WHERE id = ?1)),
+                description = COALESCE(description, (SELECT description FROM work WHERE id = ?1)),
+                language = COALESCE(language, (SELECT language FROM work WHERE id = ?1)),
+                updated_at = ?2
+             WHERE id = ?3",
+        )
+        .bind(gone)
+        .bind(now)
+        .bind(keep)
+        .execute(&mut *tx)
+        .await?;
+        // Collections that held the audiobook now hold the joined work.
+        let holding: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, user_id, work_ids FROM collection WHERE deleted = 0 AND instr(work_ids, ?) > 0",
+        )
+        .bind(gone)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (collection_id, user_id, work_ids) in holding {
+            let ids: Vec<String> = serde_json::from_str(&work_ids).unwrap_or_default();
+            let mut joined: Vec<String> = Vec::with_capacity(ids.len());
+            for id in ids {
+                let id = if id == *gone { keep.clone() } else { id };
+                if !joined.contains(&id) {
+                    joined.push(id);
+                }
+            }
+            sqlx::query(
+                "UPDATE collection SET work_ids = ?, updated_at = MAX(updated_at, ?),
+                                       server_updated_at = ?, device_id = NULL
+                 WHERE id = ?",
+            )
+            .bind(serde_json::to_string(&joined).unwrap_or_else(|_| "[]".into()))
+            .bind(now)
+            .bind(now)
+            .bind(&collection_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
+                 VALUES (?, 'collection', ?, 'upsert', NULL, ?)",
+            )
+            .bind(&user_id)
+            .bind(&collection_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("DELETE FROM work WHERE id = ?")
+            .bind(gone)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(pairs.len())
+}
+
 /// After a scan: drop works left without editions and pick each work's cover.
 pub async fn tidy(state: &AppState) -> sqlx::Result<()> {
     sqlx::query(
@@ -751,6 +917,9 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
         summary.missing += done.rows_affected() as usize;
     }
 
+    if state.config.pair_formats {
+        summary.paired = pair_across_library(state).await?;
+    }
     tidy(state).await?;
     if state.config.kosync_enabled {
         crate::kosync::fill_digests(state).await?;

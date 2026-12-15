@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { bookReady, goToChapter, openTitle, selectWords, showBars, signIn } from "./helpers";
+import { expect } from "@playwright/test";
+import { bookReady, expectInBook, letterHeight, goToChapter, openTitle, selectWords, showBars, signIn, test } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 
 test("opens a chapter from the contents and comes back to it", async ({ page }) => {
   await goToChapter(page, /Chapter 3\./);
-  await expect(page.frameLocator(".reader iframe >> visible=true").first().getByRole("heading", { name: /The Mill/ })).toBeVisible();
+  await expectInBook(page, /Chapter 3\. The Mill/);
   // Turn a page so the place is saved as the reader's own move.
   await page.keyboard.press("ArrowRight");
   await page.waitForTimeout(1500);
@@ -27,10 +27,7 @@ test("opens a chapter from the contents and comes back to it", async ({ page }) 
 
 test("typography settings change the page", async ({ page }) => {
   await goToChapter(page, /Chapter 2\./);
-  const frame = page.frameLocator(".reader iframe >> visible=true").first();
-  const sizeOf = () =>
-    // The height of a line of text as drawn, however the reader scales it.
-    frame.locator("p").first().evaluate((paragraph) => paragraph.getClientRects()[0]?.height ?? 0);
+  const sizeOf = () => letterHeight(page);
   const before = await sizeOf();
   await showBars(page);
   await page.getByRole("button", { name: "Display settings" }).click();
@@ -67,7 +64,5 @@ test("finds a phrase in the book and goes to it", async ({ page }) => {
   await expect(hits.first()).toContainText("Marsh");
   await hits.first().click();
   await expect(page.locator(".search-panel")).toHaveCount(0);
-  await expect(
-    page.frameLocator(".reader iframe >> visible=true").first().getByText("kingfisher's crooked post"),
-  ).toBeVisible();
+  await expectInBook(page, "kingfisher's crooked post");
 });

@@ -18,6 +18,15 @@ export interface KeptEdition {
   savedAt: number;
 }
 
+/**
+ * One kept file. Plain bytes, not a Blob: Safari refuses to store Blobs in
+ * IndexedDB in private windows, and bytes work everywhere.
+ */
+interface Stored {
+  bytes: ArrayBuffer;
+  type: string;
+}
+
 const FILES = "files";
 const EDITIONS = "editions";
 
@@ -100,7 +109,12 @@ export class OfflineStore {
   async file(editionId: string, part = 0): Promise<Blob | undefined> {
     if (!this.get(editionId)) return undefined;
     const db = await this.database();
-    return done(db.transaction(FILES).objectStore(FILES).get(fileKey(editionId, part)) as IDBRequest<Blob | undefined>);
+    const stored = await done(
+      db.transaction(FILES).objectStore(FILES).get(fileKey(editionId, part)) as IDBRequest<Stored | Blob | undefined>,
+    );
+    if (!stored) return undefined;
+    // Copies kept by earlier versions were stored as Blobs.
+    return stored instanceof Blob ? stored : new Blob([stored.bytes], { type: stored.type });
   }
 
   /** Downloads an edition and keeps it. Rejects if the download fails; resolves quietly if cancelled. */
@@ -134,7 +148,8 @@ export class OfflineStore {
           abort.signal,
         );
         const write = db.transaction(FILES, "readwrite");
-        write.objectStore(FILES).put(new Blob([data], { type: each.mime }), fileKey(editionId, each.part));
+        const copy = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+        write.objectStore(FILES).put({ bytes: copy, type: each.mime } satisfies Stored, fileKey(editionId, each.part));
         await finished(write);
         before += each.size;
         bytes += data.length;

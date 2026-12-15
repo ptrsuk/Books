@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { openTitle, signIn } from "./helpers";
+import { expect } from "@playwright/test";
+import { openTitle, signIn, test } from "./helpers";
 
 const seconds = (clock: string | null) => {
   const [minutes, rest] = (clock ?? "0:00").split(":");
@@ -29,7 +29,15 @@ test("moves between chapters", async ({ page }) => {
   await openTitle(page, "Night Crossing", "Listen");
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   const chapter = page.locator(".chapter-name");
-  const first = await chapter.textContent();
-  await page.getByRole("button", { name: "Next chapter" }).click();
-  await expect(chapter).not.toHaveText(first ?? "");
+  await expect(chapter).not.toHaveText("");
+  const first = (await chapter.textContent()) ?? "";
+  // An earlier run may have left this book in its last chapter.
+  const next = page.getByRole("button", { name: "Next chapter" });
+  if (await next.isEnabled()) await next.click();
+  else {
+    // The first press may only go back to the start of this chapter.
+    await page.getByRole("button", { name: "Previous chapter" }).click();
+    await page.getByRole("button", { name: "Previous chapter" }).click();
+  }
+  await expect(chapter).not.toHaveText(first);
 });

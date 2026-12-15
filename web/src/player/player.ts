@@ -126,7 +126,7 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
       audio.src = source;
       audio.playbackRate = playerPrefs.get().rate;
       audio.load();
-      if (play) void audio.play().catch(() => patch({ playing: false }));
+      if (play) start();
     });
     return;
   } else if (audio.readyState >= 1) {
@@ -134,7 +134,7 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
   } else {
     pendingSeekMs = offsetMs;
   }
-  if (play) void audio.play().catch(() => patch({ playing: false }));
+  if (play) start();
 }
 
 let sourceToken = 0;
@@ -252,9 +252,26 @@ function onRemoteProgress(row: ProgressRow) {
   );
 }
 
+/** Starts the audio, and says so when the browser will not. */
+function start() {
+  void audio.play().catch((error: unknown) => {
+    const name = error instanceof DOMException ? error.name : "";
+    // Changing track or pausing straight away cuts a start short; that is not a failure.
+    if (name === "AbortError") return;
+    console.warn("The audio did not start:", error);
+    patch({ playing: false });
+    if (name === "NotAllowedError") {
+      showToast(
+        { title: "Press play to start", detail: "This browser only starts audio when you press a button." },
+        { key: "play-blocked" },
+      );
+    }
+  });
+}
+
 export function play() {
   if (state.get().status !== "ready") return;
-  void audio.play().catch(() => patch({ playing: false }));
+  start();
 }
 
 export function pause() {

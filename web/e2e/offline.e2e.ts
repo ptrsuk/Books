@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { bookReady, openSheet, openTitle, showBars, signIn } from "./helpers";
+import { expect } from "@playwright/test";
+import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpers";
 
 test("a downloaded book opens with the network off", async ({ page, context }) => {
   await signIn(page);

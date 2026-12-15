@@ -1,4 +1,24 @@
-import { expect, type Frame, type Page } from "@playwright/test";
+import { expect, test as base, type Frame, type Page } from "@playwright/test";
+
+/** `test`, with what the page logged printed when a test fails. */
+export const test = base.extend<{ pageLog: void }>({
+  pageLog: [
+    async ({ page }, use, info) => {
+      const lines: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error" || message.type() === "warning") lines.push(`[${message.type()}] ${message.text()}`);
+      });
+      page.on("pageerror", (error) => lines.push(`[page error] ${error.message}`));
+      page.on("requestfailed", (request) => lines.push(`[request failed] ${request.url()} ${request.failure()?.errorText ?? ""}`));
+      await use();
+      if (info.status !== info.expectedStatus && lines.length > 0) {
+        console.log(`What the page logged during "${info.title}" (${info.project.name}):\n  ${lines.slice(-40).join("\n  ")}`);
+      }
+    },
+    { auto: true },
+  ],
+});
+
 
 export async function signIn(page: Page) {
   await page.goto("/");
@@ -90,4 +110,47 @@ export async function selectWords(page: Page) {
   await page.mouse.move((from + to) / 2, line.y, { steps: 6 });
   await page.mouse.move(to, line.y, { steps: 6 });
   await page.mouse.up();
+}
+
+/**
+ * Waits until some text of the book is on screen, whichever of the reader's
+ * chapter frames holds it.
+ */
+export async function expectInBook(page: Page, text: string | RegExp) {
+  await expect
+    .poll(
+      async () => {
+        const view = page.viewportSize()!;
+        for (const frame of page.frames()) {
+          if (frame === page.mainFrame()) continue;
+          const box = await frame.getByText(text).first().boundingBox({ timeout: 500 }).catch(() => null);
+          if (box && box.x + box.width > 0 && box.x < view.width && box.y + box.height > 0 && box.y < view.height) return true;
+        }
+        return false;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+/** The height in pixels of the first letter of the first paragraph on screen: how big the text is drawn. */
+export async function letterHeight(page: Page): Promise<number> {
+  let tallest = 0;
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    const element = await frame.frameElement().catch(() => null);
+    if (!element || !(await element.isVisible().catch(() => false))) continue;
+    const height = await frame
+      .evaluate(() => {
+        const node = document.querySelector("p")?.firstChild;
+        if (!node || node.nodeType !== Node.TEXT_NODE) return 0;
+        const range = document.createRange();
+        range.setStart(node, 0);
+        range.setEnd(node, 1);
+        return range.getBoundingClientRect().height;
+      })
+      .catch(() => 0);
+    tallest = Math.max(tallest, height);
+  }
+  return tallest;
 }

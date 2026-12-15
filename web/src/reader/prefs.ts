@@ -1,0 +1,135 @@
+import type { IEpubPreferences } from "@readium/navigator";
+import { TextAlignment } from "@readium/navigator";
+import { persistentStore, useStore } from "../store";
+
+// How the page looks. `null` always means "as the publisher set it".
+
+export type ThemeName = "auto" | "light" | "paper" | "sepia" | "gray" | "dark" | "black";
+
+export interface Theme {
+  name: Exclude<ThemeName, "auto">;
+  label: string;
+  background: string;
+  text: string;
+  link: string;
+  dark: boolean;
+}
+
+export const THEMES: Theme[] = [
+  { name: "light", label: "White", background: "#ffffff", text: "#1a1a1a", link: "#0b62c4", dark: false },
+  { name: "paper", label: "Paper", background: "#f7f4ec", text: "#22201c", link: "#0b62c4", dark: false },
+  { name: "sepia", label: "Sepia", background: "#f1e6cf", text: "#3d2f1e", link: "#8a4b12", dark: false },
+  { name: "gray", label: "Gray", background: "#3a3a3c", text: "#e6e6e8", link: "#8ec5ff", dark: true },
+  { name: "dark", label: "Dark", background: "#1c1c1e", text: "#d6d6d8", link: "#8ec5ff", dark: true },
+  { name: "black", label: "Black", background: "#000000", text: "#b9b9bb", link: "#8ec5ff", dark: true },
+];
+
+export interface FontChoice {
+  key: string;
+  label: string;
+  /** The CSS font stack, or null for the book's own fonts. */
+  stack: string | null;
+}
+
+// Stacks of fonts that ship with Apple, Windows and Android devices, so
+// nothing has to be downloaded and every choice has a close match everywhere.
+export const FONTS: FontChoice[] = [
+  { key: "original", label: "Original", stack: null },
+  { key: "bookerly", label: "Book", stack: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif' },
+  { key: "charter", label: "Charter", stack: 'Charter, "Bitstream Charter", "Sitka Text", Cambria, "Noto Serif", serif' },
+  { key: "georgia", label: "Georgia", stack: 'Georgia, "Times New Roman", "Noto Serif", serif' },
+  { key: "newyork", label: "New York", stack: '"New York", ui-serif, "Constantia", "Noto Serif", Georgia, serif' },
+  { key: "sans", label: "Sans", stack: 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif' },
+  { key: "avenir", label: "Avenir", stack: '"Avenir Next", Avenir, "Segoe UI", Candara, "Noto Sans", sans-serif' },
+  { key: "rounded", label: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Varela Round", system-ui, sans-serif' },
+  { key: "mono", label: "Mono", stack: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace' },
+];
+
+export interface ReaderPrefs {
+  theme: ThemeName;
+  font: string;
+  /** Text size as a multiple of the book's own. */
+  fontSize: number;
+  fontWeight: number | null;
+  lineHeight: number | null;
+  /** Characters per line the layout aims for. */
+  lineLength: number;
+  /** Space at the sides of the page, in pixels. */
+  margins: number;
+  paragraphSpacing: number | null;
+  paragraphIndent: number | null;
+  letterSpacing: number | null;
+  wordSpacing: number | null;
+  textAlign: "original" | "start" | "justify";
+  hyphens: boolean | null;
+  columns: "auto" | 1 | 2;
+  scroll: boolean;
+  /** PDF: fit the page width, or a zoom factor. */
+  pdfZoom: "fit" | number;
+  /** PDF: invert pages in dark themes. */
+  pdfDarkPages: boolean;
+}
+
+export const DEFAULT_PREFS: ReaderPrefs = {
+  theme: "auto",
+  font: "original",
+  fontSize: 1,
+  fontWeight: null,
+  lineHeight: null,
+  lineLength: 65,
+  margins: 24,
+  paragraphSpacing: null,
+  paragraphIndent: null,
+  letterSpacing: null,
+  wordSpacing: null,
+  textAlign: "original",
+  hyphens: null,
+  columns: "auto",
+  scroll: false,
+  pdfZoom: "fit",
+  pdfDarkPages: false,
+};
+
+export const readerPrefs = persistentStore<ReaderPrefs>("books.reader", DEFAULT_PREFS);
+export const useReaderPrefs = () => useStore(readerPrefs);
+export const updatePrefs = (change: Partial<ReaderPrefs>) =>
+  readerPrefs.set((prefs) => ({ ...prefs, ...change }));
+
+export function resolveTheme(name: ThemeName, systemDark: boolean): Theme {
+  const wanted = name === "auto" ? (systemDark ? "dark" : "paper") : name;
+  return THEMES.find((theme) => theme.name === wanted) ?? THEMES[0]!;
+}
+
+/** Our settings as the preferences Readium's EPUB navigator understands. */
+export function toReadium(prefs: ReaderPrefs, theme: Theme): IEpubPreferences {
+  const font = FONTS.find((choice) => choice.key === prefs.font);
+  return {
+    backgroundColor: theme.background,
+    textColor: theme.text,
+    linkColor: theme.link,
+    visitedColor: theme.link,
+    fontFamily: font?.stack ?? null,
+    fontSize: prefs.fontSize,
+    fontWeight: prefs.fontWeight,
+    lineHeight: prefs.lineHeight,
+    optimalLineLength: prefs.lineLength,
+    minimalLineLength: Math.round(prefs.lineLength * 0.6),
+    maximalLineLength: prefs.lineLength + 10,
+    pageGutter: prefs.margins,
+    scrollPaddingLeft: prefs.margins,
+    scrollPaddingRight: prefs.margins,
+    paragraphSpacing: prefs.paragraphSpacing,
+    paragraphIndent: prefs.paragraphIndent,
+    letterSpacing: prefs.letterSpacing,
+    wordSpacing: prefs.wordSpacing,
+    textAlign:
+      prefs.textAlign === "justify"
+        ? TextAlignment.justify
+        : prefs.textAlign === "start"
+          ? TextAlignment.start
+          : null,
+    hyphens: prefs.hyphens,
+    columnCount: prefs.columns === "auto" ? null : prefs.columns,
+    scroll: prefs.scroll,
+  };
+}

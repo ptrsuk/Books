@@ -11,12 +11,14 @@ pub mod db;
 pub mod enrich;
 pub mod epubnav;
 pub mod error;
+pub mod home;
 pub mod kosync;
 pub mod library;
 pub mod notes;
 pub mod oidc;
 pub mod opds;
 pub mod scanner;
+pub mod search;
 pub mod stats;
 pub mod sync;
 pub mod upload;
@@ -208,6 +210,8 @@ pub fn build_app(state: AppState) -> Router {
         .merge(oidc::routes())
         .merge(sync::routes())
         .merge(stats::routes())
+        .merge(home::routes())
+        .merge(search::routes())
         .merge(upload::routes());
     if !state.config.cors_origins.is_empty() {
         api = api.layer(cors_layer(&state.config.cors_origins));

@@ -881,6 +881,39 @@ async fn load_work(state: &AppState, id: &str) -> ApiResult<WorkOut> {
     Ok(work_out(row, editions))
 }
 
+/// Works by id, in the order asked for, with their editions that are on
+/// disk. Ids that are unknown, or whose editions are all missing, are left
+/// out.
+pub(crate) async fn works_by_ids(state: &AppState, ids: &[String]) -> sqlx::Result<Vec<WorkOut>> {
+    let list = serde_json::to_string(ids).unwrap_or_else(|_| "[]".into());
+    let rows: Vec<WorkRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {WORK_COLUMNS} FROM work WHERE id IN (SELECT value FROM json_each(?))"
+    )))
+    .bind(&list)
+    .fetch_all(&state.db)
+    .await?;
+    let editions: Vec<EditionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {EDITION_COLUMNS} FROM edition
+         WHERE missing_since IS NULL AND work_id IN (SELECT value FROM json_each(?))
+         ORDER BY added_at, id"
+    )))
+    .bind(&list)
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_work: HashMap<String, Vec<EditionOut>> = HashMap::new();
+    for e in editions {
+        by_work.entry(e.work_id.clone()).or_default().push(e.into());
+    }
+    let mut works: HashMap<String, WorkOut> = rows
+        .into_iter()
+        .filter_map(|w| {
+            let editions = by_work.remove(&w.id)?;
+            Some((w.id.clone(), work_out(w, editions)))
+        })
+        .collect();
+    Ok(ids.iter().filter_map(|id| works.remove(id)).collect())
+}
+
 async fn library_changed(state: &AppState) -> ApiResult<()> {
     let version = db::bump_library_version(&state.db).await?;
     let _ = state.events.send(crate::Event::Library { version });

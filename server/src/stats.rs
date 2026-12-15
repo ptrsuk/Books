@@ -304,9 +304,139 @@ async fn work_stats(
     }))
 }
 
+#[derive(Deserialize, Default)]
+struct SessionFilter {
+    /// First and last day, `2026-12-15`.
+    from: Option<String>,
+    to: Option<String>,
+    /// Only sessions written by this device; `current` means the one asking.
+    device_id: Option<String>,
+    edition_id: Option<String>,
+    /// Must be true to delete with no other filter.
+    #[serde(default)]
+    all: bool,
+    limit: Option<i64>,
+}
+
+impl SessionFilter {
+    /// The filter as SQL over `reading_session`, with what to bind:
+    /// user, from, to, device, edition.
+    const WHERE: &'static str = "user_id = ?1 AND deleted = 0
+         AND (?2 IS NULL OR day >= ?2) AND (?3 IS NULL OR day <= ?3)
+         AND (?4 IS NULL OR device_id = ?4) AND (?5 IS NULL OR edition_id = ?5)";
+
+    fn checked(mut self, user: &AuthUser) -> ApiResult<Self> {
+        date_param("from", self.from.as_deref())?;
+        date_param("to", self.to.as_deref())?;
+        if self.device_id.as_deref() == Some("current") {
+            self.device_id = Some(user.device_id.clone());
+        }
+        Ok(self)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.from.is_none()
+            && self.to.is_none()
+            && self.device_id.is_none()
+            && self.edition_id.is_none()
+    }
+}
+
+/// The person's sessions, newest first: the facts behind the figures.
+async fn list_sessions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(filter): Query<SessionFilter>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let filter = filter.checked(&user)?;
+    let rows: Vec<crate::sync::SessionOut> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, edition_id, kind, started_at, duration_ms, day, updated_at,
+                server_updated_at, deleted, device_id
+         FROM reading_session WHERE {} ORDER BY started_at DESC, id LIMIT ?6",
+        SessionFilter::WHERE
+    )))
+    .bind(&user.user_id)
+    .bind(&filter.from)
+    .bind(&filter.to)
+    .bind(&filter.device_id)
+    .bind(&filter.edition_id)
+    .bind(filter.limit.unwrap_or(200).clamp(1, 2000))
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(serde_json::json!({ "sessions": rows })))
+}
+
+/// Take sessions back in bulk: test runs, a timer left running. They are
+/// marked deleted and sent to the person's devices like any other change,
+/// so the time disappears everywhere and a device that still holds one
+/// cannot bring it back.
+async fn delete_sessions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(filter): Query<SessionFilter>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let filter = filter.checked(&user)?;
+    if filter.is_empty() && !filter.all {
+        return Err(ApiError::bad_request(
+            "say which sessions (from, to, device_id, edition_id), or all: true",
+        ));
+    }
+    let now = now_ms();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let ids: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM reading_session WHERE {}",
+        SessionFilter::WHERE
+    )))
+    .bind(&user.user_id)
+    .bind(&filter.from)
+    .bind(&filter.to)
+    .bind(&filter.device_id)
+    .bind(&filter.edition_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id,) in &ids {
+        // Newer than anything a device holds, so the deletion wins the merge.
+        sqlx::query(
+            "UPDATE reading_session
+             SET deleted = 1, updated_at = MAX(updated_at + 1, ?1), server_updated_at = ?1,
+                 device_id = ?2
+             WHERE id = ?3",
+        )
+        .bind(now)
+        .bind(&user.device_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
+             VALUES (?, 'session', ?, 'delete', ?, ?)",
+        )
+        .bind(&user.user_id)
+        .bind(id)
+        .bind(&user.device_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    if !ids.is_empty() {
+        let seq = crate::sync::user_seq(&state.db, &user.user_id).await?;
+        let _ = state.events.send(crate::Event::Changes {
+            user_id: user.user_id.clone(),
+            seq,
+            device_id: None,
+        });
+    }
+    Ok(Json(serde_json::json!({ "deleted": ids.len() })))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/stats", get(stats))
+        .route(
+            "/stats/sessions",
+            get(list_sessions).delete(delete_sessions),
+        )
         .route("/works/{id}/stats", get(work_stats))
 }
 

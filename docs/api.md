@@ -232,6 +232,40 @@ One work (with its editions) or one edition, with two extra fields per edition:
   book, with fragment, as in the table of contents. For PDF, `href` is
   `#page=N` (1-based). `level` is the nesting depth.
 
+### `GET /api/search?q={words}&kind={kind}&limit={n}&offset={n}`
+
+Search the whole library by title, author, series, narrator and description.
+
+```json
+{
+  "results": [
+    { "work": { ... }, "matched": ["title", "authors"] },
+    { "work": { ... }, "matched": ["description"], "snippet": "…leaves his anarchist moon for the rich planet…" }
+  ],
+  "total": 2,
+  "library_version": 12
+}
+```
+
+- Every word typed must be found, in any of the fields, and each may be the
+  beginning of a longer word, so it can be called on every keystroke:
+  `mob dic` finds "Moby-Dick". Case, accents and punctuation do not matter
+  (`emile zola` finds "Émile Zola").
+- Results are ordered best first: a word in the title counts for most,
+  then author, series, narrator, and least in the description.
+- `work` is the same object as in `GET /api/works`. `matched` names the
+  fields that hold the words (`title`, `authors`, `series`, `narrators`,
+  `description`); `snippet` is there when the description is one of them.
+- `kind` (`epub`, `pdf`, `audio`) keeps only works with such an edition.
+  `limit` defaults to 30 (maximum 200).
+- It answers in a few milliseconds whatever the size of the library; see
+  the figures in [deployment.md](deployment.md).
+- Not handled: languages written without spaces between words (Chinese,
+  Japanese, Thai) match only from the start of a run of characters.
+
+`GET /api/works?q=` remains, as a plain "contains" filter on title, author
+and series for lists that are filtered in place.
+
 ### `GET /api/series`, `GET /api/authors`
 
 The series and authors that have books on disk, alphabetically:
@@ -530,6 +564,31 @@ again with every change; a push without one clears it. To erase a page, push `de
 and `preview_size` (0 when there is no preview), and the drawing is fetched
 separately (see below), so pulls stay small.
 
+**State**, what a person says about a book as a whole, one per user per
+work:
+
+```json
+{
+  "work_id": "0193...",
+  "status": "want",
+  "rating": 4.5,
+  "finished_at": 1765791000000,
+  "updated_at": 1765792500000
+}
+```
+
+- `status` is `want` (to read), `reading`, `finished`, `dropped` (given
+  up, keep it out of "continue"), or `null` for no shelf.
+- `rating` is 0.5 to 5 in half stars, or `null`. `finished_at` is optional.
+- The row is replaced as a whole: send every field each time. To clear
+  everything, push `status: null, rating: null`.
+- Nobody has to press a button for the ordinary case. Which shelf a book
+  is on comes from this row **and** the positions (see
+  [Home shelves](#home-shelves) for the rule), so a book that is being read
+  is "reading" and one read to the end is "finished" without any state row.
+  Push a state only for what reading cannot tell: wanting a book, giving one
+  up, marking one finished or unfinished by hand, a rating.
+
 **Session**, one unbroken stretch of reading or listening on one device.
 The reading stats (see [Reading stats](#reading-stats)) are sums over these:
 
@@ -586,7 +645,7 @@ which every implementation must pass.
 ### `POST /api/sync/push`
 
 ```json
-{ "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ], "sessions": [ ... ] }
+{ "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ], "sessions": [ ... ], "states": [ ... ] }
 ```
 
 Every list is optional. At most 2000 rows and 48 MB per request. Each row is judged on its own; one bad row
@@ -599,7 +658,8 @@ never fails the batch.
   "annotations": [{ "id": "<annotation id>", "status": "rejected", "reason": "unknown_edition" }],
   "collections": [{ "id": "<collection id>", "status": "applied", "current": { ... } }],
   "ink":         [{ "id": "<edition_id>:<page>", "status": "applied", "current": { ... } }],
-  "sessions":    [{ "id": "<session id>", "status": "applied", "current": { ... } }]
+  "sessions":    [{ "id": "<session id>", "status": "applied", "current": { ... } }],
+  "states":      [{ "id": "<work id>", "status": "applied", "current": { ... } }]
 }
 ```
 
@@ -614,7 +674,8 @@ never fails the batch.
   `locator_too_large`, `text_too_large`, `id_not_a_uuid`, `unknown_kind`,
   `id_in_use`, `name_invalid`, `too_many_works`, `page_out_of_range`,
   `data_missing`, `data_not_base64`, `data_too_large`, `unknown_format`,
-  `duration_invalid`, `started_at_invalid`, `day_invalid`.
+  `duration_invalid`, `started_at_invalid`, `day_invalid`, `unknown_status`,
+  `rating_invalid`, `unknown_work`.
 - Pushing is idempotent: sending the same batch twice is harmless.
 
 ### `GET /api/sync/pull?since={seq}&limit={n}`
@@ -625,7 +686,7 @@ each row once in its latest state, including rows this device pushed.
 ```json
 {
   "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ],
-  "sessions": [ ... ],
+  "sessions": [ ... ], "states": [ ... ],
   "seq": 42, "has_more": false, "library_version": 12
 }
 ```
@@ -733,6 +794,90 @@ All the time spent on one book:
 
 `first_at` and `last_at` are when the first and the last session began
 (`null` when there is none).
+
+#### `GET /api/stats/sessions`, `DELETE /api/stats/sessions`
+
+The sessions behind the figures, and a way to take many back at once (test
+runs, a timer that was left going). Both take the same filters, all
+optional: `from` and `to` (days), `device_id` (a device id, or `current`
+for the one asking) and `edition_id`.
+
+- `GET` lists them newest first: `{"sessions": [ ... ]}` (`limit` defaults
+  to 200, maximum 2000).
+- `DELETE` marks every matching session deleted and answers
+  `{"deleted": 3}`. With no filter at all it is refused unless `all=true`
+  is given. The deletions reach the person's other devices through the next
+  pull like any change, and win over a copy a device still holds, so the
+  time is gone from every total and streak. For example, an app's tests can
+  finish with `DELETE /api/stats/sessions?device_id=current`.
+
+### Home shelves
+
+What an app opens on. Everything here is for the signed-in user.
+
+#### `GET /api/home?limit={n}`
+
+The first `limit` (default 12) of each shelf in one answer:
+
+```json
+{
+  "continue":       { "items": [ ... ], "total": 3 },
+  "recently_added": { "items": [ ... ], "total": 412 },
+  "finished":       { "items": [ ... ], "total": 57 },
+  "want":           { "items": [ ... ], "total": 9 },
+  "library_version": 12
+}
+```
+
+Each item:
+
+```json
+{
+  "work": { ... },
+  "status": "reading",
+  "rating": null,
+  "at": 1765791000000,
+  "progress": [
+    { "edition_id": "0193...", "kind": "audio", "percent": 0.40, "finished": false, "updated_at": 1765791000000 },
+    { "edition_id": "0193...", "kind": "epub",  "percent": 0.25, "finished": false, "updated_at": 1765700000000 }
+  ]
+}
+```
+
+- `work` is the same object as in `GET /api/works`.
+- `progress` holds the person's positions in the work's editions, newest
+  first: the first is the one to offer as "Continue reading" or "Continue
+  listening" (by its `kind`). Fetch the full position (the locator) from
+  sync as usual.
+- `continue` is ordered by when the book was last read or listened to,
+  `finished` by when it was finished, `want` by when it was added to the
+  list, `recently_added` by when the library got it. `at` is that time.
+- `status` is where the book stands (`want`, `reading`, `finished`,
+  `dropped` or `null`), `rating` the person's rating if any.
+
+#### `GET /api/shelves/{name}?limit={n}&offset={n}`
+
+One whole shelf, a page at a time: `continue`, `recently_added`,
+`finished`, `want` or `dropped`. Answers `{"items": [ ... ], "total": n}`
+with the same items (`limit` up to 200).
+
+#### Which shelf a book is on
+
+One rule, so that the apps can apply it offline to what they have synced
+and agree with the server:
+
+1. Take the person's newest position among the work's editions. It says
+   **finished** if its `finished` is true, **reading** if its `percent` is
+   above 0, otherwise nothing.
+2. With no state row, or one whose `status` is `null`, that is the answer.
+3. A state of `finished` stands whatever is read afterwards.
+4. Any other state (`want`, `reading`, `dropped`) stands, except that
+   reading moves a book forward: a position **newer than the state** that
+   says finished makes it finished, and one that says reading turns `want`
+   or `dropped` into reading.
+
+So opening a wanted book starts it, reaching the end finishes it, and
+nothing but the person's own word moves a book back.
 
 ### `GET /api/sync/ws` (WebSocket)
 

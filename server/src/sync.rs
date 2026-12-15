@@ -212,6 +212,58 @@ pub struct SessionOut {
     pub device_id: Option<String>,
 }
 
+/// What a person says about a book as a whole.
+#[derive(Debug, Deserialize)]
+pub struct StateIn {
+    pub work_id: String,
+    /// `want`, `reading`, `finished`, `dropped`, or `null` for no shelf.
+    pub status: Option<String>,
+    /// 0.5 to 5 in half stars, or `null`.
+    pub rating: Option<f64>,
+    /// When it was finished, if known.
+    pub finished_at: Option<i64>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct StateOut {
+    pub work_id: String,
+    pub status: Option<String>,
+    pub rating: Option<f64>,
+    pub finished_at: Option<i64>,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub device_id: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct StateRow {
+    pub work_id: String,
+    pub status: Option<String>,
+    pub rating: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub device_id: Option<String>,
+}
+
+impl From<StateRow> for StateOut {
+    fn from(r: StateRow) -> Self {
+        Self {
+            work_id: r.work_id,
+            status: r.status,
+            rating: r.rating.map(|half_stars| half_stars as f64 / 2.0),
+            finished_at: r.finished_at,
+            updated_at: r.updated_at,
+            server_updated_at: r.server_updated_at,
+            device_id: r.device_id,
+        }
+    }
+}
+
+pub(crate) const STATE_COLUMNS: &str =
+    "work_id, status, rating, finished_at, updated_at, server_updated_at, device_id";
+
 #[derive(Debug, Deserialize, Default)]
 pub struct PushIn {
     #[serde(default)]
@@ -224,6 +276,8 @@ pub struct PushIn {
     pub collections: Vec<CollectionIn>,
     #[serde(default)]
     pub sessions: Vec<SessionIn>,
+    #[serde(default)]
+    pub states: Vec<StateIn>,
 }
 
 impl PushIn {
@@ -233,6 +287,7 @@ impl PushIn {
             + self.ink.len()
             + self.collections.len()
             + self.sessions.len()
+            + self.states.len()
     }
 }
 
@@ -260,6 +315,8 @@ pub struct PushOut {
     pub ink: Vec<ItemResult<InkOut>>,
     pub collections: Vec<ItemResult<CollectionOut>>,
     pub sessions: Vec<ItemResult<SessionOut>>,
+    /// State ids are work ids.
+    pub states: Vec<ItemResult<StateOut>>,
 }
 
 impl PushOut {
@@ -272,6 +329,7 @@ impl PushOut {
             || any(&self.ink)
             || any(&self.collections)
             || any(&self.sessions)
+            || any(&self.states)
     }
 }
 
@@ -282,6 +340,7 @@ pub struct PullOut {
     pub ink: Vec<InkOut>,
     pub collections: Vec<CollectionOut>,
     pub sessions: Vec<SessionOut>,
+    pub states: Vec<StateOut>,
     /// Pass this as `since` on the next pull.
     pub seq: i64,
     pub has_more: bool,
@@ -884,6 +943,99 @@ async fn push_session(
     }
 }
 
+async fn push_state(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    item: StateIn,
+    now: i64,
+) -> sqlx::Result<ItemResult<StateOut>> {
+    let id = item.work_id.clone();
+    let stored: Option<StateRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {STATE_COLUMNS} FROM book_state WHERE user_id = ? AND work_id = ?"
+    )))
+    .bind(&user.user_id)
+    .bind(&id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let stored_at = stored.as_ref().map(|s| s.updated_at);
+    let stored: Option<StateOut> = stored.map(Into::into);
+
+    if let Some(status) = &item.status {
+        if !["want", "reading", "finished", "dropped"].contains(&status.as_str()) {
+            return Ok(rejected(&id, "unknown_status", stored));
+        }
+    }
+    // Half stars from 0.5 to 5, kept as whole numbers.
+    let rating = match item.rating {
+        None => None,
+        Some(stars) => {
+            let halves = stars * 2.0;
+            if !(1.0..=10.0).contains(&halves) || halves.fract() != 0.0 {
+                return Ok(rejected(&id, "rating_invalid", stored));
+            }
+            Some(halves as i64)
+        }
+    };
+    if item.finished_at.is_some_and(|at| at < 0) {
+        return Ok(rejected(&id, "invalid_timestamp", stored));
+    }
+    let known: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM work WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if known.is_none() {
+        return Ok(rejected(&id, "unknown_work", stored));
+    }
+    match decide(stored_at, item.updated_at, now) {
+        Decision::Rejected(reason) => Ok(rejected(&id, reason, stored)),
+        Decision::Stale => Ok(ItemResult {
+            id,
+            status: "stale",
+            reason: None,
+            current: stored,
+        }),
+        Decision::Applied => {
+            sqlx::query(
+                "INSERT INTO book_state
+                    (user_id, work_id, status, rating, finished_at, updated_at,
+                     server_updated_at, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (user_id, work_id) DO UPDATE SET
+                    status = excluded.status, rating = excluded.rating,
+                    finished_at = excluded.finished_at, updated_at = excluded.updated_at,
+                    server_updated_at = excluded.server_updated_at,
+                    device_id = excluded.device_id",
+            )
+            .bind(&user.user_id)
+            .bind(&id)
+            .bind(&item.status)
+            .bind(rating)
+            .bind(item.finished_at)
+            .bind(item.updated_at)
+            .bind(now)
+            .bind(&user.device_id)
+            .execute(&mut **tx)
+            .await?;
+            log_change(tx, user, "state", &id, "upsert", now).await?;
+            let current = StateOut {
+                work_id: id.clone(),
+                status: item.status,
+                rating: rating.map(|halves| halves as f64 / 2.0),
+                finished_at: item.finished_at,
+                updated_at: item.updated_at,
+                server_updated_at: now,
+                device_id: Some(user.device_id.clone()),
+            };
+            Ok(ItemResult {
+                id,
+                status: "applied",
+                reason: None,
+                current: Some(current),
+            })
+        }
+    }
+}
+
 pub async fn user_seq(pool: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
     let (seq,): (i64,) =
         sqlx::query_as("SELECT COALESCE(MAX(seq), 0) FROM change_log WHERE user_id = ?")
@@ -923,6 +1075,10 @@ pub async fn apply_push(
     for item in body.sessions {
         sessions.push(push_session(&mut tx, user, item, now).await?);
     }
+    let mut states = Vec::with_capacity(body.states.len());
+    for item in body.states {
+        states.push(push_state(&mut tx, user, item, now).await?);
+    }
     tx.commit().await?;
     let seq = user_seq(pool, &user.user_id).await?;
     Ok(PushOut {
@@ -932,6 +1088,7 @@ pub async fn apply_push(
         ink,
         collections,
         sessions,
+        states,
     })
 }
 
@@ -1006,6 +1163,7 @@ async fn pull(
     let mut ink = Vec::new();
     let mut collections = Vec::new();
     let mut sessions = Vec::new();
+    let mut states = Vec::new();
     for (entity, entity_id, _) in page {
         match entity.as_str() {
             "progress" => {
@@ -1063,6 +1221,16 @@ async fn pull(
                 .await?;
                 sessions.extend(row);
             }
+            "state" => {
+                let row: Option<StateRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                    "SELECT {STATE_COLUMNS} FROM book_state WHERE work_id = ? AND user_id = ?"
+                )))
+                .bind(entity_id)
+                .bind(&user.user_id)
+                .fetch_optional(&state.db)
+                .await?;
+                states.extend(row.map(StateOut::from));
+            }
             _ => {}
         }
     }
@@ -1077,6 +1245,7 @@ async fn pull(
         ink,
         collections,
         sessions,
+        states,
         seq,
         has_more,
         library_version: db::meta_get_i64(&state.db, "library_version").await?,

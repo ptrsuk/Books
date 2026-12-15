@@ -279,9 +279,12 @@ KOReader sync switched on:
 
 | | |
 | --- | --- |
-| First scan | 118 s (about 210 titles a second) |
-| Later scans with nothing changed | 1 s |
+| First scan | 76 s and 118 s on two runs (210 to 330 titles a second) |
+| Later scans with nothing changed | 1 to 2 s |
 | One page of the library (50 titles), any sort, search or filter | 0.02 to 0.07 s |
+| Full-text search (`/api/search`): a title, an author, a few beginnings of words | 0.002 to 0.01 s |
+| The same for a word that a quarter of the library contains ("the"), or a single letter | 0.02 to 0.06 s |
+| The home shelves | 0.01 s |
 | The whole library in one request | 1.5 s, 25 MB: apps should page |
 | A page of the OPDS catalogue (50 titles), the author or series list, a search | 0.003 to 0.04 s |
 | KOReader sending or fetching a place, for a book in the library or not | under 0.01 s (the first one after the library changes: 0.35 s) |
@@ -290,7 +293,7 @@ KOReader sync switched on:
 | A new device pulling those 120,000 rows | 24 s |
 | A pull with nothing new, or one position update | under 0.01 s |
 | Memory | about 170 MB after the scan, 270 MB after the requests above |
-| Database | 97 MB for the library; the positions and highlights above add about 90 MB |
+| Database | 122 MB for the library, 25 MB of it the search index; the positions and highlights above add about 90 MB |
 
 Real books are bigger than the made-up ones, so a first scan of real files
 is slower (covers are larger, and audio files on a hard disk take time to

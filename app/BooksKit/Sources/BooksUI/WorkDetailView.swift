@@ -51,6 +51,7 @@ struct WorkDetailView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
+            .background { AmbientBackdrop(work: work) }
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -141,7 +142,7 @@ struct EditionCard: View {
             }
         }
         .padding()
-        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
     @ViewBuilder

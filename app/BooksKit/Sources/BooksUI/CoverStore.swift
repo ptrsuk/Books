@@ -87,8 +87,7 @@ struct CoverView: View {
     }
 
     private var placeholder: some View {
-        // A stable colour per title (hashValue changes on every launch).
-        let hue = Double(work.id.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 360) / 360
+        let hue = work.hue
         return Rectangle()
             .fill(LinearGradient(colors: [Color(hue: hue, saturation: 0.35, brightness: 0.55),
                                           Color(hue: hue, saturation: 0.45, brightness: 0.35)],
@@ -103,5 +102,62 @@ struct CoverView: View {
                 .multilineTextAlignment(.leading)
                 .padding(thumb ? 8 : 16)
             }
+    }
+}
+
+extension Work {
+    /// A stable colour per title (hashValue changes on every launch).
+    var hue: Double {
+        Double(id.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 360) / 360
+    }
+}
+
+/// The book's cover, blurred right out, as a soft wash of its colours behind
+/// a screen. Glass controls on top pick the colours up.
+struct AmbientBackdrop: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
+    let work: Work
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                if let image {
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .blur(radius: 70, opaque: true)
+                        .saturation(1.3)
+                } else {
+                    LinearGradient(colors: [Color(hue: work.hue, saturation: 0.5, brightness: colorScheme == .dark ? 0.45 : 0.85),
+                                            Color(hue: work.hue + 0.06, saturation: 0.35, brightness: colorScheme == .dark ? 0.18 : 0.95)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                // Fade into the page so text further down stays readable.
+                LinearGradient(stops: [.init(color: .clear, location: 0),
+                                       .init(color: backgroundColor.opacity(0.55), location: 0.45),
+                                       .init(color: backgroundColor, location: 0.9)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .ignoresSafeArea()
+        .task(id: work.id) {
+            image = model.covers?.cached(workID: work.id, thumb: true)
+            if image == nil, work.coverEditionID != nil {
+                image = await model.covers?.image(workID: work.id, thumb: true)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var backgroundColor: Color {
+        #if os(iOS)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
     }
 }

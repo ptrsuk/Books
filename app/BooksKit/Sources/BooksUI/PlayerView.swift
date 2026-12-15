@@ -102,6 +102,7 @@ struct PlayerView: View {
                 .padding(.bottom, 20)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
+                .background { AmbientBackdrop(work: book.work) }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "chevron.down") }
@@ -205,10 +206,12 @@ struct PlayerView: View {
                         ProgressView().controlSize(.large)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 44))
+                            .font(.system(size: 34))
+                            .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: 84, height: 84)
+                .glassEffect(.regular.interactive(), in: .circle)
             }
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             .keyboardShortcut(.space, modifiers: [])

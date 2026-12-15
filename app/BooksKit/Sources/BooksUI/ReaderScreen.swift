@@ -155,6 +155,21 @@ struct ReaderScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: reader.showControls)
+        .background {
+            // Keyboard shortcuts for a Mac or an iPad with a keyboard.
+            Group {
+                Button("Close book") { close() }.keyboardShortcut(.escape, modifiers: [])
+                Button("Search in book") { showSearch = true }.keyboardShortcut("f", modifiers: .command)
+                Button("Bookmark page") { reader.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
+                Button("Contents") { showContents = true }.keyboardShortcut("t", modifiers: .command)
+                Button("Larger text") { reader.settings.fontSize = min(reader.settings.fontSize + 0.1, ReaderSettings.fontSizeRange.upperBound) }
+                    .keyboardShortcut("+", modifiers: .command)
+                Button("Smaller text") { reader.settings.fontSize = max(reader.settings.fontSize - 0.1, ReaderSettings.fontSizeRange.lowerBound) }
+                    .keyboardShortcut("-", modifiers: .command)
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
     }
 }
 
@@ -406,10 +421,36 @@ private struct SearchList: View {
 /// Typography: typeface, size, spacing, margins, theme.
 private struct ReaderSettingsView: View {
     @Bindable var reader: ReaderModel
+    @State private var custom = ReaderSettings.loadCustom()
+
+    private var presets: [ReaderSettings.Preset] { ReaderSettings.presets + (custom.map { [$0] } ?? []) }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(presets) { preset in
+                                let selected = reader.settings.matches(preset)
+                                Button {
+                                    reader.settings = reader.settings.applying(preset)
+                                } label: {
+                                    Label(preset.name, systemImage: preset.symbol)
+                                        .font(.subheadline)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                } header: {
+                    Text("Presets")
+                }
                 Section {
                     Picker("Theme", selection: $reader.settings.theme) {
                         ForEach(ReaderSettings.Theme.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -452,6 +493,11 @@ private struct ReaderSettingsView: View {
                     Text("Turn this off to set line spacing and alignment yourself.")
                 }
                 Section {
+                    Button("Save these as my preset") {
+                        reader.settings.saveAsCustom()
+                        custom = ReaderSettings.loadCustom()
+                    }
+                    .disabled(presets.contains { reader.settings.matches($0) })
                     Button("Reset to defaults") { reader.settings = ReaderSettings() }
                 }
             }

@@ -50,6 +50,7 @@ struct LibraryView: View {
     @State private var renaming: CollectionRow?
     @State private var newName = ""
     @State private var creating = false
+    @State private var pickingFiles = false
     @AppStorage("library.filter") private var filter = Filter.all
     @AppStorage("library.sort") private var sort = Sort.title
 
@@ -124,7 +125,22 @@ struct LibraryView: View {
             }
             Button("Cancel", role: .cancel) { renaming = nil }
         }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: AppModel.importTypes, allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { model.importFiles(urls) }
+        }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    if model.imports.isEmpty { pickingFiles = true } else { model.showImports = true }
+                } label: {
+                    if model.isImporting {
+                        ProgressView()
+                    } else {
+                        Label("Add books", systemImage: "plus")
+                    }
+                }
+                .accessibilityLabel(model.isImporting ? "Adding books" : "Add books")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker("Sort by", selection: $sort) {

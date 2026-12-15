@@ -14,10 +14,48 @@ public struct ServerInfo: Codable, Equatable, Sendable {
     public var apiVersion: Int
     public var needsSetup: Bool
     public var auth: Auth
+    /// Whether the server takes new books from its apps (`UPLOADS_ENABLED`).
+    /// Older servers leave it out, which means no.
+    public var uploads: Bool?
     enum CodingKeys: String, CodingKey {
-        case name, version, auth
+        case name, version, auth, uploads
         case apiVersion = "api_version"
         case needsSetup = "needs_setup"
+    }
+}
+
+/// What the server says about a file it has just taken.
+public struct UploadAnswer: Codable, Equatable, Sendable {
+    public var path: String
+    public var size: Int64
+}
+
+/// Naming and sorting files a person wants to add to the library.
+public enum BookImport {
+    /// File endings the server takes as books or audiobooks.
+    public static let bookExtensions: Set<String> = ["epub", "pdf"]
+    public static let audioExtensions: Set<String> = ["m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav"]
+
+    public static func isImportable(_ name: String) -> Bool {
+        let ending = (name as NSString).pathExtension.lowercased()
+        return bookExtensions.contains(ending) || audioExtensions.contains(ending)
+    }
+
+    /// Where a file goes below the library folder: a folder of its own under
+    /// "Imported", so the scanner treats each file as its own book.
+    public static func libraryPath(forFileNamed name: String) -> String {
+        let clean = sanitized(name)
+        let stem = (clean as NSString).deletingPathExtension
+        return "Imported/\(stem.isEmpty ? "Book" : stem)/\(clean)"
+    }
+
+    /// A file name the server will take: no folders, no leading dots.
+    static func sanitized(_ name: String) -> String {
+        var clean = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\\", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        while clean.hasPrefix(".") { clean.removeFirst() }
+        clean = clean.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? "Book" : clean
     }
 }
 

@@ -134,3 +134,18 @@ struct Vectors: Decodable {
     #expect(Int64(83_000).clockText == "1:23")
     #expect(Int64(5_400_000).durationText == "1 hr 30 min")
 }
+
+@Test func importedFilesGetAFolderOfTheirOwn() {
+    #expect(BookImport.libraryPath(forFileNamed: "Emma.epub") == "Imported/Emma/Emma.epub")
+    #expect(BookImport.libraryPath(forFileNamed: "..hidden/odd:name.m4b") == "Imported/hidden-odd-name/hidden-odd-name.m4b")
+    #expect(BookImport.isImportable("Book.EPUB"))
+    #expect(BookImport.isImportable("talk.m4b"))
+    #expect(!BookImport.isImportable("notes.txt"))
+}
+
+@Test func serverInfoReadsTheUploadsFlag() throws {
+    let on = Data(#"{"name":"s","version":"1","api_version":1,"needs_setup":false,"auth":{"password":true,"trusted_header":false},"uploads":true}"#.utf8)
+    let old = Data(#"{"name":"s","version":"1","api_version":1,"needs_setup":false,"auth":{"password":true,"trusted_header":false}}"#.utf8)
+    #expect(try JSONDecoder().decode(ServerInfo.self, from: on).uploads == true)
+    #expect(try JSONDecoder().decode(ServerInfo.self, from: old).uploads == nil)
+}

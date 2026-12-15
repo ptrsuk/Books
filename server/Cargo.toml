@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Self-hosted ebook and audiobook library server with offline-first sync"
 repository = "https://github.com/ptrsuk/Books"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [[bin]]
 name = "books-server"

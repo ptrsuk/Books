@@ -58,5 +58,16 @@ what to check when something is wrong.
 ## Status
 
 In active development and not yet released. The server and the web reader
-are usable day to day; the Apple app is being built. Expect changes. A
-licence has not been chosen yet.
+are usable day to day; the Apple app is being built. Expect changes.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share
+Books for any purpose that is not commercial: personal use, study, hobby
+projects, and use by charities, schools and public bodies are all allowed.
+Selling it, or running it as part of a for-profit product or service, is
+not. The source is open to read, but this is a source-available licence
+rather than an open-source one in the strict sense.
+
+Required Notice: Copyright 2026 ptrsuk and the Books contributors
+(https://github.com/ptrsuk/Books)

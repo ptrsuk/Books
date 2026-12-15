@@ -530,6 +530,44 @@ again with every change; a push without one clears it. To erase a page, push `de
 and `preview_size` (0 when there is no preview), and the drawing is fetched
 separately (see below), so pulls stay small.
 
+**Session**, one unbroken stretch of reading or listening on one device.
+The reading stats (see [Reading stats](#reading-stats)) are sums over these:
+
+```json
+{
+  "id": "5b1c9e0a-...",
+  "edition_id": "0193...",
+  "kind": "read",
+  "started_at": 1765791000000,
+  "duration_ms": 1500000,
+  "day": "2026-12-15",
+  "updated_at": 1765792500000,
+  "deleted": false
+}
+```
+
+- `id` is a UUID made by the client. `kind` is `read` (EPUB, PDF) or
+  `listen` (audio).
+- `duration_ms` is time by the clock on the wall, with pauses left out: an
+  hour of listening at double speed is an hour. At most 24 hours.
+- `day` is the date **on the reader's device** when the session began, so
+  that an evening's reading counts for that evening wherever the server
+  is. It must be within a day of the date in UTC; left out, the UTC date is
+  used.
+- How to keep one: start a session when reading or playing starts, and push
+  the same `id` again with a longer `duration_ms` and a newer `updated_at`
+  every minute or so and when it ends, so a crash loses little. Start a new
+  session after a pause of more than about five minutes, when the book
+  changes, and at midnight on the device (so each day gets its own time).
+  Do not count time while the app is in the background with nothing
+  playing, or while a page has been left open untouched for several
+  minutes.
+- Sessions come back in pulls like every other row, so an app that wants to
+  draw its own charts offline has the facts; an app that only shows totals
+  can ignore them and ask the stats endpoints.
+- If the book later leaves the library the session stays, with
+  `edition_id: null`, and its time still counts.
+
 Rows returned by the server also carry `server_updated_at` and `device_id`
 (the device that wrote them).
 
@@ -548,7 +586,7 @@ which every implementation must pass.
 ### `POST /api/sync/push`
 
 ```json
-{ "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ] }
+{ "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ], "sessions": [ ... ] }
 ```
 
 Every list is optional. At most 2000 rows and 48 MB per request. Each row is judged on its own; one bad row
@@ -560,7 +598,8 @@ never fails the batch.
   "progress":    [{ "id": "<edition_id>", "status": "applied", "current": { ... } }],
   "annotations": [{ "id": "<annotation id>", "status": "rejected", "reason": "unknown_edition" }],
   "collections": [{ "id": "<collection id>", "status": "applied", "current": { ... } }],
-  "ink":         [{ "id": "<edition_id>:<page>", "status": "applied", "current": { ... } }]
+  "ink":         [{ "id": "<edition_id>:<page>", "status": "applied", "current": { ... } }],
+  "sessions":    [{ "id": "<session id>", "status": "applied", "current": { ... } }]
 }
 ```
 
@@ -574,7 +613,8 @@ never fails the batch.
   `unknown_edition`, `percent_out_of_range`, `locator_not_an_object`,
   `locator_too_large`, `text_too_large`, `id_not_a_uuid`, `unknown_kind`,
   `id_in_use`, `name_invalid`, `too_many_works`, `page_out_of_range`,
-  `data_missing`, `data_not_base64`, `data_too_large`, `unknown_format`.
+  `data_missing`, `data_not_base64`, `data_too_large`, `unknown_format`,
+  `duration_invalid`, `started_at_invalid`, `day_invalid`.
 - Pushing is idempotent: sending the same batch twice is harmless.
 
 ### `GET /api/sync/pull?since={seq}&limit={n}`
@@ -585,6 +625,7 @@ each row once in its latest state, including rows this device pushed.
 ```json
 {
   "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ],
+  "sessions": [ ... ],
   "seq": 42, "has_more": false, "library_version": 12
 }
 ```
@@ -636,6 +677,62 @@ one is, bookmarks, and which pages have handwriting.
 
 The books the user has marked up, most recently changed first:
 `[{"edition_id", "highlights", "notes", "bookmarks", "ink_pages", "updated_at"}]`.
+
+### Reading stats
+
+How long the signed-in user has read and listened, worked out from their
+sessions (see Rows above) whenever asked, so every device shows the same
+figures once it has synced. All times are milliseconds.
+
+#### `GET /api/stats?from={day}&to={day}&today={day}`
+
+```json
+{
+  "from": "2026-11-16", "to": "2026-12-15",
+  "total": { "read_ms": 3900000, "listen_ms": 3300000, "sessions": 5, "days": 3 },
+  "days": [
+    { "day": "2026-12-13", "read_ms": 1800000, "listen_ms": 0 },
+    { "day": "2026-12-14", "read_ms": 1200000, "listen_ms": 2700000 },
+    { "day": "2026-12-15", "read_ms": 900000,  "listen_ms": 600000 }
+  ],
+  "books": [
+    { "work_id": "0193...", "title": "Moby-Dick", "read_ms": 3900000, "listen_ms": 2700000, "last_at": 1765791000000 }
+  ],
+  "streak": { "current": 3, "longest": 3, "last_day": "2026-12-15" }
+}
+```
+
+- Days are dates like `2026-12-15`. `today` is the date on the device now
+  (default: the date in UTC); `to` defaults to `today` and `from` to 30
+  days ending at `to`. For all time, pass `from=1970-01-01`.
+- `days` lists only days with any time, oldest first; draw the quiet days
+  as gaps.
+- `books` are the works read or listened to in the range, the most time
+  first; the ebook and the audiobook of one work are one book. A book that
+  has left the library appears once with `work_id` and `title` `null`.
+- `streak` is over all time, not the range: days in a row with any reading
+  or listening. `current` is still alive when today has nothing yet but
+  yesterday had.
+
+#### `GET /api/works/{id}/stats`
+
+All the time spent on one book:
+
+```json
+{
+  "work_id": "0193...",
+  "read_ms": 3900000, "listen_ms": 2700000, "sessions": 4,
+  "first_at": 1765618200000, "last_at": 1765791000000,
+  "days": [ { "day": "2026-12-13", "read_ms": 1800000, "listen_ms": 0 } ],
+  "editions": [
+    { "edition_id": "0193...", "kind": "audio", "read_ms": 0, "listen_ms": 2700000 },
+    { "edition_id": "0193...", "kind": "epub", "read_ms": 3900000, "listen_ms": 0 }
+  ]
+}
+```
+
+`first_at` and `last_at` are when the first and the last session began
+(`null` when there is none).
 
 ### `GET /api/sync/ws` (WebSocket)
 

@@ -18,6 +18,8 @@ Nothing has been released yet. The first release will contain:
   header and by OpenID Connect.
 - Offline-first sync of reading and listening position, highlights, notes,
   bookmarks, collections and handwritten ink, with a WebSocket nudge.
+- Reading stats: time read and listened by day and by book, and reading
+  streaks, from sessions the apps sync.
 - Read and listen in step: alignment maps, a job queue for the optional
   aligner container, and an API to jump between text and audio.
 - An ebook and its audiobook are shown as one title even when they sit in

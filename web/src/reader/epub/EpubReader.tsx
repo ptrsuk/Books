@@ -32,6 +32,7 @@ import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
 import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
+import { pageShown, steadyFrames } from "./frames";
 import { fractionFor, progressionFor } from "./place";
 import { searchBook, type Hit } from "./search";
 
@@ -53,19 +54,6 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
     return book.positions[Math.min(book.positions.length - 1, Math.floor(row.percent * book.positions.length))];
   }
   return undefined;
-}
-
-/** Resolves once one of the book's chapter frames is being shown, or after four seconds regardless. */
-function pageShown(container: HTMLElement): Promise<void> {
-  const started = Date.now();
-  return new Promise((resolve) => {
-    const look = () => {
-      const shown = [...container.querySelectorAll("iframe")].some((frame) => frame.style.visibility !== "hidden");
-      if (shown || Date.now() - started > 4000) resolve();
-      else window.setTimeout(look, 50);
-    };
-    look();
-  });
 }
 
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
@@ -297,6 +285,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       },
     };
 
+    const stopSteadying = steadyFrames(element);
     const nav = new EpubNavigator(
       element,
       book.publication,
@@ -308,7 +297,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     navigator.current = nav;
     nav
       .load()
-      // Firefox says the book is loaded a moment before any page of it is
+      // The book can be called loaded a moment before any page of it is
       // shown, and a move asked for in that moment is lost.
       .then(() => pageShown(element))
       .then(
@@ -340,6 +329,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
     return () => {
       alive = false;
+      stopSteadying();
       window.removeEventListener("keydown", onKey);
       navigator.current = null;
       window.clearTimeout(pendingTap.current);
@@ -503,16 +493,31 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     setSelected(null);
     return id;
   };
+  /**
+   * Goes to a place in the book. Readium drops a move asked for while another
+   * is still under way, so this waits for the one under way to finish first.
+   */
+  const goTo = (target: Locator, waits = 20) => {
+    const nav = navigator.current;
+    if (!nav) return;
+    // Readium keeps this to itself; if a later version drops it, the move is simply made at once.
+    const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+    if (busy && waits > 0) {
+      window.setTimeout(() => navigator.current === nav && goTo(target, waits - 1), 100);
+      return;
+    }
+    nav.go(target, false, () => {});
+  };
   const goToAnnotation = (annotation: Annotation) => {
     const target = Locator.deserialize(annotation.locator);
-    if (target) navigator.current?.go(target, false, () => {});
+    if (target) goTo(target);
     setPanel(null);
     setChrome(false);
   };
 
   const goToPosition = (index: number) => {
     const target = book.positions[Math.min(total - 1, Math.max(0, index - 1))];
-    if (target) navigator.current?.go(target, false, () => {});
+    if (target) goTo(target);
   };
 
   if (failure) {
@@ -632,7 +637,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
                 locations: fragment ? { fragments: [fragment] } : { progression: 1e-6 },
               })!.locations,
             });
-            navigator.current?.go(target, false, () => {});
+            goTo(target);
             setPanel(null);
             setChrome(false);
           }}
@@ -647,7 +652,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           onClose={() => setPanel(null)}
           onPick={(hit) => {
             const target = Locator.deserialize(hit.locator);
-            if (target) navigator.current?.go(target, false, () => {});
+            if (target) goTo(target);
             setShownHit(hit);
             setPanel(null);
             setChrome(false);

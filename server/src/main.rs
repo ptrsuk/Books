@@ -106,8 +106,10 @@ async fn shutdown_signal() {
     tracing::info!("shutting down");
 }
 
-/// `books-server healthcheck`: exit 0 if the server on this machine answers.
-/// Used by the container health check, so the image needs no HTTP client.
+/// `books-server healthcheck`: exit 0 if the server on this machine says it
+/// is ready (`GET /api/ready`); otherwise say what is wrong, which Docker
+/// keeps as the health check's output. Used by the container health check,
+/// so the image needs no HTTP client.
 async fn healthcheck() -> anyhow::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -115,17 +117,20 @@ async fn healthcheck() -> anyhow::Result<()> {
     let check = async {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", config.port)).await?;
         let request = format!(
-            "GET {}/api/health HTTP/1.0\r\nHost: localhost\r\n\r\n",
+            "GET {}/api/ready HTTP/1.0\r\nHost: localhost\r\n\r\n",
             config.base_path
         );
         stream.write_all(request.as_bytes()).await?;
         let mut reply = String::new();
         stream.read_to_string(&mut reply).await?;
+        let body = reply.split("\r\n\r\n").nth(1).unwrap_or("").trim();
         anyhow::ensure!(
             reply.starts_with("HTTP/1.0 200") || reply.starts_with("HTTP/1.1 200"),
-            "unexpected reply: {}",
-            reply.lines().next().unwrap_or("")
+            "not ready: {} {}",
+            reply.lines().next().unwrap_or(""),
+            body
         );
+        println!("{body}");
         Ok(())
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), check)

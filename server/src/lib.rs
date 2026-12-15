@@ -164,6 +164,75 @@ async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "status": "ok" }))
 }
 
+/// Whether the server can do its work, not merely answer: the database
+/// answers, the library folders can be read and the data folder can be
+/// written. The container's health check asks this, so an unmounted
+/// library share or a full disk shows as "unhealthy" where containers are
+/// listed. Public, so it names what is wrong but no paths.
+async fn ready(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    let database = match tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM user").fetch_one(&state.db),
+    )
+    .await
+    {
+        Ok(Ok(_)) => "ok",
+        Ok(Err(_)) => "failing",
+        Err(_) => "not answering",
+    };
+    let config = state.config.clone();
+    let present: i64 =
+        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM edition WHERE missing_since IS NULL")
+            .fetch_one(&state.db)
+            .await
+            .map(|(n,)| n)
+            .unwrap_or(0);
+    let (library, data) = tokio::task::spawn_blocking(move || {
+        let mut library = "ok";
+        let mut entries = 0usize;
+        for dir in &config.library_dirs {
+            match std::fs::read_dir(dir) {
+                Ok(listing) => entries += listing.take(1).count(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => library = "missing",
+                Err(_) => library = "unreadable",
+            }
+        }
+        // Every folder empty although books are on record: the share is
+        // not mounted (the scanner keeps the index for the same reason).
+        if library == "ok" && entries == 0 && present > 0 {
+            library = "empty";
+        }
+        let probe = config.config_dir.join(".ready");
+        let data = match std::fs::write(&probe, b"") {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&probe);
+                "ok"
+            }
+            Err(_) => "not writable",
+        };
+        (library, data)
+    })
+    .await
+    .unwrap_or(("unreadable", "not writable"));
+    let ok = database == "ok" && library == "ok" && data == "ok";
+    let scanning = state.scan_status.lock().map(|s| s.running).unwrap_or(false);
+    let body = Json(serde_json::json!({
+        "status": if ok { "ok" } else { "unavailable" },
+        "checks": { "database": database, "library": library, "data": data },
+        "scanning": scanning,
+    }));
+    let code = if ok {
+        axum::http::StatusCode::OK
+    } else {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    };
+    (code, body).into_response()
+}
+
 /// Lets pages on the origins named in `CORS_ORIGINS` call the API. Sign-in
 /// is by bearer token, never by cookie, so no credentials are allowed.
 fn cors_layer(origins: &[String]) -> CorsLayer {
@@ -202,6 +271,7 @@ fn cors_layer(origins: &[String]) -> CorsLayer {
 pub fn build_app(state: AppState) -> Router {
     let mut api = Router::new()
         .route("/health", get(health))
+        .route("/ready", get(ready))
         .merge(auth::routes())
         .merge(backup::routes())
         .merge(library::routes())

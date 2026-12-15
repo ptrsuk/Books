@@ -78,7 +78,10 @@ ENV PORT=8080 \
 
 VOLUME ["/config"]
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=6s --start-period=10s --retries=3 \
+# Asks /api/ready: unhealthy while the library share is not mounted, the
+# data folder cannot be written or the database does not answer. A large
+# library can take a while to come up after an update, hence the start period.
+HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --retries=3 \
     CMD ["books-server", "healthcheck"]
 
 ENTRYPOINT ["docker-entrypoint.sh"]

@@ -12,6 +12,15 @@ async function check(page: Page, screen: string) {
   // Nothing may push the page wider than the screen: on a phone that shrinks everything.
   const [wide, screenWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(wide, `${screen} is wider than the screen`).toBeLessThanOrEqual(screenWidth);
+  // iOS Safari zooms in on a field with text under 16px and stays zoomed.
+  const small = await page.evaluate(() =>
+    matchMedia("(pointer: coarse)").matches
+      ? [...document.querySelectorAll("input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea")]
+          .filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16)
+          .map((field) => field.getAttribute("aria-label") ?? field.getAttribute("placeholder") ?? field.tagName)
+      : [],
+  );
+  expect(small, `${screen} has fields under 16px on a touch screen`).toEqual([]);
   const found = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude(".reader iframe")

@@ -157,7 +157,7 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
                 }}
               />
             </label>
-            <label className="button">
+            <label className="button import-folder">
               Choose a folder
               <input
                 className="visually-hidden"

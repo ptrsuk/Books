@@ -75,10 +75,12 @@ struct MainView: View {
             }
         }
         #if os(iOS)
+        // A tab bar on iPhone; on iPad and the Mac the same tabs become a sidebar.
+        let styled = tabView.tabViewStyle(.sidebarAdaptable).tabBarMinimizeBehavior(.onScrollDown)
         if model.player.book != nil {
-            tabView.tabViewBottomAccessory { MiniPlayer().environment(model) }
+            styled.tabViewBottomAccessory { MiniPlayer().environment(model) }
         } else {
-            tabView
+            styled
         }
         #else
         tabView.safeAreaInset(edge: .bottom) {

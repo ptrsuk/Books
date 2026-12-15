@@ -36,6 +36,12 @@ pub struct Config {
     pub backup_keep: usize,
     /// Path of the PDFium shared library. `PDFIUM_LIB_PATH`, optional.
     pub pdfium_lib_path: Option<PathBuf>,
+    /// Folder holding the built web reader, served at the root. `WEB_DIR`,
+    /// optional; without it the server is API only.
+    pub web_dir: Option<PathBuf>,
+    /// Other origins whose pages may call the API, for a web reader hosted
+    /// somewhere else. `CORS_ORIGINS`, comma separated, or `*` for any.
+    pub cors_origins: Vec<String>,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -130,6 +136,13 @@ impl Config {
                 None => 7,
             },
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
+            web_dir: var("WEB_DIR").map(PathBuf::from),
+            cors_origins: var("CORS_ORIGINS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|o| o.trim().trim_end_matches('/').to_string())
+                .filter(|o| !o.is_empty())
+                .collect(),
         })
     }
 
@@ -150,6 +163,8 @@ impl Config {
             watch_library: false,
             backup_keep: 0,
             pdfium_lib_path: None,
+            web_dir: None,
+            cors_origins: vec![],
         }
     }
 

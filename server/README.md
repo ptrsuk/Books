@@ -9,6 +9,9 @@ cd server
 LIBRARY_DIRS=/path/to/books CONFIG_DIR=./data ADMIN_USER=me ADMIN_PASSWORD='a long password' cargo run
 ```
 
+Add `WEB_DIR=../web/dist` (after `npm ci && npm run build` in `web/`) to
+serve the web reader from the same address.
+
 Optional run-time tools, both included in the Docker image:
 
 - `ffprobe` (from ffmpeg) on the `PATH`: chapter markers inside audio files.

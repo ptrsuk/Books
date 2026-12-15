@@ -346,6 +346,14 @@ struct InfoOut {
 struct AuthMethods {
     password: bool,
     trusted_header: bool,
+    /// Present when sign-in through an OpenID Connect provider is on.
+    oidc: Option<OidcMethod>,
+}
+
+#[derive(Serialize)]
+struct OidcMethod {
+    /// What to call it on the sign-in button.
+    name: String,
 }
 
 /// Public: what a client needs to know before signing in.
@@ -358,6 +366,9 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
         auth: AuthMethods {
             password: true,
             trusted_header: state.config.trusted_proxy_header.is_some(),
+            oidc: state.config.oidc.as_ref().map(|oidc| OidcMethod {
+                name: oidc.name.clone(),
+            }),
         },
         uploads: state.config.uploads_enabled,
         abs_compat: state.config.abs_compat,
@@ -405,10 +416,10 @@ struct LoginIn {
 }
 
 #[derive(Serialize)]
-struct LoginOut {
-    token: String,
-    device_id: String,
-    user: UserOut,
+pub(crate) struct LoginOut {
+    pub(crate) token: String,
+    pub(crate) device_id: String,
+    pub(crate) user: UserOut,
 }
 
 async fn find_user(
@@ -693,7 +704,8 @@ async fn add_user(
     _admin: AdminUser,
     Json(body): Json<NewUserIn>,
 ) -> ApiResult<(StatusCode, Json<UserOut>)> {
-    if body.password.is_none() && state.config.trusted_proxy_header.is_none() {
+    let other_sign_in = state.config.trusted_proxy_header.is_some() || state.config.oidc.is_some();
+    if body.password.is_none() && !other_sign_in {
         return Err(ApiError::bad_request("password is required"));
     }
     let user = create_user(

@@ -52,13 +52,15 @@ Public. Call this first to check a server URL the user typed.
 {
   "name": "books-server", "version": "0.1.0", "api_version": 1,
   "needs_setup": false,
-  "auth": { "password": true, "trusted_header": false },
+  "auth": { "password": true, "trusted_header": false, "oidc": null },
   "uploads": false
 }
 ```
 
 `needs_setup` is true until the first account exists. `trusted_header` means a
-sign-in without a password may succeed (see below).
+sign-in without a password may succeed (see below). `oidc` is `null`, or
+`{"name": "Example ID"}` when single sign-on is offered (see "Single sign-on"
+below); show a "Sign in with Example ID" button then.
 
 ### `POST /api/setup`
 Public, first run only: creates the administrator. Body
@@ -83,6 +85,41 @@ If `auth.trusted_header` is true, send the request **without** `username` and
 `password`: when a trusted proxy in front of the server has identified the
 user, this returns a token the same way. On `401`, fall back to asking for a
 password.
+
+### Single sign-on (OpenID Connect)
+
+Offered when `auth.oidc` in `/api/info` is not null. The server talks to the
+provider itself; a client only opens a browser, gets a one-time code back and
+swaps it for the same kind of device token as a password sign-in.
+
+1. Make a random `code_verifier` (43 to 128 characters) and its
+   `code_challenge`: the SHA-256 of the verifier, base64url without padding
+   (the S256 rule of RFC 7636). Make a random `state` too.
+2. Open in a browser (on iOS and macOS, `ASWebAuthenticationSession` with the
+   callback scheme `books`):
+
+   `GET /api/auth/oidc/start?return_to=books://oidc&state={state}&code_challenge={challenge}`
+
+   `return_to` is where the browser ends up. It may be `books://...` (the
+   apps), a path on the server such as `/` (its own pages; the path as the
+   browser sees it, including any `BASE_URL` path), or an address the
+   administrator listed in `OIDC_REDIRECTS`. `code_challenge` is required
+   unless `return_to` is a path on the server. Anything else is `400`.
+3. The person signs in at the provider and the browser arrives at
+   `return_to` with `?code=...&state=...`, or with
+   `?error=...&error_description=...&state=...` when it did not work. Check
+   that `state` is yours. `error_description` is a sentence that can be shown
+   as it is. `error` is one of `provider_refused` (cancelled or denied at the
+   provider), `account_not_found`, `account_not_linked`, `account_mismatch`,
+   `account_not_created`, `no_user_name` or `sign_in_failed`.
+4. `POST /api/auth/oidc/token` with
+   `{"code", "code_verifier", "device_name"?, "platform"?}`. The answer is the
+   same as for `POST /api/auth/login`. The code works once and for two
+   minutes; `400` if it is wrong, used or late.
+
+`GET /api/auth/oidc/callback` is where the provider sends the browser between
+steps 2 and 3; clients never call it. All three addresses are `404` when
+single sign-on is off.
 
 ### `POST /api/auth/logout`
 Revokes the current token. `204`.

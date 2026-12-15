@@ -38,6 +38,7 @@ The PDF test runs only when `PDFIUM_LIB_PATH` is set, as it is in CI.
 | --- | --- |
 | `src/config.rs` | Settings from environment variables |
 | `src/auth.rs` | Accounts, passwords (argon2), device tokens, trusted-header sign-in |
+| `src/oidc.rs` | Optional single sign-on through an OpenID Connect provider |
 | `src/scanner/` | Finding books on disk, reading metadata, keeping the index in step |
 | `src/scanner/chapters.rs` | Chapter markers from M4B and MP3 files, parsed natively |
 | `src/scanner/sidecar.rs` | `metadata.json`, `metadata.opf`, `desc.txt`, `reader.txt` beside a book |

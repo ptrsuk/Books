@@ -2,10 +2,24 @@ name: Release
 
 # Pushing a tag such as v1.2.3 tests the code, publishes the images under
 # that version and creates the GitHub release. See docs/releasing.md.
+#
+# Run by hand ("Run workflow") it is a rehearsal: the same jobs for the
+# version you name, but no image is pushed and no release is made. The notes
+# and pinned files it would have attached are kept as an artifact instead.
 
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to rehearse, without the v (nothing is published)"
+        required: true
+        default: "0.1.0"
+
+env:
+  VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -20,7 +34,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: The tag must match the version in the code and the changelog
-        run: scripts/check-version.sh "${GITHUB_REF_NAME#v}"
+        run: |
+          # A rehearsal may run before the changelog section has been renamed.
+          if [ "$DRY_RUN" = "true" ]; then export ALLOW_UNRELEASED=1; fi
+          scripts/check-version.sh "${VERSION#v}"
 
   server:
     name: Server
@@ -29,6 +46,8 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/server.yml
+    with:
+      dry_run: ${{ github.event_name == 'workflow_dispatch' }}
 
   tools:
     name: Tools
@@ -37,6 +56,8 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/tools.yml
+    with:
+      dry_run: ${{ github.event_name == 'workflow_dispatch' }}
 
   release:
     name: GitHub release
@@ -48,15 +69,31 @@ jobs:
       - uses: actions/checkout@v4
       - name: Notes and files pinned to this version
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${VERSION#v}"
           mkdir dist
+          if [ "$DRY_RUN" = "true" ]; then export ALLOW_UNRELEASED=1; fi
           IMAGE_OWNER="$GITHUB_REPOSITORY_OWNER" scripts/release-notes.sh "$version" > dist/notes.md
           sed "s|\(books-[a-z]*\):edge|\1:$version|" docker-compose.yml > dist/docker-compose.yml
           sed "s|\(books-[a-z]*\):edge|\1:$version|" deploy/unraid/books-server.xml > dist/books-server.xml
           # Fail loudly if the files stop naming the images the way this expects.
           grep -q "books-server:$version" dist/docker-compose.yml
           grep -q "books-server:$version" dist/books-server.xml
+      - name: "Rehearsal: keep what would have been released"
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-rehearsal-${{ inputs.version }}
+          path: dist/
+      - name: "Rehearsal: show the notes"
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          {
+            echo "## Rehearsal of ${VERSION#v}: nothing was published"
+            echo
+            cat dist/notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Create the release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

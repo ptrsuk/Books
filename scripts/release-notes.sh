@@ -7,7 +7,14 @@ version="${1:?usage: release-notes.sh VERSION (without the leading v)}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 owner="${IMAGE_OWNER:-ptrsuk}"
 
-awk -v version="$version" '
+# A rehearsal (ALLOW_UNRELEASED) reads the "Unreleased" section when the
+# version has no section of its own yet.
+section="$version"
+if [ -n "${ALLOW_UNRELEASED:-}" ] && ! grep -q "^## $version\( \|\$\)" "$root/CHANGELOG.md"; then
+    section="Unreleased"
+fi
+
+awk -v version="$section" '
     /^## / {
         if (printing) exit
         if ($2 == version) { printing = 1; next }

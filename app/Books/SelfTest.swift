@@ -382,6 +382,19 @@ enum SelfTest {
         model.tab = .settings
         await pause(4)
         shot("09-settings")
+        // Another device signs in, shows up in the list, and can be signed out from here.
+        if let session = model.session {
+            let other = APIClient(baseURL: session.serverURL, tokens: InMemoryTokenStore())
+            let login = try? await other.login(username: env["BOOKS_SELFTEST_USER"], password: env["BOOKS_SELFTEST_PASSWORD"],
+                                               deviceName: "Self-test second device", platform: "ipad")
+            await model.loadDevices()
+            let listed = model.devices?.first { $0.id == login?.deviceID }
+            await pause(1)
+            shot("09d-devices")
+            if let listed { await model.signOutDevice(listed) }
+            check("another device is listed and can be signed out",
+                  listed != nil && model.devices?.contains { $0.current } == true && model.devices?.contains { $0.id == login?.deviceID } == false)
+        }
         note("sync error: \(model.syncError ?? "none"), last sync: \(model.snapshot.lastSyncAt)")
         // Everything made during the run should have reached the server by now.
         _ = await wait("changes to be sent", seconds: 15) { model.snapshot.waiting == 0 }

@@ -295,6 +295,54 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @Test func drawingsOnSeveralPagesArriveInOneAnswer() async throws {
+        let phone = try await TestDevice(name: "test-inkmany-phone")
+        let pad = try await TestDevice(name: "test-inkmany-pad")
+        let edition = try #require(try await pad.api.works().works.compactMap { $0.edition(.pdf) }.first)
+        let first = Int.random(in: 200_000...900_000)
+        let pages = (0..<12).map { first + $0 }
+        func drawing(_ page: Int) -> Data { Data((0..<3000).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ page) }) }
+
+        for page in pages { try pad.db.saveLocalInk(editionID: edition.id, page: page, data: drawing(page)) }
+        // The push sends eight at a time.
+        await pad.sync.syncNow()
+        await pad.sync.syncNow()
+        #expect(try pad.db.dirtyInk().isEmpty)
+
+        // The server's batch answer has the shape the app expects.
+        let batch = try await phone.api.ink(editionID: edition.id, pages: pages + [first + 500])
+        #expect(Set(batch.pages.map(\.page)) == Set(pages))
+        #expect(batch.pages.allSatisfy { $0.data.flatMap { Data(base64Encoded: $0) } == drawing($0.page) })
+
+        await phone.sync.syncNow()
+        for page in pages { #expect(try phone.db.ink(editionID: edition.id, page: page) == drawing(page)) }
+        #expect(try phone.db.inkNeedingFetch().isEmpty)
+
+        for page in pages { try pad.db.saveLocalInk(editionID: edition.id, page: page, data: nil) }
+        await pad.sync.syncNow()
+        await pad.sync.syncNow()
+        await phone.signOut()
+        await pad.signOut()
+    }
+
+    @Test func aDeviceCanBeSignedOutFromAnother() async throws {
+        let phone = try await TestDevice(name: "test-devices-phone")
+        let pad = try await TestDevice(name: "test-devices-pad")
+        let seen = try await phone.api.devices()
+        #expect(seen.first { $0.current }?.id == phone.deviceID)
+        #expect(seen.contains { $0.id == pad.deviceID && !$0.current })
+        try await phone.api.removeDevice(id: pad.deviceID)
+        #expect(try await phone.api.devices().contains { $0.id == pad.deviceID } == false)
+        // The signed-out device's token no longer works.
+        do {
+            _ = try await pad.api.devices()
+            Issue.record("the removed device could still ask")
+        } catch let error as APIError {
+            #expect(error.isUnauthorized)
+        }
+        await phone.signOut()
+    }
+
     /// Two devices both change the same things with no connection, then
     /// come back in either order: the later change wins on both, and nothing
     /// is left waiting.

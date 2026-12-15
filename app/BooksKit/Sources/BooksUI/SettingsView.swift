@@ -5,6 +5,17 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmSignOut = false
     @State private var confirmRemoveDownloads = false
+    @State private var deviceToRemove: Device?
+
+    private static func icon(_ platform: String?) -> String {
+        switch platform?.lowercased() ?? "" {
+        case let p where p.contains("ipad"): return "ipad"
+        case let p where p.contains("iphone") || p == "ios": return "iphone"
+        case let p where p.contains("mac"): return "laptopcomputer"
+        case let p where p.contains("web"): return "globe"
+        default: return "desktopcomputer"
+        }
+    }
 
     var body: some View {
         Form {
@@ -42,6 +53,40 @@ struct SettingsView: View {
             } footer: {
                 Text("Your place in each book is saved on this device first and sent to the server whenever it can be reached.")
             }
+            if let devices = model.devices, devices.count > 1 || devices.first?.current == false {
+                Section {
+                    ForEach(devices) { device in
+                        HStack {
+                            Image(systemName: Self.icon(device.platform)).frame(width: 28).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(device.name?.isEmpty == false ? device.name! : "Unnamed device")
+                                Group {
+                                    if device.current {
+                                        Text("This device")
+                                    } else if let seen = device.lastSeenAt, seen > 0 {
+                                        Text("Last used \(Date(millis: seen), format: .relative(presentation: .named))")
+                                    } else {
+                                        Text("Not used yet")
+                                    }
+                                }
+                                .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !device.current {
+                                Button("Sign out") { deviceToRemove = device }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Sign out \(device.name ?? "device")")
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: {
+                    Text("Devices")
+                } footer: {
+                    Text("Signing a device out leaves its downloads on it. It has to sign in again to sync.")
+                }
+            }
             Section("Storage") {
                 LabeledContent("Downloads", value: model.downloadedBytes.byteText)
                 LabeledContent("Titles in library", value: "\(model.snapshot.works.count)")
@@ -57,6 +102,14 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .task { await model.loadDevices() }
+        .confirmationDialog("Sign out \(deviceToRemove?.name ?? "this device")?",
+                            isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),
+                            titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) {
+                if let device = deviceToRemove { Task { await model.signOutDevice(device) } }
+            }
+        }
         .confirmationDialog("Sign out of this device?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out and remove downloads", role: .destructive) {
                 Task { await model.signOut() }

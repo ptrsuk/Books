@@ -542,6 +542,29 @@ public final class AppModel {
         checkAlignment(for: edition)
     }
 
+    // MARK: Devices
+
+    /// The account's signed-in devices, newest use first; nil until asked for.
+    public private(set) var devices: [Device]?
+
+    public func loadDevices() async {
+        guard let api else { return }
+        if let found = try? await api.devices() {
+            devices = found.sorted { ($0.current ? 1 : 0, $0.lastSeenAt ?? 0) > ($1.current ? 1 : 0, $1.lastSeenAt ?? 0) }
+        }
+    }
+
+    /// Signs another device out. Its downloads stay on it; it has to sign in again.
+    public func signOutDevice(_ device: Device) async {
+        guard let api, !device.current else { return }
+        do {
+            try await api.removeDevice(id: device.id)
+            devices?.removeAll { $0.id == device.id }
+        } catch {
+            alertMessage = "That device could not be signed out. Check the connection and try again."
+        }
+    }
+
     // MARK: Listening
 
     private func asset(editionID: String, track: Int) -> AVURLAsset? {

@@ -169,6 +169,9 @@ enum SelfTest {
                 ReaderDebug.goToHit(3)
                 await pause(2)
                 shot("05d-reader-search-hit")
+                // Earlier runs against the same server leave their highlights behind.
+                ReaderDebug.removeHighlights()
+                await pause(1)
                 let countBefore = ReaderDebug.annotationCount
                 ReaderDebug.highlightHit(3, color: "yellow")
                 ReaderDebug.highlightHit(4, color: "blue", note: "A note written by the self-test.")

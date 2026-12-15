@@ -34,6 +34,12 @@ struct ContinueProvider: TimelineProvider {
     }
 }
 
+private extension Color {
+    /// The app's own accent. A widget's default tint is the system blue,
+    /// whatever the asset catalogue's accent colour says.
+    static let books = Color("AccentColor")
+}
+
 private struct Cover: View {
     let item: ContinueEntry
 
@@ -43,7 +49,7 @@ private struct Cover: View {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
             } else {
                 ZStack {
-                    Rectangle().fill(.tint.opacity(0.35))
+                    Rectangle().fill(Color.books.opacity(0.35))
                     Image(systemName: item.isAudio ? "headphones" : "book.closed.fill").font(.title3)
                 }
             }
@@ -57,7 +63,7 @@ private struct Cover: View {
 private struct Empty: View {
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: "books.vertical").font(.title2).foregroundStyle(.tint)
+            Image(systemName: "books.vertical").font(.title2).foregroundStyle(Color.books)
             Text("Nothing in progress").font(.footnote.weight(.semibold))
             Text("Open a book to see it here.").font(.caption2).foregroundStyle(.secondary)
         }
@@ -95,11 +101,11 @@ struct ContinueWidgetView: View {
             HStack(alignment: .top) {
                 Cover(item: item).frame(height: 64)
                 Spacer()
-                Image(systemName: item.isAudio ? "headphones" : "book").font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+                Image(systemName: item.isAudio ? "headphones" : "book").font(.footnote.weight(.semibold)).foregroundStyle(Color.books)
             }
             Spacer(minLength: 0)
             Text(item.title).font(.system(.footnote, design: .serif).weight(.semibold)).lineLimit(2)
-            ProgressView(value: item.percent).tint(.accentColor)
+            ProgressView(value: item.percent).tint(Color.books)
             Text("\(item.percentText) · \(verb(item))").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         }
         .widgetURL(item.link)
@@ -117,7 +123,7 @@ struct ContinueWidgetView: View {
                         Text(item.title).font(.system(.subheadline, design: .serif).weight(.semibold)).lineLimit(3)
                         Text(item.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 0)
-                        ProgressView(value: item.percent).tint(.accentColor)
+                        ProgressView(value: item.percent).tint(Color.books)
                         Text(item.percentText).font(.caption2).foregroundStyle(.secondary)
                     }
                 }

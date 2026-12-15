@@ -38,7 +38,7 @@ public final class AppModel {
     /// screen has that book open to offer a jump.
     public private(set) var incomingProgress: ProgressRow?
 
-    public enum TabID: Hashable { case library, downloads, settings }
+    public enum TabID: Hashable { case home, library, downloads, settings }
 
     /// What one window is showing. Each window has its own; the model's
     /// `reading`, `tab` and so on speak for the window last used.
@@ -46,7 +46,8 @@ public final class AppModel {
     public final class WindowState {
         public var reading: Reading?
         public var showPlayer = false
-        public var tab = TabID.library
+        public var tab = TabID.home
+        public var homePath: [String] = []
         /// The work pages open on top of the library list.
         public var libraryPath: [String] = []
         @ObservationIgnored fileprivate var claimed = false
@@ -239,7 +240,8 @@ public final class AppModel {
         reading = nil
         showPlayer = false
         libraryPath = []
-        tab = .library
+        window.homePath = []
+        tab = .home
     }
 
     // MARK: Signing in and out
@@ -810,6 +812,19 @@ public final class AppModel {
     }
 
     /// Started and not finished, most recent first.
+    /// The newest arrivals in the library that have not been started.
+    public var recentlyAdded: [Work] {
+        func added(_ work: Work) -> Millis { work.editions.compactMap(\.addedAt).max() ?? work.createdAt ?? 0 }
+        return Array(snapshot.works.filter { shelf(of: $0) == nil || shelf(of: $0) == .want }
+            .sorted { added($0) > added($1) }.prefix(20))
+    }
+
+    /// Books the user has said they want to read, the latest wish first.
+    public var wanted: [Work] {
+        snapshot.works.filter { shelf(of: $0) == .want }
+            .sorted { (snapshot.states[$0.id]?.updatedAt ?? 0) > (snapshot.states[$1.id]?.updatedAt ?? 0) }
+    }
+
     public var continuing: [ContinueItem] {
         var out: [ContinueItem] = []
         for work in snapshot.works {

@@ -95,6 +95,11 @@ enum SelfTest {
         _ = await wait("library") { !model.snapshot.works.isEmpty }
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
         if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
+        await pause(2.5)
+        shot("02-home")
+        note("home: continuing \(model.continuing.count), wanted \(model.wanted.count), recently added \(model.recentlyAdded.count)")
+        check("the app opens on Home with something to show", model.tab == .home && (!model.recentlyAdded.isEmpty || !model.continuing.isEmpty))
+        model.tab = .library
         await pause(1.5)
         shot("02-library")
 
@@ -585,6 +590,9 @@ enum SelfTest {
         note("library: \(count) works after \(String(format: "%.1f", Date().timeIntervalSince(began)))s, memory \(memoryMB()) MB")
         check("a large library loads", count > 0)
         await pause(2)
+        shot("l-00-home")
+        model.tab = .library
+        await pause(1.5)
         shot("l-01-library")
         let works = model.snapshot.works
         for (index, work) in [works.first, works[safe: works.count / 2], works.last].compactMap({ $0 }).enumerated() {

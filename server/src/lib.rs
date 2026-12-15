@@ -11,6 +11,7 @@ pub mod db;
 pub mod error;
 pub mod library;
 pub mod notes;
+pub mod oidc;
 pub mod scanner;
 pub mod sync;
 pub mod upload;
@@ -85,6 +86,8 @@ pub struct Inner {
     pub scan_status: Mutex<ScanStatus>,
     /// Wakes the background scan loop.
     pub scan_trigger: Notify,
+    /// Sign-ins through an OpenID Connect provider that are in flight.
+    pub oidc: oidc::OidcState,
 }
 
 #[derive(Clone)]
@@ -107,6 +110,7 @@ impl AppState {
             login_failures: Mutex::new(HashMap::new()),
             scan_status: Mutex::new(ScanStatus::default()),
             scan_trigger: Notify::new(),
+            oidc: oidc::OidcState::default(),
         }))
     }
 }
@@ -157,6 +161,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(library::routes())
         .merge(align::routes())
         .merge(notes::routes())
+        .merge(oidc::routes())
         .merge(sync::routes())
         .merge(upload::routes());
     if !state.config.cors_origins.is_empty() {

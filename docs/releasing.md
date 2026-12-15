@@ -56,6 +56,6 @@ its images get only their exact version tag, and `latest` does not move.
 ## While the repository is private
 
 The images are private too, and the release page is visible only to people
-with access. Making the project public means: choosing a licence and adding
-`LICENSE`, switching the repository to public, and setting each package
+with access. Making the project public means: switching the repository to public
+and setting each package
 (`books-server`, `books-aligner`) to public on its settings page.

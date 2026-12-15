@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { alignmentFor, openBookAt, toBook, type Alignment } from "../align";
 import { Cover } from "../library/Cover";
 import { formatClock, formatDuration } from "../library/data";
-import { goBack } from "../router";
+import { goBack, navigate } from "../router";
 import { getApi } from "../session";
+import { showToast } from "../ui/toasts";
 import {
+  BookIcon,
   ChevronDownIcon,
   ListIcon,
   MoonIcon,
@@ -18,6 +21,7 @@ import {
   currentChapterIndex,
   loadAudiobook,
   nextChapter,
+  pause,
   previousChapter,
   seek,
   setRate,
@@ -37,6 +41,27 @@ export default function Player({ editionId }: { editionId: string }) {
   const prefs = usePlayerPrefs();
   const [panel, setPanel] = useState<"chapters" | "speed" | "sleep" | null>(null);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
+  /** The map to this audiobook's text, when one has been made. */
+  const [alignment, setAlignment] = useState<Alignment | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setAlignment(null);
+    void alignmentFor(editionId).then((found) => alive && setAlignment(found));
+    return () => {
+      alive = false;
+    };
+  }, [editionId]);
+  const readFromHere = () => {
+    if (!alignment) return;
+    const place = toBook(alignment.map, player.positionMs);
+    if (!place) {
+      showToast({ title: "No text for this part", detail: "This part of the audiobook is not in the book." });
+      return;
+    }
+    pause();
+    openBookAt(alignment.ebookEditionId, place.href, place.progression);
+    navigate({ name: "read", editionId: alignment.ebookEditionId });
+  };
   const [, tick] = useState(0);
 
   useEffect(() => {
@@ -109,6 +134,12 @@ export default function Player({ editionId }: { editionId: string }) {
         <button className="icon-button glass" aria-label="Back to the library" onClick={goBack}>
           <ChevronDownIcon />
         </button>
+        {alignment && (
+          <button className="button small glass read-here" onClick={readFromHere}>
+            <BookIcon />
+            Read from here
+          </button>
+        )}
       </header>
 
       <main className="player-main">

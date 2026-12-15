@@ -5,8 +5,8 @@ sentence, the apps need a map between the text of an EPUB and the audio of
 its audiobook. This page records how that map is made, what it looks like,
 and which approaches were looked at. Status: **prototype**. The server
 stores and serves maps (see "Alignment maps" in [api.md](api.md)); the tool
-that makes them is in [`tools/align`](../tools/align); the apps do not use
-maps yet.
+that makes them is in [`tools/align`](../tools/align); the web reader uses maps to
+switch between reading and listening.
 
 ## How a map is made
 

@@ -325,3 +325,16 @@ input[type="range"]::-moz-range-thumb {
     display: none;
   }
 }
+.player-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.player-top .read-here {
+  color: var(--text);
+}
+.player-top .read-here svg {
+  width: 17px;
+  height: 17px;
+}

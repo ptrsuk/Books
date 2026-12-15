@@ -431,6 +431,16 @@ enum SelfTest {
                 let before = memoryMB()
                 let began = Date()
                 note("opening \(name)")
+                if !edition.isUsable {
+                    // The server has said it cannot read this one: the app must not try.
+                    if edition.kind == .audio { model.listen(work, edition) } else { model.openBook(work, edition) }
+                    await pause(0.5)
+                    check("\(name) is refused because the server cannot read it", model.alertMessage != nil && model.reading == nil && model.download(edition) == nil)
+                    note("  refused: \(model.alertMessage ?? "nothing said")")
+                    model.alertMessage = nil
+                    await pause(1.2) // let the alert leave before the next book is shown
+                    continue
+                }
                 if edition.kind == .audio {
                     model.listen(work, edition)
                     let player = model.player

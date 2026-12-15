@@ -238,6 +238,13 @@ public final class APIClient: Sendable {
         try await send("GET", "/editions/\(editionID)/ink/\(page)")
     }
 
+    /// Several pages of one book's ink at once.
+    public func ink(editionID: String, pages: [Int]) async throws -> InkBatch {
+        try decode(InkBatch.self, await send("GET", "/editions/\(editionID)/ink", query: [
+            URLQueryItem(name: "pages", value: pages.map(String.init).joined(separator: ",")),
+        ]))
+    }
+
     public func pull(since: Int64, limit: Int = 500) async throws -> PullResponse {
         try decode(PullResponse.self, await send("GET", "/sync/pull", query: [
             URLQueryItem(name: "since", value: String(since)),

@@ -129,9 +129,19 @@ struct EditionCard: View {
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            HStack(spacing: 12) {
-                openButton(progress: progress, download: download)
-                DownloadButton(edition: edition, download: download)
+            if edition.isUsable {
+                if edition.problem != nil {
+                    Label("Part of this file is damaged. Some of it may not open or play.", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 12) {
+                    openButton(progress: progress, download: download)
+                    DownloadButton(edition: edition, download: download)
+                }
+            } else {
+                Label("The server can't read this file. It may be damaged.", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityLabel("Unavailable. The server can't read this file. It may be damaged.")
             }
             if download?.isComplete == true, download?.fileHash != edition.fileHash {
                 Button {
@@ -192,6 +202,7 @@ struct EditionCard: View {
     private var facts: String {
         var parts: [String] = []
         if let duration = edition.durationMs, duration > 0 { parts.append(duration.durationText) }
+        if let pages = edition.pages, pages > 0 { parts.append(pages == 1 ? "1 page" : "\(pages) pages") }
         if let size = edition.size, size > 0 { parts.append(size.byteText) }
         return parts.joined(separator: " · ")
     }

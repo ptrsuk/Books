@@ -120,7 +120,20 @@ public actor SyncEngine {
 
     /// Downloads drawings the server said have changed.
     private func fetchInk() async throws {
-        for row in try db.inkNeedingFetch() {
+        var waiting = try db.inkNeedingFetch()
+        // One call per book where the server can do that; page by page otherwise.
+        for (editionID, rows) in Dictionary(grouping: waiting, by: \.editionID) where rows.count > 1 {
+            guard let batch = try? await api.ink(editionID: editionID, pages: rows.map(\.page)) else { continue }
+            for page in batch.pages {
+                guard let row = rows.first(where: { $0.page == page.page }),
+                      let data = page.data.flatMap({ Data(base64Encoded: $0) }) else { continue }
+                // Only if it is the version the pull told us about; a newer one comes with the next pull.
+                guard page.updatedAt == nil || page.updatedAt == row.updatedAt else { continue }
+                try db.storeFetchedInk(row, data: data)
+                waiting.removeAll { $0.editionID == editionID && $0.page == page.page }
+            }
+        }
+        for row in waiting {
             do {
                 try db.storeFetchedInk(row, data: try await api.ink(editionID: row.editionID, page: row.page))
             } catch let error as APIError where !error.isOffline && !error.isUnauthorized {

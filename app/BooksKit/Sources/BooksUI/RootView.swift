@@ -48,6 +48,10 @@ public struct RootView: View {
             default: break
             }
         }
+        .sheet(isPresented: Binding(get: { model.showImports && (window == nil || model.window === window) },
+                                    set: { model.showImports = $0 })) {
+            ImportsSheet().environment(model)
+        }
         // One message, shown by the window it concerns.
         .alert("Books", isPresented: Binding(get: { model.alertMessage != nil && (window == nil || model.window === window) },
                                              set: { if !$0 { model.alertMessage = nil } })) {

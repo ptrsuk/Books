@@ -1,5 +1,38 @@
 import BooksCore
+import PhotosUI
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Getting a chosen picture into a form the server takes.
+enum CoverPicture {
+    /// JPEG, PNG, WebP and GIF go as they are; anything else (a HEIC photo,
+    /// say) is redrawn as JPEG. Large pictures are scaled down first.
+    static func prepared(_ data: Data) -> (data: Data, type: String)? {
+        let head = [UInt8](data.prefix(12))
+        if data.count < 8_000_000 {
+            if head.starts(with: [0xFF, 0xD8]) { return (data, "image/jpeg") }
+            if head.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return (data, "image/png") }
+            if head.starts(with: [0x47, 0x49, 0x46]) { return (data, "image/gif") }
+            if head.count == 12, head[0...3] == [0x52, 0x49, 0x46, 0x46], head[8...11] == [0x57, 0x45, 0x42, 0x50] { return (data, "image/webp") }
+        }
+        #if canImport(UIKit)
+        guard let image = UIImage(data: data) else { return nil }
+        let longest = max(image.size.width, image.size.height)
+        let scale = min(1, 2000 / max(longest, 1))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let redrawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return redrawn.jpegData(compressionQuality: 0.9).map { ($0, "image/jpeg") }
+        #else
+        return nil
+        #endif
+    }
+}
 
 extension AppModel {
     /// Only the server's administrators may correct details or regroup books.
@@ -22,13 +55,31 @@ extension AppModel {
     func combine(_ work: Work, into other: Work) async -> String? {
         guard let api else { return "You are signed out." }
         do {
-            for edition in work.editions {
-                _ = try await api.moveEdition(id: edition.id, toWork: other.id)
-            }
+            _ = try await api.mergeWorks(into: other.id, [work.id])
+            covers?.forget(workID: other.id)
             await refreshLibrary()
             return nil
         } catch {
             await refreshLibrary()
+            return Self.editMessage(for: error)
+        }
+    }
+
+    /// Sets the cover to a picture the person chose, or with nil goes back
+    /// to the one in the book's files.
+    func setCover(of work: Work, to picture: Data?) async -> String? {
+        guard let api else { return "You are signed out." }
+        do {
+            if let picture {
+                guard let ready = CoverPicture.prepared(picture) else { return "That file is not a picture the app can read." }
+                _ = try await api.setCover(workID: work.id, image: ready.data, contentType: ready.type)
+            } else {
+                _ = try await api.removeCover(workID: work.id)
+            }
+            covers?.forget(workID: work.id)
+            await refreshLibrary()
+            return nil
+        } catch {
             return Self.editMessage(for: error)
         }
     }
@@ -49,7 +100,8 @@ extension AppModel {
         guard let error = error as? APIError else { return error.localizedDescription }
         switch error {
         case .server(403, _, _): return "Only an administrator of the server can change this."
-        case .server(404, _, _): return "This book is no longer on the server."
+        case .server(404, _, _), .server(405, _, _): return "The server does not know how to do this. It may need updating."
+        case .server(413, _, _): return "That picture is too large for the server."
         default: return error.errorDescription ?? "Something went wrong."
         }
     }
@@ -68,6 +120,8 @@ struct EditDetailsSheet: View {
     @State private var description = ""
     @State private var saving = false
     @State private var problem: String?
+    @State private var photo: PhotosPickerItem?
+    @State private var pickingCover = false
 
     private var patch: WorkPatch {
         WorkPatch.changes(from: work, title: title, authors: authors, series: series,
@@ -77,6 +131,21 @@ struct EditDetailsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 16) {
+                        CoverView(work: model.work(id: work.id) ?? work).frame(width: 64, height: 96)
+                        VStack(alignment: .leading, spacing: 10) {
+                            PhotosPicker("Choose from Photos", selection: $photo, matching: .images)
+                            Button("Choose a file") { pickingCover = true }
+                            Button("Use the book's own cover") { sendCover(nil) }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                } header: {
+                    Text("Cover")
+                } footer: {
+                    Text("A new cover is saved straight away.")
+                }
                 Section("Title") {
                     TextField("Title", text: $title, axis: .vertical)
                 }
@@ -128,6 +197,20 @@ struct EditDetailsSheet: View {
                     }
                 }
             }
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                Task {
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    photo = nil
+                    if let data { sendCover(data) } else { problem = "Couldn't read that photo." }
+                }
+            }
+            .fileImporter(isPresented: $pickingCover, allowedContentTypes: [.image]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url) { sendCover(data) } else { problem = "Couldn't read that file." }
+            }
             .onAppear {
                 title = work.title
                 authors = work.authors.joined(separator: ", ")
@@ -135,6 +218,15 @@ struct EditDetailsSheet: View {
                 number = work.seriesIndex.map { $0.rounded() == $0 ? String(Int($0)) : String($0) } ?? ""
                 description = work.description ?? ""
             }
+        }
+    }
+
+    private func sendCover(_ picture: Data?) {
+        saving = true
+        problem = nil
+        Task {
+            problem = await model.setCover(of: work, to: picture)
+            saving = false
         }
     }
 

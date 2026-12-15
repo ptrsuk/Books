@@ -260,8 +260,52 @@ public final class APIClient: Sendable {
                                                        URLQueryItem(name: "progression", value: String(progression))]))
     }
 
-    public func cover(workID: String, thumb: Bool) async throws -> Data {
-        try await send("GET", "/works/\(workID)/cover", query: thumb ? [URLQueryItem(name: "size", value: "thumb")] : [])
+    /// - Parameter version: anything that changes when the cover does, so a
+    ///   copy kept by the system is not served after a change.
+    public func cover(workID: String, thumb: Bool, version: String? = nil) async throws -> Data {
+        var query: [URLQueryItem] = thumb ? [URLQueryItem(name: "size", value: "thumb")] : []
+        if let version { query.append(URLQueryItem(name: "v", value: version)) }
+        return try await send("GET", "/works/\(workID)/cover", query: query)
+    }
+
+    /// Gives a work a cover of the person's choosing (administrators). The
+    /// body is the picture itself: JPEG, PNG, WebP or GIF.
+    public func setCover(workID: String, image: Data, contentType: String) async throws -> Work {
+        var request = authorizedRequest("/works/\(workID)/cover")
+        guard request.value(forHTTPHeaderField: "Authorization") != nil else { throw APIError.notSignedIn }
+        request.httpMethod = "PUT"
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.upload(for: request, from: image)
+        } catch {
+            throw APIError.unreachable(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.unexpected("No HTTP response.") }
+        guard (200..<300).contains(http.statusCode) else {
+            if let parsed = try? JSONDecoder().decode(ErrorBody.self, from: data) {
+                throw APIError.server(status: http.statusCode, code: parsed.error.code, message: parsed.error.message)
+            }
+            throw APIError.server(status: http.statusCode, code: "http_\(http.statusCode)",
+                                  message: "the server answered with status \(http.statusCode)")
+        }
+        return try decode(Work.self, data)
+    }
+
+    /// Goes back to the cover the book's files carry.
+    public func removeCover(workID: String) async throws -> Work {
+        try decode(Work.self, await send("DELETE", "/works/\(workID)/cover"))
+    }
+
+    private struct MergeBody: Encodable {
+        var workIDs: [String]
+        enum CodingKeys: String, CodingKey { case workIDs = "work_ids" }
+    }
+
+    /// Joins duplicates: the listed works become part of `id` and are gone.
+    public func mergeWorks(into id: String, _ others: [String]) async throws -> Work {
+        try decode(Work.self, await send("POST", "/works/\(id)/merge", body: MergeBody(workIDs: others)))
     }
 
     public func fileRequest(editionID: String) -> URLRequest {

@@ -10,6 +10,8 @@ final class CoverStore {
     private let folder: URL
     private let memory = NSCache<NSString, PlatformImage>()
     private var inFlight: [String: Task<Data?, Never>] = [:]
+    /// Works whose cover changed this run, with a marker to fetch past kept copies.
+    private var changed: [String: String] = [:]
 
     init(api: APIClient, folder: URL) {
         self.api = api
@@ -32,8 +34,9 @@ final class CoverStore {
         if let data = try? Data(contentsOf: url) { return data }
         if let task = inFlight[key] { return await task.value }
         let api = self.api
+        let version = changed[workID]
         let task = Task<Data?, Never> {
-            guard let data = try? await api.cover(workID: workID, thumb: thumb) else { return nil }
+            guard let data = try? await api.cover(workID: workID, thumb: thumb, version: version) else { return nil }
             try? data.write(to: url, options: .atomic)
             return data
         }
@@ -48,6 +51,15 @@ final class CoverStore {
         guard let data = await data(workID: workID, thumb: thumb), let image = PlatformImage(data: data) else { return nil }
         memory.setObject(image, forKey: "\(workID)|\(thumb)" as NSString)
         return image
+    }
+
+    /// One book's cover was changed: forget its copies and fetch afresh.
+    func forget(workID: String) {
+        changed[workID] = String(Int(Date().timeIntervalSince1970))
+        for thumb in [true, false] {
+            memory.removeObject(forKey: "\(workID)|\(thumb)" as NSString)
+            try? FileManager.default.removeItem(at: file(workID, thumb: thumb))
+        }
     }
 
     /// After a rescan a cover may have changed: forget the copies.
@@ -77,9 +89,9 @@ struct CoverView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: thumb ? 8 : 14, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: thumb ? 4 : 12, y: thumb ? 2 : 6)
-        .task(id: work.id) {
+        .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
             image = model.covers?.cached(workID: work.id, thumb: thumb)
-            if image == nil, work.coverEditionID != nil {
+            if image == nil, work.coverEditionID != nil || work.coverVersion != nil {
                 image = await model.covers?.image(workID: work.id, thumb: thumb)
             }
         }
@@ -144,7 +156,7 @@ struct AmbientBackdrop: View {
             }
         }
         .ignoresSafeArea()
-        .task(id: work.id) {
+        .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
             image = model.covers?.cached(workID: work.id, thumb: true)
             if image == nil, work.coverEditionID != nil {
                 image = await model.covers?.image(workID: work.id, thumb: true)

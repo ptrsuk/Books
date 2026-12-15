@@ -172,6 +172,8 @@ public struct Work: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var coverEditionID: String?
     /// Someone corrected the details by hand, so scans leave them alone.
     public var locked: Bool?
+    /// Changes whenever the picture behind the cover does.
+    public var coverVersion: Int64?
     public var createdAt: Millis?
     public var updatedAt: Millis?
     public var editions: [Edition]
@@ -181,6 +183,7 @@ public struct Work: Codable, Identifiable, Equatable, Hashable, Sendable {
         case sortTitle = "sort_title"
         case seriesIndex = "series_index"
         case coverEditionID = "cover_edition_id"
+        case coverVersion = "cover_version"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -254,9 +257,14 @@ public enum SeriesOrder {
         for name in bySeries.keys.sorted() {
             let ordered = bySeries[name]!.sorted { ($0.seriesIndex ?? .infinity, $0.title) < ($1.seriesIndex ?? .infinity, $1.title) }
             let shelves = ordered.map(shelf)
-            guard !shelves.contains(.reading), let last = shelves.lastIndex(of: .finished) else { continue }
-            if let index = ordered.indices.first(where: { $0 > last && (shelves[$0] == nil || shelves[$0] == .want) }) {
-                out.append(ordered[index])
+            guard let last = shelves.lastIndex(of: .finished) else { continue }
+            for index in ordered.indices where index > last {
+                // One under way is on Continue already; a dropped one is passed over.
+                if shelves[index] == .reading { break }
+                if shelves[index] == nil || shelves[index] == .want {
+                    out.append(ordered[index])
+                    break
+                }
             }
         }
         return out

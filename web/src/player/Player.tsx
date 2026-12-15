@@ -1,0 +1,319 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Cover } from "../library/Cover";
+import { formatClock, formatDuration } from "../library/data";
+import { goBack } from "../router";
+import { getApi } from "../session";
+import {
+  ChevronDownIcon,
+  ListIcon,
+  MoonIcon,
+  NextIcon,
+  PauseIcon,
+  PlayIcon,
+  PreviousIcon,
+  SkipIcon,
+  SpeakerIcon,
+} from "../ui/icons";
+import {
+  currentChapterIndex,
+  loadAudiobook,
+  nextChapter,
+  previousChapter,
+  seek,
+  setRate,
+  setSleepTimer,
+  setVolume,
+  skip,
+  togglePlay,
+  usePlayer,
+  usePlayerPrefs,
+} from "./player";
+
+const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const SLEEP_MINUTES = [5, 15, 30, 45, 60];
+
+export default function Player({ editionId }: { editionId: string }) {
+  const player = usePlayer();
+  const prefs = usePlayerPrefs();
+  const [panel, setPanel] = useState<"chapters" | "speed" | "sleep" | null>(null);
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const [, tick] = useState(0);
+
+  useEffect(() => {
+    void loadAudiobook(editionId);
+  }, [editionId]);
+
+  // Keep the sleep timer's countdown fresh.
+  useEffect(() => {
+    if (player.sleep?.kind !== "time") return;
+    const timer = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [player.sleep]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement).closest("input, select, textarea")) return;
+      if (event.key === " ") {
+        event.preventDefault();
+        togglePlay();
+      } else if (event.key === "ArrowLeft") skip(-prefs.back);
+      else if (event.key === "ArrowRight") skip(prefs.forward);
+      else if (event.key === "Escape") setPanel(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [prefs.back, prefs.forward]);
+
+  if (player.status === "error") {
+    return (
+      <div className="centered">
+        <div className="stack">
+          <h2>This audiobook could not be opened</h2>
+          <p>{player.error}</p>
+          <button className="button" onClick={goBack}>
+            Back to the library
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (player.status !== "ready" || !player.work || player.edition?.id !== editionId) {
+    return (
+      <div className="centered">
+        <div className="spinner" role="progressbar" aria-label="Loading the audiobook" />
+      </div>
+    );
+  }
+
+  const { work, chapters, durationMs } = player;
+  const positionMs = scrubMs ?? player.positionMs;
+  const chapterIndex = currentChapterIndex({ ...player, positionMs });
+  const chapter = chapters[chapterIndex];
+  const chapterStart = chapter?.startMs ?? 0;
+  const chapterEnd = chapter?.endMs ?? durationMs;
+  const chapterLength = Math.max(1, chapterEnd - chapterStart);
+  const inChapter = Math.min(chapterLength, Math.max(0, positionMs - chapterStart));
+  const remaining = Math.max(0, durationMs - positionMs) / prefs.rate;
+  const cover = getApi().coverUrl(work, false);
+  const sleepLabel =
+    player.sleep?.kind === "time"
+      ? formatClock(Math.max(0, player.sleep.endsAt - Date.now()))
+      : player.sleep?.kind === "chapter"
+        ? "End of chapter"
+        : null;
+
+  return (
+    <div className="player">
+      {cover && <div className="player-backdrop" style={{ backgroundImage: `url("${cover}")` }} />}
+      <header className="player-top">
+        <button className="icon-button glass" aria-label="Back to the library" onClick={goBack}>
+          <ChevronDownIcon />
+        </button>
+      </header>
+
+      <main className="player-main">
+        <div className={`player-art${player.playing ? " playing" : ""}`}>
+          <Cover work={work} large />
+        </div>
+
+        <div className="player-panel glass">
+          <div className="player-titles">
+            <h1>{work.title}</h1>
+            <p>{work.authors.join(", ")}</p>
+          </div>
+
+          <div className="scrubber">
+            <p className="chapter-name" aria-live="polite">
+              {chapter?.title ?? ""}
+            </p>
+            <input
+              type="range"
+              aria-label="Position in this chapter"
+              min={0}
+              max={chapterLength}
+              step={1000}
+              value={inChapter}
+              style={{ "--fill": `${(inChapter / chapterLength) * 100}%` } as React.CSSProperties}
+              onChange={(event) => setScrubMs(chapterStart + Number(event.target.value))}
+              onPointerUp={commitScrub}
+              onKeyUp={commitScrub}
+              onBlur={commitScrub}
+              aria-valuetext={`${formatClock(inChapter)} of ${formatClock(chapterLength)}`}
+            />
+            <div className="times">
+              <span>{formatClock(inChapter)}</span>
+              <span className="whole">
+                {Math.round((positionMs / Math.max(1, durationMs)) * 100)}% · {formatDuration(remaining)} left
+                {prefs.rate !== 1 ? ` at ${prefs.rate}×` : ""}
+              </span>
+              <span>-{formatClock(chapterLength - inChapter)}</span>
+            </div>
+          </div>
+
+          <div className="transport">
+            <button className="icon-button" aria-label="Previous chapter" onClick={previousChapter}>
+              <PreviousIcon />
+            </button>
+            <button className="icon-button" aria-label={`Back ${prefs.back} seconds`} onClick={() => skip(-prefs.back)}>
+              <SkipIcon seconds={prefs.back} back />
+            </button>
+            <button
+              className="play-button"
+              aria-label={player.playing ? "Pause" : "Play"}
+              onClick={togglePlay}
+              data-buffering={player.buffering && player.playing}
+            >
+              {player.playing ? <PauseIcon /> : <PlayIcon />}
+            </button>
+            <button
+              className="icon-button"
+              aria-label={`Forward ${prefs.forward} seconds`}
+              onClick={() => skip(prefs.forward)}
+            >
+              <SkipIcon seconds={prefs.forward} />
+            </button>
+            <button
+              className="icon-button"
+              aria-label="Next chapter"
+              onClick={nextChapter}
+              disabled={chapterIndex >= chapters.length - 1}
+            >
+              <NextIcon />
+            </button>
+          </div>
+
+          <div className="player-tools">
+            <button
+              className="button small"
+              aria-expanded={panel === "speed"}
+              onClick={() => setPanel(panel === "speed" ? null : "speed")}
+            >
+              {prefs.rate}× speed
+            </button>
+            <button
+              className={`button small${player.sleep ? " primary" : ""}`}
+              aria-expanded={panel === "sleep"}
+              onClick={() => setPanel(panel === "sleep" ? null : "sleep")}
+            >
+              <MoonIcon width={17} height={17} />
+              {sleepLabel ?? "Sleep"}
+            </button>
+            <button
+              className="button small"
+              aria-expanded={panel === "chapters"}
+              onClick={() => setPanel(panel === "chapters" ? null : "chapters")}
+            >
+              <ListIcon width={17} height={17} />
+              Chapters
+            </button>
+            <label className="volume">
+              <SpeakerIcon width={18} height={18} />
+              <span className="visually-hidden">Volume</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={prefs.volume}
+                style={{ "--fill": `${prefs.volume * 100}%` } as React.CSSProperties}
+                onChange={(event) => setVolume(Number(event.target.value))}
+              />
+            </label>
+          </div>
+        </div>
+      </main>
+
+      {panel === "speed" && (
+        <Panel title="Playback speed" onClose={() => setPanel(null)}>
+          <div className="choices">
+            {RATES.map((rate) => (
+              <button key={rate} className="choice" aria-pressed={prefs.rate === rate} onClick={() => setRate(rate)}>
+                {rate}×
+              </button>
+            ))}
+          </div>
+        </Panel>
+      )}
+      {panel === "sleep" && (
+        <Panel title="Sleep timer" onClose={() => setPanel(null)}>
+          <div className="choices">
+            <button className="choice" aria-pressed={player.sleep === null} onClick={() => choose(() => setSleepTimer(null))}>
+              Off
+            </button>
+            {SLEEP_MINUTES.map((minutes) => (
+              <button key={minutes} className="choice" onClick={() => choose(() => setSleepTimer(minutes))}>
+                {minutes} min
+              </button>
+            ))}
+            <button
+              className="choice"
+              aria-pressed={player.sleep?.kind === "chapter"}
+              onClick={() => choose(() => setSleepTimer("chapter"))}
+            >
+              End of chapter
+            </button>
+          </div>
+        </Panel>
+      )}
+      {panel === "chapters" && (
+        <Panel title="Chapters" onClose={() => setPanel(null)}>
+          <ChapterList
+            current={chapterIndex}
+            onPick={(startMs) => {
+              seek(startMs);
+              setPanel(null);
+            }}
+          />
+        </Panel>
+      )}
+    </div>
+  );
+
+  function commitScrub() {
+    if (scrubMs === null) return;
+    seek(scrubMs);
+    setScrubMs(null);
+  }
+
+  function choose(action: () => void) {
+    action();
+    setPanel(null);
+  }
+}
+
+function ChapterList({ current, onPick }: { current: number; onPick: (startMs: number) => void }) {
+  const { chapters } = usePlayer();
+  const active = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // In braces: scrollIntoView may return a promise, which must not be
+    // mistaken for the effect's clean-up.
+    active.current?.scrollIntoView({ block: "center" });
+  }, []);
+  return (
+    <ol className="chapter-list">
+      {chapters.map((chapter, index) => (
+        <li key={index}>
+          <button
+            ref={index === current ? active : undefined}
+            aria-current={index === current}
+            onClick={() => onPick(chapter.startMs)}
+          >
+            <span>{chapter.title}</span>
+            <small>{formatClock(chapter.endMs - chapter.startMs)}</small>
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function Panel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="sheet glass panel" role="dialog" aria-label={title}>
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}

@@ -9,6 +9,9 @@ cd server
 LIBRARY_DIRS=/path/to/books CONFIG_DIR=./data ADMIN_USER=me ADMIN_PASSWORD='a long password' cargo run
 ```
 
+Add `WEB_DIR=../web/dist` (after `npm ci && npm run build` in `web/`) to
+serve the web reader from the same address.
+
 Optional at run time:
 
 - PDFium (`PDFIUM_LIB_PATH=/path/to/libpdfium.so`, from

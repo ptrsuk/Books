@@ -1,0 +1,429 @@
+import type { AudioLocator, Chapter, Edition, ProgressRow, Work } from "../api/types";
+import { cachedWorks, findEdition, formatClock } from "../library/data";
+import { getApi } from "../session";
+import { persistentStore, Store, useStore } from "../store";
+import { getSync } from "../sync";
+import { dismissToastsWithKey, showToast } from "../ui/toasts";
+
+// One audiobook plays at a time, on one <audio> element that outlives the
+// player screen, so listening carries on while browsing the library.
+
+export interface PlayerChapter {
+  title: string;
+  startMs: number;
+  endMs: number;
+}
+
+export type SleepTimer = { kind: "time"; endsAt: number } | { kind: "chapter"; endMs: number } | null;
+
+export interface PlayerState {
+  status: "idle" | "loading" | "ready" | "error";
+  error: string | null;
+  work: Work | null;
+  edition: Edition | null;
+  chapters: PlayerChapter[];
+  playing: boolean;
+  /** Waiting for audio data. */
+  buffering: boolean;
+  /** Position in the whole audiobook. */
+  positionMs: number;
+  durationMs: number;
+  sleep: SleepTimer;
+}
+
+const IDLE: PlayerState = {
+  status: "idle",
+  error: null,
+  work: null,
+  edition: null,
+  chapters: [],
+  playing: false,
+  buffering: false,
+  positionMs: 0,
+  durationMs: 0,
+  sleep: null,
+};
+
+export const playerPrefs = persistentStore("books.player", {
+  rate: 1,
+  volume: 1,
+  back: 15,
+  forward: 30,
+});
+
+const state = new Store<PlayerState>(IDLE);
+export const usePlayer = () => useStore(state);
+export const getPlayer = () => state.get();
+export const usePlayerPrefs = () => useStore(playerPrefs);
+
+const audio = new Audio();
+audio.preload = "auto";
+
+let trackStarts: number[] = [];
+let trackIndex = -1;
+/** A seek to perform once the current track's data has loaded. */
+let pendingSeekMs: number | null = null;
+let lastSavedAt = 0;
+let stopRemote: (() => void) | null = null;
+let loadToken = 0;
+
+const SAVE_EVERY_MS = 10_000;
+
+function patch(change: Partial<PlayerState>) {
+  state.set((previous) => ({ ...previous, ...change }));
+}
+
+function buildChapters(edition: Edition, durationMs: number): PlayerChapter[] {
+  const marks: { title: string; startMs: number }[] = [];
+  const listed = (edition.chapters ?? []).filter((c): c is Chapter & { start_ms: number } => c.start_ms != null);
+  if (listed.length > 1) {
+    for (const chapter of listed) {
+      marks.push({ title: chapter.title || `Chapter ${chapter.index + 1}`, startMs: chapter.start_ms });
+    }
+  } else {
+    // No chapter marks: the files themselves are the chapters.
+    (edition.tracks ?? []).forEach((track, i) => {
+      marks.push({ title: track.title || `Part ${i + 1}`, startMs: trackStarts[i] ?? 0 });
+    });
+  }
+  marks.sort((a, b) => a.startMs - b.startMs);
+  return marks.map((mark, i) => ({ ...mark, endMs: marks[i + 1]?.startMs ?? durationMs }));
+}
+
+function locatorPosition(row: ProgressRow | undefined, durationMs: number): number {
+  if (!row || row.finished) return 0;
+  const locator = row.locator as Partial<AudioLocator>;
+  const position =
+    locator.type === "audio" && typeof locator.position_ms === "number"
+      ? locator.position_ms
+      : row.percent * durationMs;
+  // Almost at the end counts as finished: start again.
+  return position >= durationMs - 2000 ? 0 : Math.max(0, position);
+}
+
+/** The track holding a position, and the offset inside it. */
+function locate(positionMs: number): { track: number; offsetMs: number } {
+  let track = 0;
+  for (let i = 0; i < trackStarts.length; i++) {
+    if (positionMs >= trackStarts[i]!) track = i;
+  }
+  return { track, offsetMs: positionMs - (trackStarts[track] ?? 0) };
+}
+
+function setTrack(index: number, offsetMs: number, play: boolean) {
+  const edition = state.get().edition;
+  if (!edition) return;
+  if (index !== trackIndex) {
+    trackIndex = index;
+    pendingSeekMs = offsetMs;
+    audio.src = getApi().mediaUrl(`/editions/${edition.id}/tracks/${index}`);
+    audio.playbackRate = playerPrefs.get().rate;
+    audio.load();
+  } else if (audio.readyState >= 1) {
+    audio.currentTime = offsetMs / 1000;
+  } else {
+    pendingSeekMs = offsetMs;
+  }
+  if (play) void audio.play().catch(() => patch({ playing: false }));
+}
+
+/** Loads an audiobook and gets ready at the saved position. */
+export async function loadAudiobook(editionId: string, autoplay = false): Promise<void> {
+  if (state.get().edition?.id === editionId && state.get().status !== "error") {
+    if (autoplay) play();
+    return;
+  }
+  stopPlayer();
+  const token = ++loadToken;
+  patch({ status: "loading" });
+  try {
+    const api = getApi();
+    const edition = await api.edition(editionId);
+    const work = findEdition(cachedWorks(), editionId)?.work ?? (await api.work(edition.work_id));
+    if (token !== loadToken) return;
+    if (edition.kind !== "audio" || !edition.tracks?.length) throw new Error("This is not an audiobook.");
+
+    trackStarts = [];
+    let total = 0;
+    for (const track of edition.tracks) {
+      trackStarts.push(total);
+      total += track.duration_ms;
+    }
+    const durationMs = total || edition.duration_ms || 0;
+    const sync = getSync();
+    const positionMs = locatorPosition(sync.get(editionId), durationMs);
+
+    patch({
+      status: "ready",
+      error: null,
+      work,
+      edition,
+      chapters: buildChapters(edition, durationMs),
+      durationMs,
+      positionMs,
+      playing: false,
+      sleep: null,
+    });
+    const at = locate(positionMs);
+    setTrack(at.track, at.offsetMs, autoplay);
+    updateMediaSession();
+
+    stopRemote = sync.onRemote(editionId, onRemoteProgress);
+  } catch (error) {
+    if (token !== loadToken) return;
+    patch({ ...IDLE, status: "error", error: error instanceof Error ? error.message : "Could not load." });
+  }
+}
+
+/** Another device moved this audiobook's position. */
+function onRemoteProgress(row: ProgressRow) {
+  const current = state.get();
+  if (!current.edition) return;
+  const target = locatorPosition(row, current.durationMs);
+  if (Math.abs(target - current.positionMs) < 5000) return;
+  const key = `remote-${current.edition.id}`;
+  if (!current.playing) {
+    // Not listening right now: quietly take the newer place.
+    seek(target, { save: false });
+    return;
+  }
+  showToast(
+    {
+      title: `Jump to ${formatClock(target)}?`,
+      detail: "You listened further on another device.",
+      action: { label: "Jump", run: () => seek(target, { save: false }) },
+      dismissLabel: "Stay here",
+    },
+    { key },
+  );
+}
+
+export function play() {
+  if (state.get().status !== "ready") return;
+  void audio.play().catch(() => patch({ playing: false }));
+}
+
+export function pause() {
+  audio.pause();
+}
+
+export function togglePlay() {
+  if (audio.paused) play();
+  else pause();
+}
+
+export function seek(positionMs: number, options: { save?: boolean } = {}) {
+  const current = state.get();
+  if (current.status !== "ready") return;
+  const target = Math.min(Math.max(0, positionMs), Math.max(0, current.durationMs - 500));
+  const at = locate(target);
+  patch({ positionMs: target });
+  setTrack(at.track, at.offsetMs, current.playing);
+  if (options.save !== false) save(true);
+  updatePositionState();
+}
+
+export const skip = (seconds: number) => seek(state.get().positionMs + seconds * 1000);
+
+export function currentChapterIndex(current = state.get()): number {
+  let index = 0;
+  current.chapters.forEach((chapter, i) => {
+    if (current.positionMs >= chapter.startMs - 1) index = i;
+  });
+  return index;
+}
+
+export function nextChapter() {
+  const current = state.get();
+  const next = current.chapters[currentChapterIndex(current) + 1];
+  if (next) seek(next.startMs);
+}
+
+/** Back to the start of this chapter, or to the one before if already there. */
+export function previousChapter() {
+  const current = state.get();
+  const index = currentChapterIndex(current);
+  const chapter = current.chapters[index];
+  if (!chapter) return seek(0);
+  if (current.positionMs - chapter.startMs > 3000 || index === 0) seek(chapter.startMs);
+  else seek(current.chapters[index - 1]!.startMs);
+}
+
+export function setRate(rate: number) {
+  playerPrefs.set((prefs) => ({ ...prefs, rate }));
+  audio.playbackRate = rate;
+  updatePositionState();
+}
+
+export function setVolume(volume: number) {
+  playerPrefs.set((prefs) => ({ ...prefs, volume }));
+  audio.volume = volume;
+}
+
+/** Minutes from now, "chapter" for the end of this chapter, or null for off. */
+export function setSleepTimer(option: number | "chapter" | null) {
+  const current = state.get();
+  if (option === null) patch({ sleep: null });
+  else if (option === "chapter") {
+    const chapter = current.chapters[currentChapterIndex(current)];
+    patch({ sleep: { kind: "chapter", endMs: chapter?.endMs ?? current.durationMs } });
+  } else patch({ sleep: { kind: "time", endsAt: Date.now() + option * 60_000 } });
+}
+
+/** Stops playback and forgets the audiobook. */
+export function stopPlayer() {
+  loadToken++;
+  if (state.get().edition) save(true);
+  stopRemote?.();
+  stopRemote = null;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  trackIndex = -1;
+  pendingSeekMs = null;
+  if (state.get().edition) dismissToastsWithKey(`remote-${state.get().edition!.id}`);
+  state.set(IDLE);
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = null;
+    navigator.mediaSession.playbackState = "none";
+  }
+}
+
+function save(force = false, finished = false) {
+  const current = state.get();
+  if (!current.edition || current.durationMs <= 0) return;
+  const now = Date.now();
+  if (!force && now - lastSavedAt < SAVE_EVERY_MS) return;
+  lastSavedAt = now;
+  const at = locate(current.positionMs);
+  const locator: AudioLocator = {
+    type: "audio",
+    position_ms: Math.round(current.positionMs),
+    track: at.track,
+    track_position_ms: Math.round(at.offsetMs),
+  };
+  getSync().setProgress(
+    current.edition.id,
+    { ...locator },
+    finished ? 1 : current.positionMs / current.durationMs,
+    finished,
+  );
+}
+
+// ------------------------------------------------------------ audio events
+
+audio.volume = playerPrefs.get().volume;
+
+audio.addEventListener("loadedmetadata", () => {
+  if (pendingSeekMs !== null) {
+    audio.currentTime = pendingSeekMs / 1000;
+    pendingSeekMs = null;
+  }
+  // Browsers reset the rate when the source changes.
+  audio.playbackRate = playerPrefs.get().rate;
+});
+
+audio.addEventListener("timeupdate", () => {
+  const current = state.get();
+  if (current.status !== "ready" || pendingSeekMs !== null || trackIndex < 0) return;
+  const positionMs = (trackStarts[trackIndex] ?? 0) + audio.currentTime * 1000;
+  patch({ positionMs });
+  if (current.playing) save();
+  const sleep = current.sleep;
+  if (sleep && current.playing) {
+    const due = sleep.kind === "time" ? Date.now() >= sleep.endsAt : positionMs >= sleep.endMs - 250;
+    if (due) {
+      pause();
+      patch({ sleep: null });
+    }
+  }
+});
+
+audio.addEventListener("play", () => {
+  patch({ playing: true });
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+});
+audio.addEventListener("pause", () => {
+  // Moving to the next file pauses for a moment; that is not the user pausing.
+  if (audio.ended) return;
+  patch({ playing: false, buffering: false });
+  save(true);
+  void getSync().push();
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+});
+audio.addEventListener("waiting", () => patch({ buffering: true }));
+audio.addEventListener("playing", () => patch({ buffering: false }));
+audio.addEventListener("canplay", () => patch({ buffering: false }));
+audio.addEventListener("ratechange", updatePositionState);
+
+audio.addEventListener("ended", () => {
+  const current = state.get();
+  if (!current.edition) return;
+  if (trackIndex + 1 < trackStarts.length) {
+    setTrack(trackIndex + 1, 0, true);
+    return;
+  }
+  patch({ playing: false, positionMs: current.durationMs });
+  save(true, true);
+  void getSync().push();
+});
+
+audio.addEventListener("error", () => {
+  if (!audio.getAttribute("src") || state.get().status !== "ready") return;
+  patch({
+    playing: false,
+    buffering: false,
+    status: "error",
+    error: "This audio could not be played. The file may be in a format this browser does not support.",
+  });
+});
+
+// ------------------------------------------------------------ media keys
+
+function updatePositionState() {
+  const current = state.get();
+  if (!("mediaSession" in navigator) || current.status !== "ready" || current.durationMs <= 0) return;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: current.durationMs / 1000,
+      position: Math.min(current.positionMs, current.durationMs) / 1000,
+      playbackRate: audio.playbackRate || 1,
+    });
+  } catch {
+    // Some browsers reject states they consider inconsistent; not worth failing for.
+  }
+}
+
+function updateMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const current = state.get();
+  if (!current.work) return;
+  const cover = getApi().coverUrl(current.work, false);
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: current.work.title,
+    artist: current.work.authors.join(", "),
+    album: current.work.series ?? undefined,
+    artwork: cover ? [{ src: cover, type: "image/jpeg" }] : [],
+  });
+  const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+    ["play", play],
+    ["pause", pause],
+    ["seekbackward", (d) => skip(-(d.seekOffset ?? playerPrefs.get().back))],
+    ["seekforward", (d) => skip(d.seekOffset ?? playerPrefs.get().forward)],
+    ["previoustrack", previousChapter],
+    ["nexttrack", nextChapter],
+    ["seekto", (d) => d.seekTime != null && seek(d.seekTime * 1000)],
+  ];
+  for (const [action, handler] of handlers) {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch {
+      // This browser does not offer that control.
+    }
+  }
+  updatePositionState();
+}
+
+window.addEventListener("pagehide", () => {
+  if (state.get().edition) save(true);
+});

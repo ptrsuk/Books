@@ -102,6 +102,12 @@ signing one out (`204`).
 Administrators only. `POST` body:
 `{"username", "password", "display_name"?, "is_admin"?}`.
 
+### `GET /api/backup`
+Administrators only. Downloads a consistent copy of the server's database as
+it is at that moment (SQLite, `application/vnd.sqlite3`). It contains every
+account, so it is for the server's owner, not for the reading apps. Restoring
+is done on the server: see "Backups" in [deployment.md](deployment.md).
+
 ## Library
 
 A **work** is a title. It has one or more **editions**: an `epub`, a `pdf`

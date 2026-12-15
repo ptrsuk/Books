@@ -154,6 +154,7 @@ pub fn build_app(state: AppState) -> Router {
     let mut api = Router::new()
         .route("/health", get(health))
         .merge(auth::routes())
+        .merge(backup::routes())
         .merge(library::routes())
         .merge(align::routes())
         .merge(notes::routes())

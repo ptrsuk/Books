@@ -1210,3 +1210,65 @@ a {
     font-size: max(16px, 1em) !important;
   }
 }
+
+/* Settings: addresses to copy, button pairs, the form for a new person. */
+.row .address {
+  display: block;
+  margin: 4px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--text);
+}
+.row .path {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.row .tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.row-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.user-form {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.user-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.user-form label.check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--text);
+}
+.user-form input:not([type="checkbox"]) {
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  width: 100%;
+}
+.user-form input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  flex: none;
+}

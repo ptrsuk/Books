@@ -16,6 +16,10 @@ export interface ServerInfo {
   needs_setup: boolean;
   /** Whether an administrator may add files to the library through the API. */
   uploads?: boolean;
+  /** The OPDS catalogue at `<server>/opds`, for e-readers and other reading apps. */
+  opds?: boolean;
+  /** KOReader's progress sync at `<server>/kosync`. */
+  kosync?: boolean;
   auth: {
     password: boolean;
     trusted_header: boolean;
@@ -251,4 +255,19 @@ export interface ScanStatus {
   last_finished_at: number | null;
   last_error: string | null;
   last_summary: Record<string, number> | null;
+}
+
+/** `GET /api/library/problems`: a book that is in the library but cannot be used. */
+export interface LibraryProblem {
+  edition_id: string;
+  work_id: string;
+  title: string;
+  kind: EditionKind;
+  path: string;
+  problem: string;
+}
+
+/** `GET /api/users` (administrators). */
+export interface UserRow extends User {
+  created_at: number;
 }

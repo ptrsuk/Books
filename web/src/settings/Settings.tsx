@@ -1,6 +1,8 @@
+import { LibraryCard, UsersCard } from "./Admin";
+import { ConnectCard } from "./Connect";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
-import type { Device, ScanStatus } from "../api/types";
+import type { Device } from "../api/types";
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
 import { goBack } from "../router";
 import { formatSize } from "../library/data";
@@ -17,28 +19,16 @@ export function Settings() {
   const session = useSession()!;
   const appearance = useAppearance();
   const [devices, setDevices] = useState<Device[] | null>(null);
-  const [scan, setScan] = useState<ScanStatus | null>(null);
+  const [allDevices, setAllDevices] = useState(false);
 
   const loadDevices = () =>
     getApi()
       .devices()
       .then(setDevices, () => setDevices([]));
-  const loadScan = () =>
-    getApi()
-      .scanStatus()
-      .then(setScan, () => {});
 
   useEffect(() => {
     void loadDevices();
-    void loadScan();
   }, []);
-
-  // While a scan runs, watch it finish.
-  useEffect(() => {
-    if (!scan?.running) return;
-    const timer = window.setInterval(loadScan, 2000);
-    return () => window.clearInterval(timer);
-  }, [scan?.running]);
 
   return (
     <>
@@ -112,7 +102,7 @@ export function Settings() {
                 <div className="spinner" />
               </div>
             ) : (
-              devices.map((device) => (
+              (allDevices ? devices : devices.slice(0, 5)).map((device) => (
                 <div className="row" key={device.id}>
                   <div className="label">
                     {device.name || "Unnamed device"}
@@ -133,37 +123,24 @@ export function Settings() {
                 </div>
               ))
             )}
-          </section>
-
-          {scan && (
-            <section className="card">
-              <h3>Library</h3>
+            {devices && devices.length > 5 && (
               <div className="row">
                 <div className="label">
-                  {scan.running ? "Scanning the library…" : "Library scan"}
-                  <small>
-                    {scan.last_error
-                      ? `Last scan failed: ${scan.last_error}`
-                      : scan.last_finished_at
-                        ? `Last finished ${when(scan.last_finished_at)}`
-                        : "Not scanned yet"}
-                  </small>
+                  {allDevices ? `${devices.length} devices` : `And ${devices.length - 5} more`}
+                  <small>Every browser and app that signed in and has not signed out.</small>
                 </div>
-                {session.user.is_admin && (
-                  <button
-                    className="button small"
-                    disabled={scan.running}
-                    onClick={async () => {
-                      await getApi().startScan().catch(() => {});
-                      setScan({ ...scan, running: true });
-                    }}
-                  >
-                    Scan now
-                  </button>
-                )}
+                <button className="button small" onClick={() => setAllDevices((shown) => !shown)}>
+                  {allDevices ? "Show fewer" : "Show all"}
+                </button>
               </div>
-            </section>
-          )}
+            )}
+          </section>
+
+          <ConnectCard />
+
+          <LibraryCard />
+
+          <UsersCard />
         </div>
       </main>
     </>

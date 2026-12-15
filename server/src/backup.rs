@@ -21,8 +21,6 @@ use tokio::io::AsyncReadExt;
 
 use crate::{auth::AdminUser, config::Config, error::ApiResult, now_ms, AppState};
 
-const DAY_MS: i64 = 86_400_000;
-
 /// Write a consistent copy of the live database to `dest`.
 pub async fn snapshot(pool: &SqlitePool, dest: &Path) -> anyhow::Result<()> {
     if let Some(dir) = dest.parent() {
@@ -33,7 +31,25 @@ pub async fn snapshot(pool: &SqlitePool, dest: &Path) -> anyhow::Result<()> {
         .bind(dest.to_string_lossy().as_ref())
         .execute(pool)
         .await?;
+    keep_private(dest);
     Ok(())
+}
+
+/// A backup holds every password hash: only its owner may read it. Written
+/// by `docker exec` it would belong to root, so it is handed to whoever
+/// owns the folder, which is the user the server runs as.
+fn keep_private(file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+        let _ = fs::set_permissions(file, fs::Permissions::from_mode(0o600));
+        if let Some(owner) = file.parent().and_then(|dir| fs::metadata(dir).ok()) {
+            // Fails harmlessly unless we are root.
+            let _ = chown(file, Some(owner.uid()), Some(owner.gid()));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// How far change numbers skip ahead after a restore. The database being
@@ -122,7 +138,10 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<Restored>
     let mut previous = None;
     let mut previous_seq = 0;
     if live.exists() {
-        let kept = backups.join(format!("before-restore-{}.db", now_ms()));
+        let kept = backups.join(format!(
+            "before-restore-{}.db",
+            crate::stamp(now_ms(), true)
+        ));
         // A snapshot folds in changes still waiting in the write-ahead log;
         // if the database is too damaged for that, keep the file as it is.
         let snapshot_ok = match crate::db::open_existing(&live).await {
@@ -279,8 +298,8 @@ fn prune(dir: &Path, keep: usize) {
 
 pub async fn snapshot_today(state: &AppState) -> anyhow::Result<bool> {
     let dir = state.config.backups_dir();
-    // Day number since the epoch keeps names sortable without a date library.
-    let dest = dir.join(format!("books-{:06}.db", now_ms() / DAY_MS));
+    // Named by the day (UTC), so the files sort by age.
+    let dest = dir.join(format!("books-{}.db", crate::stamp(now_ms(), false)));
     if dest.exists() {
         return Ok(false);
     }

@@ -205,7 +205,7 @@ struct EditionRow {
     published: Option<String>,
 }
 
-fn file_name(title: &str, kind: &str) -> String {
+pub(crate) fn file_name(title: &str, kind: &str) -> String {
     let safe: String = title
         .chars()
         .map(|c| {

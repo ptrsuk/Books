@@ -727,8 +727,14 @@ the position the Books apps sync, in both directions:
 - KOReader names a book by an MD5 of samples of its file ("Binary" document
   matching, its default). The scan works out the same name for every EPUB
   and PDF, so this only works when the e-reader holds the same file byte for
-  byte, for example one downloaded through the OPDS catalogue. "Filename"
-  matching is not supported.
+  byte, for example one downloaded through the OPDS catalogue.
+- With KOReader set to "Filename" matching (for copies that are not byte
+  for byte the same, such as ones a tool has rewritten), the name is the
+  MD5 of the file's name. The server tries the names a copy is likely to
+  have: the file's name in the library, the name the OPDS catalogue gives a
+  download, and KOReader's own "Author - Title.epub" for catalogue
+  downloads. It is taken only when exactly one book could be meant. Places
+  inside an EPUB then only agree if the two copies have the same chapters.
 - A place KOReader sends becomes a normal progress row written by a device
   called "KOReader" (`platform` `koreader`), merged by the usual rule. For
   an EPUB, KOReader's path into the markup

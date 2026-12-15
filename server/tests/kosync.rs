@@ -494,6 +494,64 @@ async fn a_page_of_a_pdf_travels_both_ways() {
     assert_eq!(back["percentage"], 0.9);
 }
 
+fn name_digest(name: &str) -> String {
+    use md5::Digest;
+    hex::encode(md5::Md5::digest(name.as_bytes()).as_slice())
+}
+
+#[tokio::test]
+async fn books_are_also_known_by_their_file_names() {
+    let lib = library().await;
+    // "Document matching method: Filename" names a book by its file's name:
+    // the name in the library...
+    let reply = put(&lib, &name_digest("Loose Paper.pdf"), "2", 0.4).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let seen = books_progress(&lib, &lib.pdf_id).await.expect("a position");
+    assert_eq!(seen["locator"]["locations"]["position"], 2);
+    // ...or the one KOReader gives a download from a catalogue.
+    let reply = put(
+        &lib,
+        &name_digest("Wendy Walker - A Long Walk.epub"),
+        "/body/DocFragment[2]/body/p[1]/text().0",
+        0.5,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let seen = books_progress(&lib, &lib.epub_id)
+        .await
+        .expect("a position");
+    assert_eq!(seen["percent"], 0.5);
+    // What the Books apps did since comes back under that name too.
+    push_from_app(
+        &lib,
+        &lib.pdf_id,
+        json!({
+            "href": "publication.pdf",
+            "type": "application/pdf",
+            "locations": { "fragments": ["page=5"], "totalProgression": 0.9 },
+        }),
+        0.9,
+    )
+    .await;
+    let back = get(&lib, &name_digest("Loose Paper.pdf")).await;
+    assert_eq!(back["device"], "Books");
+    assert_eq!(back["progress"], "5");
+
+    // Two files of one name: KOReader's place is kept, but it is nobody's.
+    let twin = lib.server.library().join("Other Shelf/Loose Paper.pdf");
+    fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    let mut bytes = fs::read(lib.server.library().join("Loose Paper.pdf")).unwrap();
+    bytes.extend_from_slice(b"\n% another edition\n");
+    fs::write(&twin, bytes).unwrap();
+    lib.server.scan().await;
+    let reply = put(&lib, &name_digest("Loose Paper.pdf"), "1", 0.1).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let seen = books_progress(&lib, &lib.pdf_id).await.expect("a position");
+    assert_eq!(seen["locator"]["locations"]["fragments"][0], "page=5");
+    let back = get(&lib, &name_digest("Loose Paper.pdf")).await;
+    assert_eq!(back["progress"], "1");
+}
+
 #[tokio::test]
 async fn a_changed_file_gets_a_new_name() {
     let lib = library().await;

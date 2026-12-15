@@ -56,6 +56,35 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// A time as `2026-12-15` (UTC), and with `time` as `2026-12-15-142307`:
+/// for file names that sort by age and can be read by a person.
+pub fn stamp(ms: i64, time: bool) -> String {
+    let secs = ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let in_day = secs.rem_euclid(86_400);
+    // Days since 1970 to a calendar date (Howard Hinnant's civil_from_days).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    if time {
+        format!(
+            "{date}-{:02}{:02}{:02}",
+            in_day / 3600,
+            in_day % 3600 / 60,
+            in_day % 60
+        )
+    } else {
+        date
+    }
+}
+
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
@@ -245,4 +274,18 @@ pub fn build_app(state: AppState) -> Router {
             )
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stamp;
+
+    #[test]
+    fn stamps_are_calendar_dates() {
+        assert_eq!(stamp(0, true), "1970-01-01-000000");
+        assert_eq!(stamp(951_782_400_000, false), "2000-02-29");
+        assert_eq!(stamp(1_797_337_370_043, true), "2026-12-15-122250");
+        assert_eq!(stamp(1_798_761_599_000, true), "2026-12-31-235959");
+        assert_eq!(stamp(1_798_761_600_000, false), "2027-01-01");
+    }
 }

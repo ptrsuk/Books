@@ -225,11 +225,87 @@ async fn book_for(state: &AppState, document: &str) -> sqlx::Result<Option<Book>
     .bind(document)
     .fetch_optional(&state.db)
     .await?;
-    Ok(row.map(|(edition_id, kind, path)| Book {
-        edition_id,
-        kind,
-        path: path.into(),
-    }))
+    if let Some((edition_id, kind, path)) = row {
+        return Ok(Some(Book {
+            edition_id,
+            kind,
+            path: path.into(),
+        }));
+    }
+    book_by_name(state, document).await
+}
+
+/// The names a copy of a book is likely to have on a KOReader device: the
+/// file's own name in the library, the name this server's OPDS catalogue
+/// gives a download, and the "Author - Title" name KOReader makes up when
+/// it downloads from a catalogue.
+fn likely_names(path: &Path, kind: &str, title: &str, authors: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        names.push(name.to_string());
+    }
+    names.push(crate::opds::file_name(title, kind));
+    // As `util.replaceAllInvalidChars` in KOReader.
+    let strict = |s: &str| -> String {
+        s.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_")
+            .trim_end_matches(['.', ' ', '\t', '\n'])
+            .to_string()
+    };
+    let author = match authors {
+        [] => None,
+        [one] => Some(one.clone()),
+        many => Some(many.join(", ")),
+    };
+    let mut stems = vec![title.to_string()];
+    for who in author.iter().map(String::as_str).chain(["Unknown Author"]) {
+        stems.push(format!("{who} - {title}"));
+    }
+    for stem in stems {
+        names.push(format!("{}.{kind}", strict(&stem)));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// KOReader's other way of naming a document ("Document matching method:
+/// Filename"): the MD5 of the file's name. Taken only when exactly one book
+/// in the library could be meant.
+async fn book_by_name(state: &AppState, document: &str) -> sqlx::Result<Option<Book>> {
+    use md5::Digest;
+    if document.len() != 32 || !document.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT e.id, e.kind, e.path, w.title, w.authors FROM edition e
+         JOIN work w ON w.id = e.work_id
+         WHERE e.kind IN ('epub', 'pdf') AND e.missing_since IS NULL",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut found: Option<Book> = None;
+    for (edition_id, kind, path, title, authors) in rows {
+        let authors: Vec<String> = serde_json::from_str(&authors).unwrap_or_default();
+        let path = PathBuf::from(path);
+        let hit = likely_names(&path, &kind, &title, &authors)
+            .iter()
+            .any(|name| {
+                hex::encode(md5::Md5::digest(name.as_bytes()).as_slice())
+                    .eq_ignore_ascii_case(document)
+            });
+        if hit {
+            if found.is_some() {
+                // Two books of one name: there is no telling which.
+                return Ok(None);
+            }
+            found = Some(Book {
+                edition_id,
+                kind,
+                path,
+            });
+        }
+    }
+    Ok(found)
 }
 
 // ------------------------------------------------------------ place mapping

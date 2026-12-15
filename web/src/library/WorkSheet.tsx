@@ -3,6 +3,7 @@ import { useDialogFocus } from "../ui/dialog";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
+import { cautions, surroundings } from "../offline/space";
 import { navigate } from "../router";
 import { getApi, getSession } from "../session";
 import { formatTime } from "../stats";
@@ -13,6 +14,23 @@ import { Cover } from "./Cover";
 import { formatDuration, formatSize, kindLabel } from "./data";
 import { WorkShelves } from "./Shelves";
 import { WorkStanding } from "./Standing";
+
+/**
+ * Said once, after the first download on an address where it will not do
+ * what the reader expects: Settings has the rest.
+ */
+function downloadedNote(editionId: string) {
+  if (!getOffline().get(editionId)) return;
+  const first = cautions(surroundings(), null)[0];
+  if (!first || first.key === "may-clear") return;
+  try {
+    if (localStorage.getItem("books.download-note") === first.key) return;
+    localStorage.setItem("books.download-note", first.key);
+  } catch {
+    // No storage: say it each time.
+  }
+  showToast({ title: first.title, detail: first.detail }, { key: "download-note", seconds: 25 });
+}
 
 const EditDetails = lazy(() => import("./EditDetails").then((module) => ({ default: module.EditDetails })));
 
@@ -153,6 +171,7 @@ export function WorkSheet({ work }: { work: Work }) {
                           onClick={() =>
                             void getOffline()
                               .download(work, edition.id)
+                              .then(() => downloadedNote(edition.id))
                               .catch((error) =>
                                 showToast({
                                   title: "The download did not finish",

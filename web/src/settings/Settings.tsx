@@ -7,6 +7,7 @@ import { setAppearance, useAppearance, type Appearance } from "../appearance";
 import { goBack } from "../router";
 import { formatSize } from "../library/data";
 import { closeOffline, getOffline, useKept } from "../offline";
+import { cautions, checkKept, room, surroundings, usePersisted, type Room } from "../offline/space";
 import { getApi, signOut, useSession } from "../session";
 import { install, useInstallState } from "./install";
 import { BackIcon } from "../ui/icons";
@@ -233,10 +234,12 @@ function InstallCard() {
   if (state.kind === "installed" || state.kind === "unavailable") return null;
   const how: Record<typeof state.kind, string> = {
     ready: "Opens in its own window, from your home screen, dock or start menu.",
-    ios: "In Safari, tap Share, then Add to Home Screen.",
+    ios: window.isSecureContext
+      ? "In Safari, tap Share, then Add to Home Screen."
+      : "In Safari, tap Share, then Add to Home Screen. This address is plain HTTP, so it will open in Safari and need the server in reach; from an HTTPS address it opens in its own window and works offline.",
     "mac-safari": "In Safari, choose File, then Add to Dock.",
     insecure:
-      "Browsers only install apps from an HTTPS address. Open the reader through one (see the server's install guide) to add it to your home screen.",
+      "Browsers only install apps from an HTTPS address, and this one is plain HTTP. Open the reader through HTTPS (a reverse proxy, or Tailscale Serve; see the server's install guide) to add it to your home screen and use it offline.",
   };
   return (
     <section className="card">
@@ -259,8 +262,15 @@ function InstallCard() {
 function Downloads() {
   const kept = Object.values(useKept());
   const bytes = kept.reduce((sum, each) => sum + each.bytes, 0);
+  const persisted = usePersisted();
+  const [space, setSpace] = useState<Room | null>(null);
+  useEffect(() => {
+    void checkKept();
+    void room().then(setSpace);
+  }, [bytes]);
+  const warnings = cautions(surroundings(), persisted);
   return (
-    <section className="card">
+    <section className="card" aria-label="Downloads">
       <h3>Downloads</h3>
       <div className="row">
         <div className="label">
@@ -270,6 +280,8 @@ function Downloads() {
           <small>
             Download a book or audiobook from its page in the library to open it without a connection. Your place and
             highlights sync when you are back online.
+            {space && space.allowed > 0 && ` The browser allows Books about ${formatSize(Math.max(0, space.allowed - space.used))} more on this device.`}
+            {persisted === true && " It has agreed to keep downloads until you remove them."}
           </small>
         </div>
         {kept.length > 0 && (
@@ -278,6 +290,14 @@ function Downloads() {
           </button>
         )}
       </div>
+      {warnings.map((warning) => (
+        <div className="row caution" key={warning.key} role="note">
+          <div className="label">
+            {warning.title}
+            <small>{warning.detail}</small>
+          </div>
+        </div>
+      ))}
     </section>
   );
 }

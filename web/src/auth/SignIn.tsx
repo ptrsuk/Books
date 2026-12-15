@@ -8,7 +8,8 @@ type Found = { url: string; info: ServerInfo };
 
 /** Asks a URL whether a Books server lives there. */
 async function probe(url: string, signal?: AbortSignal): Promise<Found> {
-  const info = await new Api(url).info(signal);
+  // Ten seconds is plenty for a server that is there; a wrong address on a home network just hangs.
+  const info = await new Api(url).request<ServerInfo>("GET", "/info", undefined, { signal, timeoutMs: 10_000 });
   if (info.name !== "books-server") throw new Error("not a Books server");
   return { url, info };
 }
@@ -20,6 +21,9 @@ function explain(error: unknown, url: string): string {
     return error.message;
   }
   if (error instanceof NetworkError) {
+    if (error.timedOut) {
+      return "Nothing answered at that address in time. Check the address and port, that the server is running, and that this device is on the same network as it (or on your VPN).";
+    }
     if (window.location.protocol === "https:" && url.startsWith("http://")) {
       return "This page is on HTTPS, so the browser will not let it talk to a server on plain HTTP. Use the server's HTTPS address, or open the reader from the server itself.";
     }

@@ -1318,3 +1318,12 @@ a {
     min-width: 40px;
   }
 }
+
+/* Something the reader should know before relying on this. */
+.row.caution {
+  background: color-mix(in srgb, #d99a1c 13%, transparent);
+}
+.row.caution .label small {
+  color: var(--text);
+  opacity: 0.86;
+}

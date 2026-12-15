@@ -33,10 +33,56 @@ export class ApiError extends Error {
 
 /** The request never got an answer: offline, wrong address, or blocked. */
 export class NetworkError extends Error {
-  constructor(readonly url: string) {
-    super("The server could not be reached.");
+  constructor(
+    readonly url: string,
+    /** The server was given time and said nothing, rather than refusing at once. */
+    readonly timedOut = false,
+  ) {
+    super(timedOut ? "The server did not answer in time." : "The server could not be reached.");
     this.name = "NetworkError";
   }
+}
+
+/** How long an ordinary request may take before it is given up. */
+export const REQUEST_TIMEOUT_MS = 20_000;
+/** How long a download may go without a single byte arriving. */
+export const STALL_TIMEOUT_MS = 30_000;
+/** How many times a download that was cut off picks up where it stopped. */
+const RESUMES = 4;
+
+/**
+ * A signal that aborts when the caller's does or when `ms` have passed, and
+ * says which. A phone that has wandered out of Wi-Fi range does not refuse a
+ * request: it leaves it hanging, for minutes if nothing gives up.
+ */
+function deadline(ms: number, outer?: AbortSignal) {
+  const control = new AbortController();
+  let timedOut = false;
+  let timer = window.setTimeout(() => {
+    timedOut = true;
+    control.abort();
+  }, ms);
+  const follow = () => control.abort();
+  if (outer?.aborted) control.abort();
+  else outer?.addEventListener("abort", follow, { once: true });
+  return {
+    signal: control.signal,
+    get timedOut() {
+      return timedOut;
+    },
+    /** Starts the clock again: something arrived. */
+    again() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timedOut = true;
+        control.abort();
+      }, ms);
+    },
+    done() {
+      window.clearTimeout(timer);
+      outer?.removeEventListener("abort", follow);
+    },
+  };
 }
 
 /**
@@ -96,9 +142,22 @@ export class Api {
     method: string,
     path: string,
     body?: unknown,
-    init: { signal?: AbortSignal; keepalive?: boolean } = {},
+    init: { signal?: AbortSignal; keepalive?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     const url = this.url(path);
+    const { timeoutMs = REQUEST_TIMEOUT_MS, signal, ...rest } = init;
+    const limit = deadline(timeoutMs, signal);
+    try {
+      return await this.answer<T>(url, method, body, { ...rest, signal: limit.signal });
+    } catch (error) {
+      if (limit.timedOut) throw new NetworkError(url, true);
+      throw error;
+    } finally {
+      limit.done();
+    }
+  }
+
+  private async answer<T>(url: string, method: string, body: unknown, init: RequestInit): Promise<T> {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -187,7 +246,8 @@ export class Api {
   devices = () => this.request<Device[]>("GET", "/devices");
   removeDevice = (id: string) => this.request<void>("DELETE", `/devices/${id}`);
 
-  works = () => this.request<WorkList>("GET", "/works");
+  // A big library is tens of megabytes, which a slow line needs time for.
+  works = () => this.request<WorkList>("GET", "/works", undefined, { timeoutMs: 120_000 });
   work = (id: string) => this.request<Work>("GET", `/works/${id}`);
   /** Administrators: change a work's details (only the fields given), or unlock it. */
   editWork = (id: string, changes: Record<string, unknown>) => this.request<Work>("PATCH", `/works/${id}`, changes);
@@ -256,38 +316,89 @@ export class Api {
   /** Downloads a whole file, reporting progress as a fraction when known. */
   async download(path: string, onProgress?: (fraction: number) => void, signal?: AbortSignal) {
     const url = this.url(path);
-    let response: Response;
-    try {
-      // Not from the browser's cache: with no word from the server on how
-      // long a file stays good, browsers guess, and hand back the old file
-      // after it has changed. What is worth keeping is kept by the app.
-      response = await fetch(url, { headers: this.authHeaders, signal, cache: "no-store" });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
-      throw new NetworkError(url);
-    }
-    if (!response.ok) {
-      if (response.status === 401) this.onUnauthorized?.();
-      throw new ApiError(response.status, "http_error", `The server answered ${response.status}.`);
-    }
-    const total = Number(response.headers.get("Content-Length")) || 0;
-    if (!response.body) return new Uint8Array(await response.arrayBuffer());
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
+    /** The whole file, once its length is known; until then, the pieces. */
+    let whole: Uint8Array | null = null;
+    let pieces: Uint8Array[] = [];
     let received = 0;
+    let total = 0;
+    let failures = 0;
+    /** Which version of the file the first answer was, so a resume never joins two versions. */
+    let version: string | null = null;
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      received += value.length;
-      // A proxy may compress the body, so the length is only a guide.
-      if (total) onProgress?.(Math.min(1, received / total));
+      const limit = deadline(STALL_TIMEOUT_MS, signal);
+      try {
+        // Not from the browser's cache: with no word from the server on how
+        // long a file stays good, browsers guess, and hand back the old file
+        // after it has changed. What is worth keeping is kept by the app.
+        const response: Response = await fetch(url, {
+          headers: { ...this.authHeaders, ...(received > 0 ? { Range: `bytes=${received}-`, ...(version ? { "If-Range": version } : {}) } : {}) },
+          signal: limit.signal,
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          if (response.status === 401) this.onUnauthorized?.();
+          throw new ApiError(response.status, "http_error", `The server answered ${response.status}.`);
+        }
+        if (received > 0 && response.status !== 206) {
+          // The server sent the file from the start again: begin again with it.
+          whole = null;
+          pieces = [];
+          received = 0;
+        }
+        if (received === 0) {
+          // A proxy may compress the body, so the length is only trusted when it does not.
+          const length = Number(response.headers.get("Content-Length")) || 0;
+          total = length;
+          version = response.headers.get("ETag");
+          whole = length > 0 && !response.headers.get("Content-Encoding") ? new Uint8Array(length) : null;
+        }
+        if (!response.body) {
+          const rest = new Uint8Array(await response.arrayBuffer());
+          if (whole && received + rest.length <= whole.length) whole.set(rest, received);
+          else {
+            if (whole) pieces = [whole.subarray(0, received)];
+            whole = null;
+            pieces.push(rest);
+          }
+          received += rest.length;
+        } else {
+          const reader = response.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            limit.again();
+            if (whole && received + value.length <= whole.length) whole.set(value, received);
+            else {
+              // More than promised: fall back to keeping the pieces.
+              if (whole) pieces = [whole.slice(0, received)];
+              whole = null;
+              pieces.push(value);
+            }
+            received += value.length;
+            if (total) onProgress?.(Math.min(1, received / total));
+          }
+        }
+        if (whole && received < whole.length) throw new TypeError("cut short");
+        break;
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        // Stopped by the caller, not by the clock.
+        if (signal?.aborted) throw error instanceof DOMException ? error : new DOMException("Stopped", "AbortError");
+        failures += 1;
+        if (failures > RESUMES) throw new NetworkError(url, limit.timedOut);
+        // Give a dropped connection a moment to come back, then carry on from where it stopped.
+        await new Promise((resolve) => window.setTimeout(resolve, 1000 * failures));
+        if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
+      } finally {
+        limit.done();
+      }
     }
+    if (whole) return whole;
     const bytes = new Uint8Array(received);
     let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
+    for (const piece of pieces) {
+      bytes.set(piece, offset);
+      offset += piece.length;
     }
     return bytes;
   }

@@ -1,6 +1,7 @@
 import type { Api } from "../api/client";
 import type { Edition, Work } from "../api/types";
 import { Store } from "../store";
+import { askToKeep, FULL_MESSAGE, isFull, isTooLarge, room, TOO_LARGE_MESSAGE, tooBig } from "./space";
 
 // Books kept on this device. The files live in IndexedDB, which (unlike the
 // Cache API and service workers) also works on a plain-HTTP home network.
@@ -118,7 +119,12 @@ export class OfflineStore {
     const stored = await done(
       db.transaction(FILES).objectStore(FILES).get(fileKey(editionId, part)) as IDBRequest<Stored | Blob | undefined>,
     );
-    if (!stored) return undefined;
+    if (!stored) {
+      // The record says kept and the file is gone: the browser cleared it
+      // (Safari does after a week away). Stop saying it is here.
+      void this.remove(editionId).catch(() => {});
+      return undefined;
+    }
     // Copies kept by earlier versions were stored as Blobs.
     if (stored instanceof Blob) return { bytes: await stored.arrayBuffer(), type: stored.type };
     return stored;
@@ -138,7 +144,11 @@ export class OfflineStore {
     this.setFraction(editionId, 0);
     try {
       // Ask the browser not to clear this under storage pressure; it may say no.
-      void navigator.storage?.persist?.().catch(() => false);
+      void askToKeep();
+      // Better to say now that it will not fit than after a long download.
+      const size = work.editions.find((edition) => edition.id === editionId)?.size ?? 0;
+      const short = tooBig(size, await room());
+      if (short) throw new Error(short);
       const fetched = await this.fetchFiles(editionId, editionId, abort);
       const record: KeptEdition = { id: editionId, work, ...fetched, savedAt: Date.now() };
       const db = await this.database();
@@ -148,7 +158,10 @@ export class OfflineStore {
       this.kept.set((all) => ({ ...all, [editionId]: record }));
     } catch (error) {
       await this.clear(editionId).catch(() => {});
-      if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (isFull(error)) throw new Error(FULL_MESSAGE);
+      if (isTooLarge(error)) throw new Error(TOO_LARGE_MESSAGE);
+      throw error;
     } finally {
       this.stopped(editionId);
     }
@@ -230,7 +243,11 @@ export class OfflineStore {
         abort.signal,
       );
       const write = db.transaction(FILES, "readwrite");
-      const copy = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+      // The download is usually one buffer of exactly the file: store that, not a second copy of it.
+      const copy =
+        data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+          ? (data.buffer as ArrayBuffer)
+          : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
       write.objectStore(FILES).put({ bytes: copy, type: each.mime } satisfies Stored, fileKey(keyBase, each.part));
       await finished(write);
       before += each.size;

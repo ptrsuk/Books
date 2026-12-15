@@ -401,7 +401,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             {
               id: "search-hit",
               locator: at,
-              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#ff9f2e" : "#f0730c", enforceContrast: false },
+              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#e9966a" : "#b4532a", enforceContrast: false },
             },
           ]
         : [],

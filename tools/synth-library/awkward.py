@@ -13,7 +13,7 @@ tracks, many chapter marks, uncommon formats, or are damaged.
 
 Everything is generated; nothing is downloaded. Python 3.9+, no packages.
 """
-import os, random, shutil, struct, subprocess, sys, zipfile, zlib
+import os, random, shutil, struct, subprocess, sys, urllib.parse, zipfile, zlib
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -52,6 +52,10 @@ XHTML = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="
 def page(title, body, lang="en", direction="ltr", head=""):
     return XHTML.format(title=title, body=body, lang=lang, dir=direction, head=head)
 
+def href(name):
+    """A file name as it must appear in a link: percent-encoded, safe inside XML."""
+    return urllib.parse.quote(name, safe="/")
+
 def path_for(author, title, ext="epub"):
     d = os.path.join(ROOT, author, title)
     os.makedirs(d, exist_ok=True)
@@ -67,7 +71,7 @@ def epub(author, title, chapters, *, lang="en", version="3.0", extra_meta="", sp
     manifest, spine = [], []
     for i, (name, heading, _) in enumerate(chapters):
         props = ' properties="svg mathml"' if "<svg" in chapters[i][2] or "<math" in chapters[i][2] else ""
-        manifest.append(f'<item id="c{i}" href="{name.replace(" ", "%20")}" media-type="application/xhtml+xml"{props}/>')
+        manifest.append(f'<item id="c{i}" href="{href(name)}" media-type="application/xhtml+xml"{props}/>')
         spine.append(f'<itemref idref="c{i}"{(itemref_attrs or {}).get(i, "")}/>')
     for i, name in enumerate(files):
         kind = {"png": "image/png", "css": "text/css", "svg": "image/svg+xml", "jpg": "image/jpeg"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
@@ -98,7 +102,7 @@ def epub(author, title, chapters, *, lang="en", version="3.0", extra_meta="", sp
             z.writestr(pre + name, data)
         if toc:
             def entries(items):
-                return "".join(f'<li><a href="{n.replace(" ", "%20")}">{h}</a></li>' for n, h, _ in items)
+                return "".join(f'<li><a href="{href(n)}">{h}</a></li>' for n, h, _ in items)
             if nested_toc:
                 groups = [chapters[i:i + 5] for i in range(0, len(chapters), 5)]
                 ol = "".join(f'<li><a href="{g[0][0]}">Part {k + 1}</a><ol>{entries(g)}</ol></li>' for k, g in enumerate(groups))
@@ -106,7 +110,7 @@ def epub(author, title, chapters, *, lang="en", version="3.0", extra_meta="", sp
                 ol = entries(chapters)
             z.writestr(pre + "nav.xhtml", page("Contents", f'<nav epub:type="toc"><h1>Contents</h1><ol>{ol}</ol></nav>', lang))
             z.writestr(pre + "toc.ncx", '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>' +
-                       "".join(f'<navPoint id="n{i}" playOrder="{i + 1}"><navLabel><text>{h}</text></navLabel><content src="{n.replace(" ", "%20")}"/></navPoint>'
+                       "".join(f'<navPoint id="n{i}" playOrder="{i + 1}"><navLabel><text>{h}</text></navLabel><content src="{href(n)}"/></navPoint>'
                                for i, (n, h, _) in enumerate(chapters)) + "</navMap></ncx>")
     return out
 
@@ -180,10 +184,7 @@ odd = [("part one/chapter 1.xhtml", "Spaces", page("Spaces", f"<h1>Spaces in the
        ("часть/глава-2.xhtml", "Cyrillic", page("Cyrillic", f"<h1>Кириллица</h1><p>{para()}</p>" * 6)),
        ("a+b&c (d)#1.xhtml", "Punctuation", page("Punctuation", f"<h1>Punctuation</h1><p>{para()}</p>" * 6)),
        ("deep/er/and/deeper/still/c4.xhtml", "Deep folders", page("Deep", f"<h1>Deep</h1><p>{para()}</p>" * 6))]
-try:
-    epub(A, "Odd File Names", odd)
-except Exception as e:  # the generator's own href escaping is deliberately naive
-    print("odd names skipped:", e)
+epub(A, "Odd File Names", odd)
 
 # 9. Chapters that are not well-formed XML (many real books), and ones that are missing.
 tag_soup = "<html><head><title>Soup</title></head><body><h1>Tag soup<p>An unclosed paragraph<br>a bare break &nbsp; an entity &copy; " \

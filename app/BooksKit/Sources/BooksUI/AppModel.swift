@@ -545,7 +545,11 @@ public final class AppModel {
             return AVURLAsset(url: local)
         }
         let request = api.trackRequest(editionID: editionID, index: track)
-        return AVURLAsset(url: request.url!, options: ["AVURLAssetHTTPHeaderFieldsKey": api.authorizationHeader])
+        var options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": api.authorizationHeader]
+        // The address has no file extension, and some formats (FLAC) are not
+        // recognised from the stream alone, so say what the server said it is.
+        if let mime = player.tracks.first(where: { $0.index == track })?.mime { options[AVURLAssetOverrideMIMETypeKey] = mime }
+        return AVURLAsset(url: request.url!, options: options)
     }
 
     /// Opens the player on an audiobook, continuing from the saved position.

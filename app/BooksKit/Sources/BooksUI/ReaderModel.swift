@@ -157,6 +157,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
          saveInk: @escaping (Int, Data?, Data?) -> Void = { _, _, _ in }) {
         self.saveInk = saveInk
         self.editionID = editionID
+        #if DEBUG
+        ReaderDebug.countLive(1)
+        #endif
         self.file = file
         self.db = db
         self.save = save
@@ -164,6 +167,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     deinit {
+        #if DEBUG
+        ReaderDebug.countLive(-1)
+        #endif
         annotationTask?.cancel()
         searchTask?.cancel()
         inkTask?.cancel()
@@ -188,9 +194,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     // MARK: Opening
 
+    private static let damaged = "This file is damaged or is not a real book file. Replace it on the server, then download it again."
+
     func open(savedProgress: ProgressRow?) async {
         guard !opened else { return }
         opened = true
+        #if DEBUG
+        ReaderDebug.current = self
+        #endif
         guard let url = FileURL(url: file) else {
             state = .failed("The downloaded file is missing.")
             return
@@ -204,18 +215,35 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         switch await retriever.retrieve(url: url) {
         case .success(let found): asset = found
         case .failure(let error):
-            state = .failed("This file could not be read. \(error.localizedDescription)")
+            _ = error // the library's own wording is no use to a reader
+            state = .failed(Self.damaged)
             return
         }
         let publication: Publication
         switch await opener.open(asset: asset, allowUserInteraction: false, sender: nil) {
         case .success(let opened): publication = opened
         case .failure(let error):
-            state = .failed("This book could not be opened. \(error.localizedDescription)")
+            _ = error
+            state = .failed(Self.damaged)
             return
         }
         guard !publication.isRestricted else {
             state = .failed("This book is protected by DRM and can't be opened here.")
+            return
+        }
+        // A damaged book can open with nothing in it, which the page view cannot survive.
+        // Chapters scrambled by a scheme this app has no key for would show as noise.
+        // (Embedded fonts are often lightly obfuscated; that is not copy protection.)
+        let scrambled = publication.readingOrder.contains { link in
+            guard let algorithm = link.properties.encryption?.algorithm else { return false }
+            return !algorithm.contains("idpf.org/2008/embedding") && !algorithm.contains("ns.adobe.com/pdf/enc#RC")
+        }
+        guard !scrambled else {
+            state = .failed("This book is protected by DRM and can't be opened here.")
+            return
+        }
+        guard !publication.readingOrder.isEmpty else {
+            state = .failed("This book has no pages. The file may be damaged.")
             return
         }
         self.publication = publication
@@ -577,7 +605,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 guard case .success(let page) = await iterator.next(), let page else { return }
                 guard !Task.isCancelled, let self else { return }
                 let start = self.searchHits.count
-                self.searchHits += page.locators.enumerated().map { SearchHit(id: start + $0.offset, locator: $0.element) }
+                // One chapter can hold tens of thousands of matches; keep to the limit.
+                self.searchHits += page.locators.prefix(500 - start).enumerated().map { SearchHit(id: start + $0.offset, locator: $0.element) }
             }
         }
     }
@@ -733,6 +762,11 @@ public enum ReaderDebug {
     /// The message shown when the open book could not be opened; nil otherwise.
     public static var failure: String? { if case .failed(let message)? = current?.state { return message } else { return nil } }
     public static var hasReader: Bool { current != nil }
+    /// How many readers exist right now; more than one after closing a book means one was not let go.
+    public static var live: Int { liveLock.withLock { liveCount } }
+    private static let liveLock = NSLock()
+    nonisolated(unsafe) private static var liveCount = 0
+    nonisolated static func countLive(_ change: Int) { liveLock.withLock { liveCount += change } }
     public static var isPDF: Bool { current?.isPDF ?? false }
     public static var percent: Double { current?.percent ?? -1 }
     public static var contentsCount: Int { current?.contents.count ?? -1 }

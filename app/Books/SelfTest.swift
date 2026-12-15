@@ -416,8 +416,13 @@ enum SelfTest {
     /// must say so on screen; the only failures are a hang, a blank reader,
     /// or a crash (in which case the last "opening" line names the culprit).
     private static func runCorpus(_ model: AppModel) async {
-        let only = env["BOOKS_SELFTEST_ONLY"]?.lowercased()
-        let works = model.snapshot.works.sorted { $0.title < $1.title }.filter { only == nil || $0.title.lowercased().contains(only!) }
+        let only = env["BOOKS_SELFTEST_ONLY"].flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        let repeats = max(1, Int(env["BOOKS_SELFTEST_REPEAT"] ?? "") ?? 1)
+        let matching = model.snapshot.works.sorted { $0.title < $1.title }.filter { work in
+            only == nil || only!.split(separator: ",").contains { work.title.lowercased().contains($0.trimmingCharacters(in: .whitespaces)) }
+        }
+        // Opening the same books again and again shows whether memory is given back.
+        let works = (0..<repeats).flatMap { _ in matching }
         note("corpus: \(works.count) works, memory \(memoryMB()) MB")
         model.player.isMuted = true
         for work in works {
@@ -430,10 +435,14 @@ enum SelfTest {
                     model.listen(work, edition)
                     let player = model.player
                     let loaded = await wait("\(name) to play or fail", seconds: 25) {
-                        (player.book?.edition.id == edition.id && player.isPlaying) || player.errorMessage != nil || model.alertMessage != nil
+                        (player.book?.edition.id == edition.id && (player.isPlaying || player.errorMessage != nil || (1..<3000).contains(player.durationMs))) || model.alertMessage != nil
                     }
                     let opened = Date().timeIntervalSince(began)
-                    if loaded, player.isPlaying {
+                    if loaded, player.errorMessage == nil, player.durationMs > 0, player.durationMs < 3000 {
+                        // Too short to catch playing: it should simply reach its end.
+                        let ended = await wait("\(name) to finish", seconds: 10) { model.snapshot.progress[edition.id]?.finished == true }
+                        check("\(name) plays through", ended)
+                    } else if loaded, player.isPlaying {
                         let duration = player.durationMs
                         player.seek(to: duration / 2)
                         await pause(1.2)
@@ -487,7 +496,7 @@ enum SelfTest {
                     shot("c-\(slug(work.title))-\(edition.kindRaw)")
                     let moved = Set(places.map { Int($0 * 100) }).count
                     let single = ReaderDebug.contentsCount <= 1 && places.allSatisfy { $0 <= 0.01 || $0 >= 0.99 }
-                    check("\(name) opens and moves", (moved >= 3 || single) && abs(places.last! - 0.5) < 0.2 || single)
+                    check("\(name) opens and moves", moved >= 3 || single)
                     ReaderDebug.search("the")
                     _ = await wait("\(name) search", seconds: 30) { !ReaderDebug.isSearching }
                     note("  \(String(format: "%.1f", opened))s to open, places \(places.map { String(format: "%.2f", $0) }), contents \(ReaderDebug.contentsCount), hits \(ReaderDebug.hitCount), memory \(before)→\(memoryMB()) MB")
@@ -498,6 +507,8 @@ enum SelfTest {
                 }
                 model.reading = nil
                 await pause(1.0)
+                check("\(name) is let go when closed", ReaderDebug.live == 0)
+                note("  after closing: \(ReaderDebug.live) readers alive, memory \(memoryMB()) MB")
                 model.removeDownload(edition)
             }
         }

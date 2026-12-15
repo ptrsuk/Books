@@ -260,7 +260,59 @@ public final class AppDatabase: Sendable {
                 t.column("updated_at", .integer).notNull()
             }
         }
+        m.registerMigration("v6-states") { db in
+            try db.create(table: "state") { t in
+                t.primaryKey("work_id", .text)
+                t.column("json", .text).notNull()
+                t.column("updated_at", .integer).notNull()
+                t.column("dirty", .boolean).notNull().defaults(to: false)
+            }
+        }
         return m
+    }
+
+    // MARK: Book states (shelf and rating)
+
+    private static func writeState(_ db: Database, _ row: StateRow, dirty: Bool) throws {
+        let json = String(decoding: try JSONEncoder().encode(row), as: UTF8.self)
+        try db.execute(sql: "INSERT OR REPLACE INTO state (work_id, json, updated_at, dirty) VALUES (?, ?, ?, ?)",
+                       arguments: [row.workID, json, row.updatedAt, dirty])
+    }
+
+    static func states(_ db: Database, where condition: String = "1", limit: Int = 100_000) throws -> [StateRow] {
+        try String.fetchAll(db, sql: "SELECT json FROM state WHERE \(condition) LIMIT ?", arguments: [limit])
+            .compactMap { try? JSONDecoder().decode(StateRow.self, from: Data($0.utf8)) }
+    }
+
+    /// Saves what the user just said about a book, to be sent with the next sync.
+    public func saveLocalState(_ row: StateRow) throws {
+        try writer.write { db in
+            var row = row
+            // Never older than what it replaces, or the change would lose to itself.
+            if let stored = try Int64.fetchOne(db, sql: "SELECT updated_at FROM state WHERE work_id = ?", arguments: [row.workID]) {
+                row.updatedAt = max(row.updatedAt, stored + 1)
+            }
+            try Self.writeState(db, row, dirty: true)
+        }
+    }
+
+    public func state(workID: String) throws -> StateRow? {
+        try writer.read { db in try Self.states(db, where: "work_id = '" + workID.replacingOccurrences(of: "'", with: "''") + "'").first }
+    }
+
+    public func dirtyStates(limit: Int) throws -> [StateRow] {
+        try writer.read { db in try Self.states(db, where: "dirty", limit: limit) }
+    }
+
+    public func settlePushedState(sent: StateRow, current: StateRow?) throws {
+        try writer.write { db in
+            guard let stored = try Int64.fetchOne(db, sql: "SELECT updated_at FROM state WHERE work_id = ?", arguments: [sent.workID]) else { return }
+            if let current, MergeRule.wins(incoming: current.updatedAt, over: stored) {
+                try Self.writeState(db, current, dirty: false)
+            } else if stored == sent.updatedAt {
+                try db.execute(sql: "UPDATE state SET dirty = 0 WHERE work_id = ?", arguments: [sent.workID])
+            }
+        }
     }
 
     // MARK: Reading sessions (kept only until the server has them)
@@ -486,7 +538,8 @@ public final class AppDatabase: Sendable {
     /// Applies rows from a pull with the shared merge rule. Returns the rows
     /// that replaced what was stored.
     public func applyPulled(progress: [ProgressRow], annotations: [AnnotationRow],
-                            collections: [CollectionRow] = [], ink: [InkRow] = [], seq: Int64) throws -> [ProgressRow] {
+                            collections: [CollectionRow] = [], ink: [InkRow] = [],
+                            states: [StateRow] = [], seq: Int64) throws -> [ProgressRow] {
         let encoder = JSONEncoder()
         return try writer.write { db in
             var applied: [ProgressRow] = []
@@ -518,6 +571,10 @@ public final class AppDatabase: Sendable {
                     try StoredInk(editionID: row.editionID, page: row.page, updatedAt: row.updatedAt, deleted: row.deleted,
                                   dirty: false, needsFetch: !row.deleted, data: row.deleted ? nil : stored?.data, preview: nil).save(db)
                 }
+            }
+            for row in states {
+                let stored = try Int64.fetchOne(db, sql: "SELECT updated_at FROM state WHERE work_id = ?", arguments: [row.workID])
+                if MergeRule.wins(incoming: row.updatedAt, over: stored) { try Self.writeState(db, row, dirty: false) }
             }
             try Self.setValue(db, .syncSeq, String(seq))
             try Self.setValue(db, .lastSyncAt, String(Date().millis))
@@ -689,7 +746,7 @@ public final class AppDatabase: Sendable {
 
     public func eraseAll() throws {
         try writer.write { db in
-            for table in ["work", "edition_detail", "progress", "annotation", "collection", "ink", "session", "download", "kv"] {
+            for table in ["work", "edition_detail", "progress", "annotation", "collection", "ink", "session", "state", "download", "kv"] {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
         }
@@ -703,6 +760,8 @@ public final class AppDatabase: Sendable {
         public var progress: [String: ProgressRow] = [:]
         public var downloads: [String: DownloadSummary] = [:]
         public var collections: [CollectionRow] = []
+        /// What the user has said about each book, by work id.
+        public var states: [String: StateRow] = [:]
         public var lastSyncAt: Millis = 0
         /// Changes made here that the server has not had yet.
         public var waiting = 0
@@ -716,8 +775,9 @@ public final class AppDatabase: Sendable {
             s.progress = try Self.progress(db)
             s.downloads = try Self.downloads(db)
             s.collections = try Self.collections(db)
+            s.states = Dictionary(try Self.states(db).map { ($0.workID, $0) }, uniquingKeysWith: { a, _ in a })
             s.lastSyncAt = try Self.value(db, .lastSyncAt).flatMap(Int64.init) ?? 0
-            for table in ["progress", "annotation", "collection", "ink"] {
+            for table in ["progress", "annotation", "collection", "ink", "state"] {
                 s.waiting += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table) WHERE dirty") ?? 0
             }
             return s

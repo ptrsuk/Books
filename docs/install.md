@@ -195,6 +195,7 @@ release.
 | --- | --- |
 | `denied` or `unauthorized` when pulling the image | The repository is private: see the note at the top. |
 | The page does not load | Check `docker compose ps` and `docker compose logs books`. Another program may already use port 8080: change the left side of `"8080:8080"`. |
+| The container shows as **unhealthy** (`docker ps`, or the Docker page on Unraid) | The server is running but cannot do its work. `docker inspect --format '{{json .State.Health.Log}}' books` (or open `http://<address>:8080/api/ready`) names the check: `library` missing, unreadable or empty means the books folder is not mounted where the container expects it; `data` not writable means `/config` is read-only, full, or owned by someone else. |
 | The library is empty | The left side of the `/library` volume is wrong, or the container's user cannot read it. `docker compose exec books ls /library` shows what the server sees. |
 | `permission denied` on `/config` in the log | Set `PUID` and `PGID` to the owner of the data folder (99 and 100 on Unraid). |
 | New files do not appear | Network shares often do not report changes. Press **Scan now** on the admin page; a full scan also runs every 24 hours (`SCAN_INTERVAL_HOURS`). |

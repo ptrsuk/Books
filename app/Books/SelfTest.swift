@@ -95,6 +95,11 @@ enum SelfTest {
         _ = await wait("library") { !model.snapshot.works.isEmpty }
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
         if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
+        await pause(2.5)
+        shot("02-home")
+        note("home: continuing \(model.continuing.count), wanted \(model.wanted.count), recently added \(model.recentlyAdded.count)")
+        check("the app opens on Home with something to show", model.tab == .home && (!model.recentlyAdded.isEmpty || !model.continuing.isEmpty))
+        model.tab = .library
         await pause(1.5)
         shot("02-library")
 
@@ -382,6 +387,26 @@ enum SelfTest {
         model.tab = .settings
         await pause(4)
         shot("09-settings")
+        // A shelf and a rating: set, shown on the book's page, sent, and taken back.
+        if let work = model.snapshot.works.first(where: { model.shelf(of: $0) == nil }) {
+            model.setShelf(.want, for: work)
+            model.setRating(3.5, for: work)
+            model.tab = .library
+            model.libraryPath = [work.id]
+            _ = await wait("the shelf to be saved", seconds: 15) { model.shelf(of: work) == .want && model.rating(of: work) == 3.5 }
+            _ = await wait("the shelf to be sent", seconds: 15) { model.snapshot.waiting == 0 }
+            await pause(1)
+            shot("09b-shelf-and-rating")
+            check("a book can be shelved and rated", model.shelf(of: work) == .want && model.rating(of: work) == 3.5 && model.snapshot.waiting == 0)
+            model.setRating(nil, for: work)
+            model.setShelf(nil, for: work)
+            _ = await wait("the shelf to be cleared", seconds: 15) { model.shelf(of: work) == nil && model.rating(of: work) == nil }
+            _ = await wait("the clearing to be sent", seconds: 15) { model.snapshot.waiting == 0 }
+            check("the shelf and rating can be taken back", model.shelf(of: work) == nil && model.rating(of: work) == nil)
+            model.libraryPath = []
+            model.tab = .settings
+            await pause(1)
+        }
         // The server adds up the time spent; the screen shows it.
         let stats = await model.stats(days: 30)
         note("stats: read \(stats?.total.readMs ?? -1) ms, listened \(stats?.total.listenMs ?? -1) ms, days \(stats?.days.count ?? -1), books \(stats?.books.count ?? -1)")
@@ -565,6 +590,9 @@ enum SelfTest {
         note("library: \(count) works after \(String(format: "%.1f", Date().timeIntervalSince(began)))s, memory \(memoryMB()) MB")
         check("a large library loads", count > 0)
         await pause(2)
+        shot("l-00-home")
+        model.tab = .library
+        await pause(1.5)
         shot("l-01-library")
         let works = model.snapshot.works
         for (index, work) in [works.first, works[safe: works.count / 2], works.last].compactMap({ $0 }).enumerated() {

@@ -42,6 +42,7 @@ private final class TestDevice {
     }
 
     func signOut() async {
+        try? await api.clearOwnSessions() // reading time made by a test is not the user's
         try? await api.logout()
         try? FileManager.default.removeItem(at: files.root)
     }
@@ -355,6 +356,73 @@ struct LiveServerTests {
         #expect(stats.books.isEmpty == false)
 
         await phone.signOut()
+    }
+
+    @Test func aShelfAndARatingReachTheOtherDevice() async throws {
+        let phone = try await TestDevice(name: "test-state-phone")
+        let pad = try await TestDevice(name: "test-state-pad")
+        let work = try #require(try await pad.api.works().works.last)
+        let now = Date().millis
+
+        try pad.db.saveLocalState(StateRow(workID: work.id, status: "want", rating: 4.5, updatedAt: now))
+        await pad.sync.syncNow()
+        #expect(try pad.db.dirtyStates(limit: 10).isEmpty)
+        await phone.sync.syncNow()
+        #expect(try phone.db.state(workID: work.id)?.status == "want")
+        #expect(try phone.db.state(workID: work.id)?.rating == 4.5)
+
+        // Clearing sends nulls, and the other device sees no shelf and no rating.
+        try phone.db.saveLocalState(StateRow(workID: work.id, status: nil, rating: nil, updatedAt: now + 10))
+        await phone.sync.syncNow()
+        await pad.sync.syncNow()
+        let cleared = try #require(try pad.db.state(workID: work.id))
+        #expect(cleared.status == nil && cleared.rating == nil)
+        await phone.signOut()
+        await pad.signOut()
+    }
+
+    @Test func searchFindsWordBeginningsInEveryField() throws {
+        func work(_ title: String, _ author: String, series: String? = nil, narrator: String? = nil, about: String? = nil) throws -> Work {
+            var edition: [String: Any] = ["id": "e-" + title, "work_id": title, "kind": "audio"]
+            if let narrator { edition["narrators"] = [narrator] }
+            var json: [String: Any] = ["id": title, "title": title, "authors": [author], "editions": [edition]]
+            json["series"] = series
+            json["description"] = about
+            return try JSONDecoder().decode(Work.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let works = [
+            try work("Moby-Dick", "Herman Melville", about: "A whale and a captain."),
+            try work("Germinal", "Émile Zola", series: "Les Rougon-Macquart"),
+            try work("The Whale Road", "A. Writer", narrator: "Dick Hill"),
+        ]
+        func titles(_ query: String) -> [String] { LibrarySearch.search(works, for: query).map(\.work.title) }
+        #expect(titles("mob dic") == ["Moby-Dick"])
+        #expect(titles("emile zola") == ["Germinal"])
+        #expect(titles("rougon") == ["Germinal"])
+        // Title beats description; a narrator is found too.
+        #expect(titles("whale") == ["The Whale Road", "Moby-Dick"])
+        #expect(titles("dick") == ["Moby-Dick", "The Whale Road"])
+        #expect(titles("oby") == [])
+        #expect(LibrarySearch.search(works, for: "captain").first?.matched == ["description"])
+        #expect(titles("  ").count == 3)
+    }
+
+    @Test func theShelfRuleMatchesTheDocument() {
+        func position(_ percent: Double, finished: Bool = false, at: Millis) -> ProgressRow {
+            ProgressRow(editionID: "e", locator: .null, percent: percent, finished: finished, updatedAt: at)
+        }
+        func state(_ status: String?, at: Millis) -> StateRow { StateRow(workID: "w", status: status, updatedAt: at) }
+        #expect(Shelf.of(state: nil, positions: []) == nil)
+        #expect(Shelf.of(state: nil, positions: [position(0.2, at: 1)]) == .reading)
+        #expect(Shelf.of(state: nil, positions: [position(0.2, at: 1), position(1, finished: true, at: 2)]) == .finished)
+        #expect(Shelf.of(state: state(nil, at: 9), positions: [position(0.2, at: 1)]) == .reading)
+        #expect(Shelf.of(state: state("finished", at: 1), positions: [position(0.1, at: 5)]) == .finished)
+        #expect(Shelf.of(state: state("want", at: 5), positions: [position(0.1, at: 1)]) == .want)
+        #expect(Shelf.of(state: state("want", at: 5), positions: [position(0.1, at: 9)]) == .reading)
+        #expect(Shelf.of(state: state("dropped", at: 5), positions: [position(0.1, at: 9)]) == .reading)
+        #expect(Shelf.of(state: state("dropped", at: 5), positions: [position(0.1, at: 1)]) == .dropped)
+        #expect(Shelf.of(state: state("reading", at: 5), positions: [position(1, finished: true, at: 9)]) == .finished)
+        #expect(Shelf.of(state: state("reading", at: 5), positions: [position(1, finished: true, at: 1)]) == .reading)
     }
 
     @Test func aDeviceCanBeSignedOutFromAnother() async throws {

@@ -704,3 +704,46 @@ async fn an_ebook_and_audiobook_alone_in_a_folder_are_one_title() {
         1
     );
 }
+
+#[tokio::test]
+async fn readiness_says_what_is_wrong() {
+    let server = TestServer::new().await;
+    // Public, and fine before anything is set up or scanned.
+    let ready = server.call(Method::GET, "/api/ready", None, None).await;
+    assert_eq!(ready.status, StatusCode::OK, "{:?}", ready.json());
+    assert_eq!(
+        ready.json()["checks"],
+        serde_json::json!({ "database": "ok", "library": "ok", "data": "ok" })
+    );
+    assert_eq!(ready.json()["scanning"], false);
+
+    fill_library(&server.library());
+    server.scan().await;
+    let ready = server.call(Method::GET, "/api/ready", None, None).await;
+    assert_eq!(ready.status, StatusCode::OK);
+
+    // The share is not mounted: the folder is there but empty.
+    let away = server.library().with_file_name("library-away");
+    std::fs::rename(server.library(), &away).unwrap();
+    std::fs::create_dir(server.library()).unwrap();
+    let ready = server.call(Method::GET, "/api/ready", None, None).await;
+    assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready.json()["status"], "unavailable");
+    assert_eq!(ready.json()["checks"]["library"], "empty");
+    // No paths in a public answer.
+    assert!(!String::from_utf8_lossy(&ready.bytes).contains("library-away"));
+
+    // The folder is gone altogether.
+    std::fs::remove_dir(server.library()).unwrap();
+    let ready = server.call(Method::GET, "/api/ready", None, None).await;
+    assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready.json()["checks"]["library"], "missing");
+
+    // Back again.
+    std::fs::rename(&away, server.library()).unwrap();
+    let ready = server.call(Method::GET, "/api/ready", None, None).await;
+    assert_eq!(ready.status, StatusCode::OK);
+    // Being alive is a different question and was never in doubt.
+    let health = server.call(Method::GET, "/api/health", None, None).await;
+    assert_eq!(health.status, StatusCode::OK);
+}

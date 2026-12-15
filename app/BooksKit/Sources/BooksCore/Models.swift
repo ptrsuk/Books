@@ -359,6 +359,7 @@ struct PushBody: Encodable {
     var collections: [CollectionRow] = []
     var ink: [InkUpload] = []
     var sessions: [SessionRow] = []
+    var states: [StateRow] = []
 
     private struct PushedCollection: Encodable {
         let row: CollectionRow
@@ -372,7 +373,7 @@ struct PushBody: Encodable {
         let row: AnnotationRow
         func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
     }
-    enum CodingKeys: String, CodingKey { case progress, annotations, collections, ink, sessions }
+    enum CodingKeys: String, CodingKey { case progress, annotations, collections, ink, sessions, states }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(progress.map(PushedProgress.init), forKey: .progress)
@@ -381,6 +382,7 @@ struct PushBody: Encodable {
         try c.encode(ink, forKey: .ink)
         // Left out when empty, so a server from before sessions is not surprised.
         if !sessions.isEmpty { try c.encode(sessions, forKey: .sessions) }
+        if !states.isEmpty { try c.encode(states, forKey: .states) }
     }
 }
 
@@ -402,6 +404,7 @@ public struct PushResponse: Codable, Sendable {
     /// Absent on servers from before collections existed.
     public var collections: [PushResult<CollectionRow>]?
     public var ink: [PushResult<InkRow>]?
+    public var states: [PushResult<StateRow>]?
 }
 
 public struct PullResponse: Codable, Sendable {
@@ -409,11 +412,12 @@ public struct PullResponse: Codable, Sendable {
     public var annotations: [AnnotationRow]
     public var collections: [CollectionRow]?
     public var ink: [InkRow]?
+    public var states: [StateRow]?
     public var seq: Int64
     public var hasMore: Bool
     public var libraryVersion: Int64
     enum CodingKeys: String, CodingKey {
-        case progress, annotations, collections, ink, seq
+        case progress, annotations, collections, ink, states, seq
         case hasMore = "has_more"
         case libraryVersion = "library_version"
     }

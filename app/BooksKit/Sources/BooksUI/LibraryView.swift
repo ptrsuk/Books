@@ -19,6 +19,7 @@ struct LibraryView: View {
 
     enum Status: String, CaseIterable, Identifiable {
         case any = "Any", unread = "Not started", started = "In progress", finished = "Finished"
+        case want = "Want to read", dropped = "Gave up"
         var id: String { rawValue }
     }
 
@@ -54,9 +55,6 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                if search.isEmpty, !continuing.isEmpty {
-                    continueRow
-                }
                 Picker("Show", selection: $filter) {
                     ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -101,7 +99,7 @@ struct LibraryView: View {
                 WorkDetailView(workID: id).environment(model)
             }
         }
-        .searchable(text: $search, prompt: "Title, author or series")
+        .searchable(text: $search, prompt: "Title, author, series or narrator")
         .refreshable { await model.refreshNow() }
         .alert("New collection", isPresented: $creating) {
             TextField("Name", text: $newName)
@@ -200,14 +198,12 @@ struct LibraryView: View {
         case .unread: works = works.filter { state(of: $0) == .unread }
         case .started: works = works.filter { state(of: $0) == .started }
         case .finished: works = works.filter { state(of: $0) == .finished }
+        case .want: works = works.filter { state(of: $0) == .want }
+        case .dropped: works = works.filter { state(of: $0) == .dropped }
         }
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        if !query.isEmpty {
-            works = works.filter {
-                $0.title.lowercased().contains(query)
-                    || $0.authorLine.lowercased().contains(query)
-                    || ($0.series?.lowercased().contains(query) ?? false)
-            }
+        // Best match first while searching, whatever the sort order says.
+        if !LibrarySearch.words(search).isEmpty {
+            return LibrarySearch.search(works, for: search).map(\.work)
         }
         switch sort {
         case .title: break // stored in title order
@@ -219,10 +215,13 @@ struct LibraryView: View {
 
     /// How far the user has got with a work, across its editions.
     private func state(of work: Work) -> Status {
-        let rows = work.editions.compactMap { model.snapshot.progress[$0.id] }
-        if rows.contains(where: \.finished) { return .finished }
-        if rows.contains(where: { $0.percent > 0.001 }) { return .started }
-        return .unread
+        switch model.shelf(of: work) {
+        case .want: return .want
+        case .reading: return .started
+        case .finished: return .finished
+        case .dropped: return .dropped
+        case nil: return .unread
+        }
     }
 
     /// The grid: when grouping, a series of two or more books becomes one
@@ -248,91 +247,6 @@ struct LibraryView: View {
 
     private func added(_ work: Work) -> Millis {
         work.editions.compactMap(\.addedAt).max() ?? work.createdAt ?? 0
-    }
-
-    /// Started and not finished, most recent first.
-    private var continuing: [(work: Work, edition: Edition, progress: ProgressRow)] {
-        model.continuing.map { ($0.work, $0.edition, $0.progress) }
-    }
-
-    private func resume(_ work: Work, _ edition: Edition) {
-        model.focus(window)
-        edition.kind == .audio ? model.listen(work, edition) : model.openBook(work, edition)
-    }
-
-    /// The book the user was in last, large, with one button to carry on.
-    private func hero(_ item: (work: Work, edition: Edition, progress: ProgressRow)) -> some View {
-        HStack(spacing: 16) {
-            CoverView(work: item.work).frame(height: 132)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.edition.kind == .audio ? "Keep listening" : "Keep reading")
-                    .font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(.secondary)
-                Text(item.work.title).font(.system(.title3, design: .serif).weight(.semibold)).lineLimit(2)
-                Text(item.work.authorLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                Spacer(minLength: 4)
-                HStack(spacing: 12) {
-                    Button { resume(item.work, item.edition) } label: {
-                        Label(item.edition.kind == .audio ? "Listen" : "Read",
-                              systemImage: item.edition.kind == .audio ? "play.fill" : "book.fill")
-                            .padding(.horizontal, 6)
-                    }
-                    .buttonStyle(.glassProminent)
-                    ProgressView(value: item.progress.percent).tint(.accentColor).frame(maxWidth: 160)
-                    Text("\(Int((item.progress.percent * 100).rounded()))%")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .frame(maxWidth: 560, alignment: .leading)
-        .background {
-            LinearGradient(colors: [Color(hue: item.work.hue, saturation: 0.45, brightness: 0.6).opacity(0.55),
-                                    Color(hue: item.work.hue + 0.08, saturation: 0.35, brightness: 0.4).opacity(0.25)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        }
-        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
-        .padding(.horizontal)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var continueRow: some View {
-        let items = continuing
-        return VStack(alignment: .leading, spacing: 14) {
-            if let first = items.first { hero(first) }
-            if items.count > 1 {
-                Text("Continue").font(.title3.weight(.semibold)).padding(.horizontal)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(items.dropFirst(), id: \.edition.id) { item in
-                        Button {
-                            resume(item.work, item.edition)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                CoverView(work: item.work)
-                                    .frame(height: 150)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        Image(systemName: item.edition.kind == .audio ? "headphones" : "book")
-                                            .font(.caption.weight(.semibold))
-                                            .padding(6)
-                                            .glassEffect()
-                                            .padding(5)
-                                    }
-                                ProgressView(value: item.progress.percent).tint(.accentColor)
-                                Text("\(Int((item.progress.percent * 100).rounded()))%")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                            .frame(width: 104)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Continue \(item.edition.kind == .audio ? "listening to" : "reading") \(item.work.title), \(Int((item.progress.percent * 100).rounded())) percent through")
-                    }
-                }
-                .padding(.horizontal)
-            }
-        }
     }
 
     @ViewBuilder private var emptyState: some View {

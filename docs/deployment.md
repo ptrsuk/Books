@@ -46,7 +46,7 @@ All settings are environment variables and all are optional.
 | `METADATA_LOOKUP` | off | `openlibrary` fills in missing descriptions and covers from Open Library. This sends titles and authors to openlibrary.org; see [Online metadata lookup](#online-metadata-lookup). |
 | `PAIR_FORMATS` | `true` | After each scan, join an ebook and its audiobook that sit in different folders under slightly different titles into one title. See [Library layout](#library-layout). |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
-| `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
+| `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers and tables of contents. Only of interest when running the server outside Docker (see `server/README.md`); without it PDFs keep title, author and page count but have no cover. |
 | `WEB_DIR` | set in the image | Folder holding the built web reader, served at the server's address. Unset, the server is API only. |
 | `CORS_ORIGINS` | none | Only for a web reader hosted somewhere else: the sites allowed to call the API, comma separated (`https://reader.example.org`), or `*`. |
 | `LOG_LEVEL` | `info` | For example `debug`, or `info,books_server=debug`. |

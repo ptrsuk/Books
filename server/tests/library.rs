@@ -229,6 +229,84 @@ async fn covers_files_and_ranges_are_served() {
     let beyond = server.send(ranged("bytes=999999-")).await;
     assert_eq!(beyond.status, StatusCode::RANGE_NOT_SATISFIABLE);
 
+    // Resuming a download: the tag says whether the file is still the same.
+    let tag = part.headers[header::ETAG].to_str().unwrap().to_string();
+    assert!(tag.starts_with('"') && tag.ends_with('"'));
+    assert_eq!(tail.headers[header::ETAG], tag.as_str());
+    let with = |name: header::HeaderName, value: &str, range: Option<&str>| {
+        let mut builder = Request::builder()
+            .uri(format!("/api/editions/{audio_id}/tracks/0"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(name, value);
+        if let Some(range) = range {
+            builder = builder.header(header::RANGE, range);
+        }
+        builder.body(Body::empty()).unwrap()
+    };
+    let resumed = server
+        .send(with(header::IF_RANGE, &tag, Some("bytes=100-")))
+        .await;
+    assert_eq!(resumed.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(resumed.bytes, &audio_bytes[100..]);
+    let changed = server
+        .send(with(
+            header::IF_RANGE,
+            "\"another-file\"",
+            Some("bytes=100-"),
+        ))
+        .await;
+    assert_eq!(changed.status, StatusCode::OK);
+    assert_eq!(changed.bytes, audio_bytes);
+    let same = server.send(with(header::IF_NONE_MATCH, &tag, None)).await;
+    assert_eq!(same.status, StatusCode::NOT_MODIFIED);
+    assert!(same.bytes.is_empty());
+    let other = server
+        .send(with(header::IF_NONE_MATCH, "\"another-file\"", None))
+        .await;
+    assert_eq!(other.status, StatusCode::OK);
+
+    // Each track carries a fingerprint; one file means it is the edition's.
+    let detail = server
+        .get(&format!("/api/editions/{audio_id}"), &token)
+        .await;
+    let detail_tag = detail.headers[header::ETAG].to_str().unwrap().to_string();
+    let detail = detail.json();
+    assert_eq!(detail["tracks"][0]["hash"], detail["file_hash"]);
+
+    // Details and library pages answer "nothing changed" to their own tag.
+    for path in [
+        format!("/api/editions/{audio_id}"),
+        format!("/api/works/{work_id}"),
+        "/api/works?limit=10".to_string(),
+    ] {
+        let first = server.get(&path, &token).await;
+        assert_eq!(first.status, StatusCode::OK);
+        let tag = first.headers[header::ETAG].to_str().unwrap().to_string();
+        let again = server
+            .send(
+                Request::builder()
+                    .uri(&path)
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header(header::IF_NONE_MATCH, &tag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(again.status, StatusCode::NOT_MODIFIED, "{path}");
+        assert!(again.bytes.is_empty());
+    }
+    let stale = server
+        .send(
+            Request::builder()
+                .uri(format!("/api/works/{work_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::IF_NONE_MATCH, &detail_tag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::OK);
+
     // A single-file audiobook is also available as a plain file.
     let whole = server
         .get(&format!("/api/editions/{audio_id}/file"), &token)
@@ -414,6 +492,9 @@ async fn pdf_metadata_cover_and_outline() {
     assert_eq!(paper["authors"], serde_json::json!(["Pat Paper"]));
     let pdf = edition(paper, "pdf");
     assert_eq!(pdf["has_cover"], true);
+    assert_eq!(pdf["problem"], serde_json::Value::Null);
+    let pages = pdf["pages"].as_i64().unwrap();
+    assert_eq!(pages, 1);
     let id = pdf["id"].as_str().unwrap();
     let cover = server
         .get(&format!("/api/editions/{id}/cover"), &token)
@@ -453,6 +534,26 @@ async fn alignment_maps_are_stored_per_edition_pair() {
         .call(Method::PUT, &path, Some(&admin), Some(body.clone()))
         .await;
     assert_eq!(put.status, StatusCode::NO_CONTENT);
+
+    // Both editions now say what they are lined up with, in the list and
+    // on their own, and the library counts as changed.
+    assert_eq!(edition(both, "epub")["aligned_with"], serde_json::json!([]));
+    let relisted = server.get("/api/works", &admin).await.json();
+    assert!(relisted["library_version"].as_i64() > list["library_version"].as_i64());
+    let both_now = work(&relisted, "The Test Audiobook");
+    assert_eq!(
+        edition(both_now, "epub")["aligned_with"],
+        serde_json::json!([audio])
+    );
+    assert_eq!(
+        edition(both_now, "audio")["aligned_with"],
+        serde_json::json!([epub])
+    );
+    let one = server
+        .get(&format!("/api/editions/{audio}"), &admin)
+        .await
+        .json();
+    assert_eq!(one["aligned_with"], serde_json::json!([epub]));
 
     let got = server.get(&path, &admin).await.json();
     assert_eq!(got["format"], "sentences-v1");
@@ -508,6 +609,11 @@ async fn alignment_maps_are_stored_per_edition_pair() {
         server.get(&path, &admin).await.status,
         StatusCode::NOT_FOUND
     );
+    let one = server
+        .get(&format!("/api/editions/{audio}"), &admin)
+        .await
+        .json();
+    assert_eq!(one["aligned_with"], serde_json::json!([]));
 }
 
 #[tokio::test]

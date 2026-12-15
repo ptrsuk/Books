@@ -276,6 +276,8 @@ struct Prepared {
     meta: Extracted,
     /// Already scaled and encoded, so storing it is only a file write.
     cover: Option<covers::Rendered>,
+    /// Why the book cannot be used, if it cannot: see migration 0010.
+    problem: Option<&'static str>,
 }
 
 /// Blocking: read one candidate's metadata and fingerprint.
@@ -285,11 +287,29 @@ fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prep
         Kind::Pdf => extract::extract_pdf(&candidate.path, pdfium.as_deref()),
         Kind::Audio => extract::extract_audio(&candidate.tracks, candidate.is_folder),
     };
-    // A file we cannot parse is still listed, under its file name.
+    // A file we cannot parse is still listed, under its file name, and
+    // marked so that apps do not offer to open it.
+    let mut problem = None;
     let mut meta = meta.unwrap_or_else(|e| {
         tracing::warn!("{e:#}");
-        Extracted::default()
+        problem = Some("unreadable");
+        Extracted {
+            mime: match candidate.kind {
+                Kind::Epub => Some("application/epub+zip".into()),
+                Kind::Pdf => Some("application/pdf".into()),
+                Kind::Audio => candidate.tracks.first().map(|t| extract::audio_mime(t)),
+            },
+            ..Default::default()
+        }
     });
+    if candidate.kind == Kind::Audio && problem.is_none() {
+        let silent = meta.tracks.iter().filter(|t| t.duration_ms <= 0).count();
+        if silent == meta.tracks.len() {
+            problem = Some("unreadable");
+        } else if silent > 0 {
+            problem = Some("damaged");
+        }
+    }
     if let Some(dir) = &candidate.sidecar_dir {
         sidecar::apply(dir, &mut meta);
     }
@@ -332,6 +352,7 @@ fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prep
         authors,
         meta,
         cover,
+        problem,
     })
 }
 
@@ -552,8 +573,8 @@ async fn apply(
     sqlx::query(
         "INSERT INTO edition (id, work_id, kind, path, file_hash, size, mtime, mime, duration_ms,
                               narrators, publisher, published, identifier, has_cover, added_at,
-                              updated_at, missing_since)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                              updated_at, cover_from_lookup, problem, pages, missing_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT (id) DO UPDATE SET
             work_id = excluded.work_id, path = excluded.path, file_hash = excluded.file_hash,
             size = excluded.size, mtime = excluded.mtime, mime = excluded.mime,
@@ -563,7 +584,8 @@ async fn apply(
             updated_at = excluded.updated_at, missing_since = NULL,
             kosync_digest = CASE WHEN edition.file_hash = excluded.file_hash
                                  THEN edition.kosync_digest END,
-            cover_from_lookup = ?",
+            cover_from_lookup = excluded.cover_from_lookup, problem = excluded.problem,
+            pages = excluded.pages",
     )
     .bind(&edition_id)
     .bind(&work_id)
@@ -582,6 +604,8 @@ async fn apply(
     .bind(now)
     .bind(now)
     .bind(looked_up)
+    .bind(p.problem)
+    .bind(p.meta.pages)
     .execute(&mut *tx)
     .await?;
 
@@ -591,8 +615,8 @@ async fn apply(
         .await?;
     for (idx, track) in p.meta.tracks.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO audio_track (edition_id, idx, path, title, size, duration_ms, mime)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO audio_track (edition_id, idx, path, title, size, duration_ms, mime, hash)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&edition_id)
         .bind(idx as i64)
@@ -601,6 +625,7 @@ async fn apply(
         .bind(track.size)
         .bind(track.duration_ms)
         .bind(&track.mime)
+        .bind(&track.hash)
         .execute(&mut *tx)
         .await?;
     }

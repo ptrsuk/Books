@@ -171,7 +171,8 @@ async fn a_worker_takes_a_job_through_to_a_stored_map() {
     assert_eq!(
         reading,
         json!({ "matched": true, "href": "OEBPS/chapter2.xhtml", "progression": 0.0,
-                "audio_ms": 90000, "distance": 10000 })
+                "audio_ms": 90000, "distance": 10000, "distance_unit": "ms",
+                "confident": true })
     );
     let listening = s
         .get(
@@ -182,8 +183,10 @@ async fn a_worker_takes_a_job_through_to_a_stored_map() {
         .json();
     assert_eq!(listening["audio_ms"], 40000);
     assert_eq!(listening["distance"], 250);
+    assert_eq!(listening["distance_unit"], "chars");
+    assert_eq!(listening["confident"], true);
     let before = s.get(&format!("{base}?audio_ms=5"), &f.reader).await.json();
-    assert_eq!(before, json!({ "matched": false }));
+    assert_eq!(before, json!({ "matched": false, "confident": false }));
     let unknown = s
         .get(
             &format!("{base}?href=nope.xhtml&progression=0.5"),

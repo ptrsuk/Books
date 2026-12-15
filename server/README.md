@@ -16,8 +16,13 @@ Optional at run time:
 
 - PDFium (`PDFIUM_LIB_PATH=/path/to/libpdfium.so`, from
   [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases)):
-  PDF titles, covers and outlines. Without it PDFs are listed by file name.
-  Included in the Docker image.
+  PDF covers and outlines. Without it PDFs still get their title, author
+  and page count (read by a plain Rust reader), but no cover and no table of
+  contents. Included in the Docker image. On a Mac, take
+  `pdfium-mac-arm64.tgz` (or `pdfium-mac-x64.tgz`) from that page, unpack
+  it, and set `PDFIUM_LIB_PATH=/path/to/lib/libpdfium.dylib`; if macOS
+  refuses to load it, clear the download flag with
+  `xattr -d com.apple.quarantine /path/to/lib/libpdfium.dylib`.
 - `ffprobe` (from ffmpeg) on the `PATH`: chapter markers in containers the
   server does not parse itself. M4B/M4A and MP3 chapters need nothing extra.
 

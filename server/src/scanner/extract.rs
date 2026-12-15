@@ -34,6 +34,8 @@ pub struct TrackInfo {
     pub size: i64,
     pub duration_ms: i64,
     pub mime: String,
+    /// Fingerprint of this file, `None` if it could not be read.
+    pub hash: Option<String>,
 }
 
 /// Cover art before normalisation.
@@ -55,6 +57,8 @@ pub struct Extracted {
     pub published: Option<String>,
     pub identifier: Option<String>,
     pub duration_ms: Option<i64>,
+    /// Pages of a PDF.
+    pub pages: Option<i64>,
     pub mime: Option<String>,
     pub cover: Option<Cover>,
     pub chapters: Vec<ChapterInfo>,
@@ -370,6 +374,7 @@ pub fn extract_audio(files: &[PathBuf], is_folder: bool) -> anyhow::Result<Extra
             size,
             duration_ms,
             mime: audio_mime(path),
+            hash: quick_hash(path).ok(),
         });
         total_ms += duration_ms;
         if first.is_none() {
@@ -471,13 +476,14 @@ mod pdf {
             .as_ref()
     }
 
+    /// `Ok(false)` when PDFium is not installed and nothing was read.
     pub fn extract(
         path: &Path,
         lib_path: Option<&Path>,
         out: &mut Extracted,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let Some(lock) = pdfium(lib_path) else {
-            return Ok(());
+            return Ok(false);
         };
         let pdfium = lock.lock().unwrap_or_else(|e| e.into_inner());
         let doc = pdfium
@@ -491,6 +497,7 @@ mod pdf {
             .map(|a| split_people(&a))
             .unwrap_or_default();
         out.description = tag(PdfDocumentMetadataTagType::Subject);
+        out.pages = Some(doc.pages().len() as i64);
 
         for bookmark in doc.bookmarks().iter() {
             let Some(title) = bookmark.title().and_then(clean) else {
@@ -519,7 +526,28 @@ mod pdf {
                 out.cover = Some(Cover::Decoded(image));
             }
         }
-        Ok(())
+        Ok(true)
+    }
+}
+
+/// Title, author and page count without PDFium, for machines that do not
+/// have it (a development Mac, a build without the `pdf` feature). No cover
+/// and no table of contents. Failing here does not make the file a bad PDF:
+/// this reader is the less forgiving of the two.
+fn extract_pdf_plainly(path: &Path, out: &mut Extracted) {
+    match lopdf::Document::load_metadata(path) {
+        Ok(meta) => {
+            out.title = meta.title.as_deref().and_then(clean);
+            out.authors = meta
+                .author
+                .as_deref()
+                .and_then(clean)
+                .map(|a| split_people(&a))
+                .unwrap_or_default();
+            out.description = meta.subject.as_deref().and_then(clean);
+            out.pages = Some(i64::from(meta.page_count)).filter(|n| *n > 0);
+        }
+        Err(e) => tracing::warn!("reading PDF {} without PDFium: {e}", path.display()),
     }
 }
 
@@ -528,13 +556,42 @@ pub fn extract_pdf(path: &Path, pdfium_lib_path: Option<&Path>) -> anyhow::Resul
         mime: Some("application/pdf".into()),
         ..Default::default()
     };
+    // Checked without PDFium, so that a file that is not a PDF at all is
+    // found on every platform.
+    let mut head = [0u8; 1024];
+    let read = File::open(path)
+        .and_then(|mut f| read_up_to(&mut f, &mut head))
+        .map_err(|e| anyhow::anyhow!("reading PDF {}: {e}", path.display()))?;
+    anyhow::ensure!(
+        head[..read].windows(5).any(|w| w == b"%PDF-"),
+        "reading PDF {}: not a PDF file",
+        path.display()
+    );
+    // A whole PDF ends with an end-of-file mark; a download that was cut
+    // short does not.
+    let mut tail = [0u8; 4096];
+    let read = File::open(path)
+        .and_then(|mut f| {
+            let size = f.metadata()?.len();
+            f.seek(SeekFrom::Start(size.saturating_sub(tail.len() as u64)))?;
+            read_up_to(&mut f, &mut tail)
+        })
+        .map_err(|e| anyhow::anyhow!("reading PDF {}: {e}", path.display()))?;
+    anyhow::ensure!(
+        tail[..read].windows(5).any(|w| w == b"%%EOF"),
+        "reading PDF {}: the file is cut short",
+        path.display()
+    );
     #[cfg(feature = "pdf")]
-    if let Err(e) = pdf::extract(path, pdfium_lib_path, &mut out) {
-        // Still list the file; the title falls back to its name.
-        tracing::warn!("{e:#}");
-    }
+    let done = pdf::extract(path, pdfium_lib_path, &mut out)?;
     #[cfg(not(feature = "pdf"))]
-    let _ = (path, pdfium_lib_path);
+    let done = {
+        let _ = pdfium_lib_path;
+        false
+    };
+    if !done {
+        extract_pdf_plainly(path, &mut out);
+    }
     Ok(out)
 }
 
@@ -550,6 +607,25 @@ mod tests {
             ["A B", "C D", "E F", "G"]
         );
         assert_eq!(split_people("Sanderson, Brandon"), ["Sanderson, Brandon"]);
+    }
+
+    #[test]
+    fn a_pdf_is_read_without_pdfium() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/paper.pdf");
+        let mut out = Extracted::default();
+        extract_pdf_plainly(&path, &mut out);
+        assert_eq!(out.title.as_deref(), Some("A Test Paper"));
+        assert_eq!(out.authors, ["Pat Paper"]);
+        assert_eq!(out.pages, Some(1));
+
+        let dir = tempfile::tempdir().unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        let cut = dir.path().join("cut.pdf");
+        std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
+        assert!(extract_pdf(&cut, None).is_err());
+        let other = dir.path().join("page.pdf");
+        std::fs::write(&other, b"<html>404</html>").unwrap();
+        assert!(extract_pdf(&other, None).is_err());
     }
 
     #[test]

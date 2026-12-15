@@ -1,0 +1,100 @@
+//! Files that are in the library but are not usable books.
+
+mod common;
+
+use std::fs;
+
+use axum::http::StatusCode;
+use common::{copy_fixture, write_epub, TestServer};
+use serde_json::Value;
+
+async fn problems_by_title(server: &TestServer, token: &str) -> Vec<(String, String, Value)> {
+    let list = server.get("/api/works?limit=100", token).await.json();
+    let mut out: Vec<(String, String, Value)> = list["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|w| {
+            w["editions"].as_array().unwrap().iter().map(|e| {
+                (
+                    w["title"].as_str().unwrap().to_string(),
+                    e["kind"].as_str().unwrap().to_string(),
+                    e["problem"].clone(),
+                )
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[tokio::test]
+async fn unusable_files_are_listed_and_marked() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    let root = server.library();
+
+    write_epub(&root.join("Good Book.epub"), "Good Book", "An Author");
+    let good = fs::read(root.join("Good Book.epub")).unwrap();
+    fs::write(root.join("Cut Short.epub"), &good[..good.len() / 3]).unwrap();
+    fs::write(root.join("Empty Book.epub"), b"").unwrap();
+    fs::write(root.join("Not A Book.epub"), b"just some text").unwrap();
+    fs::write(root.join("Empty Paper.pdf"), b"").unwrap();
+    fs::write(root.join("Web Page.pdf"), b"<html>not found</html>").unwrap();
+    fs::write(root.join("Empty Listen.m4b"), b"").unwrap();
+    copy_fixture("track1.mp3", &root.join("Half There/1.mp3"));
+    fs::write(root.join("Half There/2.mp3"), b"").unwrap();
+    copy_fixture("track1.mp3", &root.join("All There/1.mp3"));
+    copy_fixture("track2.mp3", &root.join("All There/2.mp3"));
+    for name in ["Half There", "All There"] {
+        fs::write(
+            root.join(name).join("metadata.json"),
+            serde_json::json!({ "title": name }).to_string(),
+        )
+        .unwrap();
+    }
+    let summary = server.scan().await;
+    assert_eq!(summary.errors, 0);
+
+    let found = problems_by_title(&server, &token).await;
+    let expect =
+        |title: &str, kind: &str, problem: Value| (title.to_string(), kind.to_string(), problem);
+    let unreadable = || Value::from("unreadable");
+    assert_eq!(
+        found,
+        [
+            expect("All There", "audio", Value::Null),
+            expect("Cut Short", "epub", unreadable()),
+            expect("Empty Book", "epub", unreadable()),
+            expect("Empty Listen", "audio", unreadable()),
+            expect("Empty Paper", "pdf", unreadable()),
+            expect("Good Book", "epub", Value::Null),
+            expect("Half There", "audio", Value::from("damaged")),
+            expect("Not A Book", "epub", unreadable()),
+            expect("Web Page", "pdf", unreadable()),
+        ]
+    );
+
+    let list = server.get("/api/library/problems", &token).await;
+    assert_eq!(list.status, StatusCode::OK);
+    let list = list.json();
+    let rows = list["problems"].as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+    assert!(rows[0]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("Cut Short.epub"));
+    assert_eq!(rows[0]["problem"], "unreadable");
+    assert_eq!(rows[0]["title"], "Cut Short");
+
+    // Replacing the file clears the mark.
+    fs::write(root.join("Empty Book.epub"), &good).unwrap();
+    server.scan().await;
+    let found = problems_by_title(&server, &token).await;
+    assert!(
+        found.iter().filter(|f| f.2.is_null()).count() >= 3,
+        "{found:?}"
+    );
+    let list = server.get("/api/library/problems", &token).await.json();
+    assert_eq!(list["problems"].as_array().unwrap().len(), 6);
+}

@@ -7,47 +7,87 @@ this file will say so.
 
 ## Unreleased
 
-Nothing has been released yet. The first release will contain:
+Nothing yet. Changes made after 0.1.0 go here.
+
+## 0.1.0 (not yet released)
+
+The first release: a server you run yourself for your ebooks and
+audiobooks, a web reader that comes with it, and an app for iPhone, iPad and
+Mac that you build and install yourself.
 
 ### Server
 
 - Library scanning for EPUB, PDF and audiobooks (M4B, MP3, M4A, FLAC, Opus),
   with chapters, covers, series, sidecar metadata files and manual
   corrections that survive rescans.
-- Accounts with revocable device tokens; optional sign-in by trusted proxy
-  header and by OpenID Connect.
-- Offline-first sync of reading and listening position, highlights, notes,
-  bookmarks, collections and handwritten ink, with a WebSocket nudge.
-- Reading stats: time read and listened by day and by book, and reading
-  streaks, from sessions the apps sync.
-- Home shelves (continue, recently added, finished, want to read) and a
-  synced per-person state for each book: want, reading, finished, dropped,
-  with an optional rating.
-- Full-text search of the library by title, author, series, narrator and
-  description.
-- A readiness check (`/api/ready`) behind the container's health status: an
-  unmounted library or an unwritable data folder shows as unhealthy.
-- Read and listen in step: alignment maps, a job queue for the optional
-  aligner container, and an API to jump between text and audio.
-- An ebook and its audiobook are shown as one title even when they sit in
-  different folders under slightly different titles or author spellings.
-- Optional lookup of missing descriptions and covers at Open Library (off
-  by default; it sends titles and authors to openlibrary.org).
+- An ebook and its audiobook are shown as one title, whether they share a
+  folder or sit in different folders under slightly different titles or
+  author spellings.
 - Files that are empty, cut short or not books are still listed but marked
   (`problem`), and administrators get a list of them.
+- Accounts with user names and passwords and revocable device tokens;
+  optional sign-in by trusted proxy header and by OpenID Connect; a
+  `reset-password` command.
+- Offline-first sync of reading and listening position, highlights, notes,
+  bookmarks, collections and handwritten ink, with a WebSocket nudge.
+- A synced per-person state for each book (want, reading, finished, dropped,
+  with an optional rating) and home shelves built from it: continue,
+  recently added, finished, want to read.
+- Reading stats: time read and listened by day and by book, and reading
+  streaks, from sessions the apps sync.
+- Full-text search of the library by title, author, series, narrator and
+  description.
+- Read and listen in step: alignment maps, a job queue for the optional
+  aligner container, and an API to jump between text and audio.
 - Resumable downloads (`Range`, `ETag`, `If-Range`), per-track fingerprints,
   and `304 Not Modified` for library pages and book details.
+- Per-book lists of highlights and notes, with Markdown export.
 - An optional OPDS catalogue for e-readers and other reading apps.
 - Optional KOReader progress sync: KOReader devices keep their place with a
   Books account, and with the Books apps for books in the library,
   matched by content or by file name.
-- An admin page, optional uploads, an optional Audiobookshelf-compatible
-  progress API, daily database snapshots with backup and restore commands.
-- Docker image for amd64 and arm64, a Docker Compose file and an Unraid
-  template.
+- Optional lookup of missing descriptions and covers at Open Library (off
+  by default; it sends titles and authors to openlibrary.org).
+- Optional uploads and an optional Audiobookshelf-compatible progress API,
+  both off by default.
+- An admin page for first-run setup, accounts, devices, scans and files with
+  problems.
+- Daily database snapshots, with backup and restore commands.
+- A readiness check (`/api/ready`) behind the container's health status: an
+  unmounted library or an unwritable data folder shows as unhealthy.
+- Docker image for amd64 and arm64, a Docker Compose file and Unraid
+  templates for the server and the aligner.
 
 ### Web reader
 
-- Library, EPUB reader with typography controls, PDF viewer and audiobook
-  player; highlights, notes, bookmarks, collections, search inside books,
-  offline downloads, and switching between reading and listening.
+- Library and collections.
+- EPUB reader with typography controls, page colours, columns and three
+  bundled fonts; PDF viewer; audiobook player with chapters, speed and a
+  sleep timer.
+- Highlights, notes and bookmarks in EPUBs and PDFs, and search inside both.
+- Downloads for offline use.
+- Switching between reading and listening at the same sentence.
+- Reading stats.
+- Sign-in with a password or, when the server offers it, single sign-on.
+
+### App for iPhone, iPad and Mac
+
+- Home screen, library with search, EPUB reader, PDF viewer and audiobook
+  player, with downloads and offline use, synced with the server and the
+  web reader.
+- Highlights, notes, bookmarks, collections, shelves and ratings; drawing on
+  PDF pages with Apple Pencil.
+- Switching between reading and listening at the same sentence.
+- Widgets, Siri and Shortcuts actions, CarPlay, and several windows on iPad
+  and the Mac.
+- Reading stats, and a list of signed-in devices with sign-out.
+- The app is not in the App Store: you build it with Xcode and sign it with
+  your own Apple ID (see `app/README.md`).
+
+### Not yet tried outside our own tests
+
+- Single sign-on against a real OpenID Connect provider.
+- OPDS and KOReader sync on a physical e-reader (they are tested against
+  KOReader's own code running without a screen).
+- The Open Library lookup against the live service.
+- The aligner running as a container on a NAS.

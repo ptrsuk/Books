@@ -57,7 +57,7 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
         </span>
       )}
       {badges && (
-        <span className="badges">
+        <span className="badges" aria-hidden="true">
           {kept && (
             <span className="badge" title="Downloaded">
               <DownloadedIcon />

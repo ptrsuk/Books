@@ -335,7 +335,10 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   <span className="caption">
                     <span className="title">{work.title}</span>
                     <span className="author">{work.authors.join(", ")}</span>
-                    <span className="visually-hidden">{work.editions.map((e) => kindLabel[e.kind]).join(" and ")}</span>
+                    <span className="visually-hidden">
+                      {work.editions.map((e) => kindLabel[e.kind]).join(" and ")}
+                      {work.editions.some((edition) => edition.id in kept) ? ", downloaded" : ""}
+                    </span>
                   </span>
                 </button>
               );

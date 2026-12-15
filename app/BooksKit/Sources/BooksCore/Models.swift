@@ -1,0 +1,318 @@
+import Foundation
+
+// The shapes in docs/api.md. Keys are spelled out (no automatic snake_case
+// conversion) so that locators, which are free-form JSON, are left alone.
+
+public struct ServerInfo: Codable, Equatable, Sendable {
+    public struct Auth: Codable, Equatable, Sendable {
+        public var password: Bool
+        public var trustedHeader: Bool
+        enum CodingKeys: String, CodingKey { case password; case trustedHeader = "trusted_header" }
+    }
+    public var name: String
+    public var version: String
+    public var apiVersion: Int
+    public var needsSetup: Bool
+    public var auth: Auth
+    enum CodingKeys: String, CodingKey {
+        case name, version, auth
+        case apiVersion = "api_version"
+        case needsSetup = "needs_setup"
+    }
+}
+
+public struct User: Codable, Equatable, Sendable {
+    public var id: String
+    public var username: String
+    public var displayName: String?
+    public var isAdmin: Bool
+    enum CodingKeys: String, CodingKey {
+        case id, username
+        case displayName = "display_name"
+        case isAdmin = "is_admin"
+    }
+    public var shownName: String { (displayName?.isEmpty == false ? displayName : nil) ?? username }
+}
+
+public struct LoginResponse: Codable, Sendable {
+    public var token: String
+    public var deviceID: String
+    public var user: User
+    enum CodingKeys: String, CodingKey { case token, user; case deviceID = "device_id" }
+}
+
+public struct Device: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var name: String?
+    public var platform: String?
+    public var createdAt: Millis?
+    public var lastSeenAt: Millis?
+    public var current: Bool
+    enum CodingKeys: String, CodingKey {
+        case id, name, platform, current
+        case createdAt = "created_at"
+        case lastSeenAt = "last_seen_at"
+    }
+}
+
+public enum EditionKind: String, Codable, Sendable, CaseIterable {
+    case epub, pdf, audio
+}
+
+public struct Track: Codable, Equatable, Hashable, Sendable {
+    public var index: Int
+    public var title: String?
+    public var size: Int64?
+    public var durationMs: Int64?
+    public var mime: String?
+    enum CodingKeys: String, CodingKey { case index, title, size, mime; case durationMs = "duration_ms" }
+}
+
+public struct Chapter: Codable, Equatable, Hashable, Sendable {
+    public var index: Int
+    public var title: String?
+    public var level: Int?
+    public var startMs: Int64?
+    public var href: String?
+    enum CodingKeys: String, CodingKey { case index, title, level, href; case startMs = "start_ms" }
+}
+
+public struct Edition: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var workID: String
+    /// Kept as text so an edition kind added by a newer server does not break decoding.
+    public var kindRaw: String
+    public var mime: String?
+    public var size: Int64?
+    public var fileHash: String?
+    public var durationMs: Int64?
+    public var narrators: [String]?
+    public var publisher: String?
+    public var published: String?
+    public var hasCover: Bool?
+    public var addedAt: Millis?
+    public var updatedAt: Millis?
+    /// Only present on `GET /api/works/{id}` and `GET /api/editions/{id}`.
+    public var tracks: [Track]?
+    public var chapters: [Chapter]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, mime, size, narrators, publisher, published, tracks, chapters
+        case workID = "work_id"
+        case kindRaw = "kind"
+        case fileHash = "file_hash"
+        case durationMs = "duration_ms"
+        case hasCover = "has_cover"
+        case addedAt = "added_at"
+        case updatedAt = "updated_at"
+    }
+
+    public var kind: EditionKind? { EditionKind(rawValue: kindRaw) }
+}
+
+public struct Work: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var sortTitle: String?
+    public var authors: [String]
+    public var series: String?
+    public var seriesIndex: Double?
+    public var description: String?
+    public var language: String?
+    public var coverEditionID: String?
+    public var createdAt: Millis?
+    public var updatedAt: Millis?
+    public var editions: [Edition]
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, authors, series, description, language, editions
+        case sortTitle = "sort_title"
+        case seriesIndex = "series_index"
+        case coverEditionID = "cover_edition_id"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    public var authorLine: String { authors.joined(separator: ", ") }
+    public func edition(_ kind: EditionKind) -> Edition? { editions.first { $0.kind == kind } }
+}
+
+public struct WorksResponse: Codable, Sendable {
+    public var total: Int
+    public var libraryVersion: Int64
+    public var works: [Work]
+    enum CodingKeys: String, CodingKey { case total, works; case libraryVersion = "library_version" }
+}
+
+// MARK: Sync rows
+
+public struct ProgressRow: Codable, Equatable, Sendable {
+    public var editionID: String
+    public var locator: JSON
+    public var percent: Double
+    public var finished: Bool
+    public var updatedAt: Millis
+    /// Set on rows that come from the server: the device that wrote the row.
+    public var deviceID: String?
+
+    public init(editionID: String, locator: JSON, percent: Double, finished: Bool, updatedAt: Millis, deviceID: String? = nil) {
+        self.editionID = editionID
+        self.locator = locator
+        self.percent = percent
+        self.finished = finished
+        self.updatedAt = updatedAt
+        self.deviceID = deviceID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case locator, percent, finished
+        case editionID = "edition_id"
+        case updatedAt = "updated_at"
+        case deviceID = "device_id"
+    }
+
+    /// The row as pushed: without the server-only fields.
+    public func encodeForPush(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(editionID, forKey: .editionID)
+        try c.encode(locator, forKey: .locator)
+        try c.encode(percent, forKey: .percent)
+        try c.encode(finished, forKey: .finished)
+        try c.encode(updatedAt, forKey: .updatedAt)
+    }
+}
+
+public struct AnnotationRow: Codable, Equatable, Sendable {
+    public var id: String
+    public var editionID: String
+    public var kind: String
+    public var locator: JSON
+    public var text: String?
+    public var color: String?
+    public var createdAt: Millis
+    public var updatedAt: Millis
+    public var deleted: Bool
+    public var deviceID: String?
+
+    public init(id: String = UUID().uuidString.lowercased(), editionID: String, kind: String, locator: JSON,
+                text: String? = nil, color: String? = nil, createdAt: Millis, updatedAt: Millis,
+                deleted: Bool = false, deviceID: String? = nil) {
+        self.id = id
+        self.editionID = editionID
+        self.kind = kind
+        self.locator = locator
+        self.text = text
+        self.color = color
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.deviceID = deviceID
+    }
+
+    public static let highlight = "highlight"
+    public static let note = "note"
+    public static let bookmark = "bookmark"
+
+    /// What the server needs; `device_id` is the server's to fill in.
+    func encodeForPush(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(editionID, forKey: .editionID)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(locator, forKey: .locator)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encodeIfPresent(color, forKey: .color)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(deleted, forKey: .deleted)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, locator, text, color, deleted
+        case editionID = "edition_id"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case deviceID = "device_id"
+    }
+}
+
+struct PushBody: Encodable {
+    var progress: [ProgressRow]
+    var annotations: [AnnotationRow]
+
+    private struct PushedProgress: Encodable {
+        let row: ProgressRow
+        func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
+    }
+    private struct PushedAnnotation: Encodable {
+        let row: AnnotationRow
+        func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
+    }
+    enum CodingKeys: String, CodingKey { case progress, annotations }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(progress.map(PushedProgress.init), forKey: .progress)
+        try c.encode(annotations.map(PushedAnnotation.init), forKey: .annotations)
+    }
+}
+
+public enum PushStatus: String, Codable, Sendable {
+    case applied, stale, rejected
+}
+
+public struct PushResult<Row: Codable & Sendable>: Codable, Sendable {
+    public var id: String
+    public var status: PushStatus
+    public var reason: String?
+    public var current: Row?
+}
+
+public struct PushResponse: Codable, Sendable {
+    public var seq: Int64
+    public var progress: [PushResult<ProgressRow>]
+    public var annotations: [PushResult<AnnotationRow>]
+}
+
+public struct PullResponse: Codable, Sendable {
+    public var progress: [ProgressRow]
+    public var annotations: [AnnotationRow]
+    public var seq: Int64
+    public var hasMore: Bool
+    public var libraryVersion: Int64
+    enum CodingKeys: String, CodingKey {
+        case progress, annotations, seq
+        case hasMore = "has_more"
+        case libraryVersion = "library_version"
+    }
+}
+
+/// A message on the sync WebSocket.
+public struct LiveMessage: Codable, Sendable {
+    public var type: String
+    public var seq: Int64?
+    public var libraryVersion: Int64?
+    public var deviceID: String?
+    enum CodingKeys: String, CodingKey {
+        case type, seq
+        case libraryVersion = "library_version"
+        case deviceID = "device_id"
+    }
+}
+
+// MARK: Locators
+
+public enum AudioLocator {
+    public static func make(positionMs: Int64, track: Int, trackPositionMs: Int64) -> JSON {
+        .object([
+            "type": .string("audio"),
+            "position_ms": .number(Double(positionMs)),
+            "track": .number(Double(track)),
+            "track_position_ms": .number(Double(trackPositionMs)),
+        ])
+    }
+
+    public static func positionMs(_ locator: JSON) -> Int64? {
+        guard locator["type"]?.stringValue == "audio", let v = locator["position_ms"]?.doubleValue else { return nil }
+        return Int64(v)
+    }
+}

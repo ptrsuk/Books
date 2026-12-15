@@ -1,0 +1,173 @@
+import Foundation
+
+/// Offline-first sync: every change is already in the local database and
+/// marked as waiting; this pushes what is waiting, then pulls everything that
+/// changed on the server since the last sequence number seen.
+public actor SyncEngine {
+    public enum Event: Sendable {
+        /// A newer position for this edition arrived from another device.
+        case remoteProgress(ProgressRow)
+        /// The server's library index changed: refetch the list of works.
+        case libraryChanged
+        /// The token was refused: the user has to sign in again.
+        case unauthorized
+        /// A sync finished; `error` is nil when it worked.
+        case finished(error: String?)
+    }
+
+    private let api: APIClient
+    private let db: AppDatabase
+    private let deviceID: String
+
+    public nonisolated let events: AsyncStream<Event>
+    private let emit: AsyncStream<Event>.Continuation
+
+    private var running = false
+    private var runAgain = false
+    private var liveTask: Task<Void, Never>?
+
+    public init(api: APIClient, db: AppDatabase, deviceID: String) {
+        self.api = api
+        self.db = db
+        self.deviceID = deviceID
+        (events, emit) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .bufferingNewest(100))
+    }
+
+    /// Pushes then pulls. Calls made while one is running are folded into
+    /// one more run afterwards, so nothing queued meanwhile is left behind.
+    public func syncNow() async {
+        if running {
+            runAgain = true
+            return
+        }
+        running = true
+        defer { running = false }
+        repeat {
+            runAgain = false
+            do {
+                try await pushWaiting()
+                try await pullAll()
+                emit.yield(.finished(error: nil))
+            } catch is CancellationError {
+                return
+            } catch let error as APIError {
+                if error.isUnauthorized { emit.yield(.unauthorized) }
+                emit.yield(.finished(error: error.isOffline ? "Offline" : error.localizedDescription))
+                return
+            } catch {
+                emit.yield(.finished(error: error.localizedDescription))
+                return
+            }
+        } while runAgain
+    }
+
+    private func pushWaiting() async throws {
+        while true {
+            let waiting = try db.dirtyProgress(limit: 500)
+            let notes = try db.dirtyAnnotations(limit: 500)
+            if waiting.isEmpty, notes.isEmpty { return }
+            let response = try await api.push(progress: waiting, annotations: notes)
+            let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
+            for result in response.progress {
+                guard let row = sent[result.id] else { continue }
+                let replaced = try db.settlePushedProgress(sent: row, status: result.status, current: result.current)
+                if replaced, let current = result.current, current.deviceID != deviceID {
+                    emit.yield(.remoteProgress(current))
+                }
+            }
+            // A row the server did not mention would otherwise be sent forever.
+            let answered = Set(response.progress.map(\.id))
+            for row in waiting where !answered.contains(row.editionID) {
+                try db.settlePushedProgress(sent: row, status: .rejected, current: nil)
+            }
+            // Whatever the verdict, an annotation leaves the queue: retrying
+            // would not change the answer.
+            let judged = Dictionary(response.annotations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for row in notes {
+                try db.settlePushedAnnotation(sent: row, current: judged[row.id]?.current)
+            }
+            if waiting.count < 500, notes.count < 500 { return }
+        }
+    }
+
+    private func pullAll() async throws {
+        while true {
+            let since = try db.int(.syncSeq)
+            let page = try await api.pull(since: since)
+            let applied = try db.applyPulled(progress: page.progress, annotations: page.annotations, seq: page.seq)
+            for row in applied where row.deviceID != deviceID {
+                emit.yield(.remoteProgress(row))
+            }
+            if try db.int(.libraryVersion) != page.libraryVersion {
+                emit.yield(.libraryChanged)
+            }
+            if !page.hasMore { return }
+        }
+    }
+
+    // MARK: Live nudges
+
+    /// Listens on the WebSocket while the app is open. The socket only says
+    /// "pull now"; a pull also happens after every reconnect in case a
+    /// message was missed.
+    public func startLive() {
+        guard liveTask == nil else { return }
+        liveTask = Task { [weak self] in
+            var delay: UInt64 = 2
+            var firstConnection = true
+            while !Task.isCancelled {
+                guard let self else { return }
+                let connected = await self.listenOnce(pullOnConnect: !firstConnection)
+                firstConnection = false
+                delay = connected ? 2 : min(delay * 2, 60)
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            }
+        }
+    }
+
+    public func stopLive() {
+        liveTask?.cancel()
+        liveTask = nil
+    }
+
+    /// Returns true if the socket connected before it failed or closed.
+    private func listenOnce(pullOnConnect: Bool) async -> Bool {
+        let socket = api.liveSocket()
+        socket.resume()
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        var connected = false
+        do {
+            while !Task.isCancelled {
+                let message = try await socket.receive()
+                if !connected {
+                    connected = true
+                    if pullOnConnect { await syncNow() }
+                }
+                let data: Data
+                switch message {
+                case .string(let text): data = Data(text.utf8)
+                case .data(let d): data = d
+                @unknown default: continue
+                }
+                guard let live = try? JSONDecoder().decode(LiveMessage.self, from: data) else { continue }
+                switch live.type {
+                case "hello":
+                    let mine = (try? db.int(.syncSeq)) ?? 0
+                    if (live.seq ?? 0) > mine { await syncNow() }
+                    if let version = live.libraryVersion, version != ((try? db.int(.libraryVersion)) ?? 0) {
+                        emit.yield(.libraryChanged)
+                    }
+                case "changes":
+                    if live.deviceID != deviceID { await syncNow() }
+                case "library":
+                    emit.yield(.libraryChanged)
+                default:
+                    break
+                }
+            }
+        } catch {
+            // Dropped or refused: the caller waits and reconnects.
+        }
+        return connected
+    }
+}

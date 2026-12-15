@@ -1,0 +1,136 @@
+import Foundation
+import Testing
+@testable import BooksCore
+
+struct Vectors: Decodable {
+    struct Case: Decodable {
+        var name: String
+        var stored_updated_at: Int64?
+        var incoming_updated_at: Int64
+        var now: Int64
+        var expect: String
+        var reason: String?
+    }
+    var max_future_ms: Int64
+    var cases: [Case]
+}
+
+@Test func mergeRuleMatchesSharedVectors() throws {
+    let url = try #require(Bundle.module.url(forResource: "sync-vectors", withExtension: "json"))
+    let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
+    #expect(vectors.max_future_ms == MergeRule.maxFutureMs)
+    #expect(vectors.cases.count >= 10)
+    for c in vectors.cases {
+        let decision = MergeRule.decide(storedUpdatedAt: c.stored_updated_at, incomingUpdatedAt: c.incoming_updated_at, now: c.now)
+        switch c.expect {
+        case "applied": #expect(decision == .applied, "\(c.name)")
+        case "stale": #expect(decision == .stale, "\(c.name)")
+        case "rejected": #expect(decision == .rejected(reason: c.reason ?? ""), "\(c.name)")
+        default: Issue.record("unknown expectation in \(c.name)")
+        }
+    }
+}
+
+@Test func locatorsSurviveARoundTripUntouched() throws {
+    let text = #"{"href":"OEBPS/ch3.xhtml","locations":{"progression":0.4,"totalProgression":0.21,"position":12},"text":{"before":"a_b"},"type":"application/xhtml+xml"}"#
+    let json = try #require(JSON(text: text))
+    #expect(json["locations"]?["totalProgression"]?.doubleValue == 0.21)
+    #expect(JSON(text: json.text) == json)
+    // Whole numbers stay integers, keys keep their spelling.
+    #expect(json.text.contains(#""position":12"#))
+    #expect(json.text.contains("totalProgression"))
+
+    let audio = AudioLocator.make(positionMs: 3_600_500, track: 2, trackPositionMs: 500)
+    #expect(audio.text.contains(#""position_ms":3600500"#))
+    #expect(AudioLocator.positionMs(audio) == 3_600_500)
+}
+
+@Test func decodesTheDocumentedWorkShape() throws {
+    let body = """
+    {"total":1,"library_version":12,"works":[{"id":"w1","title":"The Hobbit","sort_title":"hobbit",
+    "authors":["J.R.R. Tolkien"],"series":"Middle-earth","series_index":1.0,"description":"...","language":"en",
+    "cover_edition_id":"e1","created_at":1765763000000,"updated_at":1765763000000,
+    "editions":[{"id":"e1","work_id":"w1","kind":"audio","mime":"audio/mp4","size":312000000,"file_hash":"6ac6",
+    "duration_ms":39600000,"narrators":["Andy Serkis"],"publisher":null,"published":"2020","identifier":null,
+    "has_cover":true,"added_at":1765763000000,"updated_at":1765763000000}]}]}
+    """
+    let decoded = try JSONDecoder().decode(WorksResponse.self, from: Data(body.utf8))
+    #expect(decoded.libraryVersion == 12)
+    #expect(decoded.works[0].edition(.audio)?.durationMs == 39_600_000)
+    #expect(decoded.works[0].edition(.epub) == nil)
+}
+
+@Test func typedServerAddressesBecomeCandidateURLs() {
+    #expect(APIClient.candidateURLs(for: " nas.local:8080/ ").map(\.absoluteString) == ["https://nas.local:8080", "http://nas.local:8080"])
+    #expect(APIClient.candidateURLs(for: "http://10.0.0.5:8080").map(\.absoluteString) == ["http://10.0.0.5:8080"])
+    #expect(APIClient.candidateURLs(for: "https://books.example.com/books/api/").map(\.absoluteString) == ["https://books.example.com/books"])
+    #expect(APIClient.candidateURLs(for: "  ").isEmpty)
+    let api = APIClient(baseURL: URL(string: "https://example.com/books")!, tokens: InMemoryTokenStore("t"))
+    #expect(api.url("/works").absoluteString == "https://example.com/books/api/works")
+    #expect(api.liveSocket().currentRequest?.url?.absoluteString == "wss://example.com/books/api/sync/ws")
+}
+
+@Test func localProgressIsQueuedAndSettled() throws {
+    let db = try AppDatabase(path: nil)
+    let t0 = Date(millis: 1_700_000_000_000)
+    let first = try db.recordLocalProgress(editionID: "e1", locator: .object(["a": .number(1)]), percent: 0.2, finished: false, deviceID: "me", now: t0)
+    #expect(try db.dirtyProgress().map(\.editionID) == ["e1"])
+
+    // A second write in the same millisecond still gets a later timestamp.
+    let second = try db.recordLocalProgress(editionID: "e1", locator: .object(["a": .number(2)]), percent: 0.3, finished: false, deviceID: "me", now: t0)
+    #expect(second.updatedAt > first.updatedAt)
+
+    // The answer to the first push must not clear the newer, unsent write.
+    try db.settlePushedProgress(sent: first, status: .applied, current: first)
+    #expect(try db.dirtyProgress().count == 1)
+    try db.settlePushedProgress(sent: second, status: .applied, current: second)
+    #expect(try db.dirtyProgress().isEmpty)
+    #expect(try db.progress(editionID: "e1")?.percent == 0.3)
+}
+
+@Test func staleAnswerAdoptsTheServersRow() throws {
+    let db = try AppDatabase(path: nil)
+    let mine = try db.recordLocalProgress(editionID: "e1", locator: .object([:]), percent: 0.1, finished: false, deviceID: "me", now: Date(millis: 1000))
+    let theirs = ProgressRow(editionID: "e1", locator: .object(["x": .bool(true)]), percent: 0.6, finished: false, updatedAt: 5000, deviceID: "ipad")
+    let replaced = try db.settlePushedProgress(sent: mine, status: .stale, current: theirs)
+    #expect(replaced)
+    #expect(try db.progress(editionID: "e1") == theirs)
+    #expect(try db.dirtyProgress().isEmpty)
+}
+
+@Test func pulledRowsFollowTheMergeRule() throws {
+    let db = try AppDatabase(path: nil)
+    try db.recordLocalProgress(editionID: "e1", locator: .object([:]), percent: 0.5, finished: false, deviceID: "me", now: Date(millis: 5000))
+    let older = ProgressRow(editionID: "e1", locator: .object([:]), percent: 0.1, finished: false, updatedAt: 4000, deviceID: "ipad")
+    let other = ProgressRow(editionID: "e2", locator: .object([:]), percent: 0.9, finished: false, updatedAt: 4000, deviceID: "ipad")
+    let applied = try db.applyPulled(progress: [older, other], annotations: [], seq: 7)
+    #expect(applied == [other])
+    #expect(try db.progress(editionID: "e1")?.percent == 0.5)
+    #expect(try db.dirtyProgress().count == 1)   // the local row is still waiting to be pushed
+    #expect(try db.int(.syncSeq) == 7)
+
+    let newer = ProgressRow(editionID: "e1", locator: .object([:]), percent: 0.7, finished: false, updatedAt: 9000, deviceID: "ipad")
+    #expect(try db.applyPulled(progress: [newer], annotations: [], seq: 8) == [newer])
+    #expect(try db.dirtyProgress().isEmpty)
+}
+
+@Test func downloadSummaryAddsUpItsParts() throws {
+    let db = try AppDatabase(path: nil)
+    try db.saveDownloadParts([
+        DownloadPart(editionID: "a", part: 0, state: .done, bytesDone: 100, bytesTotal: 100, fileName: "track-000.mp3", fileHash: "h", error: nil),
+        DownloadPart(editionID: "a", part: 1, state: .downloading, bytesDone: 50, bytesTotal: 300, fileName: "track-001.mp3", fileHash: "h", error: nil),
+    ])
+    let summary = try #require(try db.download(editionID: "a"))
+    #expect(!summary.isComplete && summary.isActive)
+    #expect(summary.fraction == 150.0 / 400.0)
+    try db.updateDownloadPart(editionID: "a", part: 1) { $0.state = .done }
+    #expect(try db.download(editionID: "a")?.isComplete == true)
+    #expect(LibraryFiles.fileName(part: 3, mime: "audio/mpeg", kind: .audio) == "track-003.mp3")
+    #expect(LibraryFiles.fileName(part: DownloadPart.wholeFile, mime: "application/epub+zip", kind: .epub) == "book.epub")
+}
+
+@Test func clockText() {
+    #expect(Int64(3_723_000).clockText == "1:02:03")
+    #expect(Int64(83_000).clockText == "1:23")
+    #expect(Int64(5_400_000).durationText == "1 hr 30 min")
+}

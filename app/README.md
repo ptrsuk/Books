@@ -1,0 +1,58 @@
+# Books app (iPhone, iPad, Mac)
+
+A SwiftUI app for the Books server: browse the library, download books and
+audiobooks, read and listen offline, and keep your place in sync between
+devices.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `BooksKit/Sources/BooksCore` | No UI: API client, local SQLite database (GRDB), sync engine, downloads, audio player. Builds and is tested on macOS as well as iOS. |
+| `BooksKit/Sources/BooksUI` | Every screen. The EPUB reader uses the Readium Swift Toolkit and is compiled for iOS and iPadOS. |
+| `Books/` | The app target: the `@main` entry point and assets. |
+| `project.yml` | The Xcode project definition, for [XcodeGen](https://github.com/yonaskolb/XcodeGen). |
+| `Config/` | Build settings. Your signing settings go in `Config/Signing.xcconfig`, which is not committed. |
+
+## Build and run
+
+You need Xcode 26 or later and XcodeGen (`brew install xcodegen`).
+
+```sh
+cd app
+cp Config/Signing.xcconfig.template Config/Signing.xcconfig   # then edit it
+xcodegen generate
+open Books.xcodeproj
+```
+
+Pick an iPhone or iPad (or "My Mac (Designed for iPad)") and run. On first
+launch the app asks for your server's address and a sign-in.
+
+## Tests
+
+```sh
+cd app/BooksKit
+swift test
+```
+
+This runs the unit tests, including the shared merge-rule vectors in
+`shared/sync-vectors.json` (the test target keeps a copy; keep the two the
+same). The end-to-end tests run only when pointed at a server whose library
+has at least one EPUB and one audiobook:
+
+```sh
+BOOKS_TEST_SERVER=http://localhost:8080 BOOKS_TEST_USER=me BOOKS_TEST_PASSWORD=... swift test
+```
+
+## How it works
+
+- **Offline first.** Screens read from the local database. The library list,
+  each book's chapters and your position are all stored on the device.
+- **Sync.** A change is written locally and marked as waiting. When the
+  server can be reached the app pushes what is waiting, then pulls everything
+  after the last sequence number it saw. A WebSocket tells it when another
+  device has changed something.
+- **Downloads** use a background `URLSession`, so they continue when the app
+  is closed. An audiobook downloads track by track.
+- **Positions** are Readium locators for books and milliseconds from the
+  start of the whole audiobook for audio, as in `docs/api.md`.

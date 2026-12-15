@@ -55,6 +55,8 @@ public final class AudioPlayer {
 
     @ObservationIgnored public var assetSource: AssetSource?
     @ObservationIgnored public var progressSink: ProgressSink?
+    /// Called twice a second while audio is actually playing, with the edition id.
+    @ObservationIgnored public var playingSink: ((String) -> Void)?
 
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored public private(set) var tracks: [Track] = []
@@ -320,6 +322,7 @@ public final class AudioPlayer {
         default:
             break
         }
+        if isPlaying, let book { playingSink?(book.edition.id) }
         if isPlaying, Date().timeIntervalSince(lastSavedAt) >= 10 { saveProgress() }
     }
 

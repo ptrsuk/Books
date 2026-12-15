@@ -325,6 +325,38 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @MainActor @Test func timeSpentReadingAndListeningIsCountedByTheServer() async throws {
+        let phone = try await TestDevice(name: "test-stats-phone")
+        let works = try await phone.api.works().works
+        let book = try #require(works.compactMap { $0.edition(.epub) }.first)
+        let audio = try #require(works.compactMap { $0.edition(.audio) }.first)
+        let tracker = SessionTracker(db: phone.db)
+        // A day of its own far in the past, so reruns and real use do not mix in.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let dayNumber = Int.random(in: 1000...9000)
+        let start = Date(timeIntervalSince1970: Double(dayNumber) * 86_400 + 9 * 3600)
+        let day = SessionTracker.dayText(start, calendar: calendar)
+
+        // Ten minutes of page turns a minute apart, a long break, then five more.
+        for minute in 0...10 { tracker.activity(editionID: book.id, kind: "read", now: start + Double(minute) * 60, calendar: calendar) }
+        for minute in 30...35 { tracker.activity(editionID: book.id, kind: "read", now: start + Double(minute) * 60, calendar: calendar) }
+        // Twenty minutes of listening, ticking every half second.
+        for tick in 0...2400 { tracker.activity(editionID: audio.id, kind: "listen", now: start + 3600 + Double(tick) * 0.5, calendar: calendar) }
+        tracker.flush(now: start + 3600 + 1200)
+        #expect(try phone.db.dirtySessions(limit: 10).count == 3)
+        await phone.sync.syncNow()
+        #expect(try phone.db.dirtySessions(limit: 10).isEmpty)
+
+        let stats = try await phone.api.stats(from: day, to: day, today: day)
+        #expect(stats.total.readMs == 15 * 60_000)
+        #expect(stats.total.listenMs == 20 * 60_000)
+        #expect(stats.days.map(\.day) == [day])
+        #expect(stats.books.isEmpty == false)
+
+        await phone.signOut()
+    }
+
     @Test func aDeviceCanBeSignedOutFromAnother() async throws {
         let phone = try await TestDevice(name: "test-devices-phone")
         let pad = try await TestDevice(name: "test-devices-pad")

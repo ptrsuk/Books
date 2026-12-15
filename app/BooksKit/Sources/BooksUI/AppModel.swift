@@ -100,6 +100,7 @@ public final class AppModel {
     public var alertMessage: String?
 
     public let player = AudioPlayer()
+    @ObservationIgnored private var sessions: SessionTracker?
 
     @ObservationIgnored private var files: LibraryFiles?
     @ObservationIgnored public private(set) var db: AppDatabase?
@@ -165,6 +166,8 @@ public final class AppModel {
         player.assetSource = { [weak self] editionID, track in
             self?.asset(editionID: editionID, track: track) ?? AVURLAsset(url: URL(fileURLWithPath: "/dev/null"))
         }
+        sessions = SessionTracker(db: db)
+        player.playingSink = { [weak self] editionID in self?.noteActivity(editionID: editionID, kind: "listen") }
         player.progressSink = { [weak self] editionID, locator, percent, finished in
             self?.saveProgress(editionID: editionID, locator: locator, percent: percent, finished: finished)
         }
@@ -222,6 +225,8 @@ public final class AppModel {
         pathMonitor?.cancel()
         pathMonitor = nil
         player.close()
+        sessions?.flush()
+        sessions = nil
         tasks.forEach { $0.cancel() }
         tasks = []
         pushTask?.cancel()
@@ -375,7 +380,29 @@ public final class AppModel {
     }
 
     /// Stores the user's place and sends it to the server shortly after.
+    #if DEBUG
+    /// Lets the self-test open the stats screen.
+    public var debugShowStats = false
+    #endif
+
+    /// A sign that the user is reading or listening right now.
+    public func noteActivity(editionID: String, kind: String) {
+        if sessions?.activity(editionID: editionID, kind: kind) == true { schedulePush() }
+    }
+
+    /// The time between two days of reading and listening, from the server.
+    public func stats(days: Int) async -> ReadingStats? {
+        guard let api else { return nil }
+        if sessions?.flush() == true { await sync?.syncNow() }
+        let now = Date()
+        let from = Calendar.current.date(byAdding: .day, value: -(days - 1), to: now) ?? now
+        let today = SessionTracker.dayText(now)
+        return try? await api.stats(from: SessionTracker.dayText(from), to: today, today: today)
+    }
+
     public func saveProgress(editionID: String, locator: JSON, percent: Double, finished: Bool) {
+        // A saved place in a book is a page turn: the reader is reading.
+        if reading?.edition.id == editionID { noteActivity(editionID: editionID, kind: "read") }
         guard let db, let session else { return }
         _ = try? db.recordLocalProgress(editionID: editionID, locator: locator, percent: percent,
                                         finished: finished, deviceID: session.deviceID)
@@ -470,6 +497,7 @@ public final class AppModel {
 
     /// Sends anything waiting straight away (the app is going to the background).
     public func flush() {
+        sessions?.flush()
         pushTask?.cancel()
         let sync = self.sync
         Task { await sync?.syncNow() }

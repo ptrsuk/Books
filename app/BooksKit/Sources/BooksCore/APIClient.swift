@@ -227,10 +227,19 @@ public final class APIClient: Sendable {
     // MARK: Sync
 
     public func push(progress: [ProgressRow], annotations: [AnnotationRow] = [],
-                     collections: [CollectionRow] = [], ink: [InkUpload] = []) async throws -> PushResponse {
+                     collections: [CollectionRow] = [], ink: [InkUpload] = [],
+                     sessions: [SessionRow] = []) async throws -> PushResponse {
         try decode(PushResponse.self,
                    await send("POST", "/sync/push",
-                              body: PushBody(progress: progress, annotations: annotations, collections: collections, ink: ink)))
+                              body: PushBody(progress: progress, annotations: annotations, collections: collections,
+                                             ink: ink, sessions: sessions)))
+    }
+
+    /// Reading and listening time between two days (2026-12-15), as seen from `today` on this device.
+    public func stats(from: String, to: String, today: String) async throws -> ReadingStats {
+        try decode(ReadingStats.self, await send("GET", "/stats", query: [
+            URLQueryItem(name: "from", value: from), URLQueryItem(name: "to", value: to), URLQueryItem(name: "today", value: today),
+        ]))
     }
 
     /// The drawing on one page, as the bytes that were pushed.

@@ -65,7 +65,10 @@ struct ReaderScreen: View {
             await created.open(savedProgress: model.progress(reading.edition))
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
-        .onDisappear { reader?.saveNow() }
+        .onDisappear {
+            reader?.saveNow()
+            model.flush() // closes the reading session and sends it
+        }
         .sheet(isPresented: $showContents) {
             if let reader { ContentsList(reader: reader) }
         }

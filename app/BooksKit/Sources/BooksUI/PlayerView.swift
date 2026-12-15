@@ -265,6 +265,10 @@ struct PlayerView: View {
                     Text(rateText(rate)).tag(rate)
                 }
             }
+            Toggle("Skip silence", systemImage: "forward.frame", isOn: $player.skipSilence)
+            if player.skipSilence, player.silenceSavedMs >= 1000 {
+                Text("Saved \(player.silenceSavedMs / 1000) s so far")
+            }
         } label: {
             Label(rateText(player.rate), systemImage: "speedometer")
         }

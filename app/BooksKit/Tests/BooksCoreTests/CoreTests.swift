@@ -179,3 +179,95 @@ private func seriesWork(_ id: String, _ series: String?, _ index: Double?) -> Wo
     #expect(json.contains(#""description":null"#))
     #expect(!json.contains("locked"))
 }
+
+@Test func longPausesAreAnnouncedOnceAndEndWithSound() {
+    var quiet = 0.0
+    var announced = false
+    // Short gaps between words are left alone.
+    #expect(SilenceWatcher.step(peak: 0.001, seconds: 0.2, quietSeconds: &quiet, announced: &announced) == nil)
+    #expect(SilenceWatcher.step(peak: 0.3, seconds: 0.1, quietSeconds: &quiet, announced: &announced) == nil)
+    // A long one is announced once, then ended by the first sound.
+    #expect(SilenceWatcher.step(peak: 0.001, seconds: 0.3, quietSeconds: &quiet, announced: &announced) == nil)
+    #expect(SilenceWatcher.step(peak: 0.001, seconds: 0.3, quietSeconds: &quiet, announced: &announced) == true)
+    #expect(SilenceWatcher.step(peak: 0.001, seconds: 0.3, quietSeconds: &quiet, announced: &announced) == nil)
+    #expect(SilenceWatcher.step(peak: 0.2, seconds: 0.1, quietSeconds: &quiet, announced: &announced) == false)
+    #expect(SilenceWatcher.step(peak: 0.2, seconds: 0.1, quietSeconds: &quiet, announced: &announced) == nil)
+}
+
+#if os(macOS)
+import AVFoundation
+
+/// Plays a spoken file with a three second pause in it, muted, and checks
+/// the watcher hears the pause begin and end. Needs the Mac's `say`.
+@Test func aRealPauseIsHeardWhilePlaying() async throws {
+    let say = URL(fileURLWithPath: "/usr/bin/say")
+    guard FileManager.default.isExecutableFile(atPath: say.path) else { return }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("pause-\(UUID().uuidString).m4a")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let process = Process()
+    process.executableURL = say
+    process.arguments = ["-o", file.path, "--data-format=aac", "One two three. [[slnc 3000]] Four five six."]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0, FileManager.default.fileExists(atPath: file.path) else { return }
+
+    final class Heard: @unchecked Sendable {
+        let lock = NSLock()
+        var changes: [Bool] = []
+        func add(_ change: Bool) { lock.lock(); changes.append(change); lock.unlock() }
+        var all: [Bool] { lock.lock(); defer { lock.unlock() }; return changes }
+    }
+    let heard = Heard()
+    let watcher = SilenceWatcher { heard.add($0) }
+    let asset = AVURLAsset(url: file)
+    let item = AVPlayerItem(asset: asset)
+    let mix = await watcher.mix(for: asset)
+    #expect(mix != nil)
+    item.audioMix = mix
+    let player = AVPlayer(playerItem: item)
+    player.volume = 0
+    player.play()
+    for _ in 0..<80 where heard.all.count < 2 {
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    player.pause()
+    #expect(Array(heard.all.prefix(2)) == [true, false])
+}
+
+/// The player itself, muted, with Skip silence on: a file with a five second
+/// pause must take clearly less than its length to play, and say what it saved.
+@MainActor @Test func thePlayerHurriesThroughAPause() async throws {
+    let say = URL(fileURLWithPath: "/usr/bin/say")
+    guard FileManager.default.isExecutableFile(atPath: say.path) else { return }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("pause-\(UUID().uuidString).m4a")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let process = Process()
+    process.executableURL = say
+    process.arguments = ["-o", file.path, "--data-format=aac", "One two three. [[slnc 5000]] Four five six seven eight nine ten."]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { return }
+    let length = try await AVURLAsset(url: file).load(.duration).seconds
+    #expect(length > 6)
+
+    let json = #"{"id":"w","title":"Test","authors":[],"editions":[{"id":"e","work_id":"w","kind":"audio","duration_ms":\#(Int(length * 1000))}]}"#
+    let work = try JSONDecoder().decode(Work.self, from: Data(json.utf8))
+    let player = AudioPlayer()
+    let wasOn = player.skipSilence
+    defer { player.skipSilence = wasOn }
+    player.volume = 0
+    player.rate = 1
+    player.skipSilence = true
+    player.assetSource = { _, _ in AVURLAsset(url: file) }
+    player.load(.init(work: work, edition: work.editions[0]), at: 0, autoplay: true)
+    let started = Date()
+    // Until it has passed the pause and reached the closing words.
+    while player.positionMs < Int64((length - 1) * 1000), Date().timeIntervalSince(started) < length + 4 {
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    let took = Date().timeIntervalSince(started)
+    player.pause()
+    #expect(took < length - 2, "took \(took) s for \(length) s of audio")
+    #expect(player.silenceSavedMs > 1500, "saved \(player.silenceSavedMs) ms")
+}
+#endif

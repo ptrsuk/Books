@@ -60,16 +60,21 @@ test("someone who is not an administrator is not offered it", async ({ page }) =
   await expect(page.getByRole("button", { name: "Add books" })).toHaveCount(0);
 });
 
-test("a server with uploads turned off says how to turn them on", async ({ page }) => {
-  await page.route("**/api/info", async (route) => {
-    const answer = await route.fetch();
-    await route.fulfill({ json: { ...(await answer.json()), uploads: false } });
+test.describe("with the server's answer changed", () => {
+  // See library.e2e.ts: WebKit hides a controlled page's requests from Playwright.
+  test.use({ serviceWorkers: "block" });
+
+  test("a server with uploads turned off says how to turn them on", async ({ page }) => {
+    await page.route("**/api/info", async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({ json: { ...(await answer.json()), uploads: false } });
+    });
+    await signInAsAdministrator(page);
+    await page.getByRole("button", { name: "Add books" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add books" });
+    await expect(sheet).toContainText("does not accept uploads yet");
+    await expect(sheet).toContainText("UPLOADS_ENABLED=true");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
   });
-  await signInAsAdministrator(page);
-  await page.getByRole("button", { name: "Add books" }).click();
-  const sheet = page.getByRole("dialog", { name: "Add books" });
-  await expect(sheet).toContainText("does not accept uploads yet");
-  await expect(sheet).toContainText("UPLOADS_ENABLED=true");
-  await page.keyboard.press("Escape");
-  await expect(sheet).toHaveCount(0);
 });

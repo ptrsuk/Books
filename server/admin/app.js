@@ -1,8 +1,9 @@
-// Books server: the built-in setup and status page.
+// Books server: the built-in admin page.
 // Plain JavaScript, no dependencies. All text is inserted with textContent.
 "use strict";
 
-const api = new URL("api/", document.baseURI).pathname;
+// The page lives at <base>/admin/ and the API at <base>/api/.
+const api = new URL("../api/", document.baseURI).pathname;
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("books.token");
 let me = null;
@@ -99,7 +100,7 @@ function signedOut() {
 }
 
 async function signIn(body) {
-  const result = await call("POST", "auth/login", { ...body, device_name: "Web page", platform: "web" });
+  const result = await call("POST", "auth/login", { ...body, device_name: "Admin page", platform: "web" });
   token = result.token;
   localStorage.setItem("books.token", token);
   await start();

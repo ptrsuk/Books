@@ -127,6 +127,19 @@ export interface Annotation {
   device_id?: string | null;
 }
 
+/** A shelf the user made. Its members are part of the row, in order. */
+export interface Collection {
+  /** A UUID made up by the device that created it. */
+  id: string;
+  name: string;
+  work_ids: string[];
+  created_at: number;
+  updated_at: number;
+  deleted: boolean;
+  server_updated_at?: number;
+  device_id?: string | null;
+}
+
 export interface PushResult<Row = ProgressRow> {
   id: string;
   status: "applied" | "stale" | "rejected";
@@ -138,11 +151,13 @@ export interface PushResponse {
   seq: number;
   progress: PushResult[];
   annotations?: PushResult<Annotation>[];
+  collections?: PushResult<Collection>[];
 }
 
 export interface PullResponse {
   progress: ProgressRow[];
   annotations?: Annotation[];
+  collections?: Collection[];
   seq: number;
   has_more: boolean;
   library_version: number;

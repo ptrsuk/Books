@@ -41,6 +41,8 @@ Mac that you build and install yourself.
   aligner container, and an API to jump between text and audio.
 - Resumable downloads (`Range`, `ETag`, `If-Range`), per-track fingerprints,
   and `304 Not Modified` for library pages and book details.
+  Book files and tracks tell browsers to check before reusing a kept copy,
+  so a replaced file is never read from a stale cache.
 - Per-book lists of highlights and notes, with Markdown export.
 - An optional OPDS catalogue for e-readers and other reading apps.
 - Optional KOReader progress sync: KOReader devices keep their place with a

@@ -233,6 +233,24 @@ async fn covers_files_and_ranges_are_served() {
     let tag = part.headers[header::ETAG].to_str().unwrap().to_string();
     assert!(tag.starts_with('"') && tag.ends_with('"'));
     assert_eq!(tail.headers[header::ETAG], tag.as_str());
+    // A browser must ask before reusing its copy, or it serves old bytes
+    // after the file is replaced.
+    assert_eq!(part.headers[header::CACHE_CONTROL], "private, no-cache");
+    let unchanged = server
+        .send(
+            Request::builder()
+                .uri(format!("/api/editions/{audio_id}/tracks/0"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::IF_NONE_MATCH, &tag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(unchanged.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        unchanged.headers[header::CACHE_CONTROL],
+        "private, no-cache"
+    );
     let with = |name: header::HeaderName, value: &str, range: Option<&str>| {
         let mut builder = Request::builder()
             .uri(format!("/api/editions/{audio_id}/tracks/0"))

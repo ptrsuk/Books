@@ -3,13 +3,38 @@ import Foundation
 /// The reader's typography choices, shared by every book and kept on the device.
 public struct ReaderSettings: Codable, Equatable, Sendable {
     public enum Theme: String, Codable, CaseIterable, Sendable {
-        case auto, light, sepia, dark
+        case auto, light, sepia, green, gray, dark
         public var label: String {
             switch self {
             case .auto: return "Auto"
-            case .light: return "Light"
+            case .light: return "White"
             case .sepia: return "Sepia"
-            case .dark: return "Dark"
+            case .green: return "Green"
+            case .gray: return "Grey"
+            case .dark: return "Black"
+            }
+        }
+        /// Page and ink colours as #RRGGBB; nil for Auto, which follows the device.
+        public var colors: (page: String, ink: String)? {
+            switch self {
+            case .auto: return nil
+            case .light: return ("#FFFFFF", "#121212")
+            case .sepia: return ("#FAF4E8", "#3B2F20")
+            case .green: return ("#CFE8D2", "#22352A")
+            case .gray: return ("#4A4A4C", "#E2E2E2")
+            case .dark: return ("#000000", "#D6D6D6")
+            }
+        }
+        public var isDark: Bool { self == .gray || self == .dark }
+    }
+
+    public enum Columns: String, Codable, CaseIterable, Sendable {
+        case auto, one, two
+        public var label: String {
+            switch self {
+            case .auto: return "Auto"
+            case .one: return "One"
+            case .two: return "Two"
             }
         }
     }
@@ -26,8 +51,45 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var scroll: Bool = false
     /// When on, the book's own spacing and alignment win over the two settings above.
     public var publisherStyles: Bool = true
+    /// Columns of text on a wide screen.
+    public var columns: Columns = .auto
+    /// Slide from page to page on a tap, rather than cutting straight to it.
+    public var animatePageTurns: Bool = true
+    public var hyphenate: Bool = true
+    /// Extra space between paragraphs, in lines; 0 keeps first-line indents only.
+    public var paragraphSpacing: Double = 0
+    /// Extra space between letters and between words, in ems.
+    public var letterSpacing: Double = 0
+    public var wordSpacing: Double = 0
+    /// Heavier or lighter text; 1.0 is the typeface's normal weight.
+    public var fontWeight: Double = 1.0
 
     public init() {}
+
+    // Settings saved by an earlier version lack the newer keys; they keep their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily)
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 1.0
+        lineHeight = try c.decodeIfPresent(Double.self, forKey: .lineHeight) ?? 1.4
+        pageMargins = try c.decodeIfPresent(Double.self, forKey: .pageMargins) ?? 1.0
+        theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? .auto
+        justify = try c.decodeIfPresent(Bool.self, forKey: .justify) ?? false
+        scroll = try c.decodeIfPresent(Bool.self, forKey: .scroll) ?? false
+        publisherStyles = try c.decodeIfPresent(Bool.self, forKey: .publisherStyles) ?? true
+        columns = (try? c.decodeIfPresent(Columns.self, forKey: .columns)) ?? .auto
+        animatePageTurns = try c.decodeIfPresent(Bool.self, forKey: .animatePageTurns) ?? true
+        hyphenate = try c.decodeIfPresent(Bool.self, forKey: .hyphenate) ?? true
+        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? 0
+        letterSpacing = try c.decodeIfPresent(Double.self, forKey: .letterSpacing) ?? 0
+        wordSpacing = try c.decodeIfPresent(Double.self, forKey: .wordSpacing) ?? 0
+        fontWeight = try c.decodeIfPresent(Double.self, forKey: .fontWeight) ?? 1.0
+    }
+
+    public static let paragraphSpacingRange: ClosedRange<Double> = 0...2
+    public static let letterSpacingRange: ClosedRange<Double> = 0...0.3
+    public static let wordSpacingRange: ClosedRange<Double> = 0...0.6
+    public static let fontWeightRange: ClosedRange<Double> = 0.6...1.8
 
     public static let fontFamilies: [String] = [
         "Iowan Old Style", "Palatino", "Georgia", "Athelas", "Seravek", "Helvetica Neue", "OpenDyslexic",
@@ -68,6 +130,8 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         var next = preset.settings
         next.theme = theme
         next.scroll = scroll
+        next.columns = columns
+        next.animatePageTurns = animatePageTurns
         return next
     }
 

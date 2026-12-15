@@ -65,8 +65,9 @@ public actor SyncEngine {
         while true {
             let waiting = try db.dirtyProgress(limit: 500)
             let notes = try db.dirtyAnnotations(limit: 500)
-            if waiting.isEmpty, notes.isEmpty { return }
-            let response = try await api.push(progress: waiting, annotations: notes)
+            let shelves = try db.dirtyCollections(limit: 500)
+            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty { return }
+            let response = try await api.push(progress: waiting, annotations: notes, collections: shelves)
             let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
             for result in response.progress {
                 guard let row = sent[result.id] else { continue }
@@ -86,7 +87,11 @@ public actor SyncEngine {
             for row in notes {
                 try db.settlePushedAnnotation(sent: row, current: judged[row.id]?.current)
             }
-            if waiting.count < 500, notes.count < 500 { return }
+            let shelfVerdicts = Dictionary((response.collections ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for row in shelves {
+                try db.settlePushedCollection(sent: row, current: shelfVerdicts[row.id]?.current)
+            }
+            if waiting.count < 500, notes.count < 500, shelves.count < 500 { return }
         }
     }
 
@@ -94,7 +99,8 @@ public actor SyncEngine {
         while true {
             let since = try db.int(.syncSeq)
             let page = try await api.pull(since: since)
-            let applied = try db.applyPulled(progress: page.progress, annotations: page.annotations, seq: page.seq)
+            let applied = try db.applyPulled(progress: page.progress, annotations: page.annotations,
+                                             collections: page.collections ?? [], seq: page.seq)
             for row in applied where row.deviceID != deviceID {
                 emit.yield(.remoteProgress(row))
             }

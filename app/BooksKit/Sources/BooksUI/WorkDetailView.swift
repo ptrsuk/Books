@@ -5,6 +5,8 @@ struct WorkDetailView: View {
     @Environment(AppModel.self) private var model
     let workID: String
     @State private var expanded = false
+    @State private var namingShelf = false
+    @State private var newShelfName = ""
 
     var body: some View {
         if let work = model.work(id: workID) {
@@ -50,6 +52,32 @@ struct WorkDetailView: View {
                 .frame(maxWidth: .infinity)
             }
             .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        ForEach(model.snapshot.collections) { shelf in
+                            Button {
+                                model.toggle(workID: work.id, in: shelf)
+                            } label: {
+                                Label(shelf.name, systemImage: shelf.workIDs.contains(work.id) ? "checkmark" : "folder")
+                            }
+                        }
+                        Button("New collection", systemImage: "plus") {
+                            newShelfName = ""
+                            namingShelf = true
+                        }
+                    } label: {
+                        Label("Collections", systemImage: model.snapshot.collections.contains { $0.workIDs.contains(work.id) } ? "folder.fill" : "folder.badge.plus")
+                    }
+                }
+            }
+            .alert("New collection", isPresented: $namingShelf) {
+                TextField("Name", text: $newShelfName)
+                Button("Create") { model.createCollection(named: newShelfName, containing: work.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("\(work.title) will be added to it.")
+            }
         } else {
             ContentUnavailableView("No longer in the library", systemImage: "book.closed")
         }

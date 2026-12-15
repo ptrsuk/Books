@@ -125,6 +125,29 @@ struct StoredAnnotation: Codable, FetchableRecord, PersistableRecord {
     }
 }
 
+struct StoredCollection: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "collection"
+    var id: String
+    var updatedAt: Millis
+    var deleted: Bool
+    var dirty: Bool
+    var json: String
+    enum CodingKeys: String, CodingKey {
+        case id, deleted, dirty, json
+        case updatedAt = "updated_at"
+    }
+
+    init(_ row: CollectionRow, dirty: Bool) throws {
+        id = row.id
+        updatedAt = row.updatedAt
+        deleted = row.deleted
+        self.dirty = dirty
+        json = String(decoding: try JSONEncoder().encode(row), as: UTF8.self)
+    }
+
+    var row: CollectionRow? { try? JSONDecoder().decode(CollectionRow.self, from: Data(json.utf8)) }
+}
+
 public final class AppDatabase: Sendable {
     public let writer: any DatabaseWriter
 
@@ -184,6 +207,15 @@ public final class AppDatabase: Sendable {
             try db.create(table: "kv") { t in
                 t.primaryKey("key", .text)
                 t.column("value", .text).notNull()
+            }
+        }
+        m.registerMigration("v2-collections") { db in
+            try db.create(table: "collection") { t in
+                t.primaryKey("id", .text)
+                t.column("updated_at", .integer).notNull()
+                t.column("deleted", .boolean).notNull()
+                t.column("dirty", .boolean).notNull()
+                t.column("json", .text).notNull()
             }
         }
         return m
@@ -387,7 +419,8 @@ public final class AppDatabase: Sendable {
 
     /// Applies rows from a pull with the shared merge rule. Returns the rows
     /// that replaced what was stored.
-    public func applyPulled(progress: [ProgressRow], annotations: [AnnotationRow], seq: Int64) throws -> [ProgressRow] {
+    public func applyPulled(progress: [ProgressRow], annotations: [AnnotationRow],
+                            collections: [CollectionRow] = [], seq: Int64) throws -> [ProgressRow] {
         let encoder = JSONEncoder()
         return try writer.write { db in
             var applied: [ProgressRow] = []
@@ -406,9 +439,58 @@ public final class AppDatabase: Sendable {
                                          json: String(decoding: try encoder.encode(row), as: UTF8.self)).save(db)
                 }
             }
+            for row in collections {
+                let stored = try StoredCollection.fetchOne(db, key: row.id)
+                if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
+                    try StoredCollection(row, dirty: false).save(db)
+                }
+            }
             try Self.setValue(db, .syncSeq, String(seq))
             try Self.setValue(db, .lastSyncAt, String(Date().millis))
             return applied
+        }
+    }
+
+    // MARK: Collections (shelves)
+
+    static func collections(_ db: Database) throws -> [CollectionRow] {
+        try StoredCollection.filter(sql: "NOT deleted").fetchAll(db).compactMap(\.row)
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    public func collections() throws -> [CollectionRow] {
+        try writer.read { db in try Self.collections(db) }
+    }
+
+    /// Creates or changes a shelf on this device and queues it for the next
+    /// push. To delete, save it with `deleted` set.
+    @discardableResult
+    public func saveLocalCollection(_ collection: CollectionRow, deviceID: String?, now: Date = Date()) throws -> CollectionRow {
+        try writer.write { db in
+            var row = collection
+            let previous = try StoredCollection.fetchOne(db, key: row.id)?.updatedAt ?? 0
+            row.updatedAt = max(now.millis, previous + 1)
+            row.deviceID = deviceID
+            try StoredCollection(row, dirty: true).save(db)
+            return row
+        }
+    }
+
+    public func dirtyCollections(limit: Int = 500) throws -> [CollectionRow] {
+        try writer.read { db in
+            try StoredCollection.filter(sql: "dirty").limit(limit).fetchAll(db).compactMap(\.row)
+        }
+    }
+
+    public func settlePushedCollection(sent: CollectionRow, current: CollectionRow?) throws {
+        try writer.write { db in
+            guard var stored = try StoredCollection.fetchOne(db, key: sent.id) else { return }
+            if let current, MergeRule.wins(incoming: current.updatedAt, over: stored.updatedAt) {
+                try StoredCollection(current, dirty: false).save(db)
+            } else if stored.updatedAt == sent.updatedAt, stored.dirty {
+                stored.dirty = false
+                try stored.update(db)
+            }
         }
     }
 
@@ -452,7 +534,7 @@ public final class AppDatabase: Sendable {
 
     public func eraseAll() throws {
         try writer.write { db in
-            for table in ["work", "edition_detail", "progress", "annotation", "download", "kv"] {
+            for table in ["work", "edition_detail", "progress", "annotation", "collection", "download", "kv"] {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
         }
@@ -465,6 +547,7 @@ public final class AppDatabase: Sendable {
         public var works: [Work] = []
         public var progress: [String: ProgressRow] = [:]
         public var downloads: [String: DownloadSummary] = [:]
+        public var collections: [CollectionRow] = []
         public var lastSyncAt: Millis = 0
         public init() {}
     }
@@ -475,6 +558,7 @@ public final class AppDatabase: Sendable {
             s.works = try Self.works(db)
             s.progress = try Self.progress(db)
             s.downloads = try Self.downloads(db)
+            s.collections = try Self.collections(db)
             s.lastSyncAt = try Self.value(db, .lastSyncAt).flatMap(Int64.init) ?? 0
             return s
         }

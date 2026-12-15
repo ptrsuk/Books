@@ -324,6 +324,49 @@ public final class AppModel {
                                             text: player.currentChapter?.title, createdAt: now, updatedAt: now)) != nil
     }
 
+    // MARK: Collections
+
+    @discardableResult
+    public func saveCollection(_ collection: CollectionRow) -> CollectionRow? {
+        guard let db, let session else { return nil }
+        let saved = try? db.saveLocalCollection(collection, deviceID: session.deviceID)
+        schedulePush()
+        return saved
+    }
+
+    @discardableResult
+    public func createCollection(named name: String, containing workID: String? = nil) -> CollectionRow? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let now = Date().millis
+        return saveCollection(CollectionRow(name: name, workIDs: workID.map { [$0] } ?? [], createdAt: now, updatedAt: now))
+    }
+
+    /// Puts a book on a shelf, or takes it off if it is already there.
+    public func toggle(workID: String, in collection: CollectionRow) {
+        var changed = collection
+        if let index = changed.workIDs.firstIndex(of: workID) {
+            changed.workIDs.remove(at: index)
+        } else {
+            changed.workIDs.append(workID)
+        }
+        saveCollection(changed)
+    }
+
+    public func rename(_ collection: CollectionRow, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != collection.name else { return }
+        var changed = collection
+        changed.name = name
+        saveCollection(changed)
+    }
+
+    public func delete(_ collection: CollectionRow) {
+        var gone = collection
+        gone.deleted = true
+        saveCollection(gone)
+    }
+
     private func schedulePush() {
         pushTask?.cancel()
         pushTask = Task { [weak self] in

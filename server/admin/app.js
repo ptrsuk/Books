@@ -121,6 +121,7 @@ async function start() {
     show("login", info.auth.trusted_header);
     show("login-form", false);
     show("proxy-login", info.auth.trusted_header);
+    showOidc(info);
     return;
   }
   show("login-form", true);
@@ -144,6 +145,43 @@ async function start() {
   }
   show("login", true);
   show("proxy-login", info.auth.trusted_header);
+  showOidc(info);
+}
+
+// Single sign-on: the server sends the browser to the provider and back to
+// this page with a one-time code, which is swapped for a token here.
+function showOidc(info) {
+  const oidc = info.auth.oidc;
+  show("oidc-login", Boolean(oidc));
+  if (oidc) {
+    show("login", true);
+    $("oidc-login").textContent = "Sign in with " + oidc.name;
+  }
+}
+
+function startOidc() {
+  const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  sessionStorage.setItem("books.oidc-state", state);
+  location.assign(api + "auth/oidc/start?return_to=" + encodeURIComponent(location.pathname) +
+    "&state=" + encodeURIComponent(state));
+}
+
+async function finishOidc() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("code") && !params.has("error")) return;
+  const expected = sessionStorage.getItem("books.oidc-state");
+  sessionStorage.removeItem("books.oidc-state");
+  history.replaceState(null, "", location.pathname);
+  if (params.has("error")) {
+    throw new Error(params.get("error_description") || "The sign-in was not completed.");
+  }
+  if (!expected || params.get("state") !== expected) {
+    throw new Error("That sign-in was not started from this page. Please try again.");
+  }
+  const result = await call("POST", "auth/oidc/token",
+    { code: params.get("code"), device_name: "Admin page", platform: "web" });
+  token = result.token;
+  localStorage.setItem("books.token", token);
 }
 
 // ------------------------------------------------------------------ library
@@ -322,6 +360,7 @@ $("login-form").addEventListener("submit", attempt(async (event) => {
 }));
 
 $("proxy-login").addEventListener("click", attempt(() => signIn({})));
+$("oidc-login").addEventListener("click", attempt(startOidc));
 
 $("sign-out").addEventListener("click", attempt(async () => {
   try {
@@ -394,4 +433,13 @@ $("password-form").addEventListener("submit", attempt(async (event) => {
   await loadDevices();
 }));
 
-attempt(start)();
+attempt(async () => {
+  let failure = null;
+  try {
+    await finishOidc();
+  } catch (error) {
+    failure = error;
+  }
+  await start();
+  if (failure) throw failure;
+})();

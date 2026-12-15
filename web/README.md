@@ -80,6 +80,10 @@ To try a build the way it is deployed, run the server with
   nothing from the server. A result is a quote locator like a highlight's,
   which is how the page finds and outlines it (`src/reader/epub/search.ts`).
 
+- **Search inside a PDF.** The same panel reads each page's words with
+  PDF.js and outlines the result on its page. Scanned pages with no text
+  have nothing to find (`src/reader/pdf/search.ts`).
+
 - **Highlights in PDFs.** Selected text on a page is stored as the page, the
   words and boxes given as fractions of the page, so any app can draw them at
   any zoom (`src/reader/pdf/locator.ts`). They are drawn as bars between the
@@ -114,5 +118,5 @@ To try a build the way it is deployed, run the server with
 
 ## Not here yet
 
-Search in PDFs. A downloaded book is not refreshed if its file changes on the
+A downloaded book is not refreshed if its file changes on the
 server; remove and download it again.

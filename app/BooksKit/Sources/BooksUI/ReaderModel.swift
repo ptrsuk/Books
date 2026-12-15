@@ -226,6 +226,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
             percent = saved.percent
         }
+        restoreTarget = start
+        restoreDeadline = Date().addingTimeInterval(8)
 
         do {
             let navigator: any UIViewController & VisualNavigator
@@ -646,7 +648,45 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     // MARK: Saving the place
 
+    /// The place the book was opened at, while the first pages are still settling.
+    @ObservationIgnored private var restoreTarget: Locator?
+    @ObservationIgnored private var restoreDeadline = Date.distantPast
+    @ObservationIgnored private var restoreRetried = false
+
+    /// Now and then the page view first shows the start of the chapter (or an
+    /// earlier page) instead of the saved place. That report must not be saved
+    /// over the real place; the view is sent to the right place once more.
+    private func isFalseStart(_ locator: Locator) -> Bool {
+        guard let target = restoreTarget else { return false }
+        guard Date() < restoreDeadline, target.href.string == locator.href.string || isPDF,
+              let wanted = target.locations.totalProgression, let got = locator.locations.totalProgression else {
+            restoreTarget = nil
+            return false
+        }
+        if abs(wanted - got) < 0.01 {
+            restoreTarget = nil
+            return false
+        }
+        // Only a jump backwards to the very start of the chapter (or, in a PDF,
+        // to an earlier page) is the fault; anything else is the user moving.
+        let atChapterStart = (locator.locations.progression ?? 1) < 0.01 && (target.locations.progression ?? 0) > 0.02
+        guard isPDF ? got < wanted : atChapterStart else {
+            restoreTarget = nil
+            return false
+        }
+        if !restoreRetried {
+            restoreRetried = true
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let self, let target = self.restoreTarget else { return }
+                _ = await self.navigator?.go(to: target)
+            }
+        }
+        return true
+    }
+
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        if isFalseStart(locator) { return }
         latest = locator
         // The PDF's pages exist only once it has loaded; draw its highlights then.
         if isPDF, location == nil { location = locator; drawPDFHighlights() }

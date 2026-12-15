@@ -23,6 +23,18 @@ async fn main() -> anyhow::Result<()> {
         config_dir = %config.config_dir.display(),
         "starting books-server"
     );
+    if let (Some(oidc), Some(public_url)) = (&config.oidc, &config.public_url) {
+        tracing::info!(
+            issuer = %oidc.issuer,
+            redirect_uri = %books_server::oidc::callback_url(public_url),
+            "OIDC sign-in is on; register this redirect URI with the provider"
+        );
+        if !oidc.issuer.to_ascii_lowercase().starts_with("https://") {
+            tracing::warn!(
+                "OIDC_ISSUER is not https: sign-ins can be read or forged on the network"
+            );
+        }
+    }
     let pool = db::open(&config.db_path()).await?;
     let state = AppState::new(config, pool);
     auth::ensure_env_admin(&state).await?;

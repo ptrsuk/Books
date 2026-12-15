@@ -122,7 +122,13 @@ public final class AppModel {
         tasks.append(Task { [weak self] in
             do {
                 for try await snapshot in db.snapshots() {
-                    self?.snapshot = snapshot
+                    guard let self else { return }
+                    self.snapshot = snapshot
+                    self.onContinuingChanged?(self.continuing)
+                    if let url = self.waitingLink, !snapshot.works.isEmpty {
+                        self.waitingLink = nil
+                        self.open(url: url)
+                    }
                 }
             } catch {}
         })
@@ -513,6 +519,106 @@ public final class AppModel {
             if let data = await covers?.data(workID: work.id, thumb: false) {
                 player.setArtwork(imageData: data)
             }
+        }
+    }
+
+    // MARK: Carrying on, from outside the app's own screens
+
+    /// Starts the app's services if a shortcut woke it, and waits briefly for
+    /// the library. False when nobody is signed in.
+    public func readyForIntents() async -> Bool {
+        bootstrap()
+        guard phase == .signedIn else { return false }
+        for _ in 0..<30 where snapshot.works.isEmpty {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return true
+    }
+
+    public struct ContinueItem: Sendable {
+        public let work: Work
+        public let edition: Edition
+        public let progress: ProgressRow
+        public var isAudio: Bool { edition.kind == .audio }
+    }
+
+    /// Started and not finished, most recent first.
+    public var continuing: [ContinueItem] {
+        var out: [ContinueItem] = []
+        for work in snapshot.works {
+            for edition in work.editions {
+                if let p = snapshot.progress[edition.id], !p.finished, p.percent > 0.001 {
+                    out.append(ContinueItem(work: work, edition: edition, progress: p))
+                }
+            }
+        }
+        return Array(out.sorted { $0.progress.updatedAt > $1.progress.updatedAt }.prefix(12))
+    }
+
+    /// Told whenever the list above may have changed (the widgets listen).
+    @ObservationIgnored public var onContinuingChanged: (([ContinueItem]) -> Void)?
+    /// A link that arrived before the library had loaded.
+    @ObservationIgnored private var waitingLink: URL?
+
+    public func coverData(workID: String, thumb: Bool = true) async -> Data? {
+        await covers?.data(workID: workID, thumb: thumb)
+    }
+
+    /// Carries on with the most recent audiobook (`audio` true), book (false) or either (nil).
+    @discardableResult
+    public func resume(audio: Bool? = nil, autoplay: Bool = true) -> ContinueItem? {
+        guard let item = continuing.first(where: { audio == nil || $0.isAudio == audio }) else { return nil }
+        open(item.work, item.edition, autoplay: autoplay)
+        return item
+    }
+
+    private func open(_ work: Work, _ edition: Edition, autoplay: Bool = true) {
+        if edition.kind == .audio {
+            listen(work, edition, autoplay: autoplay)
+        } else {
+            showPlayer = false
+            openBook(work, edition)
+        }
+    }
+
+    /// Links from widgets, Shortcuts and other windows:
+    /// `books://open/<edition id>`, `books://work/<work id>`,
+    /// `books://continue`, `books://continue/audio`, `books://continue/book`, `books://library`.
+    @discardableResult
+    public func open(url: URL) -> Bool {
+        guard url.scheme == "books", let action = url.host else { return false }
+        if phase == .starting || (phase == .signedIn && snapshot.works.isEmpty) {
+            waitingLink = url
+            return true
+        }
+        guard phase == .signedIn else { return false }
+        let argument = url.pathComponents.dropFirst().first
+        switch action {
+        case "open":
+            for work in snapshot.works {
+                if let edition = work.editions.first(where: { $0.id == argument }) {
+                    open(work, edition)
+                    return true
+                }
+            }
+            return false
+        case "work":
+            guard let id = argument, work(id: id) != nil else { return false }
+            reading = nil
+            showPlayer = false
+            tab = .library
+            libraryPath = [id]
+            return true
+        case "continue":
+            return resume(audio: argument == "audio" ? true : (argument == "book" ? false : nil)) != nil
+        case "library":
+            reading = nil
+            showPlayer = false
+            tab = .library
+            libraryPath = []
+            return true
+        default:
+            return false
         }
     }
 

@@ -23,6 +23,7 @@ public struct RootView: View {
             }
         }
         .task { model.bootstrap() }
+        .onOpenURL { model.open(url: $0) }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: model.refresh()

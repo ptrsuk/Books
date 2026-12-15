@@ -9,7 +9,8 @@
 #
 # The server's library needs an EPUB, a PDF and an audiobook. The app plays
 # audio muted. Run it from a Mac with Xcode; nothing is installed or signed
-# beyond an ad-hoc signature.
+# beyond an ad-hoc signature, which cannot carry the entitlement for the
+# folder shared with the widgets, so the widgets are not exercised here.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 : "${BOOKS_TEST_SERVER:?set BOOKS_TEST_SERVER}" "${BOOKS_TEST_USER:?set BOOKS_TEST_USER}" "${BOOKS_TEST_PASSWORD:?set BOOKS_TEST_PASSWORD}"
@@ -17,7 +18,7 @@ OUT="${1:-build/selftest}"
 [ -d Books.xcodeproj ] || xcodegen generate >/dev/null || exit 1
 xcodebuild -quiet -project Books.xcodeproj -scheme Books \
   -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath build \
-  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES build > build/selftest-build.log 2>&1 || {
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES CODE_SIGN_ENTITLEMENTS= build > build/selftest-build.log 2>&1 || {
     grep -E "error:" build/selftest-build.log | sort -u | head -30
     echo "BUILD FAILED"; exit 2
 }
@@ -28,8 +29,8 @@ BOOKS_SELFTEST_PASSWORD="$BOOKS_TEST_PASSWORD" \
   build/Build/Products/Debug-maccatalyst/Books.app/Contents/MacOS/Books > "$OUT/stdout.txt" 2>&1 &
 APP=$!
 # The run takes about two minutes; give up after five.
-( sleep 300; kill "$APP" 2>/dev/null ) 2>/dev/null & WATCH=$!
+( sleep 300; kill "$APP" ) >/dev/null 2>&1 & WATCH=$!
 wait "$APP"; RC=$?
-{ kill "$WATCH"; wait "$WATCH"; } 2>/dev/null
+{ pkill -P "$WATCH"; kill "$WATCH"; wait "$WATCH"; } >/dev/null 2>&1
 grep -E "^(PASS|FAIL|TIMED OUT|finished)" "$OUT/log.txt"
 [ "$RC" = 0 ] && grep -q "every check passed" "$OUT/log.txt" || { echo "SELF-TEST FAILED (exit $RC), see $OUT/log.txt"; exit 1; }

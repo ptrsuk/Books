@@ -27,7 +27,7 @@ All settings are environment variables and all are optional.
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP port. The server speaks plain HTTP; put TLS in front. |
 | `BIND_ADDRESS` | `0.0.0.0` | Address to listen on. |
-| `BASE_URL` | none | Public URL when served on a sub-path, for example `https://example.org/books`. Only the path part is used. |
+| `BASE_URL` | none | The address people use, for example `https://books.example.org` or `https://example.org/books`. Needed when the server is on a sub-path (the path part) and for single sign-on (the whole address). |
 | `LIBRARY_DIRS` | `/library` | Library folders, comma separated. |
 | `CONFIG_DIR` | `/config` | Data folder. |
 | `PUID`, `PGID` | `1000` | Docker only: user and group that own files in `/config`. |
@@ -35,9 +35,11 @@ All settings are environment variables and all are optional.
 | `TRUSTED_PROXY_HEADER` | off | Header in which a proxy names the signed-in user (see below). |
 | `TRUSTED_PROXIES` | none | Required with the header: IPs or CIDR ranges allowed to set it. |
 | `TRUSTED_PROXY_AUTO_CREATE` | `false` | Create accounts for unknown users named by the header. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | off | Single sign-on through an OpenID Connect provider (see below). |
 | `SCAN_INTERVAL_HOURS` | `24` | Hours between full scans. `0` turns periodic scans off. |
 | `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
 | `UPLOADS_ENABLED` | `false` | Let administrators add books through the API and the admin page. The library must then be mounted writable (drop `:ro`). Files go into the first library folder. |
+| `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
@@ -117,6 +119,52 @@ The header is honoured only on connections from `TRUSTED_PROXIES`, and only at
 sign-in; every later request still carries a device token. Make sure the
 server cannot be reached except through the proxy, and that the proxy strips
 the header from incoming requests (Tailscale Serve does).
+
+### Optional: single sign-on (OpenID Connect)
+
+If you run an identity provider such as Authentik, Keycloak, Authelia,
+Pocket ID or Zitadel, people can sign in to Books through it. Passwords keep
+working beside it, and devices still get their own revocable tokens.
+
+1. Set `BASE_URL` to the address people use for Books, for example
+   `https://books.example.org`.
+2. In the provider, add an application (an "OAuth2/OpenID client") with the
+   redirect URI `<BASE_URL>/api/auth/oidc/callback`. The server prints the
+   exact address in its log at start-up. Choose the authorization code flow;
+   a confidential client with a secret is usual, a public client with PKCE
+   works too.
+3. Give the server the issuer address and the client's details:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OIDC_ISSUER` | off | The provider's issuer URL: the address under which `/.well-known/openid-configuration` is found. Setting it turns single sign-on on. |
+| `OIDC_CLIENT_ID` | | Required. |
+| `OIDC_CLIENT_SECRET` | none | Leave out for a public client. |
+| `OIDC_NAME` | `Single sign-on` | What the button says: "Sign in with ...". |
+| `OIDC_SCOPES` | `openid profile email` | Scopes to ask for. Add `groups` if your provider needs it for the groups claim. |
+| `OIDC_USERNAME_CLAIM` | `preferred_username` | The claim used as the Books user name, for example `email`. |
+| `OIDC_LINK_BY_USERNAME` | `true` | On someone's first single sign-on, use the existing Books account with the same user name. |
+| `OIDC_AUTO_CREATE` | `false` | Create a Books account for anyone the provider lets in. Off, an administrator adds each account first (no password needed). |
+| `OIDC_ADMIN_GROUP` | none | If set, members of this group are administrators and nobody else is; checked at every sign-in. |
+| `OIDC_GROUPS_CLAIM` | `groups` | The claim that lists groups. |
+| `OIDC_REDIRECTS` | none | Only for a web reader hosted at another address: where a finished sign-in may be sent, comma separated prefixes (`https://reader.example.org/`). |
+
+Things to know:
+
+- After the first sign-in an account is tied to the person's identity at the
+  provider (the `sub` claim), so renaming them there changes nothing in Books.
+- `OIDC_LINK_BY_USERNAME` trusts the provider's user names. If people can
+  pick their own user name at your provider, turn it off or they could claim
+  an existing Books account that has not used single sign-on yet.
+- With `OIDC_AUTO_CREATE` on a new server, the first person to sign in
+  becomes the administrator (unless `OIDC_ADMIN_GROUP` says otherwise).
+- The server must be able to reach the provider over HTTPS. The Docker image
+  carries the usual public certificate authorities. For a provider with a
+  certificate from your own authority, mount the authority's certificate and
+  point `SSL_CERT_FILE` at it.
+- The apps come back from the browser on the address `books://oidc`; nothing
+  needs registering with the provider for that, because the provider only
+  ever redirects to the server.
 
 ## HTTPS
 

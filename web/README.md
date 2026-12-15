@@ -80,6 +80,11 @@ To try a build the way it is deployed, run the server with
   nothing from the server. A result is a quote locator like a highlight's,
   which is how the page finds and outlines it (`src/reader/epub/search.ts`).
 
+- **Highlights in PDFs.** Selected text on a page is stored as the page, the
+  words and boxes given as fractions of the page, so any app can draw them at
+  any zoom (`src/reader/pdf/locator.ts`). They are drawn as bars between the
+  page image and its selectable text.
+
 ## Not here yet
 
-Highlighting and search in PDFs, and offline reading in the browser.
+Search in PDFs, and offline reading in the browser.

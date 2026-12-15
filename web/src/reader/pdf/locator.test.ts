@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProgressRow } from "../../api/types";
-import { pageFromLocator, pdfLocator } from "./locator";
+import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf } from "./locator";
 
 const row = (locator: Record<string, unknown>, percent = 0, finished = false): ProgressRow => ({
   edition_id: "e",
@@ -26,5 +26,30 @@ describe("PDF locators", () => {
     expect(pageFromLocator(undefined, 10)).toBeNull();
     expect(pageFromLocator(row({}), 10)).toBeNull();
     expect(pageFromLocator(row(pdfLocator(9, 14), 1, true), 14)).toBeNull();
+  });
+
+  it("joins the pieces of a selection into one box per line", () => {
+    const merged = mergeRects([
+      [0.1, 0.1, 0.2, 0.02],
+      [0.3, 0.101, 0.2, 0.02],
+      [0.1, 0.13, 0.15, 0.02],
+      [0.12, 0.132, 0.05, 0.016],
+      [0, 0.5, 0, 0.02],
+    ]);
+    expect(merged).toEqual([
+      [0.1, 0.1, 0.4, 0.021],
+      [0.1, 0.13, 0.15, 0.02],
+    ]);
+  });
+
+  it("keeps separate boxes far apart on one line, as in two columns", () => {
+    expect(mergeRects([[0.1, 0.1, 0.2, 0.02], [0.6, 0.1, 0.2, 0.02]])).toHaveLength(2);
+  });
+
+  it("writes and reads a highlight's page and boxes", () => {
+    const locator = pdfHighlightLocator(3, 10, "some words", [[0.1, 0.2, 0.3, 0.02]]);
+    expect(locator).toMatchObject({ href: "publication.pdf", title: "Page 3", text: { highlight: "some words" } });
+    expect(rectsOf(locator)).toEqual([[0.1, 0.2, 0.3, 0.02]]);
+    expect(rectsOf({ rects: [[1, 2, 3], "x", [0, 0, 1, Number.NaN]] })).toEqual([]);
   });
 });

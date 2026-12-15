@@ -550,6 +550,21 @@
 .reader[data-dark-pages="true"] .pdf-page {
   background: #1a1a1a;
 }
+/* Highlights: bars over the page image, under its selectable text. */
+.pdf-mark {
+  position: absolute;
+  mix-blend-mode: multiply;
+  opacity: 0.55;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.pdf-mark[data-noted="true"] {
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+}
+.reader[data-dark-pages="true"] .pdf-mark {
+  mix-blend-mode: screen;
+  opacity: 0.35;
+}
 /* The invisible, selectable text over each page: PDF.js positions the spans
    and expects these rules (taken from its own viewer stylesheet). */
 .pdf-page .textLayer {

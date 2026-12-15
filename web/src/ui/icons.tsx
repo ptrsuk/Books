@@ -1,0 +1,148 @@
+import type { ReactNode, SVGProps } from "react";
+
+// Line icons drawn on a 24 px grid, coloured by the surrounding text.
+
+function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { children: ReactNode }) {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+type P = SVGProps<SVGSVGElement>;
+
+export const SearchIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4.5 4.5" />
+  </Icon>
+);
+export const BackIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m14.5 5-7 7 7 7" />
+  </Icon>
+);
+export const CloseIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m6 6 12 12M18 6 6 18" />
+  </Icon>
+);
+export const ListIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M9 6h11M9 12h11M9 18h11" />
+    <path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" strokeWidth="2.6" />
+  </Icon>
+);
+export const TextIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m3 18 4.5-11h1L13 18M4.6 14.5h6.8" />
+    <path d="m14 18 3-7.5h.8l3 7.5M15.1 15.6h4.6" />
+  </Icon>
+);
+/** Sliders: the settings button. */
+export const GearIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" />
+    <circle cx="15" cy="7" r="2" />
+    <circle cx="9" cy="12" r="2" />
+    <circle cx="17" cy="17" r="2" />
+  </Icon>
+);
+export const PlayIcon = (p: P) => (
+  <Icon fill="currentColor" stroke="none" {...p}>
+    <path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8a.8.8 0 0 0-1.2.7z" />
+  </Icon>
+);
+export const PauseIcon = (p: P) => (
+  <Icon fill="currentColor" stroke="none" {...p}>
+    <rect x="6" y="5" width="4.2" height="14" rx="1.2" />
+    <rect x="13.8" y="5" width="4.2" height="14" rx="1.2" />
+  </Icon>
+);
+export const PreviousIcon = (p: P) => (
+  <Icon fill="currentColor" stroke="none" {...p}>
+    <path d="M19 6.3v11.4a.7.7 0 0 1-1.1.6L9.5 12.6a.7.7 0 0 1 0-1.2l8.4-5.7a.7.7 0 0 1 1.1.6z" />
+    <rect x="5" y="5.5" width="2.4" height="13" rx="1" />
+  </Icon>
+);
+export const NextIcon = (p: P) => (
+  <Icon fill="currentColor" stroke="none" {...p}>
+    <path d="M5 6.3v11.4a.7.7 0 0 0 1.1.6l8.4-5.7a.7.7 0 0 0 0-1.2L6.1 5.700a.7.7 0 0 0-1.1.6z" />
+    <rect x="16.6" y="5.5" width="2.4" height="13" rx="1" />
+  </Icon>
+);
+export const SkipIcon = ({ seconds, back, ...p }: P & { seconds: number; back?: boolean }) => (
+  <Icon width="30" height="30" {...p}>
+    <g transform={back ? undefined : "matrix(-1 0 0 1 24 0)"}>
+      <path d="M4.5 12a7.5 7.5 0 1 0 2.6-5.7" />
+      <path d="M4 4.500v3.200h3.2" />
+    </g>
+    <text
+      x="12"
+      y="15"
+      textAnchor="middle"
+      fontSize="7"
+      fontWeight="700"
+      fill="currentColor"
+      stroke="none"
+      fontFamily="system-ui, sans-serif"
+    >
+      {seconds}
+    </text>
+  </Icon>
+);
+export const HeadphonesIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3" />
+    <rect x="3.5" y="14" width="4" height="6" rx="1.6" />
+    <rect x="16.5" y="14" width="4" height="6" rx="1.6" />
+  </Icon>
+);
+export const BookIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M12 7c-2-1.5-4.5-2-8-2v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V5c-3.5 0-6 .5-8 2zM12 7v13" />
+  </Icon>
+);
+export const MoonIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M19.5 14.500A8 8 0 0 1 9.5 4.500a8 8 0 1 0 10 10z" />
+  </Icon>
+);
+export const CheckIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m5 12.5 4.5 4.500L19 7.5" />
+  </Icon>
+);
+export const MinusIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M6 12h12" />
+  </Icon>
+);
+export const PlusIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M6 12h12M12 6v12" />
+  </Icon>
+);
+export const SpeakerIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 9.500v5h3.500l4.5 4v-13l-4.5 4H4z" />
+    <path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11" />
+  </Icon>
+);
+export const ChevronDownIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m6 9.5 6 6 6-6" />
+  </Icon>
+);

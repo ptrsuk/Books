@@ -36,7 +36,24 @@ All settings are environment variables and all are optional.
 | `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
+| `WEB_DIR` | set in the image | Folder holding the built web reader, served at the server's address. Unset, the server is API only. |
+| `CORS_ORIGINS` | none | Only for a web reader hosted somewhere else: the sites allowed to call the API, comma separated (`https://reader.example.org`), or `*`. |
 | `LOG_LEVEL` | `info` | For example `debug`, or `info,books_server=debug`. |
+
+## Web reader
+
+Open the server's address in a browser (`http://<your-server>:8080`, or your
+`BASE_URL`) and sign in. The reader is part of the image; there is nothing
+else to run. It reads EPUB and PDF, plays audiobooks and keeps your place in
+step with the apps. See [web/README.md](../web/README.md).
+
+It works over plain HTTP on a home network as well as over HTTPS. The web
+reader needs the server to be reachable; reading offline is what the apps are
+for.
+
+To host the reader's files somewhere else (a static site, a CDN), build them
+from `web/`, set `CORS_ORIGINS` on the server to that site's address, and
+enter the server's address on the reader's sign-in page.
 
 ## Library layout
 
@@ -126,7 +143,9 @@ choose it under Docker > Add Container > Template.
 ## Without Docker
 
 Build with `cargo build --release` in `server/` and run the binary with the
-same environment variables. See [server/README.md](../server/README.md).
+same environment variables. See [server/README.md](../server/README.md). For
+the web reader, run `npm ci && npm run build` in `web/` and set `WEB_DIR` to
+`web/dist`.
 
 ## Backups
 

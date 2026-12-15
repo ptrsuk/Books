@@ -1,0 +1,195 @@
+import { useDeferredValue, useMemo, useState } from "react";
+import type { EditionKind, Work } from "../api/types";
+import { navigate } from "../router";
+import { persistentStore, useStore } from "../store";
+import { useAllProgress } from "../sync";
+import { BookIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
+import { Cover } from "./Cover";
+import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
+import { openEdition, WorkSheet } from "./WorkSheet";
+
+type Filter = "all" | "read" | "audio";
+type Sort = "title" | "author" | "added" | "recent";
+
+const view = persistentStore<{ filter: Filter; sort: Sort }>("books.library.view", {
+  filter: "all",
+  sort: "title",
+});
+
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "read", label: "Books" },
+  { value: "audio", label: "Audiobooks" },
+];
+
+function matches(work: Work, filter: Filter): boolean {
+  if (filter === "all") return true;
+  const wanted: EditionKind[] = filter === "audio" ? ["audio"] : ["epub", "pdf"];
+  return work.editions.some((edition) => wanted.includes(edition.kind));
+}
+
+const lastName = (work: Work) => (work.authors[0] ?? "￿").split(" ").pop()!.toLowerCase();
+
+export function Library({ openWorkId }: { openWorkId: string | null }) {
+  const library = useLibrary();
+  const progress = useAllProgress();
+  const { filter, sort } = useStore(view);
+  const [query, setQuery] = useState("");
+  const search = useDeferredValue(query.trim().toLowerCase());
+
+  const shown = useMemo(() => {
+    const list = library.works.filter((work) => {
+      if (!matches(work, filter)) return false;
+      if (!search) return true;
+      return [work.title, work.series ?? "", ...work.authors].some((text) =>
+        text.toLowerCase().includes(search),
+      );
+    });
+    const by: Record<Sort, (a: Work, b: Work) => number> = {
+      title: (a, b) => a.sort_title.localeCompare(b.sort_title),
+      author: (a, b) => lastName(a).localeCompare(lastName(b)) || a.sort_title.localeCompare(b.sort_title),
+      added: (a, b) => b.created_at - a.created_at,
+      recent: (a, b) =>
+        (latestProgress(b, progress)?.updated_at ?? 0) - (latestProgress(a, progress)?.updated_at ?? 0) ||
+        a.sort_title.localeCompare(b.sort_title),
+    };
+    return list.sort(by[sort]);
+  }, [library.works, filter, sort, search, progress]);
+
+  // What is under way, most recent first.
+  const continuing = useMemo(() => {
+    return Object.values(progress)
+      .filter((row) => !row.finished && row.percent > 0 && row.percent < 1)
+      .sort((a, b) => b.updated_at - a.updated_at)
+      .map((row) => ({ row, found: findEdition(library.works, row.edition_id) }))
+      .filter((entry) => entry.found !== null)
+      .slice(0, 12);
+  }, [progress, library.works]);
+
+  const openWork = openWorkId ? library.works.find((work) => work.id === openWorkId) : undefined;
+  const loadingFirst = library.loading && library.works.length === 0;
+
+  return (
+    <>
+      <header className="topbar glass">
+        <h1>Library</h1>
+        <label className="search">
+          <span className="visually-hidden">Search the library</span>
+          <SearchIcon />
+          <input
+            type="search"
+            placeholder="Search titles, authors, series"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <button className="icon-button" aria-label="Settings" onClick={() => navigate({ name: "settings" })}>
+          <GearIcon />
+        </button>
+      </header>
+
+      <main className="page">
+        {continuing.length > 0 && !search && (
+          <section aria-label="Continue">
+            <h2 className="section-title">Continue</h2>
+            <div className="shelf">
+              {continuing.map(({ row, found }) => (
+                <button
+                  key={row.edition_id}
+                  className="continue-card glass"
+                  onClick={() => openEdition(found!.edition)}
+                >
+                  <Cover work={found!.work} />
+                  <span className="meta">
+                    <span className="kind">
+                      {found!.edition.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
+                      {found!.edition.kind === "audio" ? "Keep listening" : "Keep reading"}
+                    </span>
+                    <span className="title">{found!.work.title}</span>
+                    <span className="author">{found!.work.authors.join(", ")}</span>
+                    <span className="meter" aria-label={`${Math.round(row.percent * 100)}% done`}>
+                      <i style={{ width: `${row.percent * 100}%` }} />
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <div className="toolbar">
+          <div className="segmented" role="group" aria-label="Show">
+            {FILTERS.map((option) => (
+              <button
+                key={option.value}
+                aria-pressed={filter === option.value}
+                onClick={() => view.set((v) => ({ ...v, filter: option.value }))}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <span className="count">
+            {shown.length} {shown.length === 1 ? "title" : "titles"}
+          </span>
+          <select
+            className="select"
+            aria-label="Sort by"
+            value={sort}
+            onChange={(e) => view.set((v) => ({ ...v, sort: e.target.value as Sort }))}
+          >
+            <option value="title">Title</option>
+            <option value="author">Author</option>
+            <option value="added">Recently added</option>
+            <option value="recent">Recently opened</option>
+          </select>
+        </div>
+
+        {loadingFirst ? (
+          <div className="empty">
+            <div className="spinner" role="progressbar" aria-label="Loading the library" />
+          </div>
+        ) : library.error && library.works.length === 0 ? (
+          <div className="empty">
+            <h2>The library could not be loaded</h2>
+            <p>{library.error}</p>
+            <button className="button" onClick={() => void refreshLibrary()}>
+              Try again
+            </button>
+          </div>
+        ) : shown.length === 0 ? (
+          <div className="empty">
+            <h2>{library.works.length === 0 ? "Your library is empty" : "Nothing matches"}</h2>
+            <p>
+              {library.works.length === 0
+                ? "Add EPUB, PDF or audiobook files to the server's library folder and they will appear here."
+                : "Try a different search or filter."}
+            </p>
+          </div>
+        ) : (
+          <div className="grid">
+            {shown.map((work) => {
+              const row = latestProgress(work, progress);
+              return (
+                <button
+                  key={work.id}
+                  className="work"
+                  onClick={() => navigate({ name: "work", workId: work.id })}
+                  aria-label={`${work.title}${work.authors.length ? `, by ${work.authors.join(", ")}` : ""}, ${work.editions.map((e) => kindLabel[e.kind]).join(" and ")}`}
+                >
+                  <Cover work={work} badges progress={row?.finished ? 1 : row?.percent} />
+                  <span className="caption">
+                    <span className="title">{work.title}</span>
+                    <span className="author">{work.authors.join(", ")}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </main>
+
+      {openWork && <WorkSheet work={openWork} />}
+    </>
+  );
+}

@@ -1,0 +1,146 @@
+import { Link, Locator, Manifest, Publication, Resource, type Fetcher } from "@readium/shared";
+import { unzipSync } from "fflate";
+import { computePositions, EpubError, readPackage, type Archive, type PackageInfo } from "./package";
+import { hrefToPath, typeFromPath } from "./paths";
+import { rewriteCss, rewriteHtml } from "./rewrite";
+
+/** A zip archive held in memory; entries are unpacked one at a time, on demand. */
+export class ZipArchive implements Archive {
+  private sizes = new Map<string, number>();
+
+  constructor(private readonly bytes: Uint8Array) {
+    try {
+      unzipSync(bytes, {
+        filter: (file) => {
+          this.sizes.set(file.name, file.size);
+          return false;
+        },
+      });
+    } catch {
+      throw new EpubError("This file is not an EPUB: it is not a zip archive.");
+    }
+  }
+
+  read(path: string): Uint8Array | undefined {
+    if (!this.sizes.has(path)) return undefined;
+    try {
+      return unzipSync(this.bytes, { filter: (file) => file.name === path })[path];
+    } catch {
+      return undefined;
+    }
+  }
+
+  storedSize(path: string): number | undefined {
+    return this.sizes.get(path);
+  }
+}
+
+class BookResource extends Resource {
+  constructor(
+    private readonly resourceLink: Link,
+    private readonly load: () => Uint8Array | undefined,
+  ) {
+    super();
+  }
+  link = () => Promise.resolve(this.resourceLink);
+  length = async () => this.load()?.length;
+  read = async () => this.load();
+  close() {}
+}
+
+/** Serves a book's files to Readium, with references rewritten to blob URLs. */
+class BookFetcher implements Fetcher {
+  private urls = new Map<string, string | undefined>();
+
+  constructor(
+    private readonly archive: Archive,
+    private readonly info: PackageInfo,
+    private readonly manifest: Manifest,
+  ) {}
+
+  links(): Link[] {
+    return [...this.manifest.readingOrder.items, ...(this.manifest.resources?.items ?? [])];
+  }
+
+  private typeOf(path: string): string {
+    return this.info.types.get(path) ?? typeFromPath(path);
+  }
+
+  /** The file at `path` as the browser should receive it. */
+  private content(path: string): Uint8Array | undefined {
+    const bytes = this.archive.read(path);
+    if (!bytes) return undefined;
+    const type = this.typeOf(path);
+    if (type === "text/css") {
+      return new TextEncoder().encode(rewriteCss(new TextDecoder().decode(bytes), path, this.urlFor));
+    }
+    if (type === "application/xhtml+xml" || type === "text/html") {
+      const source = new TextDecoder().decode(bytes);
+      return new TextEncoder().encode(rewriteHtml(source, path, type, this.urlFor));
+    }
+    return bytes;
+  }
+
+  /** A blob URL for a file of the book, made on first use. */
+  private urlFor = (path: string): string | undefined => {
+    if (this.urls.has(path)) return this.urls.get(path);
+    // Reserve the entry first, so stylesheets that import each other in a
+    // circle stop here instead of recursing for ever.
+    this.urls.set(path, undefined);
+    const bytes = this.content(path);
+    if (!bytes) return undefined;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: this.typeOf(path) }));
+    this.urls.set(path, url);
+    return url;
+  };
+
+  get(link: Link): Resource {
+    const path = hrefToPath(link.href);
+    const known = this.manifest.linkWithHref(link.href.split("#")[0]!) ?? link;
+    const typed = known.type ? known : new Link({ href: known.href, type: this.typeOf(path) });
+    return new BookResource(typed, () => this.content(path));
+  }
+
+  close() {
+    for (const url of this.urls.values()) if (url) URL.revokeObjectURL(url);
+    this.urls.clear();
+  }
+}
+
+export interface TocEntry {
+  title: string;
+  href: string;
+  level: number;
+}
+
+export interface OpenBook {
+  publication: Publication;
+  positions: Locator[];
+  toc: TocEntry[];
+  /** Frees the blob URLs made for this book. */
+  close(): void;
+}
+
+/** Opens an EPUB from its bytes. Throws `EpubError` with a message for the reader. */
+export function openEpub(bytes: Uint8Array): OpenBook {
+  const archive = new ZipArchive(bytes);
+  const info = readPackage(archive);
+  const manifest = Manifest.deserialize(info.manifest);
+  if (!manifest) throw new EpubError("This book's contents could not be understood.");
+  const fetcher = new BookFetcher(archive, info, manifest);
+  const publication = new Publication({ manifest, fetcher });
+  const positions = computePositions(info, archive)
+    .map((position) => Locator.deserialize(position))
+    .filter((locator): locator is Locator => locator !== undefined);
+
+  const toc: TocEntry[] = [];
+  const flatten = (links: PackageInfo["manifest"]["toc"], level: number) => {
+    for (const link of links) {
+      toc.push({ title: link.title ?? "Untitled", href: link.href, level });
+      if (link.children) flatten(link.children, level + 1);
+    }
+  };
+  flatten(info.manifest.toc, 0);
+
+  return { publication, positions, toc, close: () => fetcher.close() };
+}

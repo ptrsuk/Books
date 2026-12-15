@@ -1,0 +1,236 @@
+import type { CSSProperties, ReactNode } from "react";
+import { MinusIcon, PlusIcon } from "../ui/icons";
+import { DEFAULT_PREFS, FONTS, THEMES, updatePrefs, useReaderPrefs, type ReaderPrefs } from "./prefs";
+
+interface Props {
+  kind: "epub" | "pdf";
+  onClose: () => void;
+}
+
+/** Display settings. Changes apply to the page behind as they are made. */
+export function SettingsPanel({ kind, onClose }: Props) {
+  const prefs = useReaderPrefs();
+
+  return (
+    <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <aside className="drawer settings-drawer glass" role="dialog" aria-label="Display settings">
+        <h2>Display</h2>
+
+        <Group label="Theme">
+          <div className="swatches">
+            <button
+              className="swatch auto"
+              aria-pressed={prefs.theme === "auto"}
+              onClick={() => updatePrefs({ theme: "auto" })}
+            >
+              <span>Auto</span>
+            </button>
+            {THEMES.map((theme) => (
+              <button
+                key={theme.name}
+                className="swatch"
+                aria-pressed={prefs.theme === theme.name}
+                style={{ background: theme.background, color: theme.text }}
+                onClick={() => updatePrefs({ theme: theme.name })}
+              >
+                <span>{theme.label}</span>
+              </button>
+            ))}
+          </div>
+        </Group>
+
+        {kind === "pdf" ? (
+          <>
+            <Group label="Zoom">
+              <div className="segmented">
+                <button aria-pressed={prefs.pdfZoom === "fit"} onClick={() => updatePrefs({ pdfZoom: "fit" })}>
+                  Fit width
+                </button>
+                {[0.75, 1, 1.5, 2].map((zoom) => (
+                  <button key={zoom} aria-pressed={prefs.pdfZoom === zoom} onClick={() => updatePrefs({ pdfZoom: zoom })}>
+                    {zoom * 100}%
+                  </button>
+                ))}
+              </div>
+            </Group>
+            <Toggle
+              label="Darken pages in dark themes"
+              checked={prefs.pdfDarkPages}
+              onChange={(pdfDarkPages) => updatePrefs({ pdfDarkPages })}
+            />
+          </>
+        ) : (
+          <>
+            <Group label="Font">
+              <div className="fonts">
+                {FONTS.map((font) => (
+                  <button
+                    key={font.key}
+                    aria-pressed={prefs.font === font.key}
+                    style={{ fontFamily: font.stack ?? undefined }}
+                    onClick={() => updatePrefs({ font: font.key })}
+                  >
+                    {font.label}
+                  </button>
+                ))}
+              </div>
+            </Group>
+
+            <Group label="Text size">
+              <div className="stepper">
+                <button
+                  className="icon-button"
+                  aria-label="Smaller text"
+                  disabled={prefs.fontSize <= 0.7}
+                  onClick={() => updatePrefs({ fontSize: round(Math.max(0.7, prefs.fontSize - 0.1)) })}
+                >
+                  <MinusIcon />
+                </button>
+                <output>{Math.round(prefs.fontSize * 100)}%</output>
+                <button
+                  className="icon-button"
+                  aria-label="Larger text"
+                  disabled={prefs.fontSize >= 3}
+                  onClick={() => updatePrefs({ fontSize: round(Math.min(3, prefs.fontSize + 0.1)) })}
+                >
+                  <PlusIcon />
+                </button>
+              </div>
+            </Group>
+
+            <Group label="Layout">
+              <div className="segmented">
+                <button aria-pressed={!prefs.scroll} onClick={() => updatePrefs({ scroll: false })}>
+                  Pages
+                </button>
+                <button aria-pressed={prefs.scroll} onClick={() => updatePrefs({ scroll: true })}>
+                  Scroll
+                </button>
+              </div>
+              {!prefs.scroll && (
+                <div className="segmented">
+                  {(["auto", 1, 2] as const).map((columns) => (
+                    <button
+                      key={columns}
+                      aria-pressed={prefs.columns === columns}
+                      onClick={() => updatePrefs({ columns })}
+                    >
+                      {columns === "auto" ? "Auto columns" : columns === 1 ? "One" : "Two"}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Group>
+
+            <Group label="Alignment">
+              <div className="segmented">
+                {(["original", "start", "justify"] as const).map((textAlign) => (
+                  <button
+                    key={textAlign}
+                    aria-pressed={prefs.textAlign === textAlign}
+                    onClick={() => updatePrefs({ textAlign })}
+                  >
+                    {textAlign === "original" ? "Original" : textAlign === "start" ? "Left" : "Justified"}
+                  </button>
+                ))}
+              </div>
+            </Group>
+
+            <Group label="Hyphenation">
+              <div className="segmented">
+                {([null, true, false] as const).map((hyphens) => (
+                  <button
+                    key={String(hyphens)}
+                    aria-pressed={prefs.hyphens === hyphens}
+                    onClick={() => updatePrefs({ hyphens })}
+                  >
+                    {hyphens === null ? "Original" : hyphens ? "On" : "Off"}
+                  </button>
+                ))}
+              </div>
+            </Group>
+
+            <Slider label="Line spacing" field="lineHeight" min={1} max={2.4} step={0.1} fallback={1.5} format={(v) => v.toFixed(1)} />
+            <Slider label="Margins" field="margins" min={0} max={96} step={4} fallback={24} format={(v) => `${v}px`} required />
+            <Slider label="Line width" field="lineLength" min={30} max={90} step={5} fallback={65} format={(v) => `${v} characters`} required />
+            <Slider label="Paragraph spacing" field="paragraphSpacing" min={0} max={2.5} step={0.25} fallback={0} format={(v) => `${v} lines`} />
+            <Slider label="First-line indent" field="paragraphIndent" min={0} max={3} step={0.25} fallback={1} format={(v) => `${v}em`} />
+            <Slider label="Letter spacing" field="letterSpacing" min={0} max={0.5} step={0.0625} fallback={0} format={(v) => `${Math.round(v * 100) / 100}em`} />
+            <Slider label="Word spacing" field="wordSpacing" min={0} max={1} step={0.125} fallback={0} format={(v) => `${v}em`} />
+            <Slider label="Weight" field="fontWeight" min={300} max={800} step={100} fallback={400} format={(v) => String(v)} />
+          </>
+        )}
+
+        <button className="button" onClick={() => updatePrefs({ ...DEFAULT_PREFS, theme: prefs.theme })}>
+          Reset to the book's own style
+        </button>
+      </aside>
+    </div>
+  );
+}
+
+const round = (value: number) => Math.round(value * 100) / 100;
+
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section className="setting" aria-label={label}>
+      <h3>{label}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="toggle">
+      <span>{label}</span>
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
+}
+
+type NumericField = {
+  [K in keyof ReaderPrefs]: ReaderPrefs[K] extends number | null ? K : never;
+}[keyof ReaderPrefs];
+
+interface SliderProps {
+  label: string;
+  field: NumericField;
+  min: number;
+  max: number;
+  step: number;
+  /** Where the slider sits while the book's own value is in use. */
+  fallback: number;
+  format: (value: number) => string;
+  /** The setting always has a value; there is no "Original". */
+  required?: boolean;
+}
+
+function Slider({ label, field, min, max, step, fallback, format, required }: SliderProps) {
+  const prefs = useReaderPrefs();
+  const value = prefs[field] as number | null;
+  const shown = value ?? fallback;
+  return (
+    <section className="setting" aria-label={label}>
+      <h3>
+        {label}
+        <span>{value === null ? "Original" : format(shown)}</span>
+        {!required && value !== null && (
+          <button className="reset" onClick={() => updatePrefs({ [field]: null })}>
+            Reset
+          </button>
+        )}
+      </h3>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={shown}
+        style={{ "--fill": `${((shown - min) / (max - min)) * 100}%` } as CSSProperties}
+        onChange={(event) => updatePrefs({ [field]: Number(event.target.value) })}
+      />
+    </section>
+  );
+}

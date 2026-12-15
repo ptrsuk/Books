@@ -1,0 +1,126 @@
+import { useEffect, useRef } from "react";
+import type { Edition, Work } from "../api/types";
+import { navigate } from "../router";
+import { getSync, useAllProgress } from "../sync";
+import { BookIcon, CloseIcon, HeadphonesIcon } from "../ui/icons";
+import { Cover } from "./Cover";
+import { formatDuration, formatSize, kindLabel } from "./data";
+
+export function openEdition(edition: Edition) {
+  navigate({ name: edition.kind === "audio" ? "listen" : "read", editionId: edition.id });
+}
+
+function describe(edition: Edition): string {
+  const parts: string[] = [];
+  if (edition.kind === "audio") {
+    if (edition.duration_ms) parts.push(formatDuration(edition.duration_ms));
+    if (edition.narrators.length) parts.push(`Read by ${edition.narrators.join(", ")}`);
+  } else {
+    parts.push(edition.kind.toUpperCase());
+    parts.push(formatSize(edition.size));
+  }
+  if (edition.publisher) parts.push(edition.publisher);
+  if (edition.published) parts.push(edition.published.slice(0, 4));
+  return parts.join(" · ");
+}
+
+/** A work's details and its editions, shown over the library. */
+export function WorkSheet({ work }: { work: Work }) {
+  const progress = useAllProgress();
+  const sheet = useRef<HTMLDivElement>(null);
+  const close = () => navigate({ name: "library" }, { replace: true });
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    sheet.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      previous?.focus?.();
+    };
+  }, []);
+
+  const order = { epub: 0, pdf: 1, audio: 2 } as const;
+  const editions = [...work.editions].sort((a, b) => order[a.kind] - order[b.kind]);
+
+  return (
+    <div className="scrim" onClick={(event) => event.target === event.currentTarget && close()}>
+      <div
+        className="sheet glass"
+        role="dialog"
+        aria-modal="true"
+        aria-label={work.title}
+        tabIndex={-1}
+        ref={sheet}
+      >
+        <button className="icon-button close" aria-label="Close" onClick={close}>
+          <CloseIcon />
+        </button>
+        <div className="work-head">
+          <Cover work={work} large />
+          <div>
+            {work.series && (
+              <p className="series">
+                {work.series}
+                {work.series_index != null ? ` · Book ${work.series_index}` : ""}
+              </p>
+            )}
+            <h2>{work.title}</h2>
+            {work.authors.length > 0 && <p className="byline">{work.authors.join(", ")}</p>}
+            <div className="editions">
+              {editions.map((edition) => {
+                const row = progress[edition.id];
+                const started = row && row.percent > 0 && !row.finished;
+                const audio = edition.kind === "audio";
+                return (
+                  <div className="edition" key={edition.id}>
+                    <div className="what">
+                      <b>
+                        {audio ? <HeadphonesIcon /> : <BookIcon />}
+                        {kindLabel[edition.kind]}
+                        {row?.finished ? " · Finished" : started ? ` · ${Math.round(row.percent * 100)}%` : ""}
+                      </b>
+                      <small>{describe(edition)}</small>
+                      {started && (
+                        <span className="meter">
+                          <i style={{ width: `${row.percent * 100}%` }} />
+                        </span>
+                      )}
+                    </div>
+                    {row && !row.finished && row.percent > 0.02 && (
+                      <button
+                        className="button small"
+                        onClick={() => getSync().setProgress(edition.id, row.locator, row.percent, true)}
+                      >
+                        Mark finished
+                      </button>
+                    )}
+                    <button className="button small primary" onClick={() => openEdition(edition)}>
+                      {audio ? (started ? "Resume" : "Listen") : started ? "Continue" : "Read"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        {work.description && <p className="description">{stripTags(work.description)}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** Book descriptions often arrive as HTML; show their text only. */
+function stripTags(html: string): string {
+  if (!/<[a-z][^>]*>/i.test(html)) return html;
+  const doc = new DOMParser().parseFromString(
+    html.replace(/<\/(p|div|li|h\d)>/gi, "$&\n\n").replace(/<br\s*\/?>/gi, "\n"),
+    "text/html",
+  );
+  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}

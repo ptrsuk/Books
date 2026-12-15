@@ -382,6 +382,15 @@ enum SelfTest {
         model.tab = .settings
         await pause(4)
         shot("09-settings")
+        // The server adds up the time spent; the screen shows it.
+        let stats = await model.stats(days: 30)
+        note("stats: read \(stats?.total.readMs ?? -1) ms, listened \(stats?.total.listenMs ?? -1) ms, days \(stats?.days.count ?? -1), books \(stats?.books.count ?? -1)")
+        check("reading stats come back from the server", stats != nil)
+        model.debugShowStats = true
+        await pause(2.5)
+        shot("09s-stats")
+        model.debugShowStats = false
+        await pause(1)
         // Another device signs in, shows up in the list, and can be signed out from here.
         if let session = model.session {
             let other = APIClient(baseURL: session.serverURL, tokens: InMemoryTokenStore())

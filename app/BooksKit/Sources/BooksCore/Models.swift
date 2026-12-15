@@ -358,6 +358,7 @@ struct PushBody: Encodable {
     var annotations: [AnnotationRow]
     var collections: [CollectionRow] = []
     var ink: [InkUpload] = []
+    var sessions: [SessionRow] = []
 
     private struct PushedCollection: Encodable {
         let row: CollectionRow
@@ -371,13 +372,15 @@ struct PushBody: Encodable {
         let row: AnnotationRow
         func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
     }
-    enum CodingKeys: String, CodingKey { case progress, annotations, collections, ink }
+    enum CodingKeys: String, CodingKey { case progress, annotations, collections, ink, sessions }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(progress.map(PushedProgress.init), forKey: .progress)
         try c.encode(annotations.map(PushedAnnotation.init), forKey: .annotations)
         try c.encode(collections.map(PushedCollection.init), forKey: .collections)
         try c.encode(ink, forKey: .ink)
+        // Left out when empty, so a server from before sessions is not surprised.
+        if !sessions.isEmpty { try c.encode(sessions, forKey: .sessions) }
     }
 }
 

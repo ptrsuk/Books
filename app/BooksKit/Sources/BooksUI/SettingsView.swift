@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     @State private var confirmRemoveDownloads = false
     @State private var deviceToRemove: Device?
+    @State private var showStats = false
 
     private static func icon(_ platform: String?) -> String {
         switch platform?.lowercased() ?? "" {
@@ -24,6 +25,20 @@ struct SettingsView: View {
                     LabeledContent("Signed in as", value: session.user.shownName)
                     LabeledContent("Server", value: session.serverURL.absoluteString)
                 }
+            }
+            Section {
+                Button {
+                    showStats = true
+                } label: {
+                    HStack {
+                        Label("Reading stats", systemImage: "chart.bar")
+                        Spacer()
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
             Section {
                 LabeledContent("Last synced") {
@@ -102,7 +117,11 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .navigationDestination(isPresented: $showStats) { StatsView() }
         .task { await model.loadDevices() }
+        #if DEBUG
+        .onChange(of: model.debugShowStats, initial: true) { _, wanted in showStats = wanted }
+        #endif
         .confirmationDialog("Sign out \(deviceToRemove?.name ?? "this device")?",
                             isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),
                             titleVisibility: .visible) {

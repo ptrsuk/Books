@@ -253,7 +253,38 @@ public final class AppDatabase: Sendable {
         m.registerMigration("v4-ink-preview") { db in
             try db.alter(table: "ink") { t in t.add(column: "preview", .blob) }
         }
+        m.registerMigration("v5-sessions") { db in
+            try db.create(table: "session") { t in
+                t.primaryKey("id", .text)
+                t.column("json", .text).notNull()
+                t.column("updated_at", .integer).notNull()
+            }
+        }
         return m
+    }
+
+    // MARK: Reading sessions (kept only until the server has them)
+
+    public func saveSession(_ row: SessionRow) throws {
+        let json = String(decoding: try JSONEncoder().encode(row), as: UTF8.self)
+        try writer.write { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO session (id, json, updated_at) VALUES (?, ?, ?)",
+                           arguments: [row.id, json, row.updatedAt])
+        }
+    }
+
+    public func dirtySessions(limit: Int) throws -> [SessionRow] {
+        try writer.read { db in
+            try String.fetchAll(db, sql: "SELECT json FROM session ORDER BY updated_at LIMIT ?", arguments: [limit])
+                .compactMap { try? JSONDecoder().decode(SessionRow.self, from: Data($0.utf8)) }
+        }
+    }
+
+    /// Forgets a session once sent, unless it has grown since.
+    public func settlePushedSession(sent: SessionRow) throws {
+        try writer.write { db in
+            try db.execute(sql: "DELETE FROM session WHERE id = ? AND updated_at = ?", arguments: [sent.id, sent.updatedAt])
+        }
     }
 
     // MARK: Small values
@@ -658,7 +689,7 @@ public final class AppDatabase: Sendable {
 
     public func eraseAll() throws {
         try writer.write { db in
-            for table in ["work", "edition_detail", "progress", "annotation", "collection", "ink", "download", "kv"] {
+            for table in ["work", "edition_detail", "progress", "annotation", "collection", "ink", "session", "download", "kv"] {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
         }

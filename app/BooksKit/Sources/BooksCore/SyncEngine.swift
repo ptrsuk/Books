@@ -68,8 +68,12 @@ public actor SyncEngine {
             let shelves = try db.dirtyCollections(limit: 500)
             // Drawings can be large, so only a few travel per request.
             let drawings = try db.dirtyInk(limit: 8)
-            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty, drawings.isEmpty { return }
-            let response = try await api.push(progress: waiting, annotations: notes, collections: shelves, ink: drawings)
+            let sessions = try db.dirtySessions(limit: 200)
+            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty, drawings.isEmpty, sessions.isEmpty { return }
+            let response = try await api.push(progress: waiting, annotations: notes, collections: shelves, ink: drawings,
+                                              sessions: sessions)
+            // Sent is settled, whatever the verdict: the same session is saved again as it grows.
+            for row in sessions { try db.settlePushedSession(sent: row) }
             let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
             for result in response.progress {
                 guard let row = sent[result.id] else { continue }
@@ -97,7 +101,7 @@ public actor SyncEngine {
             for upload in drawings {
                 try db.settlePushedInk(sent: upload.row, current: inkVerdicts[upload.row.key]?.current)
             }
-            if waiting.count < 500, notes.count < 500, shelves.count < 500, drawings.count < 8 { return }
+            if waiting.count < 500, notes.count < 500, shelves.count < 500, drawings.count < 8, sessions.count < 200 { return }
         }
     }
 

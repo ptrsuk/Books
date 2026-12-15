@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import type { Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
+import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
 import { getSync, useAnnotations } from "../../sync";
 import { BookmarkIcon } from "../../ui/icons";
 import { dismissToastsWithKey, showToast } from "../../ui/toasts";
-import { createAnnotation, deleteAnnotation } from "../annotations";
-import { Contents, ReaderTop, themeProps } from "../Chrome";
+import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
+import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { resolveTheme, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
-import { pageFromLocator, pdfLocator } from "./locator";
+import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
 
 interface Props {
   work: Work;
@@ -178,7 +178,12 @@ export function PdfReader({ work, edition, start }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") return setPanel(null);
+      if (event.key === "Escape") {
+        setPanel(null);
+        setActiveId(null);
+        setNoteId(null);
+        return;
+      }
       if ((event.target as HTMLElement).closest("input, select, textarea, [role=dialog]")) return;
       if (event.key === "ArrowRight") jump(pageRef.current + 1);
       else if (event.key === "ArrowLeft") jump(pageRef.current - 1);
@@ -232,6 +237,82 @@ export function PdfReader({ work, edition, start }: Props) {
   const bookmark = annotations.find(
     (annotation) => annotation.kind === "bookmark" && pageFromLocator(asRow(annotation.locator), total) === page,
   );
+  const highlights = useMemo(() => annotations.filter((annotation) => annotation.kind !== "bookmark"), [annotations]);
+  /** Text selected on a page and not yet highlighted. */
+  const [selected, setSelected] = useState<{ page: number; text: string; rects: Rect[] } | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [noteId, setNoteId] = useState<string | null>(null);
+  const active = highlights.find((annotation) => annotation.id === activeId);
+  const noted = highlights.find((annotation) => annotation.id === noteId);
+
+  // Selected text becomes a page number, the words, and boxes on that page.
+  useEffect(() => {
+    let timer = 0;
+    const read = () => {
+      const selection = window.getSelection();
+      const range = selection && !selection.isCollapsed && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+      const from = range?.startContainer;
+      const box = (from instanceof Element ? from : from?.parentElement)?.closest<HTMLElement>(".pdf-page");
+      const text = selection?.toString().replace(/\s+/g, " ").trim() ?? "";
+      if (!range || !box || !text || !scroller.current?.contains(box)) return setSelected(null);
+      const frame = box.getBoundingClientRect();
+      const rects = mergeRects(
+        [...range.getClientRects()]
+          // A selection can run on to the next page; the highlight stays on the page it starts on.
+          .filter((rect) => rect.bottom > frame.top && rect.top < frame.bottom && rect.width > 0.5)
+          .map((rect): Rect => [
+            (rect.left - frame.left) / frame.width,
+            (rect.top - frame.top) / frame.height,
+            rect.width / frame.width,
+            rect.height / frame.height,
+          ]),
+      );
+      if (rects.length === 0) return setSelected(null);
+      setActiveId(null);
+      setSelected({ page: Number(box.dataset.page), text, rects });
+    };
+    const onChange = () => {
+      window.clearTimeout(timer);
+      // Wait for the selection to settle while it is being dragged out.
+      timer = window.setTimeout(read, 250);
+    };
+    document.addEventListener("selectionchange", onChange);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", onChange);
+    };
+  }, []);
+
+  const highlight = (color: Color): string | null => {
+    if (!selected) return null;
+    const id = createAnnotation({
+      edition_id: edition.id,
+      kind: "highlight",
+      color,
+      locator: pdfHighlightLocator(selected.page, total, selected.text, selected.rects),
+    });
+    window.getSelection()?.removeAllRanges();
+    setSelected(null);
+    return id;
+  };
+
+  /** The highlight under a point on the screen, if any. */
+  const highlightAt = (x: number, y: number): Annotation | undefined => {
+    for (const box of scroller.current?.querySelectorAll<HTMLElement>(".pdf-page") ?? []) {
+      const frame = box.getBoundingClientRect();
+      if (y < frame.top || y > frame.bottom || x < frame.left || x > frame.right) continue;
+      const px = (x - frame.left) / frame.width;
+      const py = (y - frame.top) / frame.height;
+      const number = Number(box.dataset.page);
+      return highlights.find(
+        (annotation) =>
+          pageFromLocator(asRow(annotation.locator), total) === number &&
+          rectsOf(annotation.locator).some(([rx, ry, rw, rh]) => px >= rx && px <= rx + rw && py >= ry && py <= ry + rh),
+      );
+    }
+    return undefined;
+  };
+
   const toggleBookmark = () => {
     if (bookmark) return deleteAnnotation(bookmark);
     createAnnotation({
@@ -302,6 +383,10 @@ export function PdfReader({ work, edition, start }: Props) {
           onClick={(event) => {
             if (window.getSelection()?.toString()) return;
             if ((event.target as HTMLElement).closest("a")) return;
+            const tapped = highlightAt(event.clientX, event.clientY);
+            if (tapped) return setActiveId(tapped.id);
+            // With a highlight's bar up, a tap on the page only puts it away.
+            if (active) return setActiveId(null);
             setChrome((shown) => !shown);
           }}
           tabIndex={0}
@@ -312,7 +397,16 @@ export function PdfReader({ work, edition, start }: Props) {
               <div className="spinner" role="progressbar" aria-label="Opening the PDF" />
             </div>
           ) : (
-            <Pages pdf={pdf} pdfjs={pdfjs} sizes={sizes} scale={scale} root={scroller} onMeasured={measured} />
+            <Pages
+              pdf={pdf}
+              pdfjs={pdfjs}
+              sizes={sizes}
+              scale={scale}
+              root={scroller}
+              onMeasured={measured}
+              highlights={highlights}
+              total={total}
+            />
           )}
         </div>
       </div>
@@ -328,8 +422,7 @@ export function PdfReader({ work, edition, start }: Props) {
           }))}
           onClose={() => setPanel(null)}
           marks={{
-            highlights: false,
-            all: annotations.filter((annotation) => annotation.kind === "bookmark"),
+            all: annotations,
             onPick: (annotation) => {
               jump(pageFromLocator(asRow(annotation.locator), total) ?? page);
               setPanel(null);
@@ -342,6 +435,39 @@ export function PdfReader({ work, edition, start }: Props) {
         />
       )}
       {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} />}
+      {selected && !noted && panel === null && (
+        <MarkBar
+          onColor={highlight}
+          onNote={() => setNoteId(highlight("yellow"))}
+          onCopy={() => {
+            document.execCommand("copy");
+            window.getSelection()?.removeAllRanges();
+            setSelected(null);
+            showToast({ title: "Copied" });
+          }}
+        />
+      )}
+      {active && !selected && !noted && panel === null && (
+        <MarkBar
+          color={active.color ?? "yellow"}
+          hasNote={Boolean(active.text)}
+          onColor={(color) => changeAnnotation(active, { color })}
+          onNote={() => setNoteId(active.id)}
+          onDelete={() => {
+            deleteAnnotation(active);
+            setActiveId(null);
+          }}
+        />
+      )}
+      {noted && (
+        <NoteEditor
+          annotation={noted}
+          onClose={() => {
+            setNoteId(null);
+            setActiveId(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -358,10 +484,21 @@ interface PagesProps {
   scale: number;
   root: React.RefObject<HTMLDivElement | null>;
   onMeasured: (index: number, size: Size) => void;
+  highlights: Annotation[];
+  total: number;
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured }: PagesProps) {
+function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total }: PagesProps) {
+  const byPage = useMemo(() => {
+    const pages = new Map<number, Annotation[]>();
+    for (const annotation of highlights) {
+      const number = pageFromLocator(asRow(annotation.locator), total);
+      if (number === null) continue;
+      pages.set(number, [...(pages.get(number) ?? []), annotation]);
+    }
+    return pages;
+  }, [highlights, total]);
   const [near, setNear] = useState<number[]>([]);
   const boxes = useRef(new Map<number, HTMLDivElement>());
 
@@ -399,6 +536,22 @@ function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured }: PagesProps) {
           >
             {near.includes(number) && (
               <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} />
+            )}
+            {byPage.get(number)?.map((annotation) =>
+              rectsOf(annotation.locator).map(([x, y, width, height], index) => (
+                <i
+                  key={`${annotation.id}-${index}`}
+                  className="pdf-mark"
+                  data-noted={Boolean(annotation.text)}
+                  style={{
+                    left: `${x * 100}%`,
+                    top: `${y * 100}%`,
+                    width: `${width * 100}%`,
+                    height: `${height * 100}%`,
+                    background: tint(annotation.color),
+                  }}
+                />
+              )),
             )}
           </div>
         );

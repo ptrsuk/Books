@@ -408,3 +408,37 @@ async fn device_names_are_kept_short_and_printable() {
     assert_eq!(name.chars().count(), 100);
     assert!(name.starts_with("Phonexxx"));
 }
+
+#[tokio::test]
+async fn a_password_can_be_reset_from_outside() {
+    let server = TestServer::new().await;
+    let old_token = server.setup_admin().await;
+    let db = &server.state.db;
+
+    assert!(
+        !books_server::auth::reset_password(db, "nobody", "a new password")
+            .await
+            .unwrap()
+    );
+    assert!(books_server::auth::reset_password(db, "admin", "short")
+        .await
+        .is_err());
+    assert!(
+        books_server::auth::reset_password(db, "Admin", "a new password")
+            .await
+            .unwrap()
+    );
+
+    // Every device is signed out, the old password is gone, the new one works.
+    let me = server.get("/api/me", &old_token).await;
+    assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+    let old = server
+        .post(
+            "/api/auth/login",
+            None,
+            json!({ "username": "admin", "password": "correct horse" }),
+        )
+        .await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    server.login("admin", "a new password", "Phone").await;
+}

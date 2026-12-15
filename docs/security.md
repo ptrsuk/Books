@@ -32,6 +32,9 @@ what was checked. To report a problem, see [SECURITY.md](../SECURITY.md).
 - Sign-in by proxy header and single sign-on are off unless configured. The
   header is believed only from addresses in `TRUSTED_PROXIES`, and only for
   the sign-in itself.
+- Whoever can run commands in the container can reset any password
+  (`books-server reset-password`) and read the database. Access to the
+  machine is access to the library.
 - First-run setup works once. If nobody has created the administrator yet,
   whoever reaches the server first can, so do it straight after installing
   (or set `ADMIN_USER` and `ADMIN_PASSWORD`).

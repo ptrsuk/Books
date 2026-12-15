@@ -106,6 +106,18 @@ The server always does its own sign-in, whatever network it is on. Apps sign
 in once with a user name and password and receive a device token, which can be
 revoked from any other device.
 
+### A forgotten password
+
+Anyone signed in can change their own password on the admin page. When
+nobody can sign in to do that, set a new one from the machine itself:
+
+```sh
+docker compose exec books books-server reset-password NAME
+```
+
+It asks for the new password (or takes it from the `NEW_PASSWORD` variable),
+signs out all of that person's devices, and works while the server runs.
+
 ### Optional: let a proxy vouch for the user
 
 If a proxy you control already knows who the user is, it can replace the

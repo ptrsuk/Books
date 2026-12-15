@@ -194,6 +194,6 @@ release.
 | New files do not appear | Network shares often do not report changes. Press **Scan now** on the admin page; a full scan also runs every 24 hours (`SCAN_INTERVAL_HOURS`). |
 | An ebook and its audiobook show as two titles | Their titles or authors differ. Put the two in a folder of their own (`Author/Title/`), fix the tags, or attach one to the other: "Correcting metadata" in [api.md](api.md). |
 | Audio stops or will not seek behind a proxy | The proxy is buffering or stripping `Range` headers; see the nginx example. |
-| Forgot the only administrator's password | Restore a database backup from when you still knew it (see "Backups" in [deployment.md](deployment.md#backups)). There is no reset command yet. |
+| Forgot a password | Another administrator can delete and re-add the account, but that loses its reading history. Better: `docker compose exec books books-server reset-password NAME`, which asks for a new password and signs that person's devices out. It works for the administrator too. |
 
 Every setting is listed in [deployment.md](deployment.md#settings).

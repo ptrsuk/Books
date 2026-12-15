@@ -313,6 +313,38 @@ pub async fn create_user(
     }
 }
 
+/// Give a user a new password and sign out all their devices. For the
+/// `reset-password` command, when nobody can sign in to do it the usual way.
+/// Returns false if there is no such user.
+pub async fn reset_password(
+    db: &sqlx::SqlitePool,
+    username: &str,
+    password: &str,
+) -> anyhow::Result<bool> {
+    check_new_password(password).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let hash = hash_password_async(password.to_string()).await?;
+    let mut tx = db.begin().await?;
+    let user: Option<(String,)> = sqlx::query_as("SELECT id FROM user WHERE username = ?")
+        .bind(username.trim())
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((user_id,)) = user else {
+        return Ok(false);
+    };
+    sqlx::query("UPDATE user SET password_hash = ? WHERE id = ?")
+        .bind(hash)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE device SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+        .bind(now_ms())
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// Create the administrator from `ADMIN_USER` / `ADMIN_PASSWORD` on first run.
 pub async fn ensure_env_admin(state: &AppState) -> anyhow::Result<()> {
     let (Some(user), Some(password)) = (&state.config.admin_user, &state.config.admin_password)

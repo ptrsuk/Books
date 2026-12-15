@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/dialog";
 import type { CSSProperties, ReactNode } from "react";
 import { MinusIcon, PlusIcon } from "../ui/icons";
 import { installFonts } from "./fonts";
@@ -14,10 +15,11 @@ installFonts();
 
 export function SettingsPanel({ kind, onClose }: Props) {
   const prefs = useReaderPrefs();
+  const box = useDialogFocus<HTMLElement>();
 
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="drawer settings-drawer glass" role="dialog" aria-label="Display settings">
+      <aside className="drawer settings-drawer glass" role="dialog" ref={box} aria-label="Display settings">
         <h2>Display</h2>
 
         <Group label="Theme">

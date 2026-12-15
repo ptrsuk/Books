@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { alignmentFor, openBookAt, toBook, type Alignment } from "../align";
 import { Cover, coverColour } from "../library/Cover";
@@ -79,6 +80,8 @@ export default function Player({ editionId }: { editionId: string }) {
     const onKey = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement).closest("input, select, textarea")) return;
       if (event.key === " ") {
+        // On a button, Space presses that button.
+        if ((event.target as HTMLElement).closest("button, a, summary")) return;
         event.preventDefault();
         togglePlay();
       } else if (event.key === "ArrowLeft") skip(-prefs.back);
@@ -347,9 +350,10 @@ function ChapterList({ current, onPick }: { current: number; onPick: (startMs: n
 }
 
 export function Panel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const box = useDialogFocus<HTMLDivElement>();
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="sheet glass panel" role="dialog" aria-label={title}>
+      <div className="sheet glass panel" role="dialog" ref={box} aria-label={title}>
         <h2>{title}</h2>
         {children}
       </div>

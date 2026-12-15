@@ -38,6 +38,11 @@ function matches(work: Work, filter: Filter, kept: Record<string, unknown>): boo
   return work.editions.some((edition) => wanted.includes(edition.kind));
 }
 
+/** How many titles go on the page at a time. */
+const PAGE = 120;
+// One collator, made once: far quicker than localeCompare over thousands of titles.
+const alphabet = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 const lastName = (work: Work) => (work.authors[0] ?? "￿").split(" ").pop()!.toLowerCase();
 
 export function Library({ openWorkId }: { openWorkId: string | null }) {
@@ -64,15 +69,39 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       );
     });
     const by: Record<Sort, (a: Work, b: Work) => number> = {
-      title: (a, b) => a.sort_title.localeCompare(b.sort_title),
-      author: (a, b) => lastName(a).localeCompare(lastName(b)) || a.sort_title.localeCompare(b.sort_title),
+      title: (a, b) => alphabet.compare(a.sort_title, b.sort_title),
+      author: (a, b) => alphabet.compare(lastName(a), lastName(b)) || alphabet.compare(a.sort_title, b.sort_title),
       added: (a, b) => b.created_at - a.created_at,
       recent: (a, b) =>
         (latestProgress(b, progress)?.updated_at ?? 0) - (latestProgress(a, progress)?.updated_at ?? 0) ||
-        a.sort_title.localeCompare(b.sort_title),
+        alphabet.compare(a.sort_title, b.sort_title),
     };
     return list.sort(by[sort]);
   }, [library.works, filter, sort, search, progress, kept, shelf, readingList, states]);
+
+  // A big library is put on the page a screenful or so at a time: the rest
+  // follows as the end of the grid comes near.
+  const [reach, setReach] = useState(PAGE);
+  const listKey = `${filter}|${sort}|${search}|${shelfId}|${readingList}`;
+  const [reachKey, setReachKey] = useState(listKey);
+  if (reachKey !== listKey) {
+    setReachKey(listKey);
+    setReach(PAGE);
+  }
+  const more = useRef<HTMLDivElement>(null);
+  const rest = shown.length - reach;
+  useEffect(() => {
+    const mark = more.current;
+    if (!mark || rest <= 0) return;
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setReach((count) => count + PAGE);
+      },
+      { rootMargin: "1500px 0px" },
+    );
+    watcher.observe(mark);
+    return () => watcher.disconnect();
+  }, [rest, reach]);
 
   // What is under way, most recent first.
   const continuing = useMemo(() => {
@@ -171,17 +200,21 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                     <button
                       key={row.edition_id}
                       className="shelf-book"
-                      aria-label={`${found!.work.title}, ${Math.round(row.percent * 100)}% done`}
                       onClick={() => openEdition(found!.edition)}
                     >
                       <Cover work={found!.work} square={false} />
+                      <span className="visually-hidden">
+                        {found!.work.title}, {found!.edition.kind === "audio" ? "audiobook" : "book"},
+                      </span>
                       <span className="kind-badge" aria-hidden="true">
                         {found!.edition.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
                       </span>
                       <span className="meter">
                         <i style={{ width: `${row.percent * 100}%` }} />
                       </span>
-                      <span className="percent">{Math.round(row.percent * 100)}%</span>
+                      <span className="percent">
+                        {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -285,14 +318,13 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </div>
         ) : (
           <div className="grid">
-            {shown.map((work) => {
+            {shown.slice(0, reach).map((work) => {
               const row = latestProgress(work, progress);
               return (
                 <button
                   key={work.id}
                   className="work"
                   onClick={() => navigate({ name: "work", workId: work.id })}
-                  aria-label={`${work.title}${work.authors.length ? `, by ${work.authors.join(", ")}` : ""}, ${work.editions.map((e) => kindLabel[e.kind]).join(" and ")}`}
                 >
                   <Cover
                     work={work}
@@ -303,12 +335,17 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   <span className="caption">
                     <span className="title">{work.title}</span>
                     <span className="author">{work.authors.join(", ")}</span>
+                    <span className="visually-hidden">
+                      {work.editions.map((e) => kindLabel[e.kind]).join(" and ")}
+                      {work.editions.some((edition) => edition.id in kept) ? ", downloaded" : ""}
+                    </span>
                   </span>
                 </button>
               );
             })}
           </div>
         )}
+        {rest > 0 && <div ref={more} className="grid-more" aria-hidden="true" />}
       </main>
 
       {openWork && <WorkSheet work={openWork} />}

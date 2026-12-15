@@ -32,3 +32,9 @@ Each browser set-up signs in to its own account, so none sees the reading
 positions or highlights another left. They share one server, so the tests run
 one at a time. When a test fails, what was on screen and what the page logged
 are printed in the output.
+
+## Accessibility
+
+`a11y.e2e.ts` runs every screen through axe (WCAG 2.1 A and AA) in the light
+and the dark look and in each of the reader's page colours, and walks one
+path with the keyboard alone. A new screen or panel belongs in that file.

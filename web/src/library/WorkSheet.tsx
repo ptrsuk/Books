@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "../ui/dialog";
+import { useEffect, useState } from "react";
 import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { navigate } from "../router";
@@ -35,12 +36,10 @@ export function WorkSheet({ work }: { work: Work }) {
   const progress = useAllProgress();
   const kept = useKept();
   const downloading = useDownloading();
-  const sheet = useRef<HTMLDivElement>(null);
+  const sheet = useDialogFocus<HTMLDivElement>();
   const close = () => navigate({ name: "library" }, { replace: true });
 
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    sheet.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") close();
     };
@@ -49,7 +48,6 @@ export function WorkSheet({ work }: { work: Work }) {
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
-      previous?.focus?.();
     };
   }, []);
 

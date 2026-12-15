@@ -5,6 +5,7 @@ import { Store } from "../store";
 import { getOffline, OfflineStore } from "../offline";
 import { getSync } from "../sync";
 import { showToast } from "../ui/toasts";
+import { dropList, readList, writeList } from "./cache";
 
 interface LibraryState {
   works: Work[];
@@ -30,8 +31,18 @@ function libraryStore(): Store<LibraryState> {
   } catch {
     // No usable copy: fetch.
   }
-  store = new Store(state);
+  const made = new Store(state);
+  store = made;
   storeKey = key;
+  if (state.version === -1) {
+    // A big library keeps its copy in IndexedDB, which answers a moment later.
+    void readList<{ works: Work[]; version: number }>(key).then((saved) => {
+      if (saved?.works && made.get().version === -1) {
+        // The version stays unknown, so the fetch already under way still lands.
+        made.set((now) => ({ ...now, works: saved.works }));
+      }
+    });
+  }
   return store;
 }
 
@@ -64,8 +75,11 @@ export function refreshLibrary(): Promise<void> {
       }
       try {
         localStorage.setItem(key, JSON.stringify({ works: list.works, version: list.library_version }));
+        void dropList(key);
       } catch {
-        // Too big to keep a copy: it is fetched again next time.
+        // Too big for localStorage: IndexedDB takes it.
+        localStorage.removeItem(key);
+        void writeList(key, { works: list.works, version: list.library_version });
       }
     } catch (error) {
       target.set((state) => ({

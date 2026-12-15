@@ -13,14 +13,14 @@
   --bg-tint-b: rgba(94, 92, 230, 0.1);
   --surface: #ffffff;
   --text: #1c1c1e;
-  --text-2: rgba(60, 60, 67, 0.72);
-  --text-3: rgba(60, 60, 67, 0.45);
+  --text-2: rgba(60, 60, 67, 0.86);
+  --text-3: rgba(60, 60, 67, 0.8);
   --line: rgba(60, 60, 67, 0.14);
   --fill: rgba(120, 120, 128, 0.12);
   --fill-strong: rgba(120, 120, 128, 0.2);
   --accent: #b4532a;
   --accent-text: #ffffff;
-  --danger: #d92d20;
+  --danger: #c0271b;
   --glass: rgba(255, 255, 255, 0.62);
   --glass-strong: rgba(255, 255, 255, 0.8);
   --glass-edge: rgba(255, 255, 255, 0.7);
@@ -51,8 +51,8 @@
     --bg-tint-b: rgba(94, 92, 230, 0.13);
     --surface: #1c1c1f;
     --text: #f5f5f7;
-    --text-2: rgba(235, 235, 245, 0.66);
-    --text-3: rgba(235, 235, 245, 0.38);
+    --text-2: rgba(235, 235, 245, 0.78);
+    --text-3: rgba(235, 235, 245, 0.62);
     --line: rgba(235, 235, 245, 0.13);
     --fill: rgba(120, 120, 128, 0.22);
     --fill-strong: rgba(120, 120, 128, 0.34);
@@ -72,8 +72,8 @@
   --bg-tint-b: rgba(94, 92, 230, 0.13);
   --surface: #1c1c1f;
   --text: #f5f5f7;
-  --text-2: rgba(235, 235, 245, 0.66);
-  --text-3: rgba(235, 235, 245, 0.38);
+  --text-2: rgba(235, 235, 245, 0.78);
+  --text-3: rgba(235, 235, 245, 0.62);
   --line: rgba(235, 235, 245, 0.13);
   --fill: rgba(120, 120, 128, 0.22);
   --fill-strong: rgba(120, 120, 128, 0.34);
@@ -1037,7 +1037,7 @@ a {
 }
 .chip[aria-pressed="true"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
 }
 .chip[aria-pressed="true"] small {
   color: rgba(255, 255, 255, 0.8);

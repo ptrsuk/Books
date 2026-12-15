@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/dialog";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Annotation } from "../api/types";
 import { goBack } from "../router";
@@ -76,12 +77,13 @@ export function Contents({ entries, onPick, onClose, marks }: ContentsProps) {
     return marks !== undefined && (tab.id === "bookmarks" || marks.highlights !== false);
   });
   const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? "contents");
+  const box = useDialogFocus<HTMLElement>();
   const shown = (marks?.all ?? []).filter((annotation) =>
     tab === "bookmarks" ? annotation.kind === "bookmark" : annotation.kind !== "bookmark",
   );
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="drawer glass" role="dialog" aria-label={TABS.find((each) => each.id === tab)!.label}>
+      <aside className="drawer glass" role="dialog" ref={box} aria-label={TABS.find((each) => each.id === tab)!.label}>
         {tabs.length > 1 ? (
           <div className="segmented" role="group" aria-label="Show">
             {tabs.map((each) => (
@@ -199,6 +201,7 @@ interface NoteEditorProps {
 /** Writes or changes the note on a highlight. */
 export function NoteEditor({ annotation, onClose }: NoteEditorProps) {
   const [text, setText] = useState(annotation.text ?? "");
+  const box = useDialogFocus<HTMLFormElement>();
   const save = () => {
     const note = text.trim();
     if (note !== (annotation.text ?? "")) {
@@ -211,6 +214,7 @@ export function NoteEditor({ annotation, onClose }: NoteEditorProps) {
       <form
         className="sheet note-editor glass"
         role="dialog"
+        ref={box}
         aria-label="Note"
         onSubmit={(event) => {
           event.preventDefault();

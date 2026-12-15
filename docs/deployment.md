@@ -76,7 +76,9 @@ as a fallback.
   sub-folders are folded into their parent. Audio files sitting loose in the
   library root or directly in an author folder are one audiobook each.
 - An ebook and an audiobook with the same title and author are shown as one
-  title with two editions.
+  title with two editions. So are an ebook and an audiobook that sit
+  alone together in one folder when one title begins the other ("Moby-Dick"
+  and "Moby Dick, or The Whale") and their authors agree.
 - A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
   no embedded cover.
 

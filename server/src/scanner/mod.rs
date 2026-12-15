@@ -339,6 +339,51 @@ enum Outcome {
     Relinked,
 }
 
+/// An ebook and its audiobook often carry different titles ("Moby-Dick" and
+/// "Moby Dick, or The Whale"). When this book has a folder to itself among
+/// books of its kind, and the only other book there is of another kind with
+/// a title that begins the same way, they are one work.
+async fn same_folder_work(
+    tx: &mut Transaction<'_, Sqlite>,
+    p: &Prepared,
+    edition_id: &str,
+) -> sqlx::Result<Option<(String, bool)>> {
+    let Some(home) = &p.candidate.sidecar_dir else {
+        return Ok(None);
+    };
+    let home_text = home.to_string_lossy().into_owned();
+    type Neighbour = (String, String, bool, String, String);
+    let neighbours: Vec<Neighbour> = sqlx::query_as(
+        "SELECT e.path, w.id, w.locked, w.title, w.authors
+         FROM edition e JOIN work w ON w.id = e.work_id
+         WHERE e.id != ?1 AND e.kind != ?2 AND e.missing_since IS NULL
+           AND substr(e.path, 1, length(?3)) = ?3",
+    )
+    .bind(edition_id)
+    .bind(p.candidate.kind.as_str())
+    .bind(&home_text)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut found: Option<(String, bool)> = None;
+    for (path, work_id, locked, title, authors) in neighbours {
+        // Directly in this folder (a file), or the folder itself (an
+        // audiobook made of several files); not something further down.
+        let path = Path::new(&path);
+        if path != home.as_path() && path.parent() != Some(home.as_path()) {
+            continue;
+        }
+        let authors: Vec<String> = serde_json::from_str(&authors).unwrap_or_default();
+        if !naming::same_book(&p.title, &p.authors, &title, &authors) {
+            continue;
+        }
+        match &found {
+            Some((id, _)) if *id != work_id => return Ok(None), // more than one fits: leave it
+            _ => found = Some((work_id, locked)),
+        }
+    }
+    Ok(found)
+}
+
 async fn find_or_create_work(
     tx: &mut Transaction<'_, Sqlite>,
     p: &Prepared,
@@ -352,6 +397,10 @@ async fn find_or_create_work(
             .bind(&key)
             .fetch_optional(&mut **tx)
             .await?;
+    let existing = match existing {
+        Some(found) => Some(found),
+        None => same_folder_work(tx, p, edition_id).await?,
+    };
     let Some((work_id, locked)) = existing else {
         let id = new_id();
         sqlx::query(

@@ -544,11 +544,20 @@
   width: 100%;
   height: 100%;
 }
-.reader[data-dark-pages="true"] .pdf-page canvas {
+.reader[data-dark-pages="true"] .pdf-page canvas,
+.reader[data-dark-pages="true"] .pdf-ink {
   filter: invert(0.9) hue-rotate(180deg);
 }
 .reader[data-dark-pages="true"] .pdf-page {
   background: #1a1a1a;
+}
+/* Handwriting from another device: a see-through picture the size of the page. */
+.pdf-ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 /* Highlights: bars over the page image, under its selectable text. */
 .pdf-mark {

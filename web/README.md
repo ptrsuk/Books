@@ -122,6 +122,12 @@ To try a build the way it is deployed, run the server with
   nothing (`OfflineStore.refresh`). Files are always fetched past the
   browser's own cache, which would otherwise hand back the old file.
 
+- **Handwriting.** Drawing is for the Pencil on an iPad; the web reader
+  shows it. Pulls say which PDF pages carry a drawing, and the page shows
+  the PNG picture the iPad sent with it (`/ink/{page}/preview`), since a
+  browser cannot read PencilKit. It needs the server: nothing of it is kept
+  for offline.
+
 - **Reading stats.** Time is counted as sessions (`src/stats/clock.ts`, the
   rules in `docs/api.md` under "Session"): while a book is open, on show and
   touched within the last three minutes, and while an audiobook plays. A
@@ -153,4 +159,4 @@ To try a build the way it is deployed, run the server with
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole
-library is in the page). Handwriting made on an iPad is not shown.
+library is in the page).

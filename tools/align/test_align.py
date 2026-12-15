@@ -157,6 +157,30 @@ class AlignTest(unittest.TestCase):
         self.assertEqual(align.book_place(map_, ms + 10), (resource, char))
         self.assertIsNone(align.audio_time(map_, 0, 5))
 
+    def test_a_real_recording_matches_hand_made_timings(self):
+        import os
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "moby-dick-ch1-2.json")
+        with open(path, encoding="utf-8") as f:
+            fixture = json.load(f)
+        # A preface and a third chapter that are not in the recording, around
+        # the two chapters that are.
+        resources = [align.Resource(r["href"], r["text"]) for r in fixture["resources"]]
+        map_ = align.build_map(resources, align.read_transcript(fixture["transcript"]))
+        self.assertGreater(map_["stats"]["audio_coverage"], 0.9)
+        self.assertTrue(all(p[0] in (1, 2) for p in map_["points"]), "credits must not match the preface")
+        sentences = len({(w.resource, w.sentence_start) for w in align.book_words(resources) if w.resource in (1, 2)})
+        self.assertGreater(len(map_["points"]) / sentences, 0.95)
+        errors = []
+        for resource, char, ms in fixture["truth"]:
+            close = [p for p in map_["points"] if p[0] == resource and abs(p[1] - char) <= 2]
+            if close:
+                errors.append(abs(close[0][2] - ms))
+        errors.sort()
+        self.assertGreater(len(errors), 25)
+        self.assertLess(errors[len(errors) // 2], 700)
+        self.assertLess(errors[-1], 1500)
+
     def test_the_wrong_book_matches_almost_nothing(self):
         rng = random.Random(1)
         book = make_book(rng, chapters=4, sentences_per_chapter=80)
@@ -164,7 +188,8 @@ class AlignTest(unittest.TestCase):
         transcript, _ = narrate(rng, other)
         resources = align.read_epub(io.BytesIO(make_epub(book)))
         stats = align.build_map(resources, align.read_transcript(transcript))["stats"]
-        self.assertLess(stats["book_coverage"], 0.1)
+        self.assertLess(stats["audio_coverage"], 0.1)
+        self.assertLess(stats["points"], 5)
 
     def test_transcript_layouts(self):
         whisper_cpp = {

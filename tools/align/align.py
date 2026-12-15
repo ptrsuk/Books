@@ -308,7 +308,30 @@ def match(book: list[str], heard: list[str]) -> list[tuple[int, int]]:
             edge_b, edge_a = i + k, j + k
         todo.append((edge_b, b1, edge_a, a1, k))
     pairs.sort()
-    return pairs
+    return _drop_strays(pairs)
+
+
+def _drop_strays(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Remove matches that stand alone.
+
+    Real alignment comes in long stretches. A few words of the credits that
+    happen to occur in the preface ("in the public domain") match too, but
+    with nothing around them; such islands are chance.
+    """
+    kept: list[tuple[int, int]] = []
+    run: list[tuple[int, int]] = []
+
+    def close():
+        if len(run) >= 12:
+            kept.extend(run)
+
+    for pair in pairs:
+        if run and (pair[0] - run[-1][0] > 30 or pair[1] - run[-1][1] > 30):
+            close()
+            run = []
+        run.append(pair)
+    close()
+    return kept
 
 
 # --------------------------------------------------------------------- map
@@ -354,10 +377,17 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
 
 
 def audio_time(map_: dict, resource: int, char: int) -> int | None:
-    """Where to start listening for a place in the book (what a reader does)."""
+    """Where to start listening for a place in the book (what a reader does).
+
+    Only sentences of the same chapter count. Before a chapter's first placed
+    sentence, that sentence is the answer.
+    """
     points = map_["points"]
-    at = bisect.bisect_right(points, [resource, char, float("inf")]) - 1
-    return points[at][2] if at >= 0 else None
+    at = bisect.bisect_right(points, [resource, char, float("inf")])
+    for index in (at - 1, at):
+        if 0 <= index < len(points) and points[index][0] == resource:
+            return points[index][2]
+    return None
 
 
 def book_place(map_: dict, ms: int) -> tuple[int, int] | None:
@@ -399,7 +429,7 @@ def main(argv=None) -> int:
     parser.add_argument("--audio", help="edition id of the audiobook")
     parser.add_argument(
         "--min-coverage", type=float, default=0.5,
-        help="refuse to store a map that matched less of the book than this",
+        help="refuse to store a map when less of the narration than this was found in the book",
     )
     args = parser.parse_args(argv)
     online = bool(args.server and args.token and args.ebook and args.audio)
@@ -440,7 +470,9 @@ def main(argv=None) -> int:
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump(map_, handle, separators=(",", ":"))
-    if stats["book_coverage"] < args.min_coverage:
+    # A recording may cover only part of the book (one volume, a sample), so
+    # what counts is how much of the narration was found in the book.
+    if stats["audio_coverage"] < args.min_coverage:
         print("too little matched: is this the right book and audio?", file=sys.stderr)
         return 2
     if online:

@@ -2,6 +2,7 @@
 
 pub mod abs;
 pub mod admin;
+pub mod align;
 pub mod auth;
 pub mod backup;
 pub mod config;
@@ -154,6 +155,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(health))
         .merge(auth::routes())
         .merge(library::routes())
+        .merge(align::routes())
         .merge(notes::routes())
         .merge(sync::routes())
         .merge(upload::routes());

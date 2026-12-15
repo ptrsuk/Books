@@ -217,6 +217,73 @@ The layout made by this repository's tool is `books-align-1`, described in
   `map` any JSON up to 64 MB: store or replace. `204`.
 - `DELETE` on the same path (administrators). `204`.
 
+### Jumping between reading and listening
+
+`GET /api/alignments/{ebook_edition_id}/{audio_edition_id}/position` answers
+"where is this in the other one?" from a stored `books-align-1` map, so an
+app does not have to download and search the map itself.
+
+- `?audio_ms=754000`: the sentence being spoken at that time. Open the book
+  there.
+- `?href=OEBPS/ch3.xhtml&progression=0.42`: the sentence at that place in the
+  book (`href` and `locations.progression` of the reader's locator). Play
+  from its time.
+
+Both answer with the start of one sentence:
+
+```json
+{ "matched": true, "href": "OEBPS/ch3.xhtml", "progression": 0.4187,
+  "audio_ms": 751320, "distance": 2680 }
+```
+
+- `audio_ms` is counted from the start of the whole audiobook, as
+  `position_ms` in an audio locator. `progression` is within the chapter.
+- `distance` is how far the place you asked about lies from the start of
+  that sentence: milliseconds when you asked by time, characters of chapter
+  text when you asked by place. It is normally small (one sentence). A large
+  value (say over 60 seconds, or over 3,000 characters) means you asked
+  about a stretch that could not be lined up, such as unread notes or the
+  recording's credits: offer the jump with a warning, or not at all.
+- `{"matched": false}`: nothing is lined up there (before the first sentence
+  of the recording, or a chapter that is not in the recording).
+- `404`: no map for this pair. `409`: the stored map is in a layout the
+  server cannot read (fetch it and use it yourself). `400`: `href` is not a
+  chapter of the book.
+
+To offer the switch, look for a map with `GET /api/editions/{id}/alignments`.
+
+### Alignment jobs
+
+Maps are made by the aligner, an optional worker that runs beside the server
+(see [alignment.md](alignment.md)). Administrators queue the work; the
+worker takes it from there. All of these need an administrator's token.
+
+- `POST /api/alignments/jobs` with `{"ebook_edition_id", "audio_edition_id"}`
+  queues one pair (the first must be an EPUB), or with `{"missing": true}`
+  every EPUB and audiobook of the same work that has no map yet. `201` with
+  `{"jobs": [...]}`. A pair that is already waiting or running is not queued
+  twice.
+- `GET /api/alignments/jobs`: `{"jobs": [...]}`, newest first.
+  `GET /api/alignments/jobs/{id}`: one job. `DELETE` removes it.
+
+A job is `{"id", "ebook_edition_id", "audio_edition_id", "status",
+"progress", "message", "worker", "created_at", "started_at", "heartbeat_at",
+"finished_at"}`; `status` is `queued`, `running`, `done` or `failed`,
+`progress` runs from 0 to 1, and `message` says what it is doing or why it
+failed.
+
+For workers:
+
+- `POST /api/alignments/jobs/claim` with `{"worker": "a name"}`: the oldest
+  waiting job, now `running`, or `204` when there is none. A running job
+  whose worker has been silent for 15 minutes is handed out again.
+- `POST /api/alignments/jobs/{id}/progress` with `{"progress", "message"}`:
+  report at least every few minutes. `409` means the job is no longer yours
+  (it was removed): stop.
+- Store the map with `PUT /api/alignments/{ebook}/{audio}`, then
+  `POST /api/alignments/jobs/{id}/finish` with `{"message"}`, or with
+  `{"error": "why"}` if it failed.
+
 ### `POST /api/library/upload?path={relative path}`
 
 Administrators only, and only when the server runs with

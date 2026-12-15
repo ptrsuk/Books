@@ -280,3 +280,90 @@
   font: 700 22px var(--font-display);
   pointer-events: none;
 }
+
+/* An administrator's form for a book's details. */
+.edit-details,
+.edit-details form,
+.edit-details section {
+  display: grid;
+  gap: 14px;
+}
+.edit-details {
+  gap: 26px;
+}
+.edit-details h2 {
+  font: 700 24px/1.15 var(--font-display);
+}
+.edit-details h3 {
+  font: 700 17px/1.2 var(--font-display);
+}
+.edit-details label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.edit-details input,
+.edit-details textarea {
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  width: 100%;
+  resize: vertical;
+}
+.edit-details .pair {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+.edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.edit-actions .grow {
+  flex: 1;
+}
+.edit-problem {
+  color: var(--danger);
+  font-size: 14px;
+}
+.edit-problem:empty {
+  display: none;
+}
+.edit-hint {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.edit-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.edit-rows li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.edit-rows li > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.edit-rows small {
+  color: var(--text-2);
+}
+.sheet .edit-open {
+  justify-self: start;
+}

@@ -187,6 +187,11 @@ export class Api {
 
   works = () => this.request<WorkList>("GET", "/works");
   work = (id: string) => this.request<Work>("GET", `/works/${id}`);
+  /** Administrators: change a work's details (only the fields given), or unlock it. */
+  editWork = (id: string, changes: Record<string, unknown>) => this.request<Work>("PATCH", `/works/${id}`, changes);
+  /** Administrators: attach an edition to another work, or to a new one of its own (`null`). */
+  moveEdition = (editionId: string, workId: string | null) =>
+    this.request<Work>("PUT", `/editions/${editionId}/work`, { work_id: workId });
   edition = (id: string) => this.request<Edition>("GET", `/editions/${id}`);
   scanStatus = () => this.request<ScanStatus>("GET", "/library/scan");
   startScan = () => this.request<void>("POST", "/library/scan");

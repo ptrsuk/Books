@@ -84,6 +84,8 @@ export interface Work {
   description: string | null;
   language: string | null;
   cover_edition_id: string | null;
+  /** An administrator edited the details, so scans leave them alone. */
+  locked?: boolean;
   created_at: number;
   updated_at: number;
   editions: Edition[];

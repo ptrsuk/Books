@@ -78,3 +78,51 @@ test.describe("with the server's answer changed", () => {
     await expect(sheet).toHaveCount(0);
   });
 });
+
+test("an administrator corrects a book's details, joins it to another book and splits it off again", async ({ page }, info) => {
+  // Works on the book this file's first test added, so the shared books stay as they are.
+  const title = `Uploaded Book ${info.project.name}`;
+  const fixed = `Corrected Book ${info.project.name}`;
+  await signInAsAdministrator(page);
+  const either = page.locator(".work").filter({ hasText: new RegExp(`(Uploaded|Corrected) Book ${info.project.name}$|(Uploaded|Corrected) Book ${info.project.name}\\D`) });
+  await expect(either.first()).toBeVisible({ timeout: 45_000 });
+  await either.first().click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Edit details" }).click();
+  await sheet.getByLabel("Title").fill(fixed);
+  await sheet.getByLabel("Authors, with commas between them").fill("Una Upload, Ed Itor");
+  await sheet.getByLabel("Series", { exact: true }).fill("Test Shelf");
+  await sheet.getByLabel("Number in the series").fill("2");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet.getByRole("heading", { name: fixed })).toBeVisible();
+  await expect(sheet).toContainText("Una Upload, Ed Itor");
+  await expect(sheet).toContainText("Test Shelf · Book 2");
+
+  // Joined to the audiobook, the two are one book with two editions.
+  await sheet.getByRole("button", { name: "Edit details" }).click();
+  await sheet.getByPlaceholder("Find the other book").fill("A Long Walk");
+  await sheet.getByRole("button", { name: "Join with A Long Walk" }).click();
+  const joined = page.getByRole("dialog", { name: "A Long Walk" });
+  await expect(joined.locator(".edition")).toHaveCount(2);
+  await expect(page.locator(".work", { hasText: fixed })).toHaveCount(0);
+
+  // Split off again, the book is back under its corrected title.
+  await joined.getByRole("button", { name: "Edit details" }).click();
+  await joined.getByRole("region", { name: "Editions" }).locator("li", { hasText: /^Book/ }).getByRole("button", { name: "Make it a separate book" }).click();
+  await expect(joined.locator(".edition")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // The split-off book starts with the details of the one it left, so it is given its own again.
+  const splitOff = page.getByRole("button", { name: /^A Long Walk.*\bBook$/ });
+  await expect(splitOff).toHaveCount(1);
+  await splitOff.click();
+  await sheet.getByRole("button", { name: "Edit details" }).click();
+  await sheet.getByLabel("Title").fill(fixed);
+  await sheet.getByLabel("Authors, with commas between them").fill("Una Upload");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet.getByRole("heading", { name: fixed })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".work", { hasText: fixed })).toBeVisible();
+  await expect(page.locator(".work", { hasText: "A Long Walk" })).toHaveCount(1);
+});

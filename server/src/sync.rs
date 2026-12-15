@@ -178,6 +178,40 @@ pub struct CollectionOut {
     pub device_id: Option<String>,
 }
 
+/// One unbroken stretch of reading or listening on one device.
+#[derive(Debug, Deserialize)]
+pub struct SessionIn {
+    pub id: String,
+    pub edition_id: String,
+    /// `read` or `listen`.
+    pub kind: String,
+    pub started_at: i64,
+    /// Time spent, by the clock on the wall: an hour of listening at double
+    /// speed is an hour.
+    pub duration_ms: i64,
+    /// The reader's own calendar day the session began on, `2026-12-15`.
+    /// Left out, the day in UTC is used.
+    pub day: Option<String>,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Serialize, Clone, sqlx::FromRow)]
+pub struct SessionOut {
+    pub id: String,
+    /// `null` once the book has left the library.
+    pub edition_id: Option<String>,
+    pub kind: String,
+    pub started_at: i64,
+    pub duration_ms: i64,
+    pub day: String,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub deleted: bool,
+    pub device_id: Option<String>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct PushIn {
     #[serde(default)]
@@ -188,11 +222,17 @@ pub struct PushIn {
     pub ink: Vec<InkIn>,
     #[serde(default)]
     pub collections: Vec<CollectionIn>,
+    #[serde(default)]
+    pub sessions: Vec<SessionIn>,
 }
 
 impl PushIn {
     fn len(&self) -> usize {
-        self.progress.len() + self.annotations.len() + self.ink.len() + self.collections.len()
+        self.progress.len()
+            + self.annotations.len()
+            + self.ink.len()
+            + self.collections.len()
+            + self.sessions.len()
     }
 }
 
@@ -219,6 +259,7 @@ pub struct PushOut {
     /// Ink ids are `<edition_id>:<page>`.
     pub ink: Vec<ItemResult<InkOut>>,
     pub collections: Vec<ItemResult<CollectionOut>>,
+    pub sessions: Vec<ItemResult<SessionOut>>,
 }
 
 impl PushOut {
@@ -226,7 +267,11 @@ impl PushOut {
         fn any<T>(results: &[ItemResult<T>]) -> bool {
             results.iter().any(|r| r.status == "applied")
         }
-        any(&self.progress) || any(&self.annotations) || any(&self.ink) || any(&self.collections)
+        any(&self.progress)
+            || any(&self.annotations)
+            || any(&self.ink)
+            || any(&self.collections)
+            || any(&self.sessions)
     }
 }
 
@@ -236,6 +281,7 @@ pub struct PullOut {
     pub annotations: Vec<AnnotationOut>,
     pub ink: Vec<InkOut>,
     pub collections: Vec<CollectionOut>,
+    pub sessions: Vec<SessionOut>,
     /// Pass this as `since` on the next pull.
     pub seq: i64,
     pub has_more: bool,
@@ -729,6 +775,115 @@ async fn push_collection(
     }
 }
 
+const SESSION_COLUMNS: &str = "id, edition_id, kind, started_at, duration_ms, day, updated_at, \
+     server_updated_at, deleted, device_id";
+
+/// No sitting lasts longer than a day; a longer one is a stuck timer.
+const MAX_SESSION_MS: i64 = 86_400_000;
+
+async fn push_session(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    item: SessionIn,
+    now: i64,
+) -> sqlx::Result<ItemResult<SessionOut>> {
+    let Ok(uuid) = uuid::Uuid::parse_str(&item.id) else {
+        return Ok(rejected(&item.id, "id_not_a_uuid", None));
+    };
+    let id = uuid.to_string();
+    let owner: Option<(String,)> =
+        sqlx::query_as("SELECT user_id FROM reading_session WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if owner.is_some_and(|(owner,)| owner != user.user_id) {
+        return Ok(rejected(&id, "id_in_use", None));
+    }
+    let stored: Option<SessionOut> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {SESSION_COLUMNS} FROM reading_session WHERE id = ?"
+    )))
+    .bind(&id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let stored_at = stored.as_ref().map(|s| s.updated_at);
+
+    if !["read", "listen"].contains(&item.kind.as_str()) {
+        return Ok(rejected(&id, "unknown_kind", stored));
+    }
+    if !(0..=MAX_SESSION_MS).contains(&item.duration_ms) {
+        return Ok(rejected(&id, "duration_invalid", stored));
+    }
+    if item.started_at < 0 || item.started_at > now.saturating_add(MAX_FUTURE_MS) {
+        return Ok(rejected(&id, "started_at_invalid", stored));
+    }
+    // The reader's day is at most one day either side of the day in UTC.
+    let day = match item.day {
+        None => crate::stamp(item.started_at, false),
+        Some(day) => {
+            let near = [-MAX_SESSION_MS, 0, MAX_SESSION_MS]
+                .iter()
+                .any(|shift| crate::stamp(item.started_at.saturating_add(*shift), false) == day);
+            if !near {
+                return Ok(rejected(&id, "day_invalid", stored));
+            }
+            day
+        }
+    };
+    if !edition_exists(tx, &item.edition_id).await? {
+        return Ok(rejected(&id, "unknown_edition", stored));
+    }
+    match decide(stored_at, item.updated_at, now) {
+        Decision::Rejected(reason) => Ok(rejected(&id, reason, stored)),
+        Decision::Stale => Ok(ItemResult {
+            id,
+            status: "stale",
+            reason: None,
+            current: stored,
+        }),
+        Decision::Applied => {
+            sqlx::query(
+                "INSERT INTO reading_session
+                    (id, user_id, edition_id, kind, started_at, duration_ms, day, updated_at,
+                     server_updated_at, deleted, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (id) DO UPDATE SET
+                    edition_id = excluded.edition_id, kind = excluded.kind,
+                    started_at = excluded.started_at, duration_ms = excluded.duration_ms,
+                    day = excluded.day, updated_at = excluded.updated_at,
+                    server_updated_at = excluded.server_updated_at,
+                    deleted = excluded.deleted, device_id = excluded.device_id",
+            )
+            .bind(&id)
+            .bind(&user.user_id)
+            .bind(&item.edition_id)
+            .bind(&item.kind)
+            .bind(item.started_at)
+            .bind(item.duration_ms)
+            .bind(&day)
+            .bind(item.updated_at)
+            .bind(now)
+            .bind(item.deleted)
+            .bind(&user.device_id)
+            .execute(&mut **tx)
+            .await?;
+            let op = if item.deleted { "delete" } else { "upsert" };
+            log_change(tx, user, "session", &id, op, now).await?;
+            let current: Option<SessionOut> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT {SESSION_COLUMNS} FROM reading_session WHERE id = ?"
+            )))
+            .bind(&id)
+            .fetch_optional(&mut **tx)
+            .await?;
+            Ok(ItemResult {
+                id,
+                status: "applied",
+                reason: None,
+                current,
+            })
+        }
+    }
+}
+
 pub async fn user_seq(pool: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
     let (seq,): (i64,) =
         sqlx::query_as("SELECT COALESCE(MAX(seq), 0) FROM change_log WHERE user_id = ?")
@@ -764,6 +919,10 @@ pub async fn apply_push(
     for item in body.collections {
         collections.push(push_collection(&mut tx, user, item, now).await?);
     }
+    let mut sessions = Vec::with_capacity(body.sessions.len());
+    for item in body.sessions {
+        sessions.push(push_session(&mut tx, user, item, now).await?);
+    }
     tx.commit().await?;
     let seq = user_seq(pool, &user.user_id).await?;
     Ok(PushOut {
@@ -772,6 +931,7 @@ pub async fn apply_push(
         annotations,
         ink,
         collections,
+        sessions,
     })
 }
 
@@ -845,6 +1005,7 @@ async fn pull(
     let mut annotations = Vec::new();
     let mut ink = Vec::new();
     let mut collections = Vec::new();
+    let mut sessions = Vec::new();
     for (entity, entity_id, _) in page {
         match entity.as_str() {
             "progress" => {
@@ -892,6 +1053,16 @@ async fn pull(
                         .await?;
                 collections.extend(row.map(CollectionOut::from));
             }
+            "session" => {
+                let row: Option<SessionOut> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                    "SELECT {SESSION_COLUMNS} FROM reading_session WHERE id = ? AND user_id = ?"
+                )))
+                .bind(entity_id)
+                .bind(&user.user_id)
+                .fetch_optional(&state.db)
+                .await?;
+                sessions.extend(row);
+            }
             _ => {}
         }
     }
@@ -905,6 +1076,7 @@ async fn pull(
         annotations,
         ink,
         collections,
+        sessions,
         seq,
         has_more,
         library_version: db::meta_get_i64(&state.db, "library_version").await?,

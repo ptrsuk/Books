@@ -166,7 +166,7 @@ struct EditionCard: View {
                 model.focus(window)
                 model.listen(work, edition)
             } label: {
-                Label(started ? "Continue listening" : "Listen", systemImage: "play.fill").frame(maxWidth: .infinity)
+                Label(started ? "Continue" : "Listen", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
@@ -175,11 +175,18 @@ struct EditionCard: View {
                 model.focus(window)
                 model.openBook(work, edition)
             } label: {
-                Label(started ? "Continue reading" : "Read", systemImage: "book.fill").frame(maxWidth: .infinity)
+                if model.isOpening(edition) {
+                    HStack(spacing: 8) { ProgressView(); Text("Getting the book") }
+                        .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                } else {
+                    Label(started ? "Continue" : "Read", systemImage: "book.fill")
+                        .lineLimit(1).frame(maxWidth: .infinity)
+                }
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
-            .disabled(download?.isComplete != true)
+            .disabled(model.isOpening(edition))
+            .accessibilityLabel(model.isOpening(edition) ? "Getting the book" : (started ? "Continue reading" : "Read"))
         }
     }
 

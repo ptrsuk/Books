@@ -115,10 +115,12 @@ struct HomeView: View {
                 HStack(spacing: 12) {
                     Button { resume(item.work, item.edition) } label: {
                         Label(item.isAudio ? "Listen" : "Read", systemImage: item.isAudio ? "play.fill" : "book.fill")
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 6)
                     }
                     .buttonStyle(.glassProminent)
-                    ProgressView(value: item.progress.percent).tint(.accentColor).frame(maxWidth: 160)
+                    ProgressView(value: item.progress.percent).tint(.accentColor).frame(minWidth: 30, maxWidth: 160)
                     Text("\(Int((item.progress.percent * 100).rounded()))%")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }

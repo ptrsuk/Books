@@ -288,6 +288,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         editingActions: EditingAction.defaultActions + [
                             EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
                             EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                        ],
+                        // The page fills the screen. Readium keeps text out
+                        // of the safe area; on a phone held upright that
+                        // leaves it tight under the camera island, so give
+                        // it a little more room there.
+                        contentInset: [
+                            .compact: (top: 34, bottom: 34),
+                            .regular: (top: UIDevice.current.userInterfaceIdiom == .phone ? 80 : 62, bottom: 62),
                         ]
                     )
                 )

@@ -1,7 +1,6 @@
 import { openSeries } from "./series";
-import { EditDetails } from "./EditDetails";
 import { useDialogFocus } from "../ui/dialog";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { navigate } from "../router";
@@ -14,6 +13,8 @@ import { Cover } from "./Cover";
 import { formatDuration, formatSize, kindLabel } from "./data";
 import { WorkShelves } from "./Shelves";
 import { WorkStanding } from "./Standing";
+
+const EditDetails = lazy(() => import("./EditDetails").then((module) => ({ default: module.EditDetails })));
 
 export function openEdition(edition: Edition) {
   navigate({ name: edition.kind === "audio" ? "listen" : "read", editionId: edition.id });
@@ -72,7 +73,9 @@ export function WorkSheet({ work }: { work: Work }) {
           <CloseIcon />
         </button>
         {editing ? (
-          <EditDetails work={work} onDone={() => setEditing(false)} />
+          <Suspense fallback={<div className="spinner" role="progressbar" aria-label="Loading" />}>
+            <EditDetails work={work} onDone={() => setEditing(false)} />
+          </Suspense>
         ) : (
           <>
         <div className="work-head">

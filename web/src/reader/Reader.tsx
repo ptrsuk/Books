@@ -3,6 +3,7 @@ import { ApiError } from "../api/client";
 import type { Edition, ProgressRow, Work } from "../api/types";
 import { takeHandover } from "../align";
 import { cachedWorks, findEdition } from "../library/data";
+import { takeTarget } from "../notes";
 import { getOffline } from "../offline";
 import { goBack } from "../router";
 import { getApi } from "../session";
@@ -51,7 +52,7 @@ export default function Reader({ editionId }: { editionId: string }) {
         if (edition.kind === "audio") throw new Error("This is an audiobook. Open it from the library to listen.");
         if (edition.kind === "pdf") {
           await pulled;
-          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start: sync.get(editionId), data: file });
+          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start: startFor(editionId), data: file });
           return;
         }
         const bytes = file
@@ -70,7 +71,7 @@ export default function Reader({ editionId }: { editionId: string }) {
               finished: false,
               updated_at: Date.now(),
             }
-          : sync.get(editionId);
+          : startFor(editionId);
         setLoaded({ kind: "epub", work, edition, book, start, startAt: from ?? undefined });
       } catch (problem) {
         if (abort.signal.aborted) return;
@@ -128,6 +129,16 @@ export default function Reader({ editionId }: { editionId: string }) {
       )}
     </>
   );
+}
+
+/**
+ * Where to open: at the highlight, note or bookmark picked on the
+ * "Highlights and notes" screen, or else where the user left the book.
+ */
+function startFor(editionId: string): ProgressRow | undefined {
+  const mark = takeTarget(editionId);
+  if (!mark) return getSync().get(editionId);
+  return { edition_id: editionId, locator: mark.locator, percent: 0, finished: false, updated_at: Date.now() };
 }
 
 /** Counts the time the open book is being read, for the reading stats. */

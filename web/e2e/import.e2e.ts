@@ -54,6 +54,26 @@ test("an administrator adds a book from this device and it joins the library", a
   await expect(page.locator(".work", { hasText: title })).toBeVisible({ timeout: 45_000 });
 });
 
+test("a file dropped on the library is offered for adding", async ({ page }, info) => {
+  test.skip(Boolean(info.project.use.hasTouch), "nothing is dragged onto a phone or tablet");
+  await signInAsAdministrator(page);
+  await expect(page.locator(".work").first()).toBeVisible();
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["not really a book"], "Dropped Story.epub", { type: "application/epub+zip" }));
+    transfer.items.add(new File(["notes"], "readme.txt", { type: "text/plain" }));
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      window.dispatchEvent(new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    }
+  });
+  const sheet = page.getByRole("dialog", { name: "Add books" });
+  await expect(sheet.getByRole("list", { name: "Files to add" })).toContainText("Dropped Story/Dropped Story.epub");
+  await expect(sheet).toContainText("readme.txt");
+  // Nothing is sent until asked.
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toHaveCount(0);
+});
+
 test("someone who is not an administrator is not offered it", async ({ page }) => {
   await signIn(page);
   await expect(page.locator(".work").first()).toBeVisible();

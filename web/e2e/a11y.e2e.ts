@@ -52,6 +52,10 @@ for (const look of ["light", "dark"] as const) {
       await page.goto("/#/stats");
       await expect(page.getByRole("region", { name: "Totals" })).toBeVisible();
       await check(page, "stats");
+      await page.goto("/#/notes");
+      await expect(page.getByRole("heading", { name: "Highlights and notes" })).toBeVisible();
+      await expect(page.locator(".notes .card").first()).toBeVisible();
+      await check(page, "highlights and notes");
     });
 
     test("the readers and the player pass the accessibility checks", async ({ page }) => {
@@ -80,7 +84,7 @@ test("each page colour in the reader keeps its bars and panels readable", async 
   await signIn(page);
   await openTitle(page, "The River Book", "Read");
   await bookReady(page);
-  for (const colour of ["White", "Paper", "Sepia", "Gray", "Dark", "Black"]) {
+  for (const colour of ["White", "Paper", "Sepia", "Green", "Gray", "Dark", "Black"]) {
     await page.keyboard.press("d");
     const panel = page.getByRole("dialog", { name: "Display settings" });
     await panel.getByRole("button", { name: colour, exact: true }).click();

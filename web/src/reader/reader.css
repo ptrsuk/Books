@@ -669,3 +669,27 @@
     margin-right: auto;
   }
 }
+
+/* Ready-made styles, the same as in the iPhone and iPad app. */
+.presets {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.presets button {
+  min-height: 46px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 15px;
+  font-weight: 550;
+  padding: 4px 8px;
+}
+.presets button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.presets button.save {
+  background: none;
+  border: 1px dashed color-mix(in srgb, var(--text) 35%, transparent);
+  color: var(--text-2);
+}

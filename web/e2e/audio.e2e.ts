@@ -49,7 +49,9 @@ test("skip silence hurries through a long pause and still plays the sound", asyn
   await page.getByRole("button", { name: /speed$/ }).click();
   const panel = page.getByRole("dialog", { name: "Playback speed" });
   await panel.getByLabel(/Skip silence/).check();
+  // Escape closes the panel from wherever in it the keyboard is, the switch included.
   await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
   const clock = page.locator(".times span").first();
   await page.getByRole("button", { name: "Play", exact: true }).click();
   // Three seconds of tone, then 24 of silence: at the ordinary speed the clock

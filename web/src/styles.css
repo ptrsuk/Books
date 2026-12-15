@@ -1295,3 +1295,26 @@ a {
     background: var(--surface);
   }
 }
+
+/* Five things share the library's bar on a phone: keep them from overlapping. */
+@media (max-width: 420px) {
+  .topbar {
+    gap: 4px;
+  }
+  .topbar .search {
+    min-width: 44px;
+  }
+}
+@media (max-width: 350px) {
+  .topbar {
+    gap: 2px;
+    padding-left: 14px;
+    padding-right: 6px;
+  }
+  .topbar .icon-button {
+    width: 38px;
+  }
+  .topbar .search {
+    min-width: 40px;
+  }
+}

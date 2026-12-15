@@ -2,7 +2,19 @@ import { useDialogFocus } from "../ui/dialog";
 import type { CSSProperties, ReactNode } from "react";
 import { MinusIcon, PlusIcon } from "../ui/icons";
 import { installFonts } from "./fonts";
-import { DEFAULT_PREFS, FONTS, THEMES, updatePrefs, useReaderPrefs, type ReaderPrefs } from "./prefs";
+import {
+  applyPreset,
+  DEFAULT_PREFS,
+  FONTS,
+  matchesPreset,
+  PRESETS,
+  saveCustomPreset,
+  THEMES,
+  updatePrefs,
+  useCustomPreset,
+  useReaderPrefs,
+  type ReaderPrefs,
+} from "./prefs";
 
 interface Props {
   kind: "epub" | "pdf";
@@ -16,6 +28,9 @@ installFonts();
 export function SettingsPanel({ kind, onClose }: Props) {
   const prefs = useReaderPrefs();
   const box = useDialogFocus<HTMLElement>();
+  const mine = useCustomPreset();
+  const presets = mine ? [...PRESETS, mine] : PRESETS;
+  const matched = presets.some((preset) => matchesPreset(prefs, preset));
 
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
@@ -67,6 +82,21 @@ export function SettingsPanel({ kind, onClose }: Props) {
           </>
         ) : (
           <>
+            <Group label="Style">
+              <div className="presets">
+                {presets.map((preset) => (
+                  <button key={preset.name} aria-pressed={matchesPreset(prefs, preset)} onClick={() => applyPreset(preset)}>
+                    {preset.name}
+                  </button>
+                ))}
+                {!matched && (
+                  <button className="save" onClick={saveCustomPreset}>
+                    {mine ? "Replace Mine with this" : "Save as Mine"}
+                  </button>
+                )}
+              </div>
+            </Group>
+
             <Group label="Font">
               <div className="fonts">
                 {FONTS.map((font) => (

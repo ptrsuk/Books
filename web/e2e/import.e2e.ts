@@ -81,7 +81,6 @@ test.describe("with the server's answer changed", () => {
 
 test("an administrator corrects a book's details, joins it to another book and splits it off again", async ({ page }, info) => {
   // Works on the book this file's first test added, so the shared books stay as they are.
-  const title = `Uploaded Book ${info.project.name}`;
   const fixed = `Corrected Book ${info.project.name}`;
   await signInAsAdministrator(page);
   const either = page.locator(".work").filter({ hasText: new RegExp(`(Uploaded|Corrected) Book ${info.project.name}$|(Uploaded|Corrected) Book ${info.project.name}\\D`) });
@@ -97,6 +96,14 @@ test("an administrator corrects a book's details, joins it to another book and s
   await expect(sheet.getByRole("heading", { name: fixed })).toBeVisible();
   await expect(sheet).toContainText("Una Upload, Ed Itor");
   await expect(sheet).toContainText("Test Shelf · Book 2");
+
+  // A picture of the administrator's choosing becomes the cover.
+  await sheet.getByRole("button", { name: "Edit details" }).click();
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  await sheet.getByLabel("Choose a picture").setInputFiles({ name: "cover.png", mimeType: "image/png", buffer: pixel });
+  await expect(page.locator(".toast", { hasText: "Cover changed" })).toBeVisible();
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet.locator(".work-head .cover img")).toBeVisible();
 
   // Joined to the audiobook, the two are one book with two editions.
   await sheet.getByRole("button", { name: "Edit details" }).click();
@@ -125,4 +132,50 @@ test("an administrator corrects a book's details, joins it to another book and s
   await page.keyboard.press("Escape");
   await expect(page.locator(".work", { hasText: fixed })).toBeVisible();
   await expect(page.locator(".work", { hasText: "A Long Walk" })).toHaveCount(1);
+});
+
+test("books of a series are gathered, and the next one is offered once one is finished", async ({ page }, info) => {
+  const second = `Corrected Book ${info.project.name}`;
+  await signInAsAdministrator(page);
+  const sheet = page.getByRole("dialog");
+  // Two books are put in one series: the river book first, the added book after it.
+  for (const [title, number] of [
+    ["The River Book", "1"],
+    [second, "2"],
+  ] as const) {
+    await page.locator(".work", { hasText: title }).first().click();
+    await sheet.getByRole("button", { name: "Edit details" }).click();
+    await sheet.getByLabel("Series", { exact: true }).fill("Waterways");
+    await sheet.getByLabel("Number in the series").fill(number);
+    await sheet.getByRole("button", { name: "Save" }).click();
+    await expect(sheet).toContainText(`Waterways · Book ${number}`);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+  }
+
+  // Finishing the first brings the next one to Home.
+  await page.locator(".work", { hasText: "The River Book" }).first().click();
+  await sheet.getByLabel("Reading list").selectOption({ label: "Finished" });
+  await page.keyboard.press("Escape");
+  const next = page.getByRole("region", { name: "Next in series" });
+  await expect(next.getByRole("button").first()).toContainText(/Corrected Book/);
+  await expect(next.getByRole("button").first()).toContainText("Waterways · Book 2");
+
+  // The Series view has a card for it; opening the card lists its books in order.
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Series" }).click();
+  const card = page.locator(".series-card", { hasText: "Waterways" });
+  await expect(card).toContainText(/\d+ books/);
+  await card.click();
+  await expect(page.getByRole("heading", { name: "Waterways" })).toBeVisible();
+  await expect(page.locator(".work").first()).toContainText("The River Book");
+  await expect(page.locator(".work").first()).toContainText("Book 1");
+  await expect(page.locator(".work", { hasText: second })).toContainText("Book 2");
+  await page.getByRole("button", { name: "All series" }).click();
+  await expect(card).toBeVisible();
+
+  // A book's sheet leads to its series too.
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "All", exact: true }).click();
+  await page.locator(".work", { hasText: second }).first().click();
+  await sheet.getByRole("button", { name: "Waterways" }).click();
+  await expect(page.getByRole("heading", { name: "Waterways" })).toBeVisible();
 });

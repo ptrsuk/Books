@@ -1,3 +1,4 @@
+import { inOrder, nextInSeries, numberLabel, openSeries, seriesIn } from "./series";
 import { droppedFiles, ImportSheet } from "./Import";
 import type { Picked } from "./import";
 import { useSession } from "../session";
@@ -16,7 +17,7 @@ import { ShelfBar } from "./Shelves";
 import { STATUS_LABEL, standingOf } from "./standing";
 import { openEdition, WorkSheet } from "./WorkSheet";
 
-type Filter = "all" | "read" | "audio" | "kept";
+type Filter = "all" | "read" | "audio" | "kept" | "series";
 type Sort = "title" | "author" | "added" | "recent";
 
 /** A reading list to show, or everything. */
@@ -32,10 +33,11 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "read", label: "Books" },
   { value: "audio", label: "Audiobooks" },
   { value: "kept", label: "Downloaded" },
+  { value: "series", label: "Series" },
 ];
 
 function matches(work: Work, filter: Filter, kept: Record<string, unknown>): boolean {
-  if (filter === "all") return true;
+  if (filter === "all" || filter === "series") return true;
   if (filter === "kept") return work.editions.some((edition) => edition.id in kept);
   const wanted: EditionKind[] = filter === "audio" ? ["audio"] : ["epub", "pdf"];
   return work.editions.some((edition) => wanted.includes(edition.kind));
@@ -59,10 +61,12 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
   const kept = useKept();
   const collections = useCollections();
   const [shelfId, setShelfId] = useState<string | null>(null);
+  const seriesName = useStore(openSeries);
   const shelf = collections.find((collection) => collection.id === shelfId) ?? null;
   const shown = useMemo(() => {
     const onShelf = shelf ? new Set(shelf.work_ids) : null;
     const list = library.works.filter((work) => {
+      if (seriesName && work.series !== seriesName) return false;
       if (onShelf && !onShelf.has(work.id)) return false;
       if (!matches(work, filter, kept)) return false;
       if (readingList !== "any" && standingOf(work, progress, states).status !== readingList) return false;
@@ -79,13 +83,17 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         (latestProgress(b, progress)?.updated_at ?? 0) - (latestProgress(a, progress)?.updated_at ?? 0) ||
         alphabet.compare(a.sort_title, b.sort_title),
     };
-    return list.sort(by[sort]);
-  }, [library.works, filter, sort, search, progress, kept, shelf, readingList, states]);
+    return seriesName ? inOrder(list) : list.sort(by[sort]);
+  }, [library.works, filter, sort, search, progress, kept, shelf, readingList, states, seriesName]);
+
+  // The Series view: every series among the titles that pass the filters, as cards.
+  const seriesList = useMemo(() => (filter === "series" && !seriesName ? seriesIn(shown) : []), [filter, seriesName, shown]);
+  const upNext = useMemo(() => nextInSeries(library.works, progress, states).slice(0, 12), [library.works, progress, states]);
 
   // A big library is put on the page a screenful or so at a time: the rest
   // follows as the end of the grid comes near.
   const [reach, setReach] = useState(PAGE);
-  const listKey = `${filter}|${sort}|${search}|${shelfId}|${readingList}`;
+  const listKey = `${filter}|${sort}|${search}|${shelfId}|${readingList}|${seriesName}`;
   const [reachKey, setReachKey] = useState(listKey);
   if (reachKey !== listKey) {
     setReachKey(listKey);
@@ -271,6 +279,21 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </section>
         )}
 
+        {upNext.length > 0 && !search && (
+          <section aria-label="Next in series">
+            <h2 className="section-title">Next in series</h2>
+            <div className="shelf covers">
+              {upNext.map(({ work, series }) => (
+                <button key={work.id} className="shelf-book" onClick={() => navigate({ name: "work", workId: work.id })}>
+                  <Cover work={work} square={false} />
+                  <span className="title">{work.title}</span>
+                  <span className="author">{[series, numberLabel(work)].filter(Boolean).join(" · ")}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {recent.length > 0 && !search && (
           <section aria-label="Recently added">
             <h2 className="section-title">Recently added</h2>
@@ -290,9 +313,24 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </section>
         )}
 
-        {!search && (continuing.length > 0 || recent.length > 0) && <h2 className="section-title">All books</h2>}
+        {!search && (continuing.length > 0 || recent.length > 0 || upNext.length > 0) && <h2 className="section-title">All books</h2>}
 
         <ShelfBar selected={shelf} onSelect={setShelfId} />
+
+        {seriesName && (
+          <div className="series-head">
+            <button
+              className="button small"
+              onClick={() => {
+                openSeries.set(null);
+                view.set((v) => ({ ...v, filter: "series" }));
+              }}
+            >
+              All series
+            </button>
+            <h2 className="section-title">{seriesName}</h2>
+          </div>
+        )}
 
         <div className="toolbar">
           <div className="segmented" role="group" aria-label="Show">
@@ -300,14 +338,19 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
               <button
                 key={option.value}
                 aria-pressed={filter === option.value}
-                onClick={() => view.set((v) => ({ ...v, filter: option.value }))}
+                onClick={() => {
+                  openSeries.set(null);
+                  view.set((v) => ({ ...v, filter: option.value }));
+                }}
               >
                 {option.label}
               </button>
             ))}
           </div>
           <span className="count">
-            {shown.length} {shown.length === 1 ? "title" : "titles"}
+            {filter === "series" && !seriesName
+              ? `${seriesList.length} ${seriesList.length === 1 ? "series" : "series"}`
+              : `${shown.length} ${shown.length === 1 ? "title" : "titles"}`}
           </span>
           <select
             className="select"
@@ -364,6 +407,31 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   : "Try a different search or filter."}
             </p>
           </div>
+        ) : filter === "series" && !seriesName ? (
+          seriesList.length === 0 ? (
+            <div className="empty">
+              <h2>No series here</h2>
+              <p>Books that say which series they belong to are gathered on this page.</p>
+            </div>
+          ) : (
+            <div className="grid">
+              {seriesList.map((series) => (
+                <button key={series.name} className="work series-card" onClick={() => openSeries.set(series.name)}>
+                  <span className="series-stack">
+                    {series.works.slice(0, 3).map((work) => (
+                      <Cover key={work.id} work={work} />
+                    ))}
+                  </span>
+                  <span className="caption">
+                    <span className="title">{series.name}</span>
+                    <span className="author">
+                      {series.works.length} {series.works.length === 1 ? "book" : "books"}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )
         ) : (
           <div className="grid">
             {shown.slice(0, reach).map((work) => {
@@ -382,7 +450,9 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   />
                   <span className="caption">
                     <span className="title">{work.title}</span>
-                    <span className="author">{work.authors.join(", ")}</span>
+                    <span className="author">
+                      {seriesName ? [numberLabel(work), work.authors.join(", ")].filter(Boolean).join(" · ") : work.authors.join(", ")}
+                    </span>
                     <span className="visually-hidden">
                       {work.editions.map((e) => kindLabel[e.kind]).join(" and ")}
                       {work.editions.some((edition) => edition.id in kept) ? ", downloaded" : ""}

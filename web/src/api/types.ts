@@ -84,6 +84,8 @@ export interface Work {
   description: string | null;
   language: string | null;
   cover_edition_id: string | null;
+  /** Changes whenever the cover's picture does; goes in the cover's address. */
+  cover_version?: number | null;
   /** An administrator edited the details, so scans leave them alone. */
   locked?: boolean;
   created_at: number;

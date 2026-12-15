@@ -1,3 +1,4 @@
+import { openSeries } from "./series";
 import { EditDetails } from "./EditDetails";
 import { useDialogFocus } from "../ui/dialog";
 import { useEffect, useState } from "react";
@@ -79,7 +80,15 @@ export function WorkSheet({ work }: { work: Work }) {
           <div>
             {work.series && (
               <p className="series">
-                {work.series}
+                <button
+                  title="Show this series"
+                  onClick={() => {
+                    openSeries.set(work.series);
+                    close();
+                  }}
+                >
+                  {work.series}
+                </button>
                 {work.series_index != null ? ` · Book ${work.series_index}` : ""}
               </p>
             )}

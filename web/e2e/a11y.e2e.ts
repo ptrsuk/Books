@@ -9,6 +9,9 @@ import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpe
 async function check(page: Page, screen: string) {
   // A panel still fading in would be measured at half its contrast.
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
+  // Nothing may push the page wider than the screen: on a phone that shrinks everything.
+  const [wide, screenWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  expect(wide, `${screen} is wider than the screen`).toBeLessThanOrEqual(screenWidth);
   const found = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude(".reader iframe")

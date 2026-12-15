@@ -40,8 +40,10 @@ interface Props {
 
 /** A work's cover, or a drawn one carrying its title when it has none. */
 export function Cover({ work, large, progress, badges, kept, square }: Props) {
-  const [failed, setFailed] = useState(false);
-  const url = failed ? null : getApi().coverUrl(work, !large);
+  // A picture that would not load is not tried again until the cover changes.
+  const address = getApi().coverUrl(work, !large);
+  const [failedFor, setFailed] = useState<string | null>(null);
+  const url = failedFor === address ? null : address;
   const [from, to] = GRADIENTS[hash(work.id) % GRADIENTS.length]!;
   const kinds = new Set(work.editions.map((edition) => edition.kind));
   const audioOnly = kinds.size === 1 && kinds.has("audio");
@@ -49,7 +51,7 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
   return (
     <span className={`cover${square || (square === undefined && audioOnly) ? " square" : ""}`}>
       {url ? (
-        <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(address)} />
       ) : (
         <span className="placeholder" aria-hidden="true" style={{ background: `linear-gradient(180deg, ${from}, ${to})` }}>
           <b>{work.title}</b>

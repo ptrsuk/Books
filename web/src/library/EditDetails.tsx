@@ -91,7 +91,7 @@ export function EditDetails({ work, onDone }: { work: Work; onDone: () => void }
 
   const mergeInto = async (target: Work) => {
     const moved = await run(async () => {
-      for (const edition of work.editions) await getApi().moveEdition(edition.id, target.id);
+      await getApi().mergeWorks(target.id, [work.id]);
     }, "The books were not joined");
     if (moved) {
       showToast({ title: "Joined", detail: `Now part of “${target.title}”.` });
@@ -159,6 +159,42 @@ export function EditDetails({ work, onDone }: { work: Work; onDone: () => void }
           </button>
         </div>
       </form>
+
+      <section aria-label="Cover">
+        <h3>Cover</h3>
+        <div className="edit-actions">
+          <label className="button small edit-file">
+            Choose a picture
+            <input
+              className="visually-hidden"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              disabled={busy}
+              onChange={(event) => {
+                const picture = event.target.files?.[0];
+                event.target.value = "";
+                if (!picture) return;
+                if (picture.size > 20e6) return showToast({ title: "That picture is too big", detail: "A cover can be up to 20 MB." });
+                void run(() => getApi().setCover(work.id, picture), "The cover was not changed").then(
+                  (ok) => ok && showToast({ title: "Cover changed" }),
+                );
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="button small"
+            disabled={busy}
+            onClick={() =>
+              void run(() => getApi().setCover(work.id, null), "The cover was not put back").then(
+                (ok) => ok && showToast({ title: "Using the file's own cover", detail: "It shows once the server has read the file again." }),
+              )
+            }
+          >
+            Use the file's own cover
+          </button>
+        </div>
+      </section>
 
       {work.editions.length > 1 && (
         <section aria-label="Editions">

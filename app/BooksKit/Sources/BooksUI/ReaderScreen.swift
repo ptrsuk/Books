@@ -275,8 +275,7 @@ private struct ContentsList: View {
     @ViewBuilder private var highlights: some View {
         if reader.highlights.isEmpty {
             ContentUnavailableView("No highlights", systemImage: "highlighter",
-                                   description: Text(reader.isPDF ? "Highlights in PDFs come in a later version."
-                                                        : "Select some text, then choose Highlight or Add note."))
+                                   description: Text("Select some text, then choose Highlight or Add note."))
         } else {
             List {
                 ForEach(reader.highlights) { row in

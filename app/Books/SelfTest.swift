@@ -193,6 +193,10 @@ enum SelfTest {
                 await pause(1.5)
                 let stored = (try? model.db?.ink(editionID: edition.id, page: 4))??.count ?? 0
                 note("pdf ink: pages with ink before=\(inkBefore), drew on page 5=\(drew), stored bytes=\(stored), pages with ink now=\(ReaderDebug.pagesWithInk)")
+                let marksBefore = ReaderDebug.highlightCount
+                let marked = marksBefore < 2 ? ReaderDebug.highlightPDF("quietly past the willows", color: "green") : true
+                await pause(1.5)
+                note("pdf highlights: before=\(marksBefore) made=\(marked) now=\(ReaderDebug.highlightCount)")
                 ReaderDebug.setDrawing(true)
                 await pause(1.5)
                 shot("05i-pdf-ink")

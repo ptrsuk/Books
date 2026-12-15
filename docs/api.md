@@ -296,6 +296,12 @@ draws the same thing, clients follow these conventions:
   `{"highlight": "<the words>", "before": "<up to 48 characters before>", "after": "<up to 48 after>"}`.
   The quote is found again by its text, so it survives a change of font or
   screen. A `title` (the chapter's name) is there for lists.
+- A PDF highlight's locator names the page (`locations.position`, 1-based,
+  and `fragments: ["page=N"]`) and adds `locations.rects`: one
+  `[x, y, width, height]` per highlighted line, in PDF page points with the
+  origin at the bottom left of the page. The words are in `text.highlight`
+  and `title` is `"Page N"`. It is drawn from the rectangles, not found
+  again by its text.
 - A bookmark's locator is a progress locator, with a `title`.
 - A PDF highlight's locator is the PDF progress locator for its page
   (`href`, `locations.fragments: ["page=N"]`, `locations.position`), the

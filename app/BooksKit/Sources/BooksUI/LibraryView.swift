@@ -242,15 +242,7 @@ struct LibraryView: View {
 
     /// Started and not finished, most recent first.
     private var continuing: [(work: Work, edition: Edition, progress: ProgressRow)] {
-        var out: [(Work, Edition, ProgressRow)] = []
-        for work in model.snapshot.works {
-            for edition in work.editions {
-                if let p = model.snapshot.progress[edition.id], !p.finished, p.percent > 0.001 {
-                    out.append((work, edition, p))
-                }
-            }
-        }
-        return out.sorted { $0.2.updatedAt > $1.2.updatedAt }.prefix(12).map { $0 }
+        model.continuing.map { ($0.work, $0.edition, $0.progress) }
     }
 
     private func resume(_ work: Work, _ edition: Edition) {

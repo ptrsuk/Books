@@ -48,7 +48,7 @@ struct ReaderScreen: View {
         }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
-        .preferredColorScheme(reader.map { $0.settings.theme == .auto ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
+        .preferredColorScheme(reader.map { $0.settings.theme == .auto || $0.isPDF ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
         .task {
             guard reader == nil else { return }
             let editionID = reading.edition.id
@@ -131,8 +131,10 @@ struct ReaderScreen: View {
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
                     Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
-                    Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 28, height: 28) }
-                        .accessibilityLabel("Text settings")
+                    if !reader.isPDF {
+                        Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 28, height: 28) }
+                            .accessibilityLabel("Text settings")
+                    }
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -227,7 +229,7 @@ private struct ContentsList: View {
                     } label: {
                         HStack {
                             Image(systemName: "bookmark.fill").foregroundStyle(.tint)
-                            Text(row.chapterTitle ?? "Bookmark")
+                            Text(row.chapterTitle ?? row.locator["locations"]?["position"]?.intValue.map { "Page \($0)" } ?? "Bookmark")
                             Spacer()
                             Text(percentText(row)).foregroundStyle(.secondary).monospacedDigit()
                         }
@@ -243,7 +245,8 @@ private struct ContentsList: View {
     @ViewBuilder private var highlights: some View {
         if reader.highlights.isEmpty {
             ContentUnavailableView("No highlights", systemImage: "highlighter",
-                                   description: Text("Select some text, then choose Highlight or Add note."))
+                                   description: Text(reader.isPDF ? "Highlights in PDFs come in a later version."
+                                                        : "Select some text, then choose Highlight or Add note."))
         } else {
             List {
                 ForEach(reader.highlights) { row in

@@ -276,10 +276,72 @@ public struct CollectionRow: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// A drawing over one page of a PDF. Rows from the server never carry the
+/// drawing itself, only its size; the bytes are fetched separately.
+public struct InkRow: Codable, Equatable, Sendable {
+    public var editionID: String
+    /// 0-based.
+    public var page: Int
+    public var format: String?
+    public var size: Int?
+    public var updatedAt: Millis
+    public var deleted: Bool
+    public var deviceID: String?
+
+    public static let pencilKit = "pencilkit"
+    public var key: String { "\(editionID):\(page)" }
+
+    public init(editionID: String, page: Int, format: String? = InkRow.pencilKit, size: Int? = nil,
+                updatedAt: Millis, deleted: Bool = false, deviceID: String? = nil) {
+        self.editionID = editionID
+        self.page = page
+        self.format = format
+        self.size = size
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.deviceID = deviceID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case page, format, size, deleted
+        case editionID = "edition_id"
+        case updatedAt = "updated_at"
+        case deviceID = "device_id"
+    }
+}
+
+/// An ink row on its way to the server, with the drawing.
+public struct InkUpload: Encodable, Sendable {
+    public var row: InkRow
+    public var data: Data?
+
+    public init(row: InkRow, data: Data?) {
+        self.row = row
+        self.data = data
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case page, format, data, deleted
+        case editionID = "edition_id"
+        case updatedAt = "updated_at"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(row.editionID, forKey: .editionID)
+        try c.encode(row.page, forKey: .page)
+        try c.encode(row.format ?? InkRow.pencilKit, forKey: .format)
+        try c.encode(row.updatedAt, forKey: .updatedAt)
+        try c.encode(row.deleted, forKey: .deleted)
+        if !row.deleted, let data { try c.encode(data.base64EncodedString(), forKey: .data) }
+    }
+}
+
 struct PushBody: Encodable {
     var progress: [ProgressRow]
     var annotations: [AnnotationRow]
     var collections: [CollectionRow] = []
+    var ink: [InkUpload] = []
 
     private struct PushedCollection: Encodable {
         let row: CollectionRow
@@ -293,12 +355,13 @@ struct PushBody: Encodable {
         let row: AnnotationRow
         func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
     }
-    enum CodingKeys: String, CodingKey { case progress, annotations, collections }
+    enum CodingKeys: String, CodingKey { case progress, annotations, collections, ink }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(progress.map(PushedProgress.init), forKey: .progress)
         try c.encode(annotations.map(PushedAnnotation.init), forKey: .annotations)
         try c.encode(collections.map(PushedCollection.init), forKey: .collections)
+        try c.encode(ink, forKey: .ink)
     }
 }
 
@@ -319,17 +382,19 @@ public struct PushResponse: Codable, Sendable {
     public var annotations: [PushResult<AnnotationRow>]
     /// Absent on servers from before collections existed.
     public var collections: [PushResult<CollectionRow>]?
+    public var ink: [PushResult<InkRow>]?
 }
 
 public struct PullResponse: Codable, Sendable {
     public var progress: [ProgressRow]
     public var annotations: [AnnotationRow]
     public var collections: [CollectionRow]?
+    public var ink: [InkRow]?
     public var seq: Int64
     public var hasMore: Bool
     public var libraryVersion: Int64
     enum CodingKeys: String, CodingKey {
-        case progress, annotations, collections, seq
+        case progress, annotations, collections, ink, seq
         case hasMore = "has_more"
         case libraryVersion = "library_version"
     }

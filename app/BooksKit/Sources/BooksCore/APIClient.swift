@@ -209,10 +209,15 @@ public final class APIClient: Sendable {
     // MARK: Sync
 
     public func push(progress: [ProgressRow], annotations: [AnnotationRow] = [],
-                     collections: [CollectionRow] = []) async throws -> PushResponse {
+                     collections: [CollectionRow] = [], ink: [InkUpload] = []) async throws -> PushResponse {
         try decode(PushResponse.self,
                    await send("POST", "/sync/push",
-                              body: PushBody(progress: progress, annotations: annotations, collections: collections)))
+                              body: PushBody(progress: progress, annotations: annotations, collections: collections, ink: ink)))
+    }
+
+    /// The drawing on one page, as the bytes that were pushed.
+    public func ink(editionID: String, page: Int) async throws -> Data {
+        try await send("GET", "/editions/\(editionID)/ink/\(page)")
     }
 
     public func pull(since: Int64, limit: Int = 500) async throws -> PullResponse {

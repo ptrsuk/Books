@@ -402,11 +402,11 @@ async fn scan_status_is_reported() {
 /// CI and in the Docker image.
 #[tokio::test]
 async fn pdf_metadata_cover_and_outline() {
-    let Some(lib) = std::env::var_os("PDFIUM_LIB_PATH") else {
+    if std::env::var_os("PDFIUM_LIB_PATH").is_none() {
         eprintln!("PDFIUM_LIB_PATH not set; skipping");
         return;
-    };
-    let server = TestServer::with_config(|c| c.pdfium_lib_path = Some(lib.into())).await;
+    }
+    let server = TestServer::new().await;
     let token = server.setup_admin().await;
     common::copy_fixture("paper.pdf", &server.library().join("paper.pdf"));
     server.scan().await;

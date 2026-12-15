@@ -468,3 +468,149 @@ async fn websocket_nudges_other_devices() {
 
     let _ = f.server.call(Method::GET, "/api/health", None, None).await;
 }
+
+fn ink(edition: &str, page: i64, bytes: &[u8], updated_at: i64) -> Value {
+    use base64::Engine;
+    json!({
+        "edition_id": edition, "page": page,
+        "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+        "updated_at": updated_at,
+    })
+}
+
+#[tokio::test]
+async fn ink_syncs_per_page_without_bloating_pulls() {
+    let f = fixture().await;
+    let t = now_ms();
+    let drawing = vec![7u8; 300_000];
+
+    let out = push(
+        &f,
+        &f.phone,
+        json!({ "ink": [ink(&f.epub, 3, &drawing, t), ink(&f.epub, 4, b"second page", t)] }),
+    )
+    .await;
+    assert_eq!(out["ink"][0]["status"], "applied");
+    assert_eq!(out["ink"][0]["id"], format!("{}:3", f.epub));
+    assert_eq!(out["ink"][0]["current"]["size"], 300_000);
+    assert_eq!(out["ink"][0]["current"]["format"], "pencilkit");
+    assert!(out["ink"][0]["current"].get("data").is_none());
+
+    // The other device learns which pages have ink, then fetches a drawing.
+    let pulled = pull(&f, &f.tablet, 0).await;
+    let rows = pulled["ink"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        pulled.to_string().len() < 2000,
+        "pull must not carry drawings"
+    );
+    let page = f
+        .server
+        .get(&format!("/api/editions/{}/ink/3", f.epub), &f.tablet)
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.headers["x-ink-format"], "pencilkit");
+    assert_eq!(page.bytes, drawing);
+
+    // Last write wins per page; erasing a page is a delete.
+    let stale = push(
+        &f,
+        &f.tablet,
+        json!({ "ink": [ink(&f.epub, 3, b"old", t - 1)] }),
+    )
+    .await;
+    assert_eq!(stale["ink"][0]["status"], "stale");
+    let erased = push(
+        &f,
+        &f.tablet,
+        json!({ "ink": [{ "edition_id": f.epub, "page": 3, "updated_at": t + 1, "deleted": true }] }),
+    )
+    .await;
+    assert_eq!(erased["ink"][0]["current"]["deleted"], true);
+    let gone = f
+        .server
+        .get(&format!("/api/editions/{}/ink/3", f.epub), &f.phone)
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    let other = f
+        .server
+        .get(&format!("/api/editions/{}/ink/4", f.epub), &f.phone)
+        .await;
+    assert_eq!(other.bytes, b"second page");
+
+    let bad = push(
+        &f,
+        &f.phone,
+        json!({ "ink": [
+            { "edition_id": f.epub, "page": 9, "updated_at": t },
+            { "edition_id": f.epub, "page": 9, "data": "%%%", "updated_at": t },
+            { "edition_id": f.epub, "page": -1, "data": "", "updated_at": t },
+            { "edition_id": "nope", "page": 1, "data": "", "updated_at": t },
+        ] }),
+    )
+    .await;
+    let reasons: Vec<&str> = bad["ink"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "data_missing",
+            "data_not_base64",
+            "page_out_of_range",
+            "unknown_edition"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn collections_sync_as_whole_records() {
+    let f = fixture().await;
+    let t = now_ms();
+    let id = "9f1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11";
+    let shelf = |name: &str, works: Value, at: i64, deleted: bool| {
+        json!({ "collections": [{
+            "id": id, "name": name, "work_ids": works,
+            "created_at": t, "updated_at": at, "deleted": deleted,
+        }] })
+    };
+
+    let made = push(
+        &f,
+        &f.phone,
+        shelf("  To read ", json!(["w1", "w2"]), t, false),
+    )
+    .await;
+    assert_eq!(made["collections"][0]["status"], "applied");
+    assert_eq!(made["collections"][0]["current"]["name"], "To read");
+
+    // Reordering on the tablet replaces the whole membership.
+    push(
+        &f,
+        &f.tablet,
+        shelf("To read", json!(["w2", "w1", "w3"]), t + 5, false),
+    )
+    .await;
+    let pulled = pull(&f, &f.phone, 0).await;
+    assert_eq!(pulled["collections"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        pulled["collections"][0]["work_ids"],
+        json!(["w2", "w1", "w3"])
+    );
+
+    let old = push(&f, &f.phone, shelf("Renamed late", json!([]), t + 1, false)).await;
+    assert_eq!(old["collections"][0]["status"], "stale");
+    let deleted = push(&f, &f.phone, shelf("To read", json!([]), t + 9, true)).await;
+    assert_eq!(deleted["collections"][0]["current"]["deleted"], true);
+
+    let bad = push(&f, &f.phone, json!({ "collections": [
+        { "id": "x", "name": "n", "created_at": t, "updated_at": t },
+        { "id": "af1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11", "name": "  ", "created_at": t, "updated_at": t },
+    ] }))
+    .await;
+    assert_eq!(bad["collections"][0]["reason"], "id_not_a_uuid");
+    assert_eq!(bad["collections"][1]["reason"], "name_invalid");
+}

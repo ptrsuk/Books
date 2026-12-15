@@ -30,6 +30,9 @@ services:
       # OPDS_ENABLED: "true"
       # Optional: KOReader progress sync at /kosync.
       # KOSYNC_ENABLED: "true"
+      # Optional: fill in missing descriptions and covers from Open Library.
+      # Sends titles and authors of such books to openlibrary.org.
+      # METADATA_LOOKUP: "openlibrary"
     volumes:
       # Your ebooks and audiobooks. Read-only is enough.
       - /path/to/your/library:/library:ro

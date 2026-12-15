@@ -438,8 +438,13 @@ async fn find_or_create_work(
     if others == 0 {
         // This edition is the work's only source: take its metadata whole.
         sqlx::query(
-            "UPDATE work SET title = ?, sort_title = ?, authors = ?, series = ?, series_index = ?,
-                             description = ?, language = ?, updated_at = ? WHERE id = ?",
+            // A description found by a lookup stays until the file brings its own.
+            // Numbered throughout: sqlx counts bare `?` apart from numbered ones.
+            "UPDATE work SET title = ?1, sort_title = ?2, authors = ?3, series = ?4,
+                             series_index = ?5,
+                             description = CASE WHEN ?6 IS NULL AND lookup_key IS NOT NULL
+                                                THEN description ELSE ?6 END,
+                             language = ?7, updated_at = ?8 WHERE id = ?9",
         )
         .bind(&p.title)
         .bind(naming::sort_title(&p.title))
@@ -521,9 +526,17 @@ async fn apply(
         }
         None => false,
     };
-    if !has_cover {
+    // A file with no cover of its own keeps one that a lookup found for it.
+    let looked_up = !has_cover
+        && sqlx::query_as::<_, (bool,)>("SELECT cover_from_lookup FROM edition WHERE id = ?")
+            .bind(&edition_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some_and(|(kept,)| kept);
+    if !has_cover && !looked_up {
         covers::remove(&state.config.covers_dir(), &edition_id);
     }
+    let has_cover = has_cover || looked_up;
 
     // An edition that was moved to a work by hand stays with that work.
     let pinned: Option<(String,)> =
@@ -549,7 +562,8 @@ async fn apply(
             identifier = excluded.identifier, has_cover = excluded.has_cover,
             updated_at = excluded.updated_at, missing_since = NULL,
             kosync_digest = CASE WHEN edition.file_hash = excluded.file_hash
-                                 THEN edition.kosync_digest END",
+                                 THEN edition.kosync_digest END,
+            cover_from_lookup = ?",
     )
     .bind(&edition_id)
     .bind(&work_id)
@@ -567,6 +581,7 @@ async fn apply(
     .bind(has_cover)
     .bind(now)
     .bind(now)
+    .bind(looked_up)
     .execute(&mut *tx)
     .await?;
 
@@ -927,6 +942,9 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
     if summary.changed() {
         let version = db::bump_library_version(&state.db).await?;
         let _ = state.events.send(Event::Library { version });
+    }
+    if state.config.metadata_lookup {
+        state.lookup.trigger.notify_one();
     }
     summary.duration_ms = started.elapsed().as_millis() as u64;
     Ok(summary)

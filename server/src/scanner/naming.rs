@@ -111,6 +111,17 @@ pub fn same_book(title_a: &str, authors_a: &[String], title_b: &str, authors_b: 
 /// title without bracketed notes, and separately its subtitle if it has one.
 /// "Moby-Dick; or, The Whale (Unabridged)" gives ("mobydick", "whale").
 pub fn title_parts(title: &str) -> (String, String) {
+    let (main, sub) = split_title(title);
+    (normalise(&sort_title(&main)), normalise(&sort_title(&sub)))
+}
+
+/// The main title as words, lower case, without subtitle or bracketed
+/// notes: what to type into a catalogue's search box.
+pub fn main_title(title: &str) -> String {
+    split_title(title).0.trim().to_string()
+}
+
+fn split_title(title: &str) -> (String, String) {
     // Bracketed notes: "(Unabridged)", "[Dramatised]", "(Penguin Classics)".
     let mut plain = String::new();
     let mut depth = 0usize;
@@ -145,7 +156,7 @@ pub fn title_parts(title: &str) -> (String, String) {
         _ => (lower.as_str(), ""),
     };
     let sub = sub.trim_start_matches([',', ' ']);
-    (normalise(&sort_title(main)), normalise(&sort_title(sub)))
+    (main.to_string(), sub.to_string())
 }
 
 /// Whether two names are the same person written differently: "J. R. R.

@@ -422,7 +422,7 @@ impl Map {
     pub fn at_time(&self, audio_ms: i64) -> Place {
         let after = self.points.partition_point(|p| p.2 <= audio_ms);
         match after.checked_sub(1).map(|i| self.points[i]) {
-            Some(point) => self.place(point, audio_ms - point.2, true),
+            Some(point) => self.place(point, audio_ms.saturating_sub(point.2), true),
             None => NOWHERE,
         }
     }
@@ -446,7 +446,9 @@ impl Map {
                 .and_then(in_chapter)
                 .or_else(|| in_chapter(after))
             {
-                Some(point) => self.place(point, (char - point.1).abs(), false),
+                Some(point) => {
+                    self.place(point, char.saturating_sub(point.1).saturating_abs(), false)
+                }
                 None => NOWHERE,
             },
         )

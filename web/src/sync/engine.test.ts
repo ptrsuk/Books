@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../api/client";
-import type { ProgressRow, PullResponse, PushResponse } from "../api/types";
+import type { Annotation, ProgressRow, PullResponse, PushResponse } from "../api/types";
 import { SyncEngine } from "./engine";
 
 const ME = "device-me";
@@ -9,9 +9,10 @@ const OTHER = "device-other";
 function fakeApi(overrides: Partial<Record<"push" | "pull", unknown>> = {}) {
   return {
     token: "t",
-    push: vi.fn(async (rows: ProgressRow[]): Promise<PushResponse> => ({
+    push: vi.fn(async (rows: ProgressRow[], notes: Annotation[] = []): Promise<PushResponse> => ({
       seq: 1,
       progress: rows.map((row) => ({ id: row.edition_id, status: "applied", current: row })),
+      annotations: notes.map((row) => ({ id: row.id, status: "applied", current: row })),
     })),
     pull: vi.fn(async (): Promise<PullResponse> => ({ progress: [], seq: 0, has_more: false, library_version: 1 })),
     ...overrides,
@@ -153,5 +154,89 @@ describe("SyncEngine", () => {
     await engine.pull();
     expect(engine.get("book")?.percent).toBe(0.3);
     expect(heard).toEqual([]);
+  });
+
+  const highlight = (id: string) => ({
+    id,
+    edition_id: "book",
+    kind: "highlight" as const,
+    locator: { href: "c1.xhtml", text: { highlight: "whale" } },
+    text: null,
+    color: "yellow",
+    created_at: 1000,
+    deleted: false,
+  });
+
+  it("queues a highlight, pushes it, and keeps it across reloads", async () => {
+    const api = fakeApi();
+    const engine = new SyncEngine(api, ME, "k");
+    engine.saveAnnotation(highlight("a"));
+    expect(engine.annotations.get().a?.device_id).toBe(ME);
+    await engine.push();
+    expect(api.push.mock.calls[0]![1]).toHaveLength(1);
+    await engine.push();
+    expect(api.push).toHaveBeenCalledTimes(1);
+    expect(new SyncEngine(fakeApi(), ME, "k").annotations.get().a?.color).toBe("yellow");
+  });
+
+  it("sends a deletion and a later change with a newer time each", async () => {
+    const api = fakeApi();
+    const engine = new SyncEngine(api, ME, "k");
+    engine.saveAnnotation(highlight("a"));
+    const first = engine.annotations.get().a!.updated_at;
+    engine.saveAnnotation({ ...engine.annotations.get().a!, deleted: true });
+    expect(engine.annotations.get().a!.updated_at).toBeGreaterThan(first);
+    await engine.push();
+    const sent = api.push.mock.calls[0]![1] as Annotation[];
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.deleted).toBe(true);
+  });
+
+  it("takes the server's copy when a pushed highlight was stale", async () => {
+    const api = fakeApi();
+    const engine = new SyncEngine(api, ME, "k");
+    engine.saveAnnotation(highlight("a"));
+    const mine = engine.annotations.get().a!;
+    const theirs: Annotation = { ...mine, color: "blue", updated_at: mine.updated_at + 5000, device_id: OTHER };
+    api.push.mockResolvedValueOnce({
+      seq: 2,
+      progress: [],
+      annotations: [{ id: "a", status: "stale", current: theirs }],
+    });
+    await engine.push();
+    expect(engine.annotations.get().a?.color).toBe("blue");
+    await engine.push();
+    expect(api.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("merges pulled annotations, keeping a newer local edit", async () => {
+    const api = fakeApi({ push: vi.fn(async () => Promise.reject(new TypeError("offline"))) });
+    const engine = new SyncEngine(api, ME, "k");
+    engine.saveAnnotation(highlight("a"));
+    const mine = engine.annotations.get().a!;
+    api.pull.mockResolvedValueOnce({
+      progress: [],
+      annotations: [
+        { ...mine, color: "pink", updated_at: mine.updated_at - 5000, device_id: OTHER },
+        { ...mine, id: "b", color: "green", device_id: OTHER },
+        { ...mine, id: "c", deleted: true, device_id: OTHER },
+      ],
+      seq: 3,
+      has_more: false,
+      library_version: 1,
+    });
+    await engine.pull();
+    const all = engine.annotations.get();
+    expect(all.a?.color).toBe("yellow");
+    expect(all.b?.color).toBe("green");
+    expect(all.c?.deleted).toBe(true);
+  });
+
+  it("pulls from the start once when saved data predates annotations", async () => {
+    localStorage.setItem("k", JSON.stringify({ progress: {}, queue: {}, seq: 42, libraryVersion: 1 }));
+    const api = fakeApi();
+    const engine = new SyncEngine(api, ME, "k");
+    await engine.pull();
+    expect(api.pull.mock.calls[0]![0]).toBe(0);
   });
 });

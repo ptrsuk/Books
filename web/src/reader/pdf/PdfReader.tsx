@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import type { Edition, ProgressRow, Work } from "../../api/types";
+import type { Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
-import { getSync } from "../../sync";
+import { getSync, useAnnotations } from "../../sync";
+import { BookmarkIcon } from "../../ui/icons";
 import { dismissToastsWithKey, showToast } from "../../ui/toasts";
+import { createAnnotation, deleteAnnotation } from "../annotations";
 import { Contents, ReaderTop, themeProps } from "../Chrome";
 import { resolveTheme, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
@@ -226,6 +228,19 @@ export function PdfReader({ work, edition, start }: Props) {
     return best;
   }, [outline, page]);
 
+  const annotations = useAnnotations(edition.id);
+  const bookmark = annotations.find(
+    (annotation) => annotation.kind === "bookmark" && pageFromLocator(asRow(annotation.locator), total) === page,
+  );
+  const toggleBookmark = () => {
+    if (bookmark) return deleteAnnotation(bookmark);
+    createAnnotation({
+      edition_id: edition.id,
+      kind: "bookmark",
+      locator: { ...pdfLocator(page, total), title: `Page ${page}` },
+    });
+  };
+
   if (failure) {
     return (
       <div className="centered">
@@ -243,7 +258,7 @@ export function PdfReader({ work, edition, start }: Props) {
       <ReaderTop
         title={work.title}
         visible={chrome}
-        onContents={outline.length > 0 ? () => setPanel("contents") : null}
+        onContents={() => setPanel("contents")}
         onSettings={() => setPanel("settings")}
       >
         {total > 0 && (
@@ -266,6 +281,16 @@ export function PdfReader({ work, edition, start }: Props) {
             />
             of {total}
           </label>
+        )}
+        {total > 0 && (
+          <button
+            className="icon-button"
+            aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}
+            aria-pressed={bookmark !== undefined}
+            onClick={toggleBookmark}
+          >
+            <BookmarkIcon filled={bookmark !== undefined} />
+          </button>
         )}
       </ReaderTop>
 
@@ -302,6 +327,14 @@ export function PdfReader({ work, edition, start }: Props) {
             key: `${index}-${entry.page}`,
           }))}
           onClose={() => setPanel(null)}
+          marks={{
+            highlights: false,
+            all: annotations.filter((annotation) => annotation.kind === "bookmark"),
+            onPick: (annotation) => {
+              jump(pageFromLocator(asRow(annotation.locator), total) ?? page);
+              setPanel(null);
+            },
+          }}
           onPick={(index) => {
             jump(outline[index]!.page);
             setPanel(null);
@@ -311,6 +344,11 @@ export function PdfReader({ work, edition, start }: Props) {
       {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} />}
     </div>
   );
+}
+
+/** A locator dressed as a saved position, to read its page. */
+function asRow(locator: LocatorJson): ProgressRow {
+  return { edition_id: "", locator, percent: 0, finished: false, updated_at: 0 };
 }
 
 interface PagesProps {

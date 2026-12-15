@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from "react";
-import type { ProgressRow } from "../api/types";
+import { useMemo, useSyncExternalStore } from "react";
+import type { Annotation, ProgressRow } from "../api/types";
 import { accountKey, getApi, getSession } from "../session";
 import { SyncEngine } from "./engine";
 
@@ -33,4 +33,26 @@ export function useAllProgress(): Record<string, ProgressRow> {
 
 export function useProgress(editionId: string): ProgressRow | undefined {
   return useAllProgress()[editionId];
+}
+
+/** An edition's highlights, notes and bookmarks, in reading order. */
+export function useAnnotations(editionId: string): Annotation[] {
+  const sync = getSync();
+  const all = useSyncExternalStore(sync.annotations.subscribe, sync.annotations.get);
+  return useMemo(
+    () =>
+      Object.values(all)
+        .filter((annotation) => annotation.edition_id === editionId && !annotation.deleted)
+        .sort((a, b) => place(a) - place(b) || a.created_at - b.created_at),
+    [all, editionId],
+  );
+}
+
+/** How far into the book an annotation sits, for ordering. */
+function place(annotation: Annotation): number {
+  const locations = (annotation.locator as { locations?: Record<string, unknown> }).locations;
+  const total = locations?.totalProgression;
+  if (typeof total === "number") return total;
+  const position = locations?.position;
+  return typeof position === "number" ? position : 0;
 }

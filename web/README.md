@@ -68,7 +68,14 @@ To try a build the way it is deployed, run the server with
   If another device moves the book you have open, you are asked before the
   page moves.
 
+- **Highlights, notes and bookmarks.** Selecting text in an EPUB offers five
+  colours, a note and copy; tapping a highlight changes or deletes it. Both
+  readers have a bookmark button, and the contents drawer lists bookmarks and
+  highlights. They are stored and synced like positions, and drawn with
+  Readium's decorations, found again by their quoted text
+  (`src/reader/annotations.ts`, conventions in `docs/api.md`).
+
 ## Not here yet
 
-Highlights, notes and bookmarks (the server already syncs them), search inside
-a book, and offline reading in the browser.
+Highlighting in PDFs, search inside a book, and offline reading in the
+browser.

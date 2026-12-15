@@ -194,6 +194,153 @@
   font-weight: 650;
 }
 
+.drawer .segmented {
+  display: flex;
+}
+.drawer .segmented button {
+  padding: 0 8px;
+}
+.drawer-empty {
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.marks {
+  list-style: none;
+  margin: 0 -8px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.marks li {
+  display: flex;
+  align-items: start;
+  gap: 2px;
+}
+.marks li .icon-button {
+  color: var(--text-2);
+  margin-top: 4px;
+}
+.marks li .icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+.mark {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 11px 14px;
+  border-radius: 12px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.4;
+}
+.mark:hover {
+  background: var(--fill);
+}
+.mark q,
+.note-editor q {
+  quotes: none;
+  border-left: 4px solid var(--tint);
+  padding-left: 10px;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-family: var(--font-serif, Georgia, serif);
+}
+.mark-note {
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mark small {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+/* ------------------------------------------- highlighting and notes */
+
+.mark-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  color: var(--text);
+  max-width: calc(100% - 20px);
+  animation: rise 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.ink {
+  width: 30px;
+  height: 30px;
+  margin: 4px;
+  border-radius: 50%;
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  transition: transform 0.12s ease;
+  flex: none;
+}
+.ink:hover {
+  transform: scale(1.1);
+}
+.ink[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--page, var(--surface)),
+    0 0 0 4px var(--tint);
+}
+.mark-bar-rule {
+  width: 1px;
+  height: 24px;
+  background: var(--hairline, rgba(128, 128, 128, 0.3));
+  margin: 0 4px;
+}
+@media (max-width: 420px) {
+  .ink {
+    width: 26px;
+    height: 26px;
+    margin: 2px;
+  }
+  .mark-bar .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+.note-editor {
+  width: min(520px, 100%);
+  display: grid;
+  gap: 16px;
+  color: var(--text);
+}
+.note-editor h2 {
+  font: 700 20px/1.2 var(--font-display);
+}
+.note-editor textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 110px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline, rgba(128, 128, 128, 0.3));
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.45;
+}
+.note-actions {
+  display: flex;
+  justify-content: end;
+  gap: 10px;
+}
+.reader-bar .icon-button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
 .setting {
   display: grid;
   gap: 9px;

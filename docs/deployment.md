@@ -236,7 +236,59 @@ open); the other figures do not depend on file size.
 
 ## Backups
 
-Everything worth keeping is in `/config`. The server also writes a consistent
-snapshot of its database to `/config/backups` once a day and keeps the newest
-seven. To restore, stop the server and copy a snapshot over `/config/books.db`
-(delete `books.db-wal` and `books.db-shm` if present).
+There are two things to keep safe:
+
+- **Your books.** The library folder is yours and the server only reads it;
+  back it up however you back up other files.
+- **`/config/books.db`.** Accounts, devices, reading positions, highlights,
+  notes, ink and collections. This is the part that cannot be rebuilt. The
+  rest of `/config` (covers) is recreated by a scan.
+
+### What the server does by itself
+
+Once a day it writes a consistent copy of the database to
+`/config/backups/books-NNNNNN.db` (the number is the day, so newer files sort
+last) and keeps the newest seven; `BACKUP_KEEP` changes how many. These
+protect against a damaged database or a mistake, but they sit on the same
+disk: include `/config` in your normal backups as well. Copying a snapshot
+from `backups` is always safe. Copying the live `books.db` while the server
+runs is not, unless `books.db-wal` is copied in the same instant.
+
+### A backup right now
+
+- On the admin page, under "Backup", press "Download a backup"
+  (`GET /api/backup` for scripts, administrators only).
+- Or on the server: `docker compose exec books books-server backup`, which
+  writes `/config/backups/manual-<time>.db`. Give a path to write elsewhere:
+  `books-server backup /config/before-upgrade.db`. The server may be running.
+
+A backup holds every account's password hash and reading history. Keep it as
+private as the server.
+
+### Restoring
+
+1. Stop the server: `docker compose stop books`.
+2. Restore the file (it must be somewhere the container can see, such as
+   `/config`):
+
+   ```sh
+   docker compose run --rm books books-server restore /config/backups/books-020437.db
+   ```
+
+3. Start it again: `docker compose start books`.
+
+The command checks that the file is an undamaged Books database from this
+version of the server or an older one, and refuses otherwise without touching
+anything. The database it replaces is kept as
+`/config/backups/before-restore-<time>.db`, so a restore of the wrong file
+can be undone the same way. A backup from an older version is brought up to
+date when the server starts.
+
+After a restore, sync change numbers skip ahead by a million so that apps
+never miss changes made from then on. Devices keep working if they were signed in when the backup
+was made. Apps that had synced newer positions or notes than the backup holds
+will send what they still have queued, but changes they had already synced
+and that are missing from the backup are not sent again.
+
+Moving to another machine is the same thing: install the server there, put
+the backup in its `/config`, and restore it.

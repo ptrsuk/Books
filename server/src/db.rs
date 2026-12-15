@@ -10,6 +10,23 @@ use sqlx::{
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// Open a database that must already exist, without changing its schema.
+pub async fn open_existing(path: &Path) -> anyhow::Result<SqlitePool> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .busy_timeout(Duration::from_secs(10));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .with_context(|| format!("opening database {}", path.display()))?;
+    sqlx::query("SELECT COUNT(*) FROM sqlite_master")
+        .fetch_one(&pool)
+        .await
+        .with_context(|| format!("reading database {}", path.display()))?;
+    Ok(pool)
+}
+
 pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -28,6 +45,11 @@ pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
         .with_context(|| format!("opening database {}", path.display()))?;
     MIGRATOR.run(&pool).await.context("running migrations")?;
     Ok(pool)
+}
+
+/// The newest schema version this build knows.
+pub fn latest_migration() -> i64 {
+    MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0)
 }
 
 /// An in-memory database for unit tests.

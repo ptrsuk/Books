@@ -138,6 +138,7 @@ async function start() {
     show("scan", me.is_admin);
     show("scan-force", me.is_admin);
     show("align-section", me.is_admin);
+    show("backup-section", me.is_admin);
     show("upload-form", me.is_admin && info.uploads);
     await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null,
       me.is_admin ? loadAlignJobs() : null]);
@@ -419,6 +420,21 @@ $("search").addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(attempt(loadLibrary), 250);
 });
+
+$("backup-download").addEventListener("click", attempt(async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await call("GET", "backup", undefined, true);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = "books-backup-" + new Date().toISOString().slice(0, 10) + ".db";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  } finally {
+    button.disabled = false;
+  }
+}));
 
 $("user-form").addEventListener("submit", attempt(async (event) => {
   await call("POST", "users", formData(event.target));

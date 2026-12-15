@@ -133,6 +133,17 @@ struct ReaderScreen: View {
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
                     Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
+                    if !reader.isPDF, model.counterpart(of: reading.edition) != nil {
+                        Button {
+                            guard let place = reader.place else { return }
+                            reader.saveNow()
+                            model.switchToListening(from: reading, href: place.href, progression: place.progression)
+                        } label: {
+                            Image(systemName: "headphones").frame(width: 28, height: 28)
+                        }
+                        .disabled(model.isSwitching)
+                        .accessibilityLabel("Listen from here")
+                    }
                     if reader.isPDF {
                         Button { reader.isDrawing.toggle() } label: {
                             Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")

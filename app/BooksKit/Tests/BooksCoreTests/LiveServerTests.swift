@@ -365,6 +365,29 @@ struct LiveServerTests {
         await device.signOut()
     }
 
+    /// Needs a server where some EPUB and audiobook are lined up; passes quietly where none are.
+    @Test func aPlaceInTheBookAndAMomentInTheAudioFindEachOther() async throws {
+        let device = try await TestDevice(name: "test-jump")
+        var pair: AlignmentSummary?
+        for work in try await device.api.works().works {
+            guard let book = work.edition(.epub), work.edition(.audio) != nil else { continue }
+            if let found = try await device.api.alignments(editionID: book.id).first { pair = found; break }
+        }
+        if let pair {
+            let spoken = try await device.api.bookPlace(ebook: pair.ebookEditionID, audio: pair.audioEditionID, audioMs: 120_000)
+            #expect(spoken.matched)
+            let href = try #require(spoken.href)
+            let progression = try #require(spoken.progression)
+            #expect(spoken.bookLocator?["locations"]?["progression"]?.doubleValue == progression)
+            // And back again: the same sentence starts at the same moment.
+            let back = try await device.api.audioPlace(ebook: pair.ebookEditionID, audio: pair.audioEditionID,
+                                                       href: href, progression: progression)
+            #expect(back.matched)
+            #expect(abs((back.audioMs ?? 0) - (spoken.audioMs ?? -99_999)) < 5_000)
+        }
+        await device.signOut()
+    }
+
     @Test func aRevokedTokenIsReportedAsSignedOut() async throws {
         let device = try await TestDevice(name: "test-revoked")
         try await device.api.logout()

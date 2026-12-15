@@ -52,6 +52,12 @@
           <input name="folder" placeholder="Folder, e.g. Author/Title (optional)">
           <button>Upload</button>
         </form>
+        <div id="problems-box" hidden>
+          <h3>Files that cannot be opened</h3>
+          <p class="muted">These are in the library folder but are empty, cut short or not really
+            books. The apps show them as unavailable. Replace the file and scan again.</p>
+          <table><tbody id="problems"></tbody></table>
+        </div>
         <input id="search" type="search" placeholder="Search title, author or series">
         <p id="library-count" class="muted"></p>
         <ul id="works" class="works"></ul>
@@ -61,6 +67,7 @@
         <h2>Devices</h2>
         <p class="muted">Apps and browsers signed in to your account.</p>
         <table><tbody id="devices"></tbody></table>
+        <p><button id="devices-others" class="plain" hidden>Sign out everything except this page</button></p>
       </section>
 
       <section id="align-section" hidden>

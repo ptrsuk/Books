@@ -6,6 +6,18 @@
 const api = new URL("../api/", document.baseURI).pathname;
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("books.token");
+// Signed in to the reader on this address already? Then no second sign-in.
+let borrowed = false;
+if (!token && !sessionStorage.getItem("books.admin-signed-out")) {
+  try {
+    const session = JSON.parse(localStorage.getItem("books.session") || "null")?.session;
+    const base = new URL("..", document.baseURI).href.replace(/\/$/, "");
+    if (session?.token && String(session.serverUrl || "").replace(/\/$/, "") === base) {
+      token = session.token;
+      borrowed = true;
+    }
+  } catch (_) { /* not signed in to the reader */ }
+}
 let me = null;
 let scanTimer = null;
 
@@ -94,6 +106,8 @@ function actionButton(label, action) {
 function signedOut() {
   token = null;
   me = null;
+  borrowed = false;
+  sessionStorage.setItem("books.admin-signed-out", "1");
   localStorage.removeItem("books.token");
   clearTimeout(scanTimer);
   start();
@@ -102,7 +116,9 @@ function signedOut() {
 async function signIn(body) {
   const result = await call("POST", "auth/login", { ...body, device_name: "Admin page", platform: "web" });
   token = result.token;
+  borrowed = false;
   localStorage.setItem("books.token", token);
+  sessionStorage.removeItem("books.admin-signed-out");
   await start();
 }
 
@@ -147,7 +163,7 @@ async function start() {
     newPassword.placeholder = passwordOptional ? "Password (optional)" : "Password";
     show("upload-form", me.is_admin && info.uploads);
     await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null,
-      me.is_admin ? loadAlignJobs() : null]);
+      me.is_admin ? loadAlignJobs() : null, me.is_admin ? loadProblems() : null]);
     return;
   }
   show("login", true);
@@ -237,7 +253,8 @@ async function loadLibrary() {
     for (const edition of work.editions) {
       const badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = edition.kind;
+      badge.textContent = edition.kind + (edition.problem ? ": " + problemWords(edition.problem) : "");
+      if (edition.problem) badge.classList.add("bad");
       title.append(badge);
     }
     const sub = document.createElement("div");
@@ -249,6 +266,23 @@ async function loadLibrary() {
     text.append(title, sub);
     li.append(cover, text);
     ul.append(li);
+  }
+}
+
+function problemWords(problem) {
+  return { unreadable: "cannot be opened", damaged: "some parts cannot be played" }[problem] || problem;
+}
+
+async function loadProblems() {
+  const { problems } = await call("GET", "library/problems");
+  show("problems-box", problems.length > 0);
+  const body = $("problems");
+  body.replaceChildren();
+  for (const problem of problems) {
+    const row = body.insertRow();
+    cell(row, problem.title);
+    cell(row, problem.kind + ": " + problemWords(problem.problem));
+    cell(row, problem.path).className = "path";
   }
 }
 
@@ -264,6 +298,7 @@ async function loadScan() {
     const s = status.last_summary;
     text = "Last scan " + when(status.last_finished_at) + ": " + s.found + " found, " + s.added +
       " added, " + s.updated + " updated, " + s.missing + " missing" +
+      (s.paired ? ", " + s.paired + " audiobooks joined to their ebooks" : "") +
       (s.errors ? ", " + s.errors + " errors (see the server log)" : "") + ".";
   } else {
     text = "Not scanned yet.";
@@ -275,7 +310,10 @@ async function loadScan() {
     scanTimer = setTimeout(attempt(async () => {
       await loadScan();
       const now = await call("GET", "library/scan");
-      if (!now.running) await loadLibrary();
+      if (!now.running) {
+        await loadLibrary();
+        if (me && me.is_admin) await loadProblems();
+      }
     }), 1500);
   }
 }
@@ -305,6 +343,7 @@ async function loadAlignJobs() {
   for (const job of jobs.slice(0, 20)) {
     const row = body.insertRow();
     const states = { queued: "Waiting", running: "Running", done: "Done", failed: "Failed" };
+    cell(row, job.title || "A book that is no longer in the library");
     cell(row, states[job.status] + (job.status === "running" ? " " + Math.round(job.progress * 100) + "%" : ""));
     cell(row, job.message || "");
     cell(row, when(job.finished_at || job.started_at || job.created_at));
@@ -323,7 +362,9 @@ async function loadDevices() {
   for (const device of devices) {
     const row = body.insertRow();
     cell(row, device.name + (device.current ? " (this one)" : ""));
-    cell(row, "last seen " + when(device.last_seen_at)).className = "muted";
+    cell(row, { ios: "iPhone or iPad", macos: "Mac", web: "Browser", koreader: "KOReader" }[device.platform] ||
+      device.platform || "").className = "muted";
+    cell(row, "signed in " + when(device.created_at) + ", last seen " + when(device.last_seen_at)).className = "muted";
     const actions = cell(row, "");
     if (!device.current) {
       actions.append(actionButton("Sign out", async () => {
@@ -332,6 +373,7 @@ async function loadDevices() {
       }));
     }
   }
+  show("devices-others", devices.length > 1);
 }
 
 async function loadUsers() {
@@ -371,10 +413,20 @@ $("oidc-login").addEventListener("click", attempt(startOidc));
 
 $("sign-out").addEventListener("click", attempt(async () => {
   try {
-    await call("POST", "auth/logout");
+    // A sign-in shared with the reader stays valid for the reader.
+    if (!borrowed) await call("POST", "auth/logout");
   } finally {
     signedOut();
   }
+}));
+
+$("devices-others").addEventListener("click", attempt(async () => {
+  if (!confirm("Sign out every other app and browser on your account?")) return;
+  const devices = await call("GET", "devices");
+  for (const device of devices) {
+    if (!device.current) await call("DELETE", "devices/" + device.id);
+  }
+  await loadDevices();
 }));
 
 $("scan").addEventListener("click", attempt(() => scan(false)));

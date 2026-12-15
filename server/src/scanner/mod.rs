@@ -380,11 +380,18 @@ async fn same_folder_work(
         "SELECT e.path, w.id, w.locked, w.title, w.authors
          FROM edition e JOIN work w ON w.id = e.work_id
          WHERE e.id != ?1 AND e.kind != ?2 AND e.missing_since IS NULL
-           AND substr(e.path, 1, length(?3)) = ?3",
+           AND (e.path = ?3 OR (e.path > ?4 AND e.path < ?5))",
     )
     .bind(edition_id)
     .bind(p.candidate.kind.as_str())
     .bind(&home_text)
+    // The folder itself, or anything under it: a range the index on `path`
+    // answers, where a prefix test would read every edition for every book.
+    .bind(format!("{home_text}{}", std::path::MAIN_SEPARATOR))
+    .bind(format!(
+        "{home_text}{}",
+        char::from(std::path::MAIN_SEPARATOR as u8 + 1)
+    ))
     .fetch_all(&mut **tx)
     .await?;
     let mut found: Option<(String, bool)> = None;

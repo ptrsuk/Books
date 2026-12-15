@@ -143,6 +143,10 @@ export async function expectInBook(page: Page, text: string | RegExp) {
         const view = page.viewportSize()!;
         for (const frame of page.frames()) {
           if (frame === page.mainFrame()) continue;
+          // Readium keeps the chapters either side loaded and hidden in the same place.
+          const element = await frame.frameElement().catch(() => null);
+          const hidden = await element?.evaluate((node) => (node as HTMLElement).style.visibility === "hidden").catch(() => true);
+          if (!element || hidden) continue;
           const box = await frame.getByText(text).first().boundingBox({ timeout: 500 }).catch(() => null);
           if (box && box.x + box.width > 0 && box.x < view.width && box.y + box.height > 0 && box.y < view.height) return true;
         }

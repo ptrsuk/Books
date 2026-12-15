@@ -49,8 +49,12 @@ test("handwriting made on another device appears on its page, and goes when eras
     });
 
   expect((await push({ format: "pencilkit", data: "AAAA", preview: DOT, deleted: false })).ok()).toBe(true);
+  // The book opens where an earlier test left it; the picture is only fetched for a page near the screen.
+  const jump = page.getByLabel("Go to page");
+  await jump.fill("1");
+  await jump.press("Enter");
   const ink = page.locator('.pdf-page[data-page="1"] .pdf-ink');
-  await expect(ink).toBeVisible();
+  await expect(ink).toBeInViewport();
   await expect.poll(() => ink.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
 
   expect((await push({ deleted: true })).ok()).toBe(true);

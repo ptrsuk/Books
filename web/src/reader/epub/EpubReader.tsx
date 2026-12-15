@@ -165,6 +165,18 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     let opened = false;
     let lastSaved = "";
 
+    // M brings the bars up with the keyboard on them, or puts them away.
+    const barsKey = () => {
+      const bar = document.querySelector<HTMLElement>(".reader-bar.top");
+      if (bar?.contains(document.activeElement)) {
+        setChrome(false);
+        element.querySelector("iframe")?.focus();
+        return;
+      }
+      setChrome(true);
+      window.setTimeout(() => document.querySelector<HTMLElement>(".reader-bar.top button")?.focus(), 60);
+    };
+
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f" && !fixedLayout) {
         event.preventDefault();
@@ -189,6 +201,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       } else if (letter === "b") {
         event.preventDefault();
         bookmarkKey.current();
+      } else if (letter === "m") {
+        event.preventDefault();
+        barsKey();
+      } else if (event.key === " " && (event.target as HTMLElement | null)?.closest?.("button, a, summary")) {
+        // On a button, Space presses that button.
       } else if (["ArrowRight", "PageDown", " "].includes(event.key)) {
         event.preventDefault();
         turn(event.key === " " && event.shiftKey ? -1 : 1);
@@ -588,7 +605,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           else setChrome((shown) => !shown);
         }}
       >
-        <div className="reader-container" ref={container} aria-label={`${work.title}, book text`} />
+        <div className="reader-container" ref={container} role="group" aria-label={`${work.title}, book text`} />
         {!ready && (
           <div className="reader-loading">
             <div className="spinner" role="progressbar" aria-label="Opening the book" />

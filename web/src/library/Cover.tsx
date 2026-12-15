@@ -51,7 +51,7 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
       {url ? (
         <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       ) : (
-        <span className="placeholder" style={{ background: `linear-gradient(180deg, ${from}, ${to})` }}>
+        <span className="placeholder" aria-hidden="true" style={{ background: `linear-gradient(180deg, ${from}, ${to})` }}>
           <b>{work.title}</b>
           <small>{work.authors[0] ?? ""}</small>
         </span>

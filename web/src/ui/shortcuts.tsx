@@ -1,3 +1,4 @@
+import { useDialogFocus } from "./dialog";
 import { useEffect } from "react";
 import { useRoute, type Route } from "../router";
 import { Store, useStore } from "../store";
@@ -15,6 +16,7 @@ const READING: Keys = [
   ["C", "Contents, highlights and bookmarks"],
   ["B", "Bookmark this page"],
   ["D", "Display settings"],
+  ["M", "Show the menu bar and move to it"],
   ["/  or  Ctrl F", "Search in the book"],
   ["Esc", "Close what is open"],
 ];
@@ -65,10 +67,21 @@ export function ShortcutHelp() {
   // The list belongs to the screen it was asked for on.
   useEffect(() => open.set(false), [route.name]);
   if (!shown) return null;
+  return <HelpPanel route={route} />;
+}
+
+function HelpPanel({ route }: { route: Route }) {
+  const box = useDialogFocus<HTMLDivElement>();
   const { title, keys } = keysFor(route);
   return (
     <div className="shortcut-scrim" onClick={() => open.set(false)}>
-      <div className="shortcut-help glass" role="dialog" aria-label="Keyboard shortcuts" onClick={(event) => event.stopPropagation()}>
+      <div
+        className="shortcut-help glass"
+        role="dialog"
+        ref={box}
+        aria-label="Keyboard shortcuts"
+        onClick={(event) => event.stopPropagation()}
+      >
         <header>
           <h2>Keyboard shortcuts</h2>
           <button className="icon-button" aria-label="Close" onClick={() => open.set(false)}>

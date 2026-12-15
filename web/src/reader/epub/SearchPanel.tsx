@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../../ui/dialog";
 import { useEffect, useRef, useState } from "react";
 import { CloseIcon, SearchIcon } from "../../ui/icons";
 import { LIMIT, pattern, type Hit } from "./search";
@@ -52,6 +53,7 @@ export function SearchPanel({ search, state, onState, onPick, onClose }: Props) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, query]);
 
+  const box = useDialogFocus<HTMLElement>();
   const settled = !busy && query === state.query;
   const count = state.hits.length;
   let status = "";
@@ -63,7 +65,7 @@ export function SearchPanel({ search, state, onState, onPick, onClose }: Props) 
 
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="drawer glass search-panel" role="dialog" aria-label="Search in this book">
+      <aside className="drawer glass search-panel" role="dialog" ref={box} aria-label="Search in this book">
         <label className="search-field">
           <SearchIcon />
           <input

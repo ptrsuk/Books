@@ -171,17 +171,21 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                     <button
                       key={row.edition_id}
                       className="shelf-book"
-                      aria-label={`${found!.work.title}, ${Math.round(row.percent * 100)}% done`}
                       onClick={() => openEdition(found!.edition)}
                     >
                       <Cover work={found!.work} square={false} />
+                      <span className="visually-hidden">
+                        {found!.work.title}, {found!.edition.kind === "audio" ? "audiobook" : "book"},
+                      </span>
                       <span className="kind-badge" aria-hidden="true">
                         {found!.edition.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
                       </span>
                       <span className="meter">
                         <i style={{ width: `${row.percent * 100}%` }} />
                       </span>
-                      <span className="percent">{Math.round(row.percent * 100)}%</span>
+                      <span className="percent">
+                        {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -292,7 +296,6 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   key={work.id}
                   className="work"
                   onClick={() => navigate({ name: "work", workId: work.id })}
-                  aria-label={`${work.title}${work.authors.length ? `, by ${work.authors.join(", ")}` : ""}, ${work.editions.map((e) => kindLabel[e.kind]).join(" and ")}`}
                 >
                   <Cover
                     work={work}
@@ -303,6 +306,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   <span className="caption">
                     <span className="title">{work.title}</span>
                     <span className="author">{work.authors.join(", ")}</span>
+                    <span className="visually-hidden">{work.editions.map((e) => kindLabel[e.kind]).join(" and ")}</span>
                   </span>
                 </button>
               );

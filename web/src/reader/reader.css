@@ -45,7 +45,7 @@
   gap: 16px;
   padding: 4px max(22px, env(safe-area-inset-left)) calc(10px + var(--safe-bottom));
   font-size: 12px;
-  color: color-mix(in srgb, var(--ink) 55%, transparent);
+  color: color-mix(in srgb, var(--ink) 72%, transparent);
   font-variant-numeric: tabular-nums;
   min-height: 30px;
 }

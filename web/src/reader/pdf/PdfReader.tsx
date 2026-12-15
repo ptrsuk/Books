@@ -229,6 +229,16 @@ export function PdfReader({ work, edition, start, data }: Props) {
       } else if (letter === "b") {
         event.preventDefault();
         bookmarkKey.current();
+      } else if (letter === "m") {
+        event.preventDefault();
+        const bar = document.querySelector<HTMLElement>(".reader-bar.top");
+        if (bar?.contains(document.activeElement)) {
+          setChrome(false);
+          (document.activeElement as HTMLElement).blur();
+        } else {
+          setChrome(true);
+          window.setTimeout(() => bar?.querySelector<HTMLElement>("button")?.focus(), 60);
+        }
       } else if (event.key === "ArrowRight") jump(pageRef.current + 1);
       else if (event.key === "ArrowLeft") jump(pageRef.current - 1);
     };

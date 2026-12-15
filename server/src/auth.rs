@@ -338,6 +338,8 @@ struct InfoOut {
     auth: AuthMethods,
     /// Whether administrators can add books through the API.
     uploads: bool,
+    /// Whether the Audiobookshelf-compatible API is served under `/abs`.
+    abs_compat: bool,
 }
 
 #[derive(Serialize)]
@@ -358,6 +360,7 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
             trusted_header: state.config.trusted_proxy_header.is_some(),
         },
         uploads: state.config.uploads_enabled,
+        abs_compat: state.config.abs_compat,
     }))
 }
 
@@ -470,34 +473,34 @@ async fn trusted_header_user(
     Ok(None)
 }
 
-async fn login(
-    State(state): State<AppState>,
-    addr: ClientAddr,
-    headers: HeaderMap,
-    Json(body): Json<LoginIn>,
-) -> ApiResult<Json<LoginOut>> {
-    let user = match (&body.username, &body.password) {
-        (Some(username), Some(password)) => {
-            check_rate_limit(&state, addr.client)?;
-            let found = find_user(&state, username.trim()).await?;
-            let hash = found.as_ref().and_then(|(_, h)| h.clone());
-            if !verify_password_async(password.clone(), hash).await {
-                record_failure(&state, addr.client);
-                return Err(ApiError::BadCredentials);
-            }
-            found.map(|(u, _)| u).ok_or(ApiError::BadCredentials)?
-        }
-        _ => trusted_header_user(&state, &headers, &addr)
-            .await?
-            .ok_or(ApiError::BadCredentials)?,
-    };
+/// Check a user name and password, with the per-address rate limit.
+pub(crate) async fn password_sign_in(
+    state: &AppState,
+    addr: &ClientAddr,
+    username: &str,
+    password: &str,
+) -> ApiResult<UserOut> {
+    check_rate_limit(state, addr.client)?;
+    let found = find_user(state, username.trim()).await?;
+    let hash = found.as_ref().and_then(|(_, h)| h.clone());
+    if !verify_password_async(password.to_string(), hash).await {
+        record_failure(state, addr.client);
+        return Err(ApiError::BadCredentials);
+    }
+    found.map(|(u, _)| u).ok_or(ApiError::BadCredentials)
+}
 
+/// Register a device for a user; returns its token and id.
+pub(crate) async fn issue_device(
+    state: &AppState,
+    user_id: &str,
+    name: Option<&str>,
+    platform: Option<&str>,
+) -> ApiResult<(String, String)> {
     let (token, token_hash) = new_token();
     let device_id = new_id();
     let now = now_ms();
-    let device_name = body
-        .device_name
-        .as_deref()
+    let device_name = name
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .unwrap_or("Unnamed device");
@@ -506,13 +509,37 @@ async fn login(
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&device_id)
-    .bind(&user.id)
+    .bind(user_id)
     .bind(device_name)
-    .bind(&body.platform)
+    .bind(platform)
     .bind(token_hash)
     .bind(now)
     .bind(now)
     .execute(&state.db)
+    .await?;
+    Ok((token, device_id))
+}
+
+async fn login(
+    State(state): State<AppState>,
+    addr: ClientAddr,
+    headers: HeaderMap,
+    Json(body): Json<LoginIn>,
+) -> ApiResult<Json<LoginOut>> {
+    let user = match (&body.username, &body.password) {
+        (Some(username), Some(password)) => {
+            password_sign_in(&state, &addr, username, password).await?
+        }
+        _ => trusted_header_user(&state, &headers, &addr)
+            .await?
+            .ok_or(ApiError::BadCredentials)?,
+    };
+    let (token, device_id) = issue_device(
+        &state,
+        &user.id,
+        body.device_name.as_deref(),
+        body.platform.as_deref(),
+    )
     .await?;
     Ok(Json(LoginOut {
         token,

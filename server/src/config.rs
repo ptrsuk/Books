@@ -37,6 +37,9 @@ pub struct Config {
     /// Accept uploads into the first library folder. `UPLOADS_ENABLED`,
     /// default false; the folder must be writable.
     pub uploads_enabled: bool,
+    /// Serve the Audiobookshelf-compatible progress API under `/abs`.
+    /// `ABS_COMPAT`, off by default.
+    pub abs_compat: bool,
     /// Path of the PDFium shared library. `PDFIUM_LIB_PATH`, optional.
     pub pdfium_lib_path: Option<PathBuf>,
     /// Folder holding the built web reader, served at the root. `WEB_DIR`,
@@ -139,6 +142,7 @@ impl Config {
                 None => 7,
             },
             uploads_enabled: bool_var("UPLOADS_ENABLED", false)?,
+            abs_compat: bool_var("ABS_COMPAT", false)?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
             cors_origins: var("CORS_ORIGINS")
@@ -167,6 +171,7 @@ impl Config {
             watch_library: false,
             backup_keep: 0,
             uploads_enabled: false,
+            abs_compat: false,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),

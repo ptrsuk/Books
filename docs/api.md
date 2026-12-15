@@ -420,3 +420,34 @@ While the app is open, the server says when to pull. Authenticate with the
 
 The socket is only a nudge. Always pull on launch, on returning to the
 foreground and after reconnecting, in case a message was missed.
+
+## Audiobookshelf-compatible progress API (optional)
+
+Off unless the server runs with `ABS_COMPAT=true` (`"abs_compat": true` in
+`/api/info`). It lets tools written for [Audiobookshelf](https://api.audiobookshelf.org)
+read and write listening positions. Give such a tool `<server URL>/abs` as
+its server address. The apps in this repository do not use it.
+
+Only the progress part of that API is covered:
+
+| Route | Notes |
+| --- | --- |
+| `GET /abs/ping`, `GET /abs/status` | No sign-in needed. |
+| `POST /abs/login` | Body `{"username", "password"}`. The token is at `user.token`; it is an ordinary device token and shows in the device list as "Audiobookshelf client". |
+| `POST /abs/api/authorize`, `GET /abs/api/me` | The user, with every stored position in `mediaProgress`. |
+| `GET /abs/api/me/progress/{id}` | One media progress, or 404 when nothing is stored. |
+| `PATCH /abs/api/me/progress/{id}` | Body may hold `currentTime` (seconds), `progress` (0 to 1), `isFinished`, `lastUpdate` (ms). |
+| `PATCH /abs/api/me/progress/batch/update` | A list of the same, each with `libraryItemId`. |
+
+- A library item is an **edition**; its id is the edition id. `episodeId` is
+  always null.
+- The token goes in `Authorization: Bearer`, or in `?token=` on GET.
+- Positions live in the same progress rows as `/api/sync`, so a write here
+  nudges the apps and follows the same last-write-wins rule. `lastUpdate`
+  plays the part of `updated_at`; without it the server's clock is used. A
+  write older than the stored row is ignored and still answers 200.
+- Writes are for audiobooks only. They are stored with the audio locator
+  described under Sync. Book positions can be read (`ebookProgress`) but not
+  set, because this API cannot carry a real locator.
+- Not covered: libraries and items, playback sessions, bookmarks, removing a
+  progress, podcasts.

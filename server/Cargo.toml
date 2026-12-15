@@ -22,6 +22,7 @@ pdf = ["dep:pdfium-render"]
 [dependencies]
 anyhow = "1"
 argon2 = "0.6"
+base64 = "0.22"
 axum = { version = "0.8", features = ["ws", "macros"] }
 epub = "2.1"
 futures-util = "0.3"

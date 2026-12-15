@@ -4,8 +4,8 @@ use std::{collections::HashMap, path::Path as FsPath};
 
 use axum::{
     body::Body,
-    extract::{Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{header, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -472,6 +472,185 @@ async fn scan_status(State(state): State<AppState>, _user: AuthUser) -> Json<Sca
     Json(state.scan_status.lock().unwrap().clone())
 }
 
+// ---------------------------------------------------------------------- ink
+
+/// One page's drawing, exactly as the client stored it. The list of pages
+/// that have ink comes from sync pull.
+async fn edition_ink(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((id, page)): Path<(String, i64)>,
+) -> ApiResult<Response> {
+    let (format, data): (String, Vec<u8>) = sqlx::query_as(
+        "SELECT format, data FROM ink
+         WHERE user_id = ? AND edition_id = ? AND page = ? AND deleted = 0",
+    )
+    .bind(&user.user_id)
+    .bind(&id)
+    .bind(page)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let format = HeaderValue::from_str(&format).unwrap_or(HeaderValue::from_static("unknown"));
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            ),
+            (HeaderName::from_static("x-ink-format"), format),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+// ---------------------------------------------------------------- alignment
+
+/// Largest alignment map accepted (a long book aligned sentence by sentence
+/// is a few megabytes of JSON).
+const MAX_ALIGNMENT_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Serialize, sqlx::FromRow)]
+struct AlignmentMeta {
+    ebook_edition_id: String,
+    audio_edition_id: String,
+    format: String,
+    size: i64,
+    updated_at: i64,
+}
+
+#[derive(Deserialize)]
+struct AlignmentIn {
+    /// Names the layout of `map`, so readers know whether they understand it.
+    format: String,
+    map: serde_json::Value,
+}
+
+/// Alignment maps that involve this edition, without the maps themselves.
+async fn edition_alignments(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<AlignmentMeta>>> {
+    let rows = sqlx::query_as(
+        "SELECT ebook_edition_id, audio_edition_id, format, LENGTH(map) AS size, updated_at
+         FROM alignment WHERE ebook_edition_id = ?1 OR audio_edition_id = ?1
+         ORDER BY updated_at DESC",
+    )
+    .bind(&id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn get_alignment(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path((ebook, audio)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let (format, map, updated_at): (String, Vec<u8>, i64) = sqlx::query_as(
+        "SELECT format, map, updated_at FROM alignment
+         WHERE ebook_edition_id = ? AND audio_edition_id = ?",
+    )
+    .bind(&ebook)
+    .bind(&audio)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    // Assemble the reply by hand so a large stored map is not parsed and
+    // re-serialised on every download.
+    let mut body = Vec::with_capacity(map.len() + 256);
+    body.extend_from_slice(
+        serde_json::json!({
+            "ebook_edition_id": ebook,
+            "audio_edition_id": audio,
+            "format": format,
+            "updated_at": updated_at,
+        })
+        .to_string()
+        .trim_end_matches('}')
+        .as_bytes(),
+    );
+    body.extend_from_slice(b",\"map\":");
+    body.extend_from_slice(&map);
+    body.push(b'}');
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        body,
+    )
+        .into_response())
+}
+
+async fn edition_kind(state: &AppState, id: &str) -> ApiResult<String> {
+    let (kind,): (String,) = sqlx::query_as("SELECT kind FROM edition WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::bad_request(format!("unknown edition {id}")))?;
+    Ok(kind)
+}
+
+/// Store or replace the map for an ebook/audiobook pair (administrators).
+async fn put_alignment(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path((ebook, audio)): Path<(String, String)>,
+    Json(body): Json<AlignmentIn>,
+) -> ApiResult<StatusCode> {
+    if body.format.trim().is_empty() || body.format.len() > 64 {
+        return Err(ApiError::bad_request("format must be 1 to 64 characters"));
+    }
+    if edition_kind(&state, &ebook).await? == "audio" {
+        return Err(ApiError::bad_request(
+            "the first edition must be an EPUB or PDF",
+        ));
+    }
+    if edition_kind(&state, &audio).await? != "audio" {
+        return Err(ApiError::bad_request(
+            "the second edition must be an audiobook",
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO alignment (ebook_edition_id, audio_edition_id, format, map, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (ebook_edition_id, audio_edition_id) DO UPDATE SET
+            format = excluded.format, map = excluded.map, updated_at = excluded.updated_at",
+    )
+    .bind(&ebook)
+    .bind(&audio)
+    .bind(body.format.trim())
+    .bind(body.map.to_string().into_bytes())
+    .bind(crate::now_ms())
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_alignment(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path((ebook, audio)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let done =
+        sqlx::query("DELETE FROM alignment WHERE ebook_edition_id = ? AND audio_edition_id = ?")
+            .bind(&ebook)
+            .bind(&audio)
+            .execute(&state.db)
+            .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/works", get(list_works))
@@ -481,5 +660,14 @@ pub fn routes() -> Router<AppState> {
         .route("/editions/{id}/cover", get(edition_cover))
         .route("/editions/{id}/file", get(edition_file))
         .route("/editions/{id}/tracks/{index}", get(edition_track))
+        .route("/editions/{id}/ink/{page}", get(edition_ink))
+        .route("/editions/{id}/alignments", get(edition_alignments))
+        .route(
+            "/alignments/{ebook_edition_id}/{audio_edition_id}",
+            get(get_alignment)
+                .put(put_alignment)
+                .delete(delete_alignment)
+                .layer(DefaultBodyLimit::max(MAX_ALIGNMENT_BYTES)),
+        )
         .route("/library/scan", get(scan_status).post(start_scan))
 }

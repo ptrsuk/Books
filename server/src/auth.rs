@@ -180,6 +180,72 @@ fn query_token(query: Option<&str>) -> Option<String> {
         .filter(|value| !value.is_empty() && value.len() <= 128)
 }
 
+/// Who a user name and password belong to, for the protocols that send
+/// both with every request (OPDS, KOReader sync) instead of a device token.
+#[derive(Debug, Clone)]
+pub struct PasswordUser {
+    pub user_id: String,
+    pub username: String,
+    pub is_admin: bool,
+}
+
+/// How long a checked user name and password are remembered. Checking one
+/// takes tens of milliseconds by design, far too slow for every cover a
+/// catalogue shows; a changed password clears the memory at once.
+const PASSWORD_MEMORY: Duration = Duration::from_secs(300);
+
+/// Check a user name and password that arrive with a request, remembering
+/// the answer briefly. Wrong ones count toward the sign-in rate limit.
+pub(crate) async fn password_user(
+    state: &AppState,
+    addr: &ClientAddr,
+    username: &str,
+    password: &str,
+) -> ApiResult<PasswordUser> {
+    let key = hex::encode(Sha256::digest(
+        format!("{}\0{}", username.trim().to_lowercase(), password).as_bytes(),
+    ));
+    {
+        let mut memory = state.password_memory.lock().unwrap();
+        memory.retain(|_, (_, at)| at.elapsed() < PASSWORD_MEMORY);
+        if let Some((user, _)) = memory.get(&key) {
+            return Ok(user.clone());
+        }
+    }
+    let found = password_sign_in(state, addr, username, password).await?;
+    let user = PasswordUser {
+        user_id: found.id,
+        username: found.username,
+        is_admin: found.is_admin,
+    };
+    let mut memory = state.password_memory.lock().unwrap();
+    if memory.len() < 10_000 {
+        memory.insert(key, (user.clone(), Instant::now()));
+    }
+    Ok(user)
+}
+
+/// The user named by an HTTP Basic `Authorization` header.
+pub(crate) async fn basic_user(parts: &mut Parts, state: &AppState) -> ApiResult<PasswordUser> {
+    use base64::Engine;
+    let credentials = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
+        .and_then(|(_, encoded)| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .ok()
+        })
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or(ApiError::Unauthorized)?;
+    let (username, password) = credentials.split_once(':').ok_or(ApiError::Unauthorized)?;
+    let addr = ClientAddr::from_request_parts(parts, state).await?;
+    password_user(state, &addr, username, password).await
+}
+
 /// Like [`AuthUser`], but only for administrators.
 pub struct AdminUser(pub AuthUser);
 
@@ -281,6 +347,10 @@ pub async fn create_user(
         }
         None => None,
     };
+    let kosync_key_hash = match password {
+        Some(p) if state.config.kosync_enabled => Some(kosync_key_hash(p).await?),
+        _ => None,
+    };
     let user = UserOut {
         id: new_id(),
         display_name: display_name
@@ -293,13 +363,15 @@ pub async fn create_user(
         created_at: now_ms(),
     };
     let result = sqlx::query(
-        "INSERT INTO user (id, username, display_name, password_hash, is_admin, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO user (id, username, display_name, password_hash, kosync_key_hash,
+                           is_admin, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&user.id)
     .bind(&user.username)
     .bind(&user.display_name)
     .bind(password_hash)
+    .bind(kosync_key_hash)
     .bind(user.is_admin)
     .bind(user.created_at)
     .execute(&state.db)
@@ -331,7 +403,9 @@ pub async fn reset_password(
     let Some((user_id,)) = user else {
         return Ok(false);
     };
-    sqlx::query("UPDATE user SET password_hash = ? WHERE id = ?")
+    // The KOReader key belongs to the old password; a new one is made the
+    // next time the new password is used to sign in.
+    sqlx::query("UPDATE user SET password_hash = ?, kosync_key_hash = NULL WHERE id = ?")
         .bind(hash)
         .bind(&user_id)
         .execute(&mut *tx)
@@ -374,6 +448,10 @@ struct InfoOut {
     uploads: bool,
     /// Whether the Audiobookshelf-compatible API is served under `/abs`.
     abs_compat: bool,
+    /// Whether the OPDS catalogue is served under `/opds`.
+    opds: bool,
+    /// Whether KOReader progress sync is served under `/kosync`.
+    kosync: bool,
 }
 
 #[derive(Serialize)]
@@ -406,6 +484,8 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
         },
         uploads: state.config.uploads_enabled,
         abs_compat: state.config.abs_compat,
+        opds: state.config.opds_enabled,
+        kosync: state.config.kosync_enabled,
     }))
 }
 
@@ -540,7 +620,83 @@ pub(crate) async fn password_sign_in(
         record_failure(state, addr.client);
         return Err(ApiError::BadCredentials);
     }
-    found.map(|(u, _)| u).ok_or(ApiError::BadCredentials)
+    let user = found.map(|(u, _)| u).ok_or(ApiError::BadCredentials)?;
+    if state.config.kosync_enabled {
+        remember_kosync_key(state, &user.id, password).await?;
+    }
+    Ok(user)
+}
+
+/// What KOReader sends in place of a password: its MD5, in hex.
+pub fn kosync_key(password: &str) -> String {
+    use md5::Digest;
+    hex::encode(md5::Md5::digest(password.as_bytes()).as_slice())
+}
+
+async fn kosync_key_hash(password: &str) -> anyhow::Result<String> {
+    hash_password_async(kosync_key(password)).await
+}
+
+/// After a good password sign-in: keep a hash of the KOReader key if the
+/// account has none yet (the feature was turned on later, or the password
+/// was reset from the command line).
+async fn remember_kosync_key(state: &AppState, user_id: &str, password: &str) -> ApiResult<()> {
+    let (missing,): (bool,) =
+        sqlx::query_as("SELECT kosync_key_hash IS NULL FROM user WHERE id = ?")
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
+    if missing {
+        sqlx::query("UPDATE user SET kosync_key_hash = ? WHERE id = ? AND kosync_key_hash IS NULL")
+            .bind(kosync_key_hash(password).await?)
+            .bind(user_id)
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Check a user name and KOReader key, as [`password_user`] does for a
+/// password: remembered briefly, and wrong ones count toward the limit.
+pub(crate) async fn kosync_user(
+    state: &AppState,
+    addr: &ClientAddr,
+    username: &str,
+    key: &str,
+) -> ApiResult<PasswordUser> {
+    let memory_key = hex::encode(Sha256::digest(
+        format!("kosync\0{}\0{}", username.trim().to_lowercase(), key).as_bytes(),
+    ));
+    {
+        let mut memory = state.password_memory.lock().unwrap();
+        memory.retain(|_, (_, at)| at.elapsed() < PASSWORD_MEMORY);
+        if let Some((user, _)) = memory.get(&memory_key) {
+            return Ok(user.clone());
+        }
+    }
+    check_rate_limit(state, addr.client)?;
+    let row: Option<(String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT id, username, is_admin, kosync_key_hash FROM user WHERE username = ?",
+    )
+    .bind(username.trim())
+    .fetch_optional(&state.db)
+    .await?;
+    let hash = row.as_ref().and_then(|r| r.3.clone());
+    if !verify_password_async(key.to_ascii_lowercase(), hash).await {
+        record_failure(state, addr.client);
+        return Err(ApiError::BadCredentials);
+    }
+    let (user_id, username, is_admin, _) = row.ok_or(ApiError::BadCredentials)?;
+    let user = PasswordUser {
+        user_id,
+        username,
+        is_admin,
+    };
+    let mut memory = state.password_memory.lock().unwrap();
+    if memory.len() < 10_000 {
+        memory.insert(memory_key, (user.clone(), Instant::now()));
+    }
+    Ok(user)
 }
 
 /// Register a device for a user; returns its token and id.
@@ -674,10 +830,15 @@ async fn change_password(
             return Err(ApiError::BadCredentials);
         }
     }
+    let kosync = match state.config.kosync_enabled {
+        true => Some(kosync_key_hash(&body.new_password).await?),
+        false => None,
+    };
     let hash = hash_password_async(body.new_password).await?;
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE user SET password_hash = ? WHERE id = ?")
+    sqlx::query("UPDATE user SET password_hash = ?, kosync_key_hash = ? WHERE id = ?")
         .bind(hash)
+        .bind(kosync)
         .bind(&user.user_id)
         .execute(&mut *tx)
         .await?;
@@ -690,6 +851,7 @@ async fn change_password(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.password_memory.lock().unwrap().clear();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -786,6 +948,7 @@ async fn delete_user(
     if done.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    state.password_memory.lock().unwrap().clear();
     Ok(StatusCode::NO_CONTENT)
 }
 

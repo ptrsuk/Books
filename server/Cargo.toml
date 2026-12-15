@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Self-hosted ebook and audiobook library server with offline-first sync"
 repository = "https://github.com/ptrsuk/Books"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [[bin]]
 name = "books-server"
@@ -30,8 +31,10 @@ hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 ipnet = "2"
 lofty = "0.26"
+md-5 = "0.11"
 mime_guess = "2"
 notify = "9"
+percent-encoding = "2"
 roxmltree = "0.21"
 pdfium-render = { version = "0.9", optional = true }
 serde = { version = "1", features = ["derive"] }
@@ -46,6 +49,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 walkdir = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
 url = "2"
 
@@ -53,7 +57,6 @@ url = "2"
 http-body-util = "0.1"
 tempfile = "3"
 tokio-tungstenite = "0.30"
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = "thin"

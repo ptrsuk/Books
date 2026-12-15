@@ -1,0 +1,133 @@
+# Installing on Unraid, step by step
+
+This is the long version of the Unraid section of [install.md](install.md),
+written for the time while the repository and its Docker image are private:
+it includes making the access token and signing Docker in. About fifteen
+minutes. Once the project is public, steps 1 and 2 fall away and step 3 is a
+single `wget`.
+
+You need: the Unraid web interface open in a browser, your GitHub account
+(one that can see this repository), and the path of the share that holds
+your books.
+
+## 1. Make an access token on GitHub
+
+The image is private, so Unraid has to prove who it is when it downloads it.
+
+1. On github.com: your picture (top right), **Settings**, then at the very
+   bottom of the left column **Developer settings**, **Personal access
+   tokens**, **Tokens (classic)**.
+2. **Generate new token**, **Generate new token (classic)**.
+3. **Note**: `Unraid Books`. **Expiration**: your choice; when it runs out,
+   the running server carries on, and only updating needs a new token.
+4. Tick two boxes:
+   - **read:packages**, to download the image;
+   - **repo**, to download the template file in step 3. Leave it unticked if
+     you would rather copy that file by hand.
+5. **Generate token** and copy the token (it starts `ghp_`). GitHub shows it
+   once.
+
+## 2. Sign Docker in on Unraid
+
+Open the Unraid terminal (the `>_` button at the top right of the web
+interface) and run this with your GitHub user name:
+
+```sh
+docker login ghcr.io -u YOUR_GITHUB_NAME
+```
+
+At `Password:` paste the token (nothing shows as you paste) and press Enter.
+It should answer `Login Succeeded`. The warning about the password being
+stored unencrypted is normal: it is kept in `/root/.docker/config.json` on
+the Unraid server.
+
+## 3. Put the template in place
+
+In the same terminal, with the token in place of `TOKEN`:
+
+```sh
+curl -fL -H "Authorization: Bearer TOKEN" -H "Accept: application/vnd.github.raw+json" \
+  -o /boot/config/plugins/dockerMan/templates-user/my-books-server.xml \
+  https://api.github.com/repos/ptrsuk/Books/contents/deploy/unraid/books-server.xml
+```
+
+No output means it worked; `ls -l /boot/config/plugins/dockerMan/templates-user/`
+should list `my-books-server.xml` at about 5 KB. A `404` means the token was
+made without **repo**, or belongs to an account that cannot see the
+repository.
+
+By hand instead: download
+[`deploy/unraid/books-server.xml`](../deploy/unraid/books-server.xml) from
+GitHub in your browser, open the Unraid **flash** share over the network,
+and save it as `config/plugins/dockerMan/templates-user/my-books-server.xml`.
+
+## 4. Add the container
+
+1. Unraid web interface: **Docker**, **Add Container**.
+2. **Template**: under **User templates** choose **books-server**. The form
+   fills in.
+3. Check these:
+
+   | Field | What to enter |
+   | --- | --- |
+   | **Library** | The folder with your ebooks and audiobooks, for example `/mnt/user/media/books`. Read-only is right. If ebooks and audiobooks live in different shares, give their common parent (or see "more than one folder" below). |
+   | **Appdata** | Leave `/mnt/user/appdata/books-server`. |
+   | **Port** | Leave 8080 unless something else on the server uses it. |
+   | **Admin user**, **Admin password** | Optional. Fill both in to have your account made for you; the password needs at least 8 characters. Otherwise the first page you open asks you to make it. |
+
+   Everything under **Show more settings** can stay as it is. Two you may
+   want later are there: **OPDS catalogue** and **KOReader progress sync**,
+   for e-readers.
+4. **Apply**. Unraid downloads the image (about 150 MB) and starts the
+   container. `denied` here means step 2 did not take: run it again.
+
+More than one folder: after the container exists, edit it, **Add another
+Path, Port, Variable, Label or Device**, type **Path**, container path
+`/library/audiobooks` (any name under `/library`), host path the other
+share, access mode read-only.
+
+## 5. First run
+
+1. On the **Docker** page click the container's icon, **WebUI**. Or open
+   `http://<your Unraid address>:8080`.
+2. Make the administrator (or sign in, if you filled in the admin fields).
+   Do this straight away: until an administrator exists, anyone on your
+   network who opens the page could become it.
+3. The library is scanned by itself. `http://<address>:8080/admin/` shows
+   progress and what was found. Books that look wrong: "Library layout" in
+   [deployment.md](deployment.md#library-layout).
+4. Add anyone else who will read, on the admin page under **Users**.
+
+To check the server from a terminal: `curl http://localhost:8080/api/info`
+answers with a line of JSON that starts `{"name":"books-server"`.
+
+## 6. Your devices
+
+- **Any browser on your network**: `http://<your Unraid address>:8080`.
+- **Away from home, with Tailscale**: if the Unraid server is on your
+  tailnet, the same thing works at `http://<its Tailscale name>:8080` from
+  any of your Tailscale devices. For HTTPS, which browsers need before they
+  will keep books for offline reading: on Unraid 7, edit the container, turn
+  on **Use Tailscale** and choose **Serve**; otherwise see
+  [install.md](install.md#tailscale).
+- **The iPhone and iPad app**: enter the same address on its first screen
+  and sign in.
+
+## Later
+
+- **Updating.** **Docker** page, turn on **Advanced View** (top right), and
+  use **force update** beside the container. Unraid's own "update available"
+  check does not always see private images, so do not rely on it.
+- **After restarting the Unraid server** the container starts as usual: the
+  image is already on disk. Unraid keeps `/root` in memory, though, so the
+  sign-in from step 2 can be forgotten. If an update answers `denied`,
+  repeat step 2 and try again.
+- **The token expired or was deleted**: make a new one and repeat step 2.
+- **Backups**: the database is copied nightly into
+  `/mnt/user/appdata/books-server/backups`. Including the appdata share in
+  your usual backup is enough. More: [deployment.md](deployment.md#backups).
+- **Forgot the password**: Docker page, container icon, **Console**, then
+  `books-server reset-password YOUR_NAME`.
+
+Trouble not covered here: the table at the end of
+[install.md](install.md#if-something-is-wrong).

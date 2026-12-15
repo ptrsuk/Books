@@ -50,6 +50,11 @@ list them in `LIBRARY_DIRS` (`/books,/audiobooks`).
 
 ## Unraid
 
+While the repository is private, follow
+[Installing on Unraid, step by step](install-unraid.md) instead: it covers
+the access token and signing Docker in. The short version, for when the
+project is public:
+
 1. Open a terminal on the Unraid server (the `>_` button) and fetch the
    template:
 
@@ -175,7 +180,7 @@ docker compose up -d
 ```
 
 On Unraid: **Docker**, **Check for Updates**, then **apply update** beside
-the container. The database is upgraded by itself on start. A copy from each
+the container (for a private image, **Advanced View** and **force update**). The database is upgraded by itself on start. A copy from each
 of the last seven days is in the data folder under `backups`, should you
 want to go back: see "Backups" in [deployment.md](deployment.md#backups).
 

@@ -44,7 +44,8 @@ apps. The admin page for users, devices, scans and backups is at `/admin/`.
 
 **[The install guide](docs/install.md)** has the full steps for Docker
 Compose and Unraid, HTTPS with Tailscale or a reverse proxy, updating, and
-what to check when something is wrong.
+what to check when something is wrong. On Unraid while the image is
+private: **[step by step](docs/install-unraid.md)**.
 
 ## Documentation
 
@@ -53,10 +54,21 @@ what to check when something is wrong.
 - [Security](docs/security.md): how a library is kept private, and the known limits.
 - [HTTP API](docs/api.md): everything the apps use; enough to write another client.
 - [Reading and listening in step](docs/alignment.md): how an ebook is lined up with its audiobook.
-- Development: [server](server/README.md), [web reader](web/README.md).
+- Development: [server](server/README.md), [web reader](web/README.md), [end-to-end tests](e2e/README.md).
 
 ## Status
 
 In active development and not yet released. The server and the web reader
-are usable day to day; the Apple app is being built. Expect changes. A
-licence has not been chosen yet.
+are usable day to day; the Apple app is being built. Expect changes.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share
+Books for any purpose that is not commercial: personal use, study, hobby
+projects, and use by charities, schools and public bodies are all allowed.
+Selling it, or running it as part of a for-profit product or service, is
+not. The source is open to read, but this is a source-available licence
+rather than an open-source one in the strict sense.
+
+Required Notice: Copyright 2026 ptrsuk and the Books contributors
+(https://github.com/ptrsuk/Books)

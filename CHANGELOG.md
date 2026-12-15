@@ -20,6 +20,9 @@ Nothing has been released yet. The first release will contain:
   bookmarks, collections and handwritten ink, with a WebSocket nudge.
 - Read and listen in step: alignment maps, a job queue for the optional
   aligner container, and an API to jump between text and audio.
+- An optional OPDS catalogue for e-readers and other reading apps.
+- Optional KOReader progress sync: KOReader devices keep their place with a
+  Books account, and with the Books apps for books in the library.
 - An admin page, optional uploads, an optional Audiobookshelf-compatible
   progress API, daily database snapshots with backup and restore commands.
 - Docker image for amd64 and arm64, a Docker Compose file and an Unraid

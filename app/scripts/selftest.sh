@@ -7,6 +7,12 @@
 #   BOOKS_TEST_SERVER=http://localhost:8080 BOOKS_TEST_USER=me \
 #   BOOKS_TEST_PASSWORD=... scripts/selftest.sh [output-folder]
 #
+# BOOKS_TEST_MODE=corpus opens every book, PDF and audiobook on the server
+# instead (see tools/synth-library/awkward.py for a library of hard cases;
+# BOOKS_TEST_ONLY=words,more keeps to matching titles and BOOKS_TEST_REPEAT=5
+# goes round them that many times, to watch memory). BOOKS_TEST_MODE=library
+# measures loading and memory with a large library (tools/synth-library/gen.py).
+#
 # The server's library needs an EPUB, a PDF and an audiobook. The app plays
 # audio muted. Run it from a Mac with Xcode; nothing is installed or signed
 # beyond an ad-hoc signature, which cannot carry the entitlement for the
@@ -25,12 +31,16 @@ xcodebuild -quiet -project Books.xcodeproj -scheme Books \
 rm -rf "$OUT"; mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 BOOKS_SELFTEST_DIR="$OUT" BOOKS_SELFTEST_SERVER="$BOOKS_TEST_SERVER" BOOKS_SELFTEST_USER="$BOOKS_TEST_USER" \
-BOOKS_SELFTEST_PASSWORD="$BOOKS_TEST_PASSWORD" \
+BOOKS_SELFTEST_PASSWORD="$BOOKS_TEST_PASSWORD" BOOKS_SELFTEST_MODE="${BOOKS_TEST_MODE:-}" BOOKS_SELFTEST_ONLY="${BOOKS_TEST_ONLY:-}" BOOKS_SELFTEST_REPEAT="${BOOKS_TEST_REPEAT:-}" \
   build/Build/Products/Debug-maccatalyst/Books.app/Contents/MacOS/Books > "$OUT/stdout.txt" 2>&1 &
 APP=$!
-# The run takes about two minutes; give up after five.
-( sleep 300; kill "$APP" ) >/dev/null 2>&1 & WATCH=$!
+# The usual run takes about two minutes; give up after BOOKS_TEST_TIMEOUT seconds (default 300).
+( sleep "${BOOKS_TEST_TIMEOUT:-300}"; kill "$APP" ) >/dev/null 2>&1 & WATCH=$!
 wait "$APP"; RC=$?
 { pkill -P "$WATCH"; kill "$WATCH"; wait "$WATCH"; } >/dev/null 2>&1
 grep -E "^(PASS|FAIL|TIMED OUT|finished)" "$OUT/log.txt"
+if [ "$RC" != 0 ] && ! grep -q "^finished" "$OUT/log.txt"; then
+  echo "THE APP STOPPED (exit $RC) after: $(grep "^opening" "$OUT/log.txt" | tail -1)"
+  grep -iE "fatal|crash|exception" "$OUT/stdout.txt" | tail -5
+fi
 [ "$RC" = 0 ] && grep -q "every check passed" "$OUT/log.txt" || { echo "SELF-TEST FAILED (exit $RC), see $OUT/log.txt"; exit 1; }

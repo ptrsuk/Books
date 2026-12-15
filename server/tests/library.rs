@@ -6,7 +6,7 @@ use axum::{
     body::Body,
     http::{header, Method, Request, StatusCode},
 };
-use common::{ffprobe_available, fill_library, TestServer};
+use common::{fill_library, TestServer};
 use serde_json::Value;
 
 fn work<'a>(list: &'a Value, title: &str) -> &'a Value {
@@ -84,12 +84,10 @@ async fn scan_indexes_books_and_audiobooks() {
     assert_eq!(chapters[0]["href"], "OEBPS/chapter1.xhtml");
     let audio_detail = edition(&detail, "audio");
     assert_eq!(audio_detail["tracks"].as_array().unwrap().len(), 1);
-    if ffprobe_available() {
-        let chapters = audio_detail["chapters"].as_array().unwrap();
-        assert_eq!(chapters.len(), 2);
-        assert_eq!(chapters[1]["title"], "The Middle");
-        assert_eq!(chapters[1]["start_ms"], 1000);
-    }
+    let chapters = audio_detail["chapters"].as_array().unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[1]["title"], "The Middle");
+    assert_eq!(chapters[1]["start_ms"], 1000);
 
     // The folder of MP3s is one audiobook with two ordered tracks.
     let folder = work(&list, "Folder Audiobook");

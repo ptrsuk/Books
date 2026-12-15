@@ -32,16 +32,17 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned so a new compiler's lints cannot fail unrelated changes.
+      # Bump it deliberately, together with any fixes it asks for.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.97.0"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-      - name: Install ffprobe and PDFium
+      - name: Install PDFium
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
           mkdir -p "$RUNNER_TEMP/pdfium"
           curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-linux-x64.tgz" \
             | tar -xz -C "$RUNNER_TEMP/pdfium"

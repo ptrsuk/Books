@@ -269,8 +269,9 @@ fn ffprobe_available() -> bool {
     })
 }
 
-/// Embedded chapter markers (M4B chapters, MP3 CHAP frames...) via ffprobe,
-/// when it is installed. Returns nothing rather than failing.
+/// Embedded chapter markers via ffprobe, when it is installed: the fallback
+/// for containers `chapters.rs` does not parse (Ogg, FLAC...). Returns
+/// nothing rather than failing.
 fn ffprobe_chapters(path: &Path) -> Vec<ChapterInfo> {
     if !ffprobe_available() {
         return vec![];
@@ -403,7 +404,21 @@ pub fn extract_audio(files: &[PathBuf], is_folder: bool) -> anyhow::Result<Extra
     out.series_index = info.series_index;
 
     if files.len() == 1 {
-        out.chapters = ffprobe_chapters(&files[0]);
+        // Read chapter markers ourselves; fall back to ffprobe, where it is
+        // installed, for formats we do not parse.
+        out.chapters = super::chapters::read(&files[0])
+            .into_iter()
+            .enumerate()
+            .map(|(i, (start_ms, title))| ChapterInfo {
+                title: clean(&title).unwrap_or_else(|| format!("Chapter {}", i + 1)),
+                level: 0,
+                start_ms: Some(start_ms),
+                href: None,
+            })
+            .collect();
+        if out.chapters.is_empty() {
+            out.chapters = ffprobe_chapters(&files[0]);
+        }
     }
     out.cover = info
         .picture

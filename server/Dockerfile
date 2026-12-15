@@ -47,11 +47,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:trixie-slim
 
-# ffmpeg provides ffprobe, used to read chapter markers from audiobooks.
-RUN set -eux; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates ffmpeg; \
-    rm -rf /var/lib/apt/lists/*
+# Nothing to install: the server is self-contained. Chapter markers in M4B
+# and MP3 files are read natively; ffprobe is used as a fallback for other
+# containers only if you add it (apt-get install ffmpeg) in a derived image.
 
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
 COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE

@@ -251,11 +251,3 @@ pub fn fill_library(root: &Path) {
     );
     fs::write(root.join("Loose_Paper.pdf"), b"%PDF-1.4 not really").unwrap();
 }
-
-pub fn ffprobe_available() -> bool {
-    std::process::Command::new("ffprobe")
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}

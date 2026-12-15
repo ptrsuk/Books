@@ -9,12 +9,14 @@ cd server
 LIBRARY_DIRS=/path/to/books CONFIG_DIR=./data ADMIN_USER=me ADMIN_PASSWORD='a long password' cargo run
 ```
 
-Optional run-time tools, both included in the Docker image:
+Optional at run time:
 
-- `ffprobe` (from ffmpeg) on the `PATH`: chapter markers inside audio files.
 - PDFium (`PDFIUM_LIB_PATH=/path/to/libpdfium.so`, from
   [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases)):
   PDF titles, covers and outlines. Without it PDFs are listed by file name.
+  Included in the Docker image.
+- `ffprobe` (from ffmpeg) on the `PATH`: chapter markers in containers the
+  server does not parse itself. M4B/M4A and MP3 chapters need nothing extra.
 
 ## Test
 
@@ -25,8 +27,7 @@ cargo test
 ```
 
 Tests build their own library from the small files in `tests/fixtures`.
-The PDF test runs only when `PDFIUM_LIB_PATH` is set, and audio chapter
-assertions only when `ffprobe` is installed; CI has both.
+The PDF test runs only when `PDFIUM_LIB_PATH` is set, as it is in CI.
 
 ## Layout
 
@@ -35,6 +36,7 @@ assertions only when `ffprobe` is installed; CI has both.
 | `src/config.rs` | Settings from environment variables |
 | `src/auth.rs` | Accounts, passwords (argon2), device tokens, trusted-header sign-in |
 | `src/scanner/` | Finding books on disk, reading metadata, keeping the index in step |
+| `src/scanner/chapters.rs` | Chapter markers from M4B and MP3 files, parsed natively |
 | `src/covers.rs` | Cover normalisation and thumbnails |
 | `src/library.rs` | Browsing, covers, downloads and range-request streaming |
 | `src/sync.rs` | Push/pull sync, the merge rule, WebSocket nudges |

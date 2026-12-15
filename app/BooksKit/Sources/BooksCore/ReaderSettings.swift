@@ -92,7 +92,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public static let fontWeightRange: ClosedRange<Double> = 0.6...1.8
 
     public static let fontFamilies: [String] = [
-        "Literata", "Iowan Old Style", "Palatino", "Georgia", "Athelas", "Seravek", "Helvetica Neue", "OpenDyslexic",
+        "Literata", "Atkinson Hyperlegible", "Iowan Old Style", "Palatino", "Georgia", "Athelas", "Seravek", "Helvetica Neue", "OpenDyslexic",
     ]
     public static let fontSizeRange: ClosedRange<Double> = 0.7...2.6
     public static let lineHeightRange: ClosedRange<Double> = 1.0...2.2

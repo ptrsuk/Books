@@ -95,9 +95,21 @@ public struct Edition: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// Only present on `GET /api/works/{id}` and `GET /api/editions/{id}`.
     public var tracks: [Track]?
     public var chapters: [Chapter]?
+    /// Set by the server when the file cannot be used ("unreadable", "damaged").
+    public var problem: String?
+    /// Page count of a PDF.
+    public var pages: Int?
+    /// Editions this one is lined up with for switching between reading and
+    /// listening. Nil from a server too old to say.
+    public var alignedWith: [String]?
+
+    /// False when the server could not read the file at all. A "damaged"
+    /// file (say, one bad track among good ones) can still be tried.
+    public var isUsable: Bool { problem != "unreadable" }
 
     enum CodingKeys: String, CodingKey {
-        case id, mime, size, narrators, publisher, published, tracks, chapters
+        case id, mime, size, narrators, publisher, published, tracks, chapters, problem, pages
+        case alignedWith = "aligned_with"
         case workID = "work_id"
         case kindRaw = "kind"
         case fileHash = "file_hash"
@@ -444,9 +456,15 @@ public struct JumpAnswer: Codable, Equatable, Sendable {
     /// How far the place asked about is from that sentence: milliseconds
     /// when asked by time, characters when asked by place.
     public var distance: Double?
+    /// The server's own judgement of whether the match is close enough to
+    /// jump to. Nil from a server too old to say.
+    public var confident: Bool?
+
+    /// Close enough to jump to: the server's word, or the same limits it uses.
+    public func isClose(limit: Double) -> Bool { confident ?? ((distance ?? 0) <= limit) }
 
     enum CodingKeys: String, CodingKey {
-        case matched, href, progression, distance
+        case matched, href, progression, distance, confident
         case audioMs = "audio_ms"
     }
 
@@ -457,6 +475,7 @@ public struct JumpAnswer: Codable, Equatable, Sendable {
         progression = try c.decodeIfPresent(Double.self, forKey: .progression)
         audioMs = try c.decodeIfPresent(Double.self, forKey: .audioMs).map { Int64($0) }
         distance = try c.decodeIfPresent(Double.self, forKey: .distance)
+        confident = try c.decodeIfPresent(Bool.self, forKey: .confident)
     }
 
     /// A reader locator for the sentence.
@@ -481,4 +500,21 @@ public enum AudioLocator {
         guard locator["type"]?.stringValue == "audio", let v = locator["position_ms"]?.doubleValue else { return nil }
         return Int64(v)
     }
+}
+
+/// Several pages of ink in one answer (`GET /api/editions/{id}/ink?pages=`).
+public struct InkBatch: Codable, Sendable {
+    public struct Page: Codable, Sendable {
+        public var page: Int
+        public var updatedAt: Millis?
+        /// The drawing, base64.
+        public var data: String?
+        enum CodingKeys: String, CodingKey {
+            case page, data
+            case updatedAt = "updated_at"
+        }
+    }
+    public var pages: [Page]
+    /// Pages asked for that did not fit in this answer.
+    public var more: [Int]?
 }

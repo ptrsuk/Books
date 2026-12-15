@@ -497,6 +497,10 @@ public final class AppModel {
     }
 
     public func startDownload(_ edition: Edition) {
+        guard edition.isUsable else {
+            alertMessage = Self.unusable
+            return
+        }
         Task {
             guard let downloads, let detail = await detail(for: edition) else {
                 alertMessage = "Can't reach the server to download this."
@@ -526,6 +530,8 @@ public final class AppModel {
     }
 
     // MARK: Reading
+
+    static let unusable = "The server can't read this file. It may be damaged; replace it on the server and it will appear here again."
 
     public func openBook(_ work: Work, _ edition: Edition) {
         guard let file = downloads?.localFile(editionID: edition.id) else {
@@ -559,6 +565,10 @@ public final class AppModel {
             if autoplay, !player.isPlaying { player.play() }
             return
         }
+        guard edition.isUsable else {
+            alertMessage = Self.unusable
+            return
+        }
         checkAlignment(for: edition)
         Task {
             guard let detail = await detail(for: edition) else {
@@ -588,6 +598,8 @@ public final class AppModel {
 
     /// Asks the server once whether this edition can be switched with another.
     public func checkAlignment(for edition: Edition) {
+        // A current server says so in the library list; nothing to ask.
+        guard edition.alignedWith == nil else { return }
         guard let api, !alignmentChecked.contains(edition.id) else { return }
         alignmentChecked.insert(edition.id)
         Task {
@@ -605,6 +617,14 @@ public final class AppModel {
 
     /// The edition this one can be switched with, if the two are lined up.
     public func counterpart(of edition: Edition) -> (work: Work, edition: Edition)? {
+        let listed = edition.alignedWith ?? alignedWith[edition.id].map { [$0] } ?? []
+        // Prefer a partner that can be used, of the other kind (book for audio, audio for book).
+        let wantAudio = edition.kind != .audio
+        for work in snapshot.works {
+            if let found = work.editions.first(where: { listed.contains($0.id) && $0.isUsable && ($0.kind == .audio) == wantAudio }) {
+                return (work, found)
+            }
+        }
         guard let other = alignedWith[edition.id] else { return nil }
         for work in snapshot.works {
             if let found = work.editions.first(where: { $0.id == other }) { return (work, found) }
@@ -627,7 +647,7 @@ public final class AppModel {
                 alertMessage = Self.cannotReach
                 return
             }
-            guard answer.matched, let ms = answer.audioMs, (answer.distance ?? 0) <= 3000 else {
+            guard answer.matched, let ms = answer.audioMs, answer.isClose(limit: 3000) else {
                 alertMessage = Self.notLinedUp
                 return
             }
@@ -663,7 +683,7 @@ public final class AppModel {
                 alertMessage = Self.cannotReach
                 return
             }
-            guard let locator = answer.bookLocator, (answer.distance ?? 0) <= 60_000 else {
+            guard let locator = answer.bookLocator, answer.isClose(limit: 60_000) else {
                 alertMessage = Self.notLinedUp
                 return
             }

@@ -730,6 +730,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 public enum ReaderDebug {
     static weak var current: ReaderModel?
     public static var isOpen: Bool { current?.state == .ready }
+    /// The message shown when the open book could not be opened; nil otherwise.
+    public static var failure: String? { if case .failed(let message)? = current?.state { return message } else { return nil } }
+    public static var hasReader: Bool { current != nil }
+    public static var isPDF: Bool { current?.isPDF ?? false }
     public static var percent: Double { current?.percent ?? -1 }
     public static var contentsCount: Int { current?.contents.count ?? -1 }
     public static func go(fraction: Double) { current?.goToFraction(fraction) }

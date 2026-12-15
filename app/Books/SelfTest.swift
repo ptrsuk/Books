@@ -93,6 +93,8 @@ enum SelfTest {
             return finish()
         }
         _ = await wait("library") { !model.snapshot.works.isEmpty }
+        if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
+        if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
         await pause(1.5)
         shot("02-library")
 
@@ -395,9 +397,166 @@ enum SelfTest {
         finish()
     }
 
+    /// This process's memory in megabytes (the figure Activity Monitor shows).
+    private static func memoryMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+    }
+
+    private static func slug(_ text: String) -> String {
+        String(text.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }.prefix(40))
+    }
+
+    /// Opens every book, PDF and audiobook the server lists, moves around in
+    /// each, and writes one line per edition. A file that cannot be opened
+    /// must say so on screen; the only failures are a hang, a blank reader,
+    /// or a crash (in which case the last "opening" line names the culprit).
+    private static func runCorpus(_ model: AppModel) async {
+        let only = env["BOOKS_SELFTEST_ONLY"]?.lowercased()
+        let works = model.snapshot.works.sorted { $0.title < $1.title }.filter { only == nil || $0.title.lowercased().contains(only!) }
+        note("corpus: \(works.count) works, memory \(memoryMB()) MB")
+        model.player.isMuted = true
+        for work in works {
+            for edition in work.editions {
+                let name = "\(work.title) [\(edition.kindRaw)]"
+                let before = memoryMB()
+                let began = Date()
+                note("opening \(name)")
+                if edition.kind == .audio {
+                    model.listen(work, edition)
+                    let player = model.player
+                    let loaded = await wait("\(name) to play or fail", seconds: 25) {
+                        (player.book?.edition.id == edition.id && player.isPlaying) || player.errorMessage != nil || model.alertMessage != nil
+                    }
+                    let opened = Date().timeIntervalSince(began)
+                    if loaded, player.isPlaying {
+                        let duration = player.durationMs
+                        player.seek(to: duration / 2)
+                        await pause(1.2)
+                        let middle = player.positionMs
+                        player.nextChapter()
+                        await pause(0.8)
+                        player.seek(to: max(0, duration - 1500))
+                        await pause(2.5)
+                        let saved = model.snapshot.progress[edition.id]
+                        let fine = duration > 0 && abs(middle - duration / 2) < 5000 && saved?.finished == true
+                        check("\(name) plays through", fine)
+                        note("  \(String(format: "%.1f", opened))s to play, \(duration) ms, \(player.chapters.count) chapters, middle \(middle), finished saved=\(saved?.finished == true), error=\(player.errorMessage ?? "none"), memory \(before)→\(memoryMB()) MB")
+                    } else {
+                        let said = player.errorMessage ?? model.alertMessage
+                        check("\(name) says why it cannot play", loaded && said != nil)
+                        note("  refused: \(said ?? "nothing said")")
+                        model.alertMessage = nil
+                    }
+                    shot("c-\(slug(work.title))-audio")
+                    player.close()
+                    model.showPlayer = false
+                    await pause(0.8)
+                    continue
+                }
+                model.startDownload(edition)
+                let fetched = await wait("\(name) to download", seconds: 40) {
+                    model.download(edition)?.isComplete == true || model.download(edition)?.parts.contains { $0.state == .failed } == true
+                }
+                guard fetched, model.download(edition)?.isComplete == true else {
+                    check("\(name) downloads", false)
+                    continue
+                }
+                model.openBook(work, edition)
+                let settled = await wait("\(name) to open or fail", seconds: 40) { ReaderDebug.isOpen || ReaderDebug.failure != nil }
+                let opened = Date().timeIntervalSince(began)
+                if let failure = ReaderDebug.failure {
+                    check("\(name) says why it cannot open", !failure.isEmpty)
+                    note("  refused: \(failure)")
+                    await pause(0.5)
+                    shot("c-\(slug(work.title))-\(edition.kindRaw)")
+                } else if settled {
+                    await pause(1.5)
+                    var places: [Double] = []
+                    for fraction in [0.0, 0.3, 0.6, 0.97, 0.5] {
+                        ReaderDebug.go(fraction: fraction)
+                        await pause(fraction == 0.5 ? 2.0 : 1.2)
+                        places.append(ReaderDebug.percent)
+                    }
+                    ReaderDebug.setControls(false)
+                    await pause(0.4)
+                    shot("c-\(slug(work.title))-\(edition.kindRaw)")
+                    let moved = Set(places.map { Int($0 * 100) }).count
+                    let single = ReaderDebug.contentsCount <= 1 && places.allSatisfy { $0 <= 0.01 || $0 >= 0.99 }
+                    check("\(name) opens and moves", (moved >= 3 || single) && abs(places.last! - 0.5) < 0.2 || single)
+                    ReaderDebug.search("the")
+                    _ = await wait("\(name) search", seconds: 30) { !ReaderDebug.isSearching }
+                    note("  \(String(format: "%.1f", opened))s to open, places \(places.map { String(format: "%.2f", $0) }), contents \(ReaderDebug.contentsCount), hits \(ReaderDebug.hitCount), memory \(before)→\(memoryMB()) MB")
+                    ReaderDebug.clearSearch()
+                } else {
+                    check("\(name) opens or says why not", false)
+                    shot("c-\(slug(work.title))-\(edition.kindRaw)-stuck")
+                }
+                model.reading = nil
+                await pause(1.0)
+                model.removeDownload(edition)
+            }
+        }
+        await pause(2)
+        note("corpus done, memory \(memoryMB()) MB")
+        finish()
+    }
+
+    /// A large library: how long until it is on screen, how much memory it
+    /// takes, and whether moving about in it stays quick.
+    private static func runLibrary(_ model: AppModel) async {
+        let began = Date()
+        var count = 0
+        // The list arrives in pages; wait until it stops growing.
+        for _ in 0..<600 {
+            await pause(0.5)
+            let now = model.snapshot.works.count
+            if now == count, now > 0, !model.isSyncing { break }
+            count = now
+        }
+        note("library: \(count) works after \(String(format: "%.1f", Date().timeIntervalSince(began)))s, memory \(memoryMB()) MB")
+        check("a large library loads", count > 0)
+        await pause(2)
+        shot("l-01-library")
+        let works = model.snapshot.works
+        for (index, work) in [works.first, works[safe: works.count / 2], works.last].compactMap({ $0 }).enumerated() {
+            let start = Date()
+            model.libraryPath = [work.id]
+            await pause(1.5)
+            shot("l-02-detail-\(index)")
+            model.libraryPath = []
+            await pause(0.8)
+            note("  detail \(work.title): main thread answered in \(String(format: "%.2f", Date().timeIntervalSince(start) - 2.3))s over the pauses")
+        }
+        // How long the main thread is held when the library is re-read.
+        var worst = 0.0
+        for _ in 0..<5 {
+            let tick = Date()
+            await model.refreshNow()
+            let quiet = Date()
+            await Task.yield()
+            worst = max(worst, Date().timeIntervalSince(quiet))
+            note("  refresh took \(String(format: "%.2f", Date().timeIntervalSince(tick)))s, memory \(memoryMB()) MB")
+        }
+        model.tab = .downloads
+        await pause(1)
+        model.tab = .settings
+        await pause(1)
+        shot("l-03-settings")
+        note("library done, memory \(memoryMB()) MB, works \(model.snapshot.works.count)")
+        finish()
+    }
+
     private static func finish() {
         note(failures == 0 ? "finished: every check passed" : "finished: \(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
     }
+}
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 #endif

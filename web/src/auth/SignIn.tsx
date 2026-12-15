@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Api, ApiError, NetworkError, normalizeServerUrl, ownServerUrl } from "../api/client";
 import type { ServerInfo } from "../api/types";
 import { lastServerUrl, startSession } from "../session";
+import { startOidc, takeOidcReturn } from "./oidc";
 
 type Found = { url: string; info: ServerInfo };
 
@@ -44,6 +45,20 @@ export function SignIn() {
   useEffect(() => {
     const abort = new AbortController();
     (async () => {
+      // Back from single sign-on: finish it before anything else.
+      const back = takeOidcReturn();
+      if (back.kind === "code") {
+        try {
+          const result = await new Api(back.serverUrl).oidcToken(back.code, back.verifier);
+          startSession({ serverUrl: back.serverUrl, token: result.token, deviceId: result.device_id, user: result.user });
+          return;
+        } catch (problem) {
+          if (abort.signal.aborted) return;
+          setError(explain(problem, back.serverUrl));
+        }
+      } else if (back.kind === "error") {
+        setError(back.message);
+      }
       for (const url of [lastServerUrl(), ownServerUrl()].filter(Boolean)) {
         try {
           const result = await probe(url, abort.signal);
@@ -111,7 +126,20 @@ export function SignIn() {
     }
   }
 
+  async function singleSignOn() {
+    if (!found) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await startOidc(found.url);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "Single sign-on could not start.");
+      setBusy(false);
+    }
+  }
+
   const setup = found?.info.needs_setup ?? false;
+  const provider = setup ? null : (found?.info.auth.oidc ?? null);
 
   return (
     <main className="signin">
@@ -204,6 +232,16 @@ export function SignIn() {
             <button className="button primary" disabled={busy}>
               {busy ? "Signing in…" : setup ? "Create account" : "Sign in"}
             </button>
+            {provider && (
+              <>
+                <p className="or" aria-hidden="true">
+                  or
+                </p>
+                <button type="button" className="button" disabled={busy} onClick={() => void singleSignOn()}>
+                  Sign in with {provider.name}
+                </button>
+              </>
+            )}
           </form>
         )}
       </div>

@@ -1,0 +1,125 @@
+// Builds the small library the browser tests read: an EPUB, a PDF, an
+// audiobook in one file with chapters and one in separate tracks. Everything
+// is made here, so the tests need nothing from the internet.
+//
+//   node e2e/make-library.mjs <folder>
+//
+// Needs ffmpeg for the audio and Playwright's Chromium for the PDF.
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { zipSync, strToU8 } from "fflate";
+import { chromium } from "@playwright/test";
+
+const root = resolve(process.argv[2] ?? "e2e/.tmp/library");
+rmSync(root, { recursive: true, force: true });
+// The server's own data from the last run goes too, so every run starts clean.
+rmSync(join(root, "..", "config"), { recursive: true, force: true });
+const folder = (...parts) => {
+  const path = join(root, ...parts);
+  mkdirSync(path, { recursive: true });
+  return path;
+};
+
+// ------------------------------------------------------------------ EPUB
+const subjects = ["The ferryman", "A grey heron", "The lock keeper", "An old angler", "The mill wheel", "A patient otter"];
+const verbs = ["waited by", "watched over", "walked along", "remembered", "listened to", "wrote about"];
+const places = ["the slow water", "the reed beds", "the towpath at dusk", "the weir in flood", "the far bank", "the stone bridge"];
+const sentence = (seed) =>
+  `${subjects[seed % 6]} ${verbs[(seed * 5 + 1) % 6]} ${places[(seed * 7 + 2) % 6]}, and nothing in the valley hurried.`;
+const chapters = ["Source", "Upper Reaches", "The Mill", "Marsh", "Estuary", "Sea"];
+
+const chapterFile = (index) => {
+  let body = `<h1>Chapter ${index + 1}. ${chapters[index]}</h1>\n`;
+  for (let paragraph = 0; paragraph < 40; paragraph += 1) {
+    const lines = [];
+    for (let line = 0; line < 5; line += 1) lines.push(sentence(index * 211 + paragraph * 13 + line * 3));
+    // One phrase that appears exactly once in the book, for the search test.
+    if (index === 3 && paragraph === 6) lines.push("A lantern swung from the kingfisher's crooked post.");
+    body += `<p>${lines.join(" ")}</p>\n`;
+  }
+  return `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><title>${chapters[index]}</title></head>
+<body>${body}</body></html>`;
+};
+
+const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="id">urn:uuid:5b1c2d3e-0000-4000-8000-00000000e2e0</dc:identifier>
+<dc:title>The River Book</dc:title><dc:creator>Ada Rivers</dc:creator><dc:language>en</dc:language>
+<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+</metadata>
+<manifest>
+<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+${chapters.map((_, index) => `<item id="c${index + 1}" href="c${index + 1}.xhtml" media-type="application/xhtml+xml"/>`).join("\n")}
+</manifest>
+<spine>${chapters.map((_, index) => `<itemref idref="c${index + 1}"/>`).join("")}</spine>
+</package>`;
+
+const nav = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><title>Contents</title></head>
+<body><nav epub:type="toc"><ol>
+${chapters.map((title, index) => `<li><a href="c${index + 1}.xhtml">Chapter ${index + 1}. ${title}</a></li>`).join("\n")}
+</ol></nav></body></html>`;
+
+const files = {
+  // The mimetype entry must come first and be stored, not compressed.
+  mimetype: [strToU8("application/epub+zip"), { level: 0 }],
+  "META-INF/container.xml": strToU8(
+    `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+  ),
+  "OEBPS/content.opf": strToU8(opf),
+  "OEBPS/nav.xhtml": strToU8(nav),
+};
+chapters.forEach((_, index) => {
+  files[`OEBPS/c${index + 1}.xhtml`] = strToU8(chapterFile(index));
+});
+writeFileSync(join(folder("Ada Rivers", "The River Book"), "The River Book.epub"), zipSync(files));
+
+// ------------------------------------------------------------------- PDF
+const browser = await chromium.launch();
+const page = await browser.newPage();
+let html =
+  "<style>body{font:14pt Georgia,serif;margin:2cm} h1{page-break-before:always} h1:first-child{page-break-before:avoid}</style>";
+for (let section = 1; section <= 14; section += 1) {
+  html += `<h1>Section ${section}</h1><p>${"Field notes on the quiet habits of rivers and the people who follow them. ".repeat(18)}</p>`;
+}
+await page.setContent(html);
+await page.pdf({ path: join(folder("Test Press", "Field Notes"), "Field Notes.pdf"), format: "A4", outline: true, tagged: true });
+await browser.close();
+
+// ----------------------------------------------------------------- audio
+const ffmpeg = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: "inherit" });
+const tone = (seconds, hertz) => ["-f", "lavfi", "-i", `sine=frequency=${hertz}:duration=${seconds}`];
+
+const metadata = join(root, "chapters.txt");
+writeFileSync(
+  metadata,
+  `;FFMETADATA1\ntitle=Night Crossing\nartist=Sam Tide\nalbum=Night Crossing\n` +
+    ["Setting Out", "Mid-Channel", "Landfall"]
+      .map((title, index) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${index * 60000}\nEND=${(index + 1) * 60000}\ntitle=${title}\n`)
+      .join(""),
+);
+ffmpeg(
+  ...tone(180, 330),
+  "-i", metadata,
+  "-map_metadata", "1", "-map_chapters", "1",
+  "-c:a", "aac", "-b:a", "32k", "-ac", "1",
+  join(folder("Sam Tide", "Night Crossing"), "Night Crossing.m4b"),
+);
+rmSync(metadata);
+
+const walk = folder("Jane Example", "A Long Walk");
+for (let part = 1; part <= 3; part += 1) {
+  ffmpeg(
+    ...tone(60, 220 * part),
+    "-c:a", "libmp3lame", "-b:a", "32k", "-ac", "1",
+    "-metadata", "title=" + `Part ${part}`, "-metadata", "artist=Jane Example", "-metadata", "album=A Long Walk",
+    "-metadata", `track=${part}`,
+    join(walk, `0${part} - Part ${part}.mp3`),
+  );
+}
+
+console.log(`Test library written to ${root}`);

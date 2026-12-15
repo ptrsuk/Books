@@ -134,6 +134,14 @@ export class Api {
       device_name: describeBrowser(),
       platform: "web",
     });
+  /** Swaps the one-time code of a single sign-on for a device token. */
+  oidcToken = (code: string, code_verifier?: string) =>
+    this.request<LoginResult>("POST", "/auth/oidc/token", {
+      code,
+      ...(code_verifier ? { code_verifier } : {}),
+      device_name: describeBrowser(),
+      platform: "web",
+    });
   logout = () => this.request<void>("POST", "/auth/logout");
   changePassword = (current_password: string, new_password: string) =>
     this.request<void>("PUT", "/me/password", { current_password, new_password });

@@ -12,8 +12,16 @@ import { EpubReader } from "./epub/EpubReader";
 import { PdfReader } from "./pdf/PdfReader";
 
 type Loaded =
-  | { kind: "epub"; work: Work; edition: Edition; book: OpenBook; start: ProgressRow | undefined }
-  | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; data: Blob | undefined };
+  | {
+      kind: "epub";
+      work: Work;
+      edition: Edition;
+      book: OpenBook;
+      start: ProgressRow | undefined;
+      /** Set when `start` came from the audiobook: a fraction of the chapter's text. */
+      startAt: { href: string; progression: number } | undefined;
+    }
+  | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; data: ArrayBuffer | undefined };
 
 /** Opens an EPUB or PDF edition at the place the user left it. */
 export default function Reader({ editionId }: { editionId: string }) {
@@ -35,7 +43,7 @@ export default function Reader({ editionId }: { editionId: string }) {
         const offline = getOffline();
         await offline.ready;
         const kept = offline.get(editionId);
-        const file = kept ? await offline.file(editionId).catch(() => undefined) : undefined;
+        const file = kept ? (await offline.bytes(editionId).catch(() => undefined))?.bytes : undefined;
         const edition = kept && file ? kept.edition : await api.edition(editionId);
         const work =
           findEdition(cachedWorks(), editionId)?.work ?? (kept && file ? kept.work : await api.work(edition.work_id));
@@ -46,7 +54,7 @@ export default function Reader({ editionId }: { editionId: string }) {
           return;
         }
         const bytes = file
-          ? new Uint8Array(await file.arrayBuffer())
+          ? new Uint8Array(file)
           : await api.download(`/editions/${editionId}/file`, setFraction, abort.signal);
         await pulled;
         book = openEpub(bytes);
@@ -62,7 +70,7 @@ export default function Reader({ editionId }: { editionId: string }) {
               updated_at: Date.now(),
             }
           : sync.get(editionId);
-        setLoaded({ kind: "epub", work, edition, book, start });
+        setLoaded({ kind: "epub", work, edition, book, start, startAt: from ?? undefined });
       } catch (problem) {
         if (abort.signal.aborted) return;
         setError(
@@ -104,7 +112,10 @@ export default function Reader({ editionId }: { editionId: string }) {
     );
   }
   return loaded.kind === "epub" ? (
-    <EpubReader work={loaded.work} edition={loaded.edition} book={loaded.book} start={loaded.start} />
+    <EpubReader work={loaded.work} edition={loaded.edition} book={loaded.book}
+      start={loaded.start}
+      startAt={loaded.startAt}
+    />
   ) : (
     <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} data={loaded.data} />
   );

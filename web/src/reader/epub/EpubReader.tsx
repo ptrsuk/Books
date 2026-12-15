@@ -32,6 +32,8 @@ import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
 import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
+import { pageShown, steadyFrames } from "./frames";
+import { fractionFor, progressionFor } from "./place";
 import { searchBook, type Hit } from "./search";
 
 interface Props {
@@ -39,6 +41,8 @@ interface Props {
   edition: Edition;
   book: OpenBook;
   start: ProgressRow | undefined;
+  /** A place given as a fraction of a chapter's text, to open at exactly (see place.ts). */
+  startAt?: { href: string; progression: number };
 }
 
 /** Where to open: the saved locator if this book has that chapter, else the saved percentage. */
@@ -52,7 +56,7 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   return undefined;
 }
 
-export function EpubReader({ work, edition, book, start }: Props) {
+export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
   const stage = useRef<HTMLDivElement>(null);
@@ -96,10 +100,33 @@ export function EpubReader({ work, edition, book, start }: Props) {
       alive = false;
     };
   }, [edition.id]);
+  /** The laid-out length of the chapter on screen and of one page of it (see place.ts). */
+  const chapterOnScreen = (): { total: number; view: number; paged: boolean } | null => {
+    const stage = container.current?.getBoundingClientRect();
+    const frame = [...frames.current].find((each) => {
+      try {
+        const box = each.frameElement?.getBoundingClientRect();
+        // Readium keeps the neighbouring chapters loaded and hidden in the same place.
+        if (each.closed || (each.frameElement as HTMLElement | null)?.style.visibility === "hidden") return false;
+        return box && stage && box.width > 0 && box.left < stage.right && box.right > stage.left;
+      } catch {
+        return false;
+      }
+    });
+    const page = frame?.document.scrollingElement ?? frame?.document.documentElement;
+    if (!frame || !page) return null;
+    return readiumRef.current.scroll
+      ? { total: page.scrollHeight, view: frame.innerHeight, paged: false }
+      : { total: page.scrollWidth, view: frame.innerWidth, paged: true };
+  };
   const listenFromHere = () => {
     const here = navigator.current?.currentLocator;
     if (!alignment || !here) return;
-    const at = toAudio(alignment.map, splitFragment(here.href)[0], here.locations.progression ?? 0);
+    const shown = chapterOnScreen();
+    const progression = here.locations.progression ?? 0;
+    // The top of the page on screen, as a fraction of the chapter's text.
+    const fraction = shown ? fractionFor(progression, shown.total, shown.view) : progression;
+    const at = toAudio(alignment.map, splitFragment(here.href)[0], fraction);
     if (at === null) {
       showToast({ title: "No audio for this part", detail: "This part of the book is not in the audiobook." });
       return;
@@ -258,6 +285,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
       },
     };
 
+    const stopSteadying = steadyFrames(element);
     const nav = new EpubNavigator(
       element,
       book.publication,
@@ -267,9 +295,28 @@ export function EpubReader({ work, edition, book, start }: Props) {
       { preferences: readiumRef.current, defaults: {} },
     );
     navigator.current = nav;
-    nav.load().then(
+    nav
+      .load()
+      // The book can be called loaded a moment before any page of it is
+      // shown, and a move asked for in that moment is lost.
+      .then(() => pageShown(element))
+      .then(
       () => {
         if (!alive) return;
+        if (startAt) {
+          // Now the chapter is laid out, its pages can be counted.
+          const shown = chapterOnScreen();
+          const target = shown && book.publication.readingOrder.findWithHref(startAt.href);
+          if (shown && target) {
+            const progression = progressionFor(startAt.progression, shown.total, shown.view, shown.paged);
+            const place = Locator.deserialize({
+              href: startAt.href,
+              type: target.type ?? "application/xhtml+xml",
+              locations: { progression },
+            });
+            if (place && progression > 0) nav.go(place, false, () => {});
+          }
+        }
         opened = true;
         setReady(true);
       },
@@ -282,6 +329,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
 
     return () => {
       alive = false;
+      stopSteadying();
       window.removeEventListener("keydown", onKey);
       navigator.current = null;
       window.clearTimeout(pendingTap.current);
@@ -445,16 +493,31 @@ export function EpubReader({ work, edition, book, start }: Props) {
     setSelected(null);
     return id;
   };
+  /**
+   * Goes to a place in the book. Readium drops a move asked for while another
+   * is still under way, so this waits for the one under way to finish first.
+   */
+  const goTo = (target: Locator, waits = 20) => {
+    const nav = navigator.current;
+    if (!nav) return;
+    // Readium keeps this to itself; if a later version drops it, the move is simply made at once.
+    const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+    if (busy && waits > 0) {
+      window.setTimeout(() => navigator.current === nav && goTo(target, waits - 1), 100);
+      return;
+    }
+    nav.go(target, false, () => {});
+  };
   const goToAnnotation = (annotation: Annotation) => {
     const target = Locator.deserialize(annotation.locator);
-    if (target) navigator.current?.go(target, false, () => {});
+    if (target) goTo(target);
     setPanel(null);
     setChrome(false);
   };
 
   const goToPosition = (index: number) => {
     const target = book.positions[Math.min(total - 1, Math.max(0, index - 1))];
-    if (target) navigator.current?.go(target, false, () => {});
+    if (target) goTo(target);
   };
 
   if (failure) {
@@ -569,10 +632,12 @@ export function EpubReader({ work, edition, book, start }: Props) {
               locations: Locator.deserialize({
                 href: path,
                 type: "text/html",
-                locations: fragment ? { fragments: [fragment] } : { progression: 0 },
+                // Not exactly 0: Readium takes that as "no place given" and, in
+                // the chapter already open, stays where it is.
+                locations: fragment ? { fragments: [fragment] } : { progression: 1e-6 },
               })!.locations,
             });
-            navigator.current?.go(target, false, () => {});
+            goTo(target);
             setPanel(null);
             setChrome(false);
           }}
@@ -587,7 +652,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
           onClose={() => setPanel(null)}
           onPick={(hit) => {
             const target = Locator.deserialize(hit.locator);
-            if (target) navigator.current?.go(target, false, () => {});
+            if (target) goTo(target);
             setShownHit(hit);
             setPanel(null);
             setChrome(false);

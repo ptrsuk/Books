@@ -20,7 +20,7 @@ interface Props {
   edition: Edition;
   start: ProgressRow | undefined;
   /** The file itself, when it is kept on this device. */
-  data?: Blob;
+  data?: ArrayBuffer;
 }
 
 interface Size {
@@ -72,7 +72,8 @@ export function PdfReader({ work, edition, start, data }: Props) {
         task = lib.getDocument(
           data
             ? // Kept on this device: no server needed.
-              { data: await data.arrayBuffer() }
+              // PDF.js takes the buffer for itself, so it gets its own copy.
+              { data: data.slice(0) }
             : {
                 url: api.url(`/editions/${edition.id}/file`),
                 httpHeaders: api.authHeaders,

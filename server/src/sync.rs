@@ -757,6 +757,23 @@ pub async fn apply_push(
 
 // ----------------------------------------------------------------- handlers
 
+/// Merge a batch and nudge the user's other devices when anything changed.
+pub(crate) async fn push_and_notify(
+    state: &AppState,
+    user: &AuthUser,
+    body: PushIn,
+) -> ApiResult<PushOut> {
+    let out = apply_push(&state.db, user, body, now_ms()).await?;
+    if out.anything_applied() {
+        let _ = state.events.send(Event::Changes {
+            user_id: user.user_id.clone(),
+            seq: out.seq,
+            device_id: Some(user.device_id.clone()),
+        });
+    }
+    Ok(out)
+}
+
 async fn push(
     State(state): State<AppState>,
     user: AuthUser,
@@ -767,15 +784,7 @@ async fn push(
             "at most {MAX_BATCH} items per push; send several batches"
         )));
     }
-    let out = apply_push(&state.db, &user, body, now_ms()).await?;
-    if out.anything_applied() {
-        let _ = state.events.send(Event::Changes {
-            user_id: user.user_id.clone(),
-            seq: out.seq,
-            device_id: Some(user.device_id.clone()),
-        });
-    }
-    Ok(Json(out))
+    Ok(Json(push_and_notify(&state, &user, body).await?))
 }
 
 #[derive(Deserialize)]

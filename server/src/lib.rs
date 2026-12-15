@@ -1,5 +1,6 @@
 //! Books server: a self-hosted ebook and audiobook library with offline-first sync.
 
+pub mod abs;
 pub mod admin;
 pub mod auth;
 pub mod backup;
@@ -110,7 +111,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(sync::routes())
         .merge(upload::routes());
 
-    let app = Router::new().nest("/api", api).merge(admin::routes());
+    let mut app = Router::new().nest("/api", api).merge(admin::routes());
+    if state.config.abs_compat {
+        app = app.nest("/abs", abs::routes());
+    }
     let app = if state.config.base_path.is_empty() {
         app
     } else {

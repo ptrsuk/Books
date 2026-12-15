@@ -10,7 +10,10 @@ import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome"
 import { resolveTheme, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
+import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel";
+import type { Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
+import { searchPdf } from "./search";
 
 interface Props {
   work: Work;
@@ -41,7 +44,14 @@ export function PdfReader({ work, edition, start, data }: Props) {
   const [page, setPage] = useState(1);
   const [failure, setFailure] = useState<string | null>(null);
   const [chrome, setChrome] = useState(true);
-  const [panel, setPanel] = useState<"contents" | "settings" | null>(null);
+  const [panel, setPanel] = useState<"contents" | "settings" | "search" | null>(null);
+  const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
+  /** The search result being shown on its page, until the next tap. */
+  const [shownHit, setShownHit] = useState<Hit | null>(null);
+  const searchIn = useCallback<Search>(
+    (query, signal, onHits) => (pdf ? searchPdf(pdf, query, signal, onHits) : Promise.resolve([])),
+    [pdf],
+  );
   const [outline, setOutline] = useState<{ title: string; level: number; page: number }[]>([]);
   const pageRef = useRef(page);
 
@@ -184,10 +194,25 @@ export function PdfReader({ work, edition, start, data }: Props) {
     [scrollToPage, total],
   );
 
+  // Bring the picked search result to the middle of the screen.
+  useEffect(() => {
+    if (!shownHit) return;
+    const timer = window.setTimeout(() => {
+      scroller.current?.querySelector(".pdf-found")?.scrollIntoView({ block: "center" });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [shownHit]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setPanel("search");
+        return;
+      }
       if (event.key === "Escape") {
         setPanel(null);
+        setShownHit(null);
         setActiveId(null);
         setNoteId(null);
         return;
@@ -357,6 +382,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
         visible={chrome}
         onContents={() => setPanel("contents")}
         onSettings={() => setPanel("settings")}
+        onSearch={total > 0 ? () => setPanel("search") : undefined}
       >
         {total > 0 && (
           <label className="page-jump">
@@ -399,6 +425,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
           onClick={(event) => {
             if (window.getSelection()?.toString()) return;
             if ((event.target as HTMLElement).closest("a")) return;
+            if (shownHit) setShownHit(null);
             const tapped = highlightAt(event.clientX, event.clientY);
             if (tapped) return setActiveId(tapped.id);
             // With a highlight's bar up, a tap on the page only puts it away.
@@ -422,6 +449,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
               onMeasured={measured}
               highlights={highlights}
               total={total}
+              found={shownHit}
             />
           )}
         </div>
@@ -451,6 +479,20 @@ export function PdfReader({ work, edition, start, data }: Props) {
         />
       )}
       {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} />}
+      {panel === "search" && (
+        <SearchPanel
+          search={searchIn}
+          state={search}
+          onState={setSearch}
+          onClose={() => setPanel(null)}
+          onPick={(hit) => {
+            jump(pageFromLocator(asRow(hit.locator), total) ?? page);
+            setShownHit(hit);
+            setPanel(null);
+            setChrome(false);
+          }}
+        />
+      )}
       {selected && !noted && panel === null && (
         <MarkBar
           onColor={highlight}
@@ -502,10 +544,13 @@ interface PagesProps {
   onMeasured: (index: number, size: Size) => void;
   highlights: Annotation[];
   total: number;
+  /** A search result to outline on its page. */
+  found: Hit | null;
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total }: PagesProps) {
+function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found }: PagesProps) {
+  const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
     const pages = new Map<number, Annotation[]>();
     for (const annotation of highlights) {
@@ -569,6 +614,20 @@ function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total }
                 />
               )),
             )}
+            {found &&
+              foundPage === number &&
+              rectsOf(found.locator, size).map(([x, y, width, height], index) => (
+                <i
+                  key={`found-${index}`}
+                  className="pdf-found"
+                  style={{
+                    left: `${x * 100}%`,
+                    top: `${y * 100}%`,
+                    width: `${width * 100}%`,
+                    height: `${height * 100}%`,
+                  }}
+                />
+              ))}
           </div>
         );
       })}

@@ -31,8 +31,8 @@ import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
-import { SearchPanel, type SearchState } from "./SearchPanel";
-import type { Hit } from "./search";
+import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
+import { searchBook, type Hit } from "./search";
 
 interface Props {
   work: Work;
@@ -64,6 +64,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
   const [chrome, setChrome] = useState(true);
   const [panel, setPanel] = useState<"contents" | "settings" | "search" | null>(null);
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
+  const searchIn = useCallback<Search>((query, signal, onHits) => searchBook(book, query, signal, onHits), [book]);
   /** The search result being shown on the page. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
@@ -580,7 +581,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
       {panel === "settings" && <SettingsPanel kind="epub" onClose={() => setPanel(null)} />}
       {panel === "search" && (
         <SearchPanel
-          book={book}
+          search={searchIn}
           state={search}
           onState={setSearch}
           onClose={() => setPanel(null)}

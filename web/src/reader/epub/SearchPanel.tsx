@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { CloseIcon, SearchIcon } from "../../ui/icons";
-import type { OpenBook } from "./book";
-import { LIMIT, pattern, searchBook, type Hit } from "./search";
+import { LIMIT, pattern, type Hit } from "./search";
 
 export interface SearchState {
   query: string;
   hits: Hit[];
 }
 
+/** Looks through the open book, handing over the results so far as it goes. */
+export type Search = (query: string, signal: AbortSignal, onHits: (hits: Hit[]) => void) => Promise<Hit[]>;
+
 interface Props {
-  book: OpenBook;
+  /** How this kind of book is searched. Must stay the same function while the book is open. */
+  search: Search;
   /** The last search, kept by the reader so the results are still there on coming back. */
   state: SearchState;
   onState: (state: SearchState) => void;
@@ -18,7 +21,7 @@ interface Props {
 }
 
 /** The drawer that searches the text of the open book. */
-export function SearchPanel({ book, state, onState, onPick, onClose }: Props) {
+export function SearchPanel({ search, state, onState, onPick, onClose }: Props) {
   const [query, setQuery] = useState(state.query);
   const [busy, setBusy] = useState(false);
   const keep = useRef(onState);
@@ -34,7 +37,7 @@ export function SearchPanel({ book, state, onState, onPick, onClose }: Props) {
     // Wait for a pause in typing before reading the whole book.
     const timer = window.setTimeout(() => {
       setBusy(true);
-      void searchBook(book, query, stop.signal, (hits) => keep.current({ query, hits })).then((hits) => {
+      void search(query, stop.signal, (hits) => keep.current({ query, hits })).then((hits) => {
         if (stop.signal.aborted) return;
         keep.current({ query, hits });
         setBusy(false);
@@ -47,7 +50,7 @@ export function SearchPanel({ book, state, onState, onPick, onClose }: Props) {
     };
     // `state.query` is what the results on screen belong to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, query]);
+  }, [search, query]);
 
   const settled = !busy && query === state.query;
   const count = state.hits.length;
@@ -104,6 +107,8 @@ export function SearchPanel({ book, state, onState, onPick, onClose }: Props) {
 }
 
 function percentOf(hit: Hit): string {
+  // A PDF result already says its page.
+  if ((hit.locator as { type?: string }).type === "application/pdf") return "";
   const total = (hit.locator as { locations?: { totalProgression?: number } }).locations?.totalProgression;
   return typeof total === "number" ? `${Math.round(total * 100)}%` : "";
 }

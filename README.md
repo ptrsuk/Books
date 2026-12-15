@@ -53,7 +53,7 @@ what to check when something is wrong.
 - [Security](docs/security.md): how a library is kept private, and the known limits.
 - [HTTP API](docs/api.md): everything the apps use; enough to write another client.
 - [Reading and listening in step](docs/alignment.md): how an ebook is lined up with its audiobook.
-- Development: [server](server/README.md), [web reader](web/README.md).
+- Development: [server](server/README.md), [web reader](web/README.md), [end-to-end tests](e2e/README.md).
 
 ## Status
 

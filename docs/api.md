@@ -604,6 +604,10 @@ Wrong passwords count toward the same limit as sign-in. A password that was
 just checked is remembered for five minutes so that browsing is fast;
 changing the password forgets it at once.
 
+The catalogue was walked with KOReader's own catalogue code (release
+2025.10): every feed, search, covers, downloads and their file names. See
+`tools/koreader-check`. Other OPDS readers have not been tried.
+
 ## KOReader progress sync (optional)
 
 With `KOSYNC_ENABLED=true` (`"kosync": true` in `/api/info`) the server
@@ -658,7 +662,8 @@ the position the Books apps sync, in both directions:
   named by `href`, for a PDF the page.
 
 The conversion was checked against KOReader's own engine and sync client
-(release 2025.10) on three sample books: places agree to within the same
+(release 2025.10, with the scripts in `tools/koreader-check`) on three
+sample books: places agree to within the same
 page or two. Books with unusual markup may land less exactly, and a path
 that cannot be followed falls back to the start of its chapter or to the
 fraction of the book.

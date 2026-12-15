@@ -3,6 +3,9 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", books = "Books", audio = "Audiobooks", downloaded = "Downloaded"
@@ -76,6 +79,13 @@ struct LibraryView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if case .work(let work) = item, supportsMultipleWindows {
+                                    Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+                                        openWindow(value: work.id)
+                                    }
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal)
@@ -246,6 +256,7 @@ struct LibraryView: View {
     }
 
     private func resume(_ work: Work, _ edition: Edition) {
+        model.focus(window)
         edition.kind == .audio ? model.listen(work, edition) : model.openBook(work, edition)
     }
 

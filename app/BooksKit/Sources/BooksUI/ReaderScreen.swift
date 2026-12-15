@@ -14,6 +14,7 @@ private struct NavigatorHost: UIViewControllerRepresentable {
 /// The reader: the book full screen, with controls that appear on a tap.
 struct ReaderScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
     @Environment(\.colorScheme) private var colorScheme
     let reading: AppModel.Reading
 
@@ -114,7 +115,7 @@ struct ReaderScreen: View {
 
     private func close() {
         reader?.saveNow()
-        model.reading = nil
+        window.reading = nil
     }
 
     @ViewBuilder
@@ -137,6 +138,7 @@ struct ReaderScreen: View {
                         Button {
                             guard let place = reader.place else { return }
                             reader.saveNow()
+                            model.focus(window)
                             model.switchToListening(from: reading, href: place.href, progression: place.progression)
                         } label: {
                             Image(systemName: "headphones").frame(width: 28, height: 28)

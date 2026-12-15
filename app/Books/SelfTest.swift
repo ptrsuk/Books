@@ -349,6 +349,19 @@ enum SelfTest {
             await pause(1)
         }
 
+        // A second window keeps its own place; actions follow the window last used.
+        do {
+            let first = model.window
+            first.libraryPath = []
+            let second = model.makeWindow()
+            model.focus(second)
+            if let work = works.first { model.libraryPath = [work.id] }
+            check("a second window navigates on its own", second !== first && first.libraryPath.isEmpty && second.libraryPath.count == 1)
+            model.release(second)
+            model.focus(first)
+            check("the first window is back in charge", model.window === first && model.libraryPath.isEmpty)
+        }
+
         // Links, as the widgets and Shortcuts send them.
         if let work = works.last, let link = URL(string: "books://work/\(work.id)") {
             let taken = model.open(url: link)

@@ -27,6 +27,7 @@ import {
 import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { installFontsInFrame } from "../fonts";
 import { readingActivity } from "../../stats";
+import { closeHelp, helpKey } from "../../ui/shortcuts";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
@@ -135,6 +136,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     void listenFrom(alignment.audioEditionId, at);
     navigate({ name: "listen", editionId: alignment.audioEditionId });
   };
+  /** What the B key does now; the keys are set up once, the bookmark changes with the page. */
+  const bookmarkKey = useRef(() => {});
   /** The timer of a tap on the page that has not been acted on yet. */
   const pendingTap = useRef(0);
 
@@ -170,13 +173,23 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       }
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
+        closeHelp();
         setPanel(null);
         setActiveId(null);
         setNoteId(null);
         return;
       }
       if ((event.target as HTMLElement | null)?.closest?.("input, select, textarea, [role=dialog]")) return;
-      if (["ArrowRight", "PageDown", " "].includes(event.key)) {
+      // Pressed inside the book's own frame, the key does not reach the window.
+      if (event.view !== window && helpKey(event)) return;
+      const letter = event.key.toLowerCase();
+      if (letter === "c" || letter === "d" || (letter === "/" && !fixedLayout)) {
+        event.preventDefault();
+        setPanel(letter === "c" ? "contents" : letter === "d" ? "settings" : "search");
+      } else if (letter === "b") {
+        event.preventDefault();
+        bookmarkKey.current();
+      } else if (["ArrowRight", "PageDown", " "].includes(event.key)) {
         event.preventDefault();
         turn(event.key === " " && event.shiftKey ? -1 : 1);
       } else if (["ArrowLeft", "PageUp"].includes(event.key)) {
@@ -492,6 +505,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       locator: { ...here.serialize(), ...(chapterTitle ? { title: chapterTitle } : {}) },
     });
   };
+  bookmarkKey.current = toggleBookmark;
   const highlight = (color: Color): string | null => {
     if (!selected) return null;
     const id = createAnnotation({ edition_id: edition.id, kind: "highlight", color, locator: selected.locator });

@@ -6,6 +6,7 @@ import { goBack } from "../router";
 import { formatSize } from "../library/data";
 import { closeOffline, getOffline, useKept } from "../offline";
 import { getApi, signOut, useSession } from "../session";
+import { install, useInstallState } from "./install";
 import { BackIcon } from "../ui/icons";
 import { showToast } from "../ui/toasts";
 
@@ -99,6 +100,8 @@ export function Settings() {
               <PasswordForm />
             </div>
           </section>
+
+          <InstallCard />
 
           <Downloads />
 
@@ -247,6 +250,35 @@ function PasswordForm() {
 }
 
 /** What is kept on this device for reading with no connection. */
+/** How to put the reader on the home screen or in the dock, where the browser can. */
+function InstallCard() {
+  const state = useInstallState();
+  if (state.kind === "installed" || state.kind === "unavailable") return null;
+  const how: Record<typeof state.kind, string> = {
+    ready: "Opens in its own window, from your home screen, dock or start menu.",
+    ios: "In Safari, tap Share, then Add to Home Screen.",
+    "mac-safari": "In Safari, choose File, then Add to Dock.",
+    insecure:
+      "Browsers only install apps from an HTTPS address. Open the reader through one (see the server's install guide) to add it to your home screen.",
+  };
+  return (
+    <section className="card">
+      <h3>Install</h3>
+      <div className="row">
+        <div className="label">
+          Use Books like an app
+          <small>{how[state.kind]}</small>
+        </div>
+        {state.kind === "ready" && (
+          <button className="button small" onClick={() => void install()}>
+            Install
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function Downloads() {
   const kept = Object.values(useKept());
   const bytes = kept.reduce((sum, each) => sum + each.bytes, 0);

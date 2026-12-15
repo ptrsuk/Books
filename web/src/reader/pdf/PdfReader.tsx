@@ -45,6 +45,8 @@ export function PdfReader({ work, edition, start, data }: Props) {
   const [failure, setFailure] = useState<string | null>(null);
   const [chrome, setChrome] = useState(true);
   const [panel, setPanel] = useState<"contents" | "settings" | "search" | null>(null);
+  /** What the B key does now: the bookmark changes with the page. */
+  const bookmarkKey = useRef(() => {});
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
   /** The search result being shown on its page, until the next tap. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
@@ -219,7 +221,15 @@ export function PdfReader({ work, edition, start, data }: Props) {
         return;
       }
       if ((event.target as HTMLElement).closest("input, select, textarea, [role=dialog]")) return;
-      if (event.key === "ArrowRight") jump(pageRef.current + 1);
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const letter = event.key.toLowerCase();
+      if (letter === "c" || letter === "d" || letter === "/") {
+        event.preventDefault();
+        setPanel(letter === "c" ? "contents" : letter === "d" ? "settings" : "search");
+      } else if (letter === "b") {
+        event.preventDefault();
+        bookmarkKey.current();
+      } else if (event.key === "ArrowRight") jump(pageRef.current + 1);
       else if (event.key === "ArrowLeft") jump(pageRef.current - 1);
     };
     window.addEventListener("keydown", onKey);
@@ -363,6 +373,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
       locator: { ...pdfLocator(page, total), title: `Page ${page}` },
     });
   };
+  bookmarkKey.current = toggleBookmark;
 
   if (failure) {
     return (

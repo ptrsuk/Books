@@ -1,9 +1,10 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { EditionKind, Work } from "../api/types";
 import { useKept } from "../offline";
 import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress, useCollections } from "../sync";
+import { typing } from "../ui/shortcuts";
 import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
@@ -76,6 +77,19 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       .slice(0, 12);
   }, [progress, library.works]);
 
+  // "/" goes to the search box, as it does on most sites.
+  const searchBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
+      if (document.querySelector("[role=dialog]")) return;
+      event.preventDefault();
+      searchBox.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const openWork = openWorkId ? library.works.find((work) => work.id === openWorkId) : undefined;
   const loadingFirst = library.loading && library.works.length === 0;
 
@@ -87,6 +101,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           <span className="visually-hidden">Search the library</span>
           <SearchIcon />
           <input
+            ref={searchBox}
             type="search"
             placeholder="Search titles, authors, series"
             value={query}

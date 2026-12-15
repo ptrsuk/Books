@@ -124,6 +124,18 @@ To try a build the way it is deployed, run the server with
   (`src/stats/Stats.tsx`) asks the server for the figures, so it needs the
   server; a server older than reading stats simply ignores the sessions.
 
+- **Installing.** `public/manifest.webmanifest` and the icons in
+  `public/icons/` (drawn from `icon.svg` by `scripts/make-icons.mjs`) let
+  the reader be put on a home screen or in a dock, where it opens in its own
+  window. Settings offers the browser's install prompt where there is one
+  and says how elsewhere (`src/settings/install.ts`). Browsers only install
+  from HTTPS or localhost.
+
+- **Keyboard.** Each screen handles its own keys; `src/ui/shortcuts.tsx`
+  holds the list that "?" shows. A key pressed with the cursor in an EPUB
+  page happens in that chapter's frame, so the EPUB reader listens there
+  too.
+
 ## Not here yet
 
 A downloaded book is not refreshed if its file changes on the

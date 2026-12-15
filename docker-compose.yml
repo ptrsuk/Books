@@ -28,6 +28,8 @@ services:
       # ABS_COMPAT: "true"
       # Optional: an OPDS catalogue at /opds for e-readers such as KOReader.
       # OPDS_ENABLED: "true"
+      # Optional: KOReader progress sync at /kosync.
+      # KOSYNC_ENABLED: "true"
     volumes:
       # Your ebooks and audiobooks. Read-only is enough.
       - /path/to/your/library:/library:ro

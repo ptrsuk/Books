@@ -38,6 +38,12 @@ what was checked. To report a problem, see [SECURITY.md](../SECURITY.md).
 - The OPDS catalogue (off unless `OPDS_ENABLED=true`) is the one place a
   password is sent with every request, because OPDS readers know no other
   way. It is read-only. Use it over HTTPS.
+- KOReader progress sync (off unless `KOSYNC_ENABLED=true`) follows
+  KOReader's protocol, in which the e-reader sends the MD5 of the password
+  with every request. Whoever sees that value can use it to sync as that
+  account (positions only, not the library), and MD5 of a weak password is
+  easily reversed, so use it over HTTPS too. The server stores only a salted
+  argon2 hash of it, and wrong values count toward the sign-in limit.
 - First-run setup works once. If nobody has created the administrator yet,
   whoever reaches the server first can, so do it straight after installing
   (or set `ADMIN_USER` and `ADMIN_PASSWORD`).

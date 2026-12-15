@@ -1,4 +1,4 @@
-//! The built-in web page: first-run setup, sign-in, and a status view of the
+//! The built-in admin page at `/admin/`: first-run setup, sign-in, and a status view of the
 //! library, devices and users. Three small static files compiled into the
 //! binary; everything it does goes through the public API.
 
@@ -40,37 +40,39 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
         .into_response()
 }
 
-/// The page uses relative URLs, so it must be opened with a trailing slash
-/// (`/books/`, not `/books`) when the server lives on a sub-path.
-pub async fn index(OriginalUri(uri): OriginalUri) -> Response {
-    if !uri.path().ends_with('/') {
-        return Redirect::permanent(&format!("{}/", uri.path())).into_response();
-    }
+/// The page uses relative URLs, so it must be opened with the trailing
+/// slash: `/admin/`, not `/admin`.
+async fn to_slash(OriginalUri(uri): OriginalUri) -> Redirect {
+    Redirect::permanent(&format!("{}/", uri.path()))
+}
+
+async fn index() -> Response {
     asset(
         "text/html; charset=utf-8",
-        include_str!("../web/index.html"),
+        include_str!("../admin/index.html"),
     )
 }
 
 async fn script() -> Response {
     asset(
         "text/javascript; charset=utf-8",
-        include_str!("../web/app.js"),
+        include_str!("../admin/app.js"),
     )
 }
 
 async fn style() -> Response {
-    asset("text/css; charset=utf-8", include_str!("../web/app.css"))
+    asset("text/css; charset=utf-8", include_str!("../admin/app.css"))
 }
 
 async fn icon() -> Response {
-    asset("image/svg+xml", include_str!("../web/icon.svg"))
+    asset("image/svg+xml", include_str!("../admin/icon.svg"))
 }
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/", get(index))
-        .route("/app.js", get(script))
-        .route("/app.css", get(style))
-        .route("/icon.svg", get(icon))
+        .route("/admin", get(to_slash))
+        .route("/admin/", get(index))
+        .route("/admin/app.js", get(script))
+        .route("/admin/app.css", get(style))
+        .route("/admin/icon.svg", get(icon))
 }

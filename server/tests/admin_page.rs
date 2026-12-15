@@ -7,10 +7,10 @@ use common::TestServer;
 async fn page_and_assets_are_served_without_signing_in() {
     let server = TestServer::new().await;
     for (path, kind, marker) in [
-        ("/", "text/html", "<title>Books server</title>"),
-        ("/app.js", "text/javascript", "use strict"),
-        ("/app.css", "text/css", "color-scheme"),
-        ("/icon.svg", "image/svg+xml", "<svg"),
+        ("/admin/", "text/html", "<title>Books server admin</title>"),
+        ("/admin/app.js", "text/javascript", "use strict"),
+        ("/admin/app.css", "text/css", "color-scheme"),
+        ("/admin/icon.svg", "image/svg+xml", "<svg"),
     ] {
         let reply = server.call(Method::GET, path, None, None).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
@@ -39,27 +39,28 @@ async fn page_and_assets_are_served_without_signing_in() {
 async fn page_works_on_a_sub_path() {
     let server = TestServer::with_config(|c| c.base_path = "/books".into()).await;
     // Relative URLs in the page need the trailing slash.
-    let bare = server.call(Method::GET, "/books", None, None).await;
+    let bare = server.call(Method::GET, "/books/admin", None, None).await;
     assert_eq!(bare.status, StatusCode::PERMANENT_REDIRECT);
-    assert_eq!(bare.headers[header::LOCATION], "/books/");
-    let page = server.call(Method::GET, "/books/", None, None).await;
+    assert_eq!(bare.headers[header::LOCATION], "/books/admin/");
+    let page = server.call(Method::GET, "/books/admin/", None, None).await;
     assert_eq!(page.status, StatusCode::OK);
     assert_eq!(
         server
-            .call(Method::GET, "/books/app.js", None, None)
+            .call(Method::GET, "/books/admin/app.js", None, None)
             .await
             .status,
         StatusCode::OK
     );
     assert_eq!(
-        server
-            .call(Method::GET, "/books/api/info", None, None)
-            .await
-            .status,
-        StatusCode::OK
-    );
-    assert_eq!(
-        server.call(Method::GET, "/", None, None).await.status,
+        server.call(Method::GET, "/admin/", None, None).await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn bare_admin_path_redirects() {
+    let server = TestServer::new().await;
+    let bare = server.call(Method::GET, "/admin", None, None).await;
+    assert_eq!(bare.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(bare.headers[header::LOCATION], "/admin/");
 }

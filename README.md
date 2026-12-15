@@ -23,7 +23,7 @@ behind a reverse proxy on the internet.
 docker compose up -d
 ```
 
-Then open `http://<your-server>:8080/` in a browser to create the
+Then open `http://<your-server>:8080/admin/` in a browser to create the
 administrator account and check that your books were found, and point an app
 at the same address.
 

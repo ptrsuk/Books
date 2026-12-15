@@ -9,11 +9,11 @@ The server is one Docker image. It needs two folders:
 
 [`docker-compose.yml`](../docker-compose.yml) is the reference install.
 
-## The built-in page
+## The admin page
 
-Opening the server's address in a browser shows a small page for first-run
-setup, signing in, checking what the scanner found, starting a scan, and
-managing users, devices and your password. It is a convenience on top of the
+`/admin/` on the server is a small built-in page for first-run setup,
+signing in, checking what the scanner found, starting a scan, and managing
+users, devices and your password. It is a convenience on top of the
 [API](api.md), not a reader.
 
 ## Settings

@@ -49,6 +49,9 @@ export default defineConfig({
       WEB_DIR: resolve("dist"),
       // For the test that adds a book from the browser.
       UPLOADS_ENABLED: "true",
+      // For the Settings test of the addresses e-readers use.
+      OPDS_ENABLED: "true",
+      KOSYNC_ENABLED: "true",
       ...(process.env.PDFIUM_LIB_PATH ? { PDFIUM_LIB_PATH: process.env.PDFIUM_LIB_PATH } : {}),
     },
   },

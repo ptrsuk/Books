@@ -12,7 +12,9 @@ import type {
   SessionRow,
   WorkStats,
   ScanStatus,
+  LibraryProblem,
   ServerInfo,
+  UserRow,
   User,
   Work,
   WorkList,
@@ -218,7 +220,13 @@ export class Api {
     this.request<Work>("PUT", `/editions/${editionId}/work`, { work_id: workId });
   edition = (id: string) => this.request<Edition>("GET", `/editions/${id}`);
   scanStatus = () => this.request<ScanStatus>("GET", "/library/scan");
-  startScan = () => this.request<void>("POST", "/library/scan");
+  startScan = (force = false) => this.request<void>("POST", `/library/scan${force ? "?force=true" : ""}`);
+  /** Administrators: books that cannot be used as they are. */
+  problems = () => this.request<{ problems: LibraryProblem[] }>("GET", "/library/problems");
+  users = () => this.request<UserRow[]>("GET", "/users");
+  addUser = (username: string, password: string, isAdmin: boolean) =>
+    this.request<unknown>("POST", "/users", { username, password, is_admin: isAdmin });
+  removeUser = (id: string) => this.request<void>("DELETE", `/users/${id}`);
 
   push = (
     progress: ProgressRow[],

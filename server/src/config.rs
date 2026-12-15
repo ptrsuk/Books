@@ -34,6 +34,9 @@ pub struct Config {
     pub watch_library: bool,
     /// Nightly database snapshots to keep. `BACKUP_KEEP`, default 7, 0 = off.
     pub backup_keep: usize,
+    /// Accept uploads into the first library folder. `UPLOADS_ENABLED`,
+    /// default false; the folder must be writable.
+    pub uploads_enabled: bool,
     /// Path of the PDFium shared library. `PDFIUM_LIB_PATH`, optional.
     pub pdfium_lib_path: Option<PathBuf>,
 }
@@ -129,6 +132,7 @@ impl Config {
                 Some(v) => v.parse().context("BACKUP_KEEP must be a number")?,
                 None => 7,
             },
+            uploads_enabled: bool_var("UPLOADS_ENABLED", false)?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
         })
     }
@@ -149,6 +153,7 @@ impl Config {
             scan_interval_hours: 0,
             watch_library: false,
             backup_keep: 0,
+            uploads_enabled: false,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),

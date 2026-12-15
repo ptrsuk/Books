@@ -41,7 +41,8 @@ Public. Call this first to check a server URL the user typed.
 {
   "name": "books-server", "version": "0.1.0", "api_version": 1,
   "needs_setup": false,
-  "auth": { "password": true, "trusted_header": false }
+  "auth": { "password": true, "trusted_header": false },
+  "uploads": false
 }
 ```
 
@@ -202,6 +203,20 @@ names the layout of `map`, so a reader can tell whether it understands it.
 - `PUT` on the same path (administrators), body `{"format", "map"}` with
   `map` any JSON up to 64 MB: store or replace. `204`.
 - `DELETE` on the same path (administrators). `204`.
+
+### `POST /api/library/upload?path={relative path}`
+
+Administrators only, and only when the server runs with
+`UPLOADS_ENABLED=true` (`"uploads": true` in `/api/info`). The request body
+is the file itself; `path` says where it goes below the library folder, for
+example `Jane Austen/Emma/Emma.epub`. `201` with `{"path", "size"}`, and a
+scan starts shortly after.
+
+- Allowed types: books and audio, plus the cover images and metadata files
+  the scanner reads beside them.
+- `409` if the file exists; add `&overwrite=true` to replace it.
+- `400` for paths that are absolute, contain `..` or hidden names, or have
+  another file type. `403` if uploads are off or the library is read-only.
 
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",

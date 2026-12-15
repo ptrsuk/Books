@@ -317,6 +317,8 @@ struct InfoOut {
     api_version: u32,
     needs_setup: bool,
     auth: AuthMethods,
+    /// Whether administrators can add books through the API.
+    uploads: bool,
 }
 
 #[derive(Serialize)]
@@ -336,6 +338,7 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
             password: true,
             trusted_header: state.config.trusted_proxy_header.is_some(),
         },
+        uploads: state.config.uploads_enabled,
     }))
 }
 

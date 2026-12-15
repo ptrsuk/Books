@@ -136,6 +136,7 @@ async function start() {
     show("users-section", me.is_admin);
     show("scan", me.is_admin);
     show("scan-force", me.is_admin);
+    show("upload-form", me.is_admin && info.uploads);
     await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null]);
     return;
   }
@@ -305,6 +306,42 @@ $("sign-out").addEventListener("click", attempt(async () => {
 
 $("scan").addEventListener("click", attempt(() => scan(false)));
 $("scan-force").addEventListener("click", attempt(() => scan(true)));
+
+$("upload-form").addEventListener("submit", attempt(async (event) => {
+  const form = event.target;
+  const folder = form.elements.folder.value.trim().replace(/^\/+|\/+$/g, "");
+  const files = [...form.elements.files.files];
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    let done = 0;
+    for (const file of files) {
+      say("Uploading " + file.name + " (" + (done + 1) + " of " + files.length + ")…");
+      const path = (folder ? folder + "/" : "") + file.name;
+      const response = await fetch(api + "library/upload?path=" + encodeURIComponent(path), {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+      if (!response.ok) {
+        let message = response.statusText;
+        try {
+          message = (await response.json()).error.message;
+        } catch (_) { /* not JSON */ }
+        throw new Error(file.name + ": " + message);
+      }
+      done += 1;
+    }
+    form.reset();
+    say(done + (done === 1 ? " file" : " files") + " uploaded. Scanning…");
+    scanTimer = setTimeout(attempt(async () => {
+      await loadScan();
+      await loadLibrary();
+    }), 2500);
+  } finally {
+    button.disabled = false;
+  }
+}));
 
 let searchTimer = null;
 $("search").addEventListener("input", () => {

@@ -10,6 +10,7 @@ pub mod error;
 pub mod library;
 pub mod scanner;
 pub mod sync;
+pub mod upload;
 
 use std::{
     collections::HashMap,
@@ -106,7 +107,8 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(health))
         .merge(auth::routes())
         .merge(library::routes())
-        .merge(sync::routes());
+        .merge(sync::routes())
+        .merge(upload::routes());
 
     let app = Router::new().nest("/api", api).merge(admin::routes());
     let app = if state.config.base_path.is_empty() {

@@ -23,6 +23,8 @@ services:
       # ADMIN_PASSWORD: "change-me-please"
       # Optional: the public URL when behind a reverse proxy on a sub-path.
       # BASE_URL: "https://example.org/books"
+      # Optional: allow uploads from the admin page. Also remove ":ro" below.
+      # UPLOADS_ENABLED: "true"
     volumes:
       # Your ebooks and audiobooks. Read-only is enough.
       - /path/to/your/library:/library:ro

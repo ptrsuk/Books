@@ -140,24 +140,47 @@ enum SelfTest {
             }
         }
 
-        // Play an audiobook.
-        if let work = works.first(where: { $0.edition(.audio) != nil }), let edition = work.edition(.audio) {
+        // Play every audiobook: chapters, track boundaries, the end of the book.
+        var audioIndex = 0
+        for work in works {
+            guard let edition = work.edition(.audio) else { continue }
+            audioIndex += 1
+            let tag = "06\(["a", "b", "c", "d"][min(audioIndex - 1, 3)])"
             model.player.isMuted = true // nobody wants a test reading aloud
             model.listen(work, edition)
-            _ = await wait("player to load") { model.player.book != nil }
+            _ = await wait("player to load") { model.player.book?.edition.id == edition.id }
             _ = await wait("playback to start", seconds: 15) { model.player.isPlaying }
             await pause(4)
-            shot("06-player")
-            note("player: playing=\(model.player.isPlaying) position=\(model.player.positionMs) duration=\(model.player.durationMs) chapters=\(model.player.chapters.count) error=\(model.player.errorMessage ?? "none")")
-            model.player.skip(seconds: 30)
+            shot("\(tag)-player")
+            let player = model.player
+            note("player \(work.title): playing=\(player.isPlaying) position=\(player.positionMs) duration=\(player.durationMs) chapters=\(player.chapters.map { $0.title ?? "?" }) current=\(player.currentChapter?.title ?? "none") error=\(player.errorMessage ?? "none")")
+            player.skip(seconds: 30)
             await pause(2)
-            note("after skip: position=\(model.player.positionMs)")
-            model.player.pause()
-            model.showPlayer = false
-            await pause(1.5)
-            shot("07-library-with-mini-player")
-            note("audio progress: \(String(describing: model.snapshot.progress[edition.id]))")
+            note("after skip: position=\(player.positionMs)")
+            if player.chapters.count > 1 {
+                let second = player.chapters[1]
+                let start = second.startMs ?? 0
+                player.seek(to: start - 3000)
+                await pause(7)
+                note("across the boundary into \(second.title ?? "?"): position=\(player.positionMs) start=\(start) playing=\(player.isPlaying) current=\(player.currentChapter?.title ?? "none") \(player.isPlaying && player.positionMs > start ? "CROSSED" : "STUCK")")
+                player.nextChapter()
+                await pause(2)
+                note("next chapter: \(player.currentChapter?.title ?? "none") at \(player.positionMs)")
+                player.previousChapter()
+                await pause(2)
+                note("previous chapter: \(player.currentChapter?.title ?? "none") at \(player.positionMs)")
+                shot("\(tag)-player-chapters")
+            }
+            player.seek(to: player.durationMs - 3000)
+            await pause(7)
+            note("at the end: position=\(player.positionMs) of \(player.durationMs) playing=\(player.isPlaying) saved=\(String(describing: model.snapshot.progress[edition.id].map { "\($0.percent) finished=\($0.finished)" }))")
+            player.seek(to: player.durationMs / 3)
+            player.pause()
+            await pause(1)
         }
+        model.showPlayer = false
+        await pause(1.5)
+        shot("07-library-with-mini-player")
 
         model.libraryPath = []
         model.tab = .downloads

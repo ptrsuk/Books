@@ -20,7 +20,7 @@ function precacheList(): Plugin {
       this.emitFile({
         type: "asset",
         fileName: "precache.json",
-        source: JSON.stringify([...files, "icon.svg"].sort()),
+        source: JSON.stringify([...files, "icon.svg", "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"].sort()),
       });
     },
   };

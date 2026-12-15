@@ -84,6 +84,10 @@ export default function Player({ editionId }: { editionId: string }) {
       } else if (event.key === "ArrowLeft") skip(-prefs.back);
       else if (event.key === "ArrowRight") skip(prefs.forward);
       else if (event.key === "Escape") setPanel(null);
+      else if (event.metaKey || event.ctrlKey || event.altKey) return;
+      else if (event.key === "[") previousChapter();
+      else if (event.key === "]") nextChapter();
+      else if (event.key.toLowerCase() === "c") setPanel((shown) => (shown === "chapters" ? null : "chapters"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

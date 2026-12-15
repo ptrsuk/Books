@@ -9,6 +9,7 @@ import { useSession } from "./session";
 import { Settings } from "./settings/Settings";
 import { Stats } from "./stats/Stats";
 import { getSync, stopSync } from "./sync";
+import { ShortcutHelp } from "./ui/shortcuts";
 import { Toasts } from "./ui/toasts";
 
 // The readers are the heavy part (Readium, PDF.js), so they load on first use.
@@ -62,6 +63,7 @@ export function App() {
         <Library openWorkId={route.name === "work" ? route.workId : null} />
       )}
       {route.name !== "read" && route.name !== "listen" && <MiniPlayer />}
+      <ShortcutHelp />
       <Toasts />
     </>
   );

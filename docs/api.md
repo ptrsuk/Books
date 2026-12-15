@@ -298,12 +298,6 @@ draws the same thing, clients follow these conventions:
   `{"highlight": "<the words>", "before": "<up to 48 characters before>", "after": "<up to 48 after>"}`.
   The quote is found again by its text, so it survives a change of font or
   screen. A `title` (the chapter's name) is there for lists.
-- A PDF highlight's locator names the page (`locations.position`, 1-based,
-  and `fragments: ["page=N"]`) and adds `locations.rects`: one
-  `[x, y, width, height]` per highlighted line, in PDF page points with the
-  origin at the bottom left of the page. The words are in `text.highlight`
-  and `title` is `"Page N"`. It is drawn from the rectangles, not found
-  again by its text.
 - A bookmark's locator is a progress locator, with a `title`.
 - A PDF highlight's locator is the PDF progress locator for its page
   (`href`, `locations.fragments: ["page=N"]`, `locations.position`), the
@@ -312,6 +306,10 @@ draws the same thing, clients follow these conventions:
   displayed upright, measured from its top-left corner. Fractions keep a
   mark in place at any zoom and on any screen. An optional `style` of
   `highlight` (default), `underline` or `strikethrough` says how to draw it.
+  `title` is `"Page N"`. The mark is drawn from the boxes, not found again by
+  its text. Early builds wrote the boxes as `locations.rects` instead, in PDF
+  points from the bottom-left of the page; apps should still read that form
+  when `rects` is missing, and may write it alongside `rects`.
 
 **Collection**, a user-made shelf, also with a client-made UUID. Membership
 is part of the record, so reordering or adding a title means pushing the

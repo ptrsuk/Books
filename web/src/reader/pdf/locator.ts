@@ -66,16 +66,66 @@ export function mergeRects(rects: Rect[]): Rect[] {
   return lines.map(([x, y, width, height]) => [round(x), round(y), round(width), round(height)]);
 }
 
-/** The locator of a highlight on a PDF page (docs/api.md, "Annotation"). */
-export function pdfHighlightLocator(page: number, total: number, text: string, rects: Rect[]): LocatorJson {
-  return { ...pdfLocator(page, total), title: `Page ${page}`, text: { highlight: text }, rects };
+/** A page's size in PDF points, upright. */
+export interface PageSize {
+  width: number;
+  height: number;
 }
 
-/** The boxes of a stored PDF highlight; anything malformed is left out. */
-export function rectsOf(locator: LocatorJson): Rect[] {
-  const rects = (locator as { rects?: unknown }).rects;
-  if (!Array.isArray(rects)) return [];
-  return rects.filter(
-    (rect): rect is Rect => Array.isArray(rect) && rect.length === 4 && rect.every((value) => typeof value === "number" && Number.isFinite(value)),
+/**
+ * The locator of a highlight on a PDF page (docs/api.md, "Annotation").
+ * The boxes are written both ways the apps read them: `rects` as fractions
+ * of the page from its top-left, and `locations.rects` in PDF points from
+ * the page's bottom-left.
+ */
+export function pdfHighlightLocator(
+  page: number,
+  total: number,
+  text: string,
+  rects: Rect[],
+  size: PageSize,
+): LocatorJson {
+  const base = pdfLocator(page, total) as { locations: Record<string, unknown> };
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return {
+    ...base,
+    locations: {
+      ...base.locations,
+      rects: rects.map(([x, y, width, height]) => [
+        round(x * size.width),
+        round((1 - y - height) * size.height),
+        round(width * size.width),
+        round(height * size.height),
+      ]),
+    },
+    title: `Page ${page}`,
+    text: { highlight: text },
+    rects,
+  };
+}
+
+function boxes(value: unknown): Rect[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (rect): rect is Rect =>
+      Array.isArray(rect) && rect.length === 4 && rect.every((each) => typeof each === "number" && Number.isFinite(each)),
   );
+}
+
+/**
+ * The boxes of a stored PDF highlight as fractions of the page from its
+ * top-left, whichever way the app that made it wrote them. Anything
+ * malformed is left out.
+ */
+export function rectsOf(locator: LocatorJson, size?: PageSize): Rect[] {
+  const fractions = boxes((locator as { rects?: unknown }).rects);
+  if (fractions.length > 0) return fractions;
+  const points = boxes((locator as { locations?: { rects?: unknown } }).locations?.rects);
+  if (!size || size.width <= 0 || size.height <= 0) return [];
+  return points.map(([x, y, width, height]) => [
+    x / size.width,
+    1 - (y + height) / size.height,
+    width / size.width,
+    height / size.height,
+  ]);
 }

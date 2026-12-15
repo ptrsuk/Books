@@ -47,9 +47,18 @@ describe("PDF locators", () => {
   });
 
   it("writes and reads a highlight's page and boxes", () => {
-    const locator = pdfHighlightLocator(3, 10, "some words", [[0.1, 0.2, 0.3, 0.02]]);
+    const locator = pdfHighlightLocator(3, 10, "some words", [[0.1, 0.2, 0.3, 0.02]], { width: 600, height: 800 });
     expect(locator).toMatchObject({ href: "publication.pdf", title: "Page 3", text: { highlight: "some words" } });
     expect(rectsOf(locator)).toEqual([[0.1, 0.2, 0.3, 0.02]]);
     expect(rectsOf({ rects: [[1, 2, 3], "x", [0, 0, 1, Number.NaN]] })).toEqual([]);
+    // The same boxes in PDF points from the bottom-left, as the Apple app writes and reads them.
+    expect((locator as { locations: { rects: number[][] } }).locations.rects).toEqual([[60, 624, 180, 16]]);
+  });
+
+  it("reads a highlight written in page points from the bottom-left", () => {
+    const theirs = { href: "publication.pdf", locations: { position: 3, rects: [[60, 624, 180, 16]] } };
+    const [rect] = rectsOf(theirs, { width: 600, height: 800 });
+    expect(rect!.map((value) => Math.round(value * 1000) / 1000)).toEqual([0.1, 0.2, 0.3, 0.02]);
+    expect(rectsOf(theirs)).toEqual([]);
   });
 });

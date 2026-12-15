@@ -297,7 +297,13 @@ export function PdfReader({ work, edition, start, data }: Props) {
       edition_id: edition.id,
       kind: "highlight",
       color,
-      locator: pdfHighlightLocator(selected.page, total, selected.text, selected.rects),
+      locator: pdfHighlightLocator(
+        selected.page,
+        total,
+        selected.text,
+        selected.rects,
+        sizes[selected.page - 1] ?? sizes[0] ?? { width: 612, height: 792 },
+      ),
     });
     window.getSelection()?.removeAllRanges();
     setSelected(null);
@@ -315,7 +321,9 @@ export function PdfReader({ work, edition, start, data }: Props) {
       return highlights.find(
         (annotation) =>
           pageFromLocator(asRow(annotation.locator), total) === number &&
-          rectsOf(annotation.locator).some(([rx, ry, rw, rh]) => px >= rx && px <= rx + rw && py >= ry && py <= ry + rh),
+          rectsOf(annotation.locator, sizes[number - 1]).some(
+            ([rx, ry, rw, rh]) => px >= rx && px <= rx + rw && py >= ry && py <= ry + rh,
+          ),
       );
     }
     return undefined;
@@ -546,7 +554,7 @@ function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total }
               <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} />
             )}
             {byPage.get(number)?.map((annotation) =>
-              rectsOf(annotation.locator).map(([x, y, width, height], index) => (
+              rectsOf(annotation.locator, size).map(([x, y, width, height], index) => (
                 <i
                   key={`${annotation.id}-${index}`}
                   className="pdf-mark"

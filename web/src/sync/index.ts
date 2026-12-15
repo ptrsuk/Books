@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { Annotation, Collection, ProgressRow } from "../api/types";
+import type { Annotation, BookState, Collection, ProgressRow } from "../api/types";
 import { accountKey, getApi, getSession } from "../session";
 import { SyncEngine } from "./engine";
 
@@ -68,4 +68,10 @@ export function useCollections(): Collection[] {
         .sort((a, b) => a.created_at - b.created_at || a.name.localeCompare(b.name)),
     [all],
   );
+}
+
+/** What the user has said about each book, by work. */
+export function useBookStates(): Record<string, BookState> {
+  const sync = getSync();
+  return useSyncExternalStore(sync.states.subscribe, sync.states.get);
 }

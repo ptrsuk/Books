@@ -136,6 +136,14 @@ To try a build the way it is deployed, run the server with
   page happens in that chapter's frame, so the EPUB reader listens there
   too.
 
+- **Reading lists and ratings.** What the reader says of a book (want to
+  read, finished, given up, a rating) is a state row per work, synced like
+  everything else. Which list a book is on comes from that row and the
+  positions together, by the server's rule (`src/library/standing.ts`,
+  `docs/api.md` "Which shelf a book is on"), worked out here so it is right
+  offline. The server's `/api/home` and `/api/search` are not used: the
+  whole library is already in the page.
+
 ## Not here yet
 
 A downloaded book is not refreshed if its file changes on the

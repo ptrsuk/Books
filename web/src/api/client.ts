@@ -1,5 +1,6 @@
 import type {
   Annotation,
+  BookState,
   Collection,
   Device,
   Edition,
@@ -162,9 +163,15 @@ export class Api {
     annotations: Annotation[] = [],
     collections: Collection[] = [],
     sessions: SessionRow[] = [],
+    states: BookState[] = [],
     keepalive = false,
   ) =>
-    this.request<PushResponse>("POST", "/sync/push", { progress, annotations, collections, sessions }, { keepalive });
+    this.request<PushResponse>(
+      "POST",
+      "/sync/push",
+      { progress, annotations, collections, sessions, states },
+      { keepalive },
+    );
   stats = (from: string, today: string) =>
     this.request<ReadingStats>("GET", `/stats?from=${from}&to=${today}&today=${today}`);
   workStats = (workId: string) => this.request<WorkStats>("GET", `/works/${workId}/stats`);

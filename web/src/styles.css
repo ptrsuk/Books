@@ -1158,3 +1158,35 @@ a {
   border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
   background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
+
+/* A book's reading list and rating, on its sheet. */
+.standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 14px;
+}
+.stars {
+  display: flex;
+}
+.stars button {
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  cursor: pointer;
+  border-radius: 8px;
+  line-height: 0;
+}
+.stars .empty {
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.stars .full {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}

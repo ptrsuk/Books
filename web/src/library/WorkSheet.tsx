@@ -10,6 +10,7 @@ import { showToast } from "../ui/toasts";
 import { Cover } from "./Cover";
 import { formatDuration, formatSize, kindLabel } from "./data";
 import { WorkShelves } from "./Shelves";
+import { WorkStanding } from "./Standing";
 
 export function openEdition(edition: Edition) {
   navigate({ name: edition.kind === "audio" ? "listen" : "read", editionId: edition.id });
@@ -155,6 +156,7 @@ export function WorkSheet({ work }: { work: Work }) {
             </div>
           </div>
         </div>
+        <WorkStanding work={work} />
         <WorkShelves work={work} />
         <TimeSpent workId={work.id} />
         {work.description && <p className="description">{stripTags(work.description)}</p>}

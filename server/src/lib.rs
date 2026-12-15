@@ -10,6 +10,7 @@ pub mod error;
 pub mod library;
 pub mod scanner;
 pub mod sync;
+pub mod upload;
 
 use std::{
     collections::HashMap,
@@ -151,7 +152,8 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(health))
         .merge(auth::routes())
         .merge(library::routes())
-        .merge(sync::routes());
+        .merge(sync::routes())
+        .merge(upload::routes());
     if !state.config.cors_origins.is_empty() {
         api = api.layer(cors_layer(&state.config.cors_origins));
     }

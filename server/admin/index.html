@@ -45,6 +45,12 @@
           <button id="scan" hidden>Scan now</button>
           <button id="scan-force" class="plain" hidden>Re-read every file</button>
         </p>
+        <form id="upload-form" class="row" hidden>
+          <input name="files" type="file" multiple required
+                 accept=".epub,.pdf,.m4b,.m4a,.mp3,.flac,.opus,.ogg,.jpg,.jpeg,.png,.json,.opf,.txt">
+          <input name="folder" placeholder="Folder, e.g. Author/Title (optional)">
+          <button>Upload</button>
+        </form>
         <input id="search" type="search" placeholder="Search title, author or series">
         <p id="library-count" class="muted"></p>
         <ul id="works" class="works"></ul>

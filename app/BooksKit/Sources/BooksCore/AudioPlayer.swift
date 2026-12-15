@@ -49,6 +49,65 @@ public final class AudioPlayer {
         }
     }
 
+    /// Hurry through long pauses in the narration.
+    public var skipSilence: Bool = UserDefaults.standard.bool(forKey: "player.skipSilence") {
+        didSet {
+            UserDefaults.standard.set(skipSilence, forKey: "player.skipSilence")
+            if skipSilence {
+                watchCurrentItem()
+            } else {
+                player.currentItem?.audioMix = nil
+                endHurry()
+            }
+        }
+    }
+    /// How much listening time skipping pauses has saved since the app started.
+    public private(set) var silenceSavedMs: Int64 = 0
+    @ObservationIgnored private var hurryingSince: Date?
+    @ObservationIgnored private var hurryRate: Float = 1
+
+    /// For tests, which must not be heard.
+    var volume: Float {
+        get { player.volume }
+        set { player.volume = newValue }
+    }
+
+    /// The speed used to get through a pause.
+    static func hurryRate(for rate: Float) -> Float { min(max(rate * 3, 3), 4) }
+
+    private func watchCurrentItem() {
+        guard skipSilence, let item = player.currentItem else { return }
+        let watcher = SilenceWatcher { [weak self, weak item] quiet in
+            Task { @MainActor in
+                guard let self, let item, self.player.currentItem === item else { return }
+                quiet ? self.beginHurry() : self.endHurry()
+            }
+        }
+        Task { [weak self, weak item] in
+            guard let item else { return }
+            let mix = await watcher.mix(for: item.asset)
+            guard let self, self.skipSilence, self.player.currentItem === item else { return }
+            item.audioMix = mix
+        }
+    }
+
+    private func beginHurry() {
+        guard skipSilence, isPlaying, hurryingSince == nil else { return }
+        hurryRate = Self.hurryRate(for: rate)
+        hurryingSince = Date()
+        player.rate = hurryRate
+    }
+
+    private func endHurry() {
+        guard let since = hurryingSince else { return }
+        hurryingSince = nil
+        // Each second spent hurrying covered hurryRate seconds of the book
+        // instead of rate seconds; the difference, at the listener's speed.
+        let spent = Date().timeIntervalSince(since)
+        silenceSavedMs += Int64(spent * Double(hurryRate - rate) / Double(max(rate, 0.1)) * 1000)
+        if isPlaying { player.rate = rate }
+    }
+
     public static let rates: [Float] = [0.75, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3]
     public static let skipBackSeconds: Double = 15
     public static let skipForwardSeconds: Double = 30
@@ -231,6 +290,8 @@ public final class AudioPlayer {
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .timeDomain
             player.replaceCurrentItem(with: item)
+            hurryingSince = nil
+            watchCurrentItem()
         }
         positionMs = target
         player.seek(to: local, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -253,6 +314,7 @@ public final class AudioPlayer {
 
     public func pause() {
         wantsToPlay = false
+        endHurry()
         player.pause()
         saveProgress()
     }

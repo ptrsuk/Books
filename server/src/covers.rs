@@ -28,25 +28,35 @@ fn encode_jpeg(image: &DynamicImage, max: u32, quality: u8) -> anyhow::Result<Ve
     Ok(out.into_inner())
 }
 
-pub fn store_image(
-    covers_dir: &Path,
-    edition_id: &str,
-    image: &DynamicImage,
-) -> anyhow::Result<()> {
+/// A cover ready to be written: the full-size JPEG and its thumbnail.
+pub struct Rendered {
+    full: Vec<u8>,
+    thumb: Vec<u8>,
+}
+
+/// Scale and encode a cover. This is the expensive part, kept apart from
+/// storing so that scans can do it on several threads.
+pub fn render(image: &DynamicImage) -> anyhow::Result<Rendered> {
+    Ok(Rendered {
+        full: encode_jpeg(image, FULL_MAX, 88)?,
+        thumb: encode_jpeg(image, THUMB_MAX, 82)?,
+    })
+}
+
+/// Decode cover bytes in any supported format and render them.
+pub fn render_bytes(bytes: &[u8]) -> anyhow::Result<Rendered> {
+    render(&image::load_from_memory(bytes).context("decoding cover image")?)
+}
+
+pub fn store(covers_dir: &Path, edition_id: &str, cover: &Rendered) -> anyhow::Result<()> {
     fs::create_dir_all(covers_dir)?;
-    for (thumb, max, quality) in [(false, FULL_MAX, 88), (true, THUMB_MAX, 82)] {
+    for (thumb, bytes) in [(false, &cover.full), (true, &cover.thumb)] {
         let path = cover_path(covers_dir, edition_id, thumb);
         let tmp = path.with_extension("tmp");
-        fs::write(&tmp, encode_jpeg(image, max, quality)?)?;
+        fs::write(&tmp, bytes)?;
         fs::rename(&tmp, &path)?;
     }
     Ok(())
-}
-
-/// Decode cover bytes in any supported format and store them.
-pub fn store_bytes(covers_dir: &Path, edition_id: &str, bytes: &[u8]) -> anyhow::Result<()> {
-    let image = image::load_from_memory(bytes).context("decoding cover image")?;
-    store_image(covers_dir, edition_id, &image)
 }
 
 pub fn remove(covers_dir: &Path, edition_id: &str) {
@@ -63,7 +73,7 @@ mod tests {
     fn stores_full_and_thumbnail() {
         let dir = tempfile::tempdir().unwrap();
         let image = DynamicImage::new_rgb8(1000, 2000);
-        store_image(dir.path(), "abc", &image).unwrap();
+        store(dir.path(), "abc", &render(&image).unwrap()).unwrap();
         let full = image::open(cover_path(dir.path(), "abc", false)).unwrap();
         let thumb = image::open(cover_path(dir.path(), "abc", true)).unwrap();
         assert_eq!((full.width(), full.height()), (800, 1600));
@@ -74,7 +84,6 @@ mod tests {
 
     #[test]
     fn rejects_garbage() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(store_bytes(dir.path(), "abc", b"not an image").is_err());
+        assert!(render_bytes(b"not an image").is_err());
     }
 }

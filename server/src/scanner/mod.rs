@@ -6,6 +6,7 @@ pub mod extract;
 pub mod naming;
 pub mod sidecar;
 
+use futures_util::StreamExt;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -271,6 +272,8 @@ struct Prepared {
     title: String,
     authors: Vec<String>,
     meta: Extracted,
+    /// Already scaled and encoded, so storing it is only a file write.
+    cover: Option<covers::Rendered>,
 }
 
 /// Blocking: read one candidate's metadata and fingerprint.
@@ -311,12 +314,22 @@ fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prep
     } else {
         meta.authors.clone()
     };
+    let cover = meta.cover.take().and_then(|cover| {
+        let rendered = match &cover {
+            Cover::Encoded(bytes) => covers::render_bytes(bytes),
+            Cover::Decoded(image) => covers::render(image),
+        };
+        rendered
+            .inspect_err(|e| tracing::warn!("cover of {}: {e:#}", candidate.path.display()))
+            .ok()
+    });
     Ok(Prepared {
         candidate,
         hash,
         title,
         authors,
         meta,
+        cover,
     })
 }
 
@@ -447,13 +460,9 @@ async fn apply(
         }
     };
 
-    let has_cover = match &p.meta.cover {
+    let has_cover = match &p.cover {
         Some(cover) => {
-            let dir = state.config.covers_dir();
-            let stored = match cover {
-                Cover::Encoded(bytes) => covers::store_bytes(&dir, &edition_id, bytes),
-                Cover::Decoded(image) => covers::store_image(&dir, &edition_id, image),
-            };
+            let stored = covers::store(&state.config.covers_dir(), &edition_id, cover);
             if let Err(e) = &stored {
                 tracing::warn!("cover of {path}: {e:#}");
             }
@@ -610,6 +619,8 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
         }
         summary.found += candidates.len();
 
+        // Sort out what needs reading at all; an unchanged file costs nothing.
+        let mut to_read = Vec::new();
         for candidate in candidates {
             let path = candidate.path.to_string_lossy().into_owned();
             let existing = by_path.remove(&path);
@@ -628,10 +639,28 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
                     continue;
                 }
             }
-            let pdfium = state.config.pdfium_lib_path.clone();
-            let prepared = tokio::task::spawn_blocking(move || prepare(candidate, pdfium)).await?;
+            to_read.push((path, candidate, existing.map(|e| e.0)));
+        }
+
+        // Reading metadata and covers is the slow part, so several files are
+        // read at once; results are stored one by one, in the same order.
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
+        let pdfium = state.config.pdfium_lib_path.clone();
+        let mut prepared = futures_util::stream::iter(to_read)
+            .map(|(path, candidate, existing)| {
+                let pdfium = pdfium.clone();
+                async move {
+                    let result = tokio::task::spawn_blocking(move || prepare(candidate, pdfium))
+                        .await
+                        .map_err(anyhow::Error::from)
+                        .and_then(|r| r);
+                    (path, existing, result)
+                }
+            })
+            .buffered(workers);
+        while let Some((path, existing, prepared)) = prepared.next().await {
             let result = match prepared {
-                Ok(p) => apply(state, p, existing.map(|e| e.0)).await,
+                Ok(p) => apply(state, p, existing).await,
                 Err(e) => Err(e),
             };
             match result {

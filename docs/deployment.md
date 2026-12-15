@@ -149,6 +149,29 @@ same environment variables. See [server/README.md](../server/README.md). For
 the web reader, run `npm ci && npm run build` in `web/` and set `WEB_DIR` to
 `web/dist`.
 
+## Large libraries
+
+Measured in December 2026 on a 4-core cloud machine with a made-up library
+of 25,000 titles (20,000 EPUBs, 4,000 multi-file audiobooks, 1,000 PDFs;
+`tools/synth-library/gen.py` makes one):
+
+| | |
+| --- | --- |
+| First scan | 101 s (about 250 titles a second) |
+| Later scans with nothing changed | 1 s |
+| One page of the library (50 titles), any sort, search or filter | 0.02 to 0.07 s |
+| The whole library in one request | 1.2 s, 25 MB: apps should page |
+| Storing 20,000 reading positions | 5 s |
+| Storing 100,000 highlights | 30 s |
+| A new device pulling those 120,000 rows | 24 s |
+| A pull with nothing new, or one position update | under 0.01 s |
+| Memory | about 150 MB during the scan |
+| Database | 86 MB for the library, 177 MB with the positions and highlights |
+
+Real books are bigger than the made-up ones, so a first scan of real files
+is slower (covers are larger, and audio files on a hard disk take time to
+open); the other figures do not depend on file size.
+
 ## Backups
 
 Everything worth keeping is in `/config`. The server also writes a consistent

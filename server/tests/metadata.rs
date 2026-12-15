@@ -221,6 +221,8 @@ async fn editions_can_be_regrouped_by_hand() {
         .unwrap()
         .to_string();
     let path = format!("/api/editions/{folder_audio}/work");
+    let own_authors = work(&list, "Folder Audiobook")["authors"].clone();
+    assert_ne!(own_authors, work(&list, "The Test Audiobook")["authors"]);
 
     // Attach the folder audiobook to the other work; its old work disappears.
     let moved = server
@@ -255,6 +257,10 @@ async fn editions_can_be_regrouped_by_hand() {
         .json();
     assert_eq!(split["editions"].as_array().unwrap().len(), 1);
     assert_ne!(split["id"], target.as_str());
+    // It is named by its own files, not by the work it was taken out of.
+    assert_eq!(split["title"], "Folder Audiobook");
+    assert_eq!(split["authors"], own_authors);
+    assert_eq!(split["sort_title"], "folder audiobook");
     let new_work = split["id"].as_str().unwrap();
     server
         .call(

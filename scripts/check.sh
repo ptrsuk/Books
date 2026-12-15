@@ -37,9 +37,10 @@ web() {
 together() {
     cd "$root/server"
     say "together: build the server"; cargo build --locked
-    if [ ! -f "$root/web/dist/index.html" ]; then
-        cd "$root/web"; npm ci; npx vite build
-    fi
+    # Always rebuilt: an old build of the web reader fails tests written for
+    # the new one.
+    cd "$root/web"
+    say "together: build the web reader"; npm ci; npx vite build
     cd "$root/e2e"
     say "together: install"; npm ci
     say "together: run"; npm test -- --trace off

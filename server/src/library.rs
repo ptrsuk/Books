@@ -1100,11 +1100,23 @@ async fn move_edition(
     Path(id): Path<String>,
     Json(body): Json<MoveIn>,
 ) -> ApiResult<Json<WorkOut>> {
-    let (old_work_id,): (String,) = sqlx::query_as("SELECT work_id FROM edition WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let (old_work_id, path): (String, String) =
+        sqlx::query_as("SELECT work_id, path FROM edition WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    // A book split out on its own is named by its own file, not by the
+    // work it was wrongly filed under.
+    let own = match &body.work_id {
+        Some(_) => None,
+        None => crate::scanner::own_details(&state, &path)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("reading {path} for its own details: {e:#}");
+                None
+            }),
+    };
     let now = crate::now_ms();
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let target = match body.work_id {
@@ -1119,21 +1131,49 @@ async fn move_edition(
             work_id
         }
         None => {
-            // A copy of the old work's details under a key no scan will match.
+            // Under a key no scan will match, so it stays a work of its own.
             let new_id = crate::new_id();
-            sqlx::query(
-                "INSERT INTO work (id, title, sort_title, authors, series, series_index,
-                                   description, language, match_key, locked, created_at, updated_at)
-                 SELECT ?, title, sort_title, authors, series, series_index, description,
-                        language, ?, 1, ?, ? FROM work WHERE id = ?",
-            )
-            .bind(&new_id)
-            .bind(format!("manual|{new_id}"))
-            .bind(now)
-            .bind(now)
-            .bind(&old_work_id)
-            .execute(&mut *tx)
-            .await?;
+            match own {
+                Some(own) => {
+                    sqlx::query(
+                        "INSERT INTO work (id, title, sort_title, authors, series, series_index,
+                                           description, language, match_key, locked,
+                                           created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                    )
+                    .bind(&new_id)
+                    .bind(&own.title)
+                    .bind(crate::scanner::naming::sort_title(&own.title))
+                    .bind(serde_json::to_string(&own.authors).unwrap_or_else(|_| "[]".into()))
+                    .bind(&own.series)
+                    .bind(own.series_index)
+                    .bind(&own.description)
+                    .bind(&own.language)
+                    .bind(format!("manual|{new_id}"))
+                    .bind(now)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                // The file cannot be read just now: a copy of the old
+                // work's details, to be corrected by hand.
+                None => {
+                    sqlx::query(
+                        "INSERT INTO work (id, title, sort_title, authors, series, series_index,
+                                           description, language, match_key, locked,
+                                           created_at, updated_at)
+                         SELECT ?, title, sort_title, authors, series, series_index, description,
+                                language, ?, 1, ?, ? FROM work WHERE id = ?",
+                    )
+                    .bind(&new_id)
+                    .bind(format!("manual|{new_id}"))
+                    .bind(now)
+                    .bind(now)
+                    .bind(&old_work_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
             new_id
         }
     };

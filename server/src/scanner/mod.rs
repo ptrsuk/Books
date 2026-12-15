@@ -774,6 +774,51 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
     Ok(pairs.len())
 }
 
+/// What a book's own file says about it.
+pub struct OwnDetails {
+    pub title: String,
+    pub authors: Vec<String>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
+    pub description: Option<String>,
+    pub language: Option<String>,
+}
+
+/// Read one edition's file again, as a scan would, for the details a work
+/// made from it alone should carry. `None` when the file is no longer where
+/// the library has it.
+pub async fn own_details(
+    state: &AppState,
+    edition_path: &str,
+) -> anyhow::Result<Option<OwnDetails>> {
+    let roots = state.config.library_dirs.clone();
+    let pdfium = state.config.pdfium_lib_path.clone();
+    let wanted = PathBuf::from(edition_path);
+    tokio::task::spawn_blocking(move || {
+        for root in roots {
+            if !wanted.starts_with(&root) {
+                continue;
+            }
+            // Found the way a scan finds it, so that folder audiobooks,
+            // sidecar files and names taken from folders all come out the same.
+            let Some(candidate) = discover(&root).into_iter().find(|c| c.path == wanted) else {
+                continue;
+            };
+            let p = prepare(candidate, pdfium)?;
+            return Ok(Some(OwnDetails {
+                title: p.title,
+                authors: p.authors,
+                series: p.meta.series,
+                series_index: p.meta.series_index,
+                description: p.meta.description,
+                language: p.meta.language,
+            }));
+        }
+        Ok(None)
+    })
+    .await?
+}
+
 /// Fold the work `gone` into the work `keep`: its editions move over, its
 /// details fill any gaps, and what people said about it (collections,
 /// shelves, ratings) follows unless they have already said something about

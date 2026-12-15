@@ -225,11 +225,13 @@ async fn a_pair_split_by_hand_stays_split_and_collections_follow_a_join() {
         )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
-    assert_eq!(shelf(&server, &token).await, ["Emma: audio", "Emma: epub"]);
+    // The audiobook is a title of its own again, under its own name.
+    let apart = ["Emma: A Novel: audio", "Emma: epub"];
+    assert_eq!(shelf(&server, &token).await, apart);
     let summary = server.scan().await;
     assert_eq!(summary.paired, 0);
     scanner::scan(&server.state, true).await.unwrap();
-    assert_eq!(shelf(&server, &token).await, ["Emma: audio", "Emma: epub"]);
+    assert_eq!(shelf(&server, &token).await, apart);
 }
 
 #[tokio::test]

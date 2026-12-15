@@ -55,57 +55,6 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   return undefined;
 }
 
-/**
- * Firefox will not answer some questions about a chapter frame that is not
- * being shown at that moment: `getComputedStyle` gives null, and reading
- * `innerWidth` throws. Readium asks both while changing chapter and does not
- * expect either, which stops it before it reports the new position, so the
- * place is never saved. Give plain answers instead.
- */
-function steadyFrame(frame: Window) {
-  const real = frame.getComputedStyle.bind(frame);
-  const plain = {
-    // Readium asks how many columns a screen has; one is the safe answer.
-    getPropertyValue: (name: string) => (name === "column-count" ? "1" : ""),
-  } as unknown as CSSStyleDeclaration;
-  try {
-    frame.getComputedStyle = (element: Element, pseudo?: string | null) => {
-      try {
-        return real(element, pseudo) ?? plain;
-      } catch {
-        return plain;
-      }
-    };
-  } catch {
-    // A browser that will not let it be replaced does not need it.
-  }
-  for (const [name, side] of [
-    ["innerWidth", "clientWidth"],
-    ["innerHeight", "clientHeight"],
-  ] as const) {
-    try {
-      const own = Object.getOwnPropertyDescriptor(frame, name);
-      const read = own?.get;
-      if (!own || !read) continue;
-      Object.defineProperty(frame, name, {
-        configurable: true,
-        enumerable: own.enumerable,
-        set: own.set,
-        // The frame fills its element, so that is its size when it will not say.
-        get: () => {
-          try {
-            return read.call(frame) as number;
-          } catch {
-            return frame.frameElement?.[side] ?? 0;
-          }
-        },
-      });
-    } catch {
-      // As above.
-    }
-  }
-}
-
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
@@ -267,7 +216,6 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
-        steadyFrame(frame);
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         frame.addEventListener("keydown", onKey);
         for (const other of frames.current) if (other.closed) frames.current.delete(other);

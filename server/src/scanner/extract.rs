@@ -146,6 +146,12 @@ pub fn quick_hash_many(paths: &[PathBuf]) -> anyhow::Result<String> {
 pub fn extract_epub(path: &Path) -> anyhow::Result<Extracted> {
     let mut doc = epub::doc::EpubDoc::new(path)
         .map_err(|e| anyhow::anyhow!("reading EPUB {}: {e}", path.display()))?;
+    // A package that lists nothing to read opens as a blank book.
+    anyhow::ensure!(
+        !doc.spine.is_empty(),
+        "reading EPUB {}: it has no chapters",
+        path.display()
+    );
     let value =
         |doc: &epub::doc::EpubDoc<_>, key: &str| doc.mdata(key).and_then(|m| clean(&m.value));
 

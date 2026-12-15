@@ -28,6 +28,40 @@ async fn problems_by_title(server: &TestServer, token: &str) -> Vec<(String, Str
     out
 }
 
+/// A well-formed EPUB whose package lists nothing to read.
+fn write_hollow_epub(dest: &std::path::Path) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(fs::File::create(dest).unwrap());
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut add = |name: &str, data: &str| {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(data.as_bytes()).unwrap();
+    };
+    add("mimetype", "application/epub+zip");
+    add(
+        "META-INF/container.xml",
+        r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#,
+    );
+    add(
+        "content.opf",
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Hollow Book</dc:title>
+    <dc:language>en</dc:language>
+    <dc:identifier id="id">urn:uuid:0d0f3f0e-6a0a-4c57-9b3e-2f3a8a0b7c00</dc:identifier>
+  </metadata>
+  <manifest/>
+  <spine/>
+</package>"#,
+    );
+    zip.finish().unwrap();
+}
+
 #[tokio::test]
 async fn unusable_files_are_listed_and_marked() {
     let server = TestServer::new().await;
@@ -39,6 +73,7 @@ async fn unusable_files_are_listed_and_marked() {
     fs::write(root.join("Cut Short.epub"), &good[..good.len() / 3]).unwrap();
     fs::write(root.join("Empty Book.epub"), b"").unwrap();
     fs::write(root.join("Not A Book.epub"), b"just some text").unwrap();
+    write_hollow_epub(&root.join("Hollow Book.epub"));
     fs::write(root.join("Empty Paper.pdf"), b"").unwrap();
     fs::write(root.join("Web Page.pdf"), b"<html>not found</html>").unwrap();
     fs::write(root.join("Empty Listen.m4b"), b"").unwrap();
@@ -70,6 +105,7 @@ async fn unusable_files_are_listed_and_marked() {
             expect("Empty Paper", "pdf", unreadable()),
             expect("Good Book", "epub", Value::Null),
             expect("Half There", "audio", Value::from("damaged")),
+            expect("Hollow Book", "epub", unreadable()),
             expect("Not A Book", "epub", unreadable()),
             expect("Web Page", "pdf", unreadable()),
         ]
@@ -79,7 +115,7 @@ async fn unusable_files_are_listed_and_marked() {
     assert_eq!(list.status, StatusCode::OK);
     let list = list.json();
     let rows = list["problems"].as_array().unwrap();
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 8);
     assert!(rows[0]["path"]
         .as_str()
         .unwrap()
@@ -96,5 +132,5 @@ async fn unusable_files_are_listed_and_marked() {
         "{found:?}"
     );
     let list = server.get("/api/library/problems", &token).await.json();
-    assert_eq!(list["problems"].as_array().unwrap().len(), 6);
+    assert_eq!(list["problems"].as_array().unwrap().len(), 7);
 }

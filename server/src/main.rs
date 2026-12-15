@@ -141,9 +141,10 @@ async fn backup_now(dest: Option<&String>) -> anyhow::Result<()> {
     anyhow::ensure!(live.exists(), "there is no database at {}", live.display());
     let dest = match dest {
         Some(path) => std::path::PathBuf::from(path),
-        None => config
-            .backups_dir()
-            .join(format!("manual-{}.db", books_server::now_ms())),
+        None => config.backups_dir().join(format!(
+            "manual-{}.db",
+            books_server::stamp(books_server::now_ms(), true)
+        )),
     };
     anyhow::ensure!(
         !dest.exists(),

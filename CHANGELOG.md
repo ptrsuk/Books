@@ -30,7 +30,8 @@ Nothing has been released yet. The first release will contain:
   and `304 Not Modified` for library pages and book details.
 - An optional OPDS catalogue for e-readers and other reading apps.
 - Optional KOReader progress sync: KOReader devices keep their place with a
-  Books account, and with the Books apps for books in the library.
+  Books account, and with the Books apps for books in the library,
+  matched by content or by file name.
 - An admin page, optional uploads, an optional Audiobookshelf-compatible
   progress API, daily database snapshots with backup and restore commands.
 - Docker image for amd64 and arm64, a Docker Compose file and an Unraid

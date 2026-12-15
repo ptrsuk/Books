@@ -306,8 +306,8 @@ There are two things to keep safe:
 ### What the server does by itself
 
 Once a day it writes a consistent copy of the database to
-`/config/backups/books-NNNNNN.db` (the number is the day, so newer files sort
-last) and keeps the newest seven; `BACKUP_KEEP` changes how many. These
+`/config/backups/books-2026-12-15.db` (named by the day, in UTC) and keeps
+the newest seven; `BACKUP_KEEP` changes how many. These
 protect against a damaged database or a mistake, but they sit on the same
 disk: include `/config` in your normal backups as well. Copying a snapshot
 from `backups` is always safe. Copying the live `books.db` while the server
@@ -318,7 +318,7 @@ runs is not, unless `books.db-wal` is copied in the same instant.
 - On the admin page, under "Backup", press "Download a backup"
   (`GET /api/backup` for scripts, administrators only).
 - Or on the server: `docker compose exec books books-server backup`, which
-  writes `/config/backups/manual-<time>.db`. Give a path to write elsewhere:
+  writes `/config/backups/manual-<date>-<time>.db`. Give a path to write elsewhere:
   `books-server backup /config/before-upgrade.db`. The server may be running.
 
 A backup holds every account's password hash and reading history. Keep it as
@@ -331,7 +331,7 @@ private as the server.
    `/config`):
 
    ```sh
-   docker compose run --rm books books-server restore /config/backups/books-020437.db
+   docker compose run --rm books books-server restore /config/backups/books-2026-12-15.db
    ```
 
 3. Start it again: `docker compose start books`.

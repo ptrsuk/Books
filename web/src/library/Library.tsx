@@ -7,6 +7,7 @@ import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
 import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
+import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
 import { ShelfBar } from "./Shelves";
 import { STATUS_LABEL, standingOf } from "./standing";
@@ -100,6 +101,13 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // The newest arrivals, once the library is big enough for that to say something.
+  const recent = useMemo(
+    () =>
+      library.works.length < 8 ? [] : [...library.works].sort((a, b) => b.created_at - a.created_at).slice(0, 12),
+    [library.works],
+  );
+
   const openWork = openWorkId ? library.works.find((work) => work.id === openWorkId) : undefined;
   const loadingFirst = library.loading && library.works.length === 0;
 
@@ -128,32 +136,80 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
 
       <main className="page">
         {continuing.length > 0 && !search && (
-          <section aria-label="Continue">
-            <h2 className="section-title">Continue</h2>
-            <div className="shelf">
-              {continuing.map(({ row, found }) => (
-                <button
-                  key={row.edition_id}
-                  className="continue-card glass"
-                  onClick={() => openEdition(found!.edition)}
-                >
+          <section aria-label="Continue" className="home-continue">
+            {(() => {
+              const { row, found } = continuing[0]!;
+              const audio = found!.edition.kind === "audio";
+              return (
+                <button className="hero glass" onClick={() => openEdition(found!.edition)}>
                   <Cover work={found!.work} />
                   <span className="meta">
-                    <span className="kind">
-                      {found!.edition.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
-                      {found!.edition.kind === "audio" ? "Keep listening" : "Keep reading"}
-                    </span>
+                    <span className="kind">{audio ? "Keep listening" : "Keep reading"}</span>
                     <span className="title">{found!.work.title}</span>
                     <span className="author">{found!.work.authors.join(", ")}</span>
-                    <span className="meter" aria-label={`${Math.round(row.percent * 100)}% done`}>
-                      <i style={{ width: `${row.percent * 100}%` }} />
+                    <span className="go">
+                      <span className="pill">
+                        {audio ? <HeadphonesIcon /> : <BookIcon />}
+                        {audio ? "Listen" : "Read"}
+                      </span>
+                      <span className="meter" aria-label={`${Math.round(row.percent * 100)}% done`}>
+                        <i style={{ width: `${row.percent * 100}%` }} />
+                      </span>
+                      <span className="percent" aria-hidden="true">
+                        {Math.round(row.percent * 100)}%
+                      </span>
                     </span>
                   </span>
+                </button>
+              );
+            })()}
+            {continuing.length > 1 && (
+              <>
+                <h2 className="section-title">Continue</h2>
+                <div className="shelf covers">
+                  {continuing.slice(1).map(({ row, found }) => (
+                    <button
+                      key={row.edition_id}
+                      className="shelf-book"
+                      aria-label={`${found!.work.title}, ${Math.round(row.percent * 100)}% done`}
+                      onClick={() => openEdition(found!.edition)}
+                    >
+                      <Cover work={found!.work} square={false} />
+                      <span className="kind-badge" aria-hidden="true">
+                        {found!.edition.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
+                      </span>
+                      <span className="meter">
+                        <i style={{ width: `${row.percent * 100}%` }} />
+                      </span>
+                      <span className="percent">{Math.round(row.percent * 100)}%</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
+        {recent.length > 0 && !search && (
+          <section aria-label="Recently added">
+            <h2 className="section-title">Recently added</h2>
+            <div className="shelf covers">
+              {recent.map((work) => (
+                <button
+                  key={work.id}
+                  className="shelf-book"
+                  onClick={() => navigate({ name: "work", workId: work.id })}
+                >
+                  <Cover work={work} square={false} />
+                  <span className="title">{work.title}</span>
+                  <span className="author">{work.authors.join(", ")}</span>
                 </button>
               ))}
             </div>
           </section>
         )}
+
+        {!search && (continuing.length > 0 || recent.length > 0) && <h2 className="section-title">All books</h2>}
 
         <ShelfBar selected={shelf} onSelect={setShelfId} />
 

@@ -1,0 +1,153 @@
+/* The top of the library: what is being read, and what has just arrived.
+   Laid out like the iPhone app's Home. */
+.home-continue {
+  display: grid;
+}
+.hero {
+  display: grid;
+  grid-template-columns: clamp(92px, 26vw, 132px) 1fr;
+  gap: clamp(14px, 3vw, 24px);
+  align-items: center;
+  width: min(680px, 100%);
+  padding: clamp(12px, 2.4vw, 18px);
+  margin-bottom: 26px;
+  border-radius: 28px;
+  text-align: left;
+  /* A little of the accent in the glass, as the app tints this card. */
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, var(--glass)), var(--glass) 70%);
+  transition: transform 0.18s ease;
+}
+.hero:hover {
+  transform: translateY(-2px);
+}
+.hero .cover {
+  border-radius: 12px;
+}
+.hero .meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.hero .kind {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.hero .title {
+  font: 600 clamp(19px, 3.2vw, 26px) / 1.2 var(--font-title);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hero .author {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hero .go {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.hero .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  flex: none;
+}
+.hero .pill svg {
+  width: 18px;
+  height: 18px;
+}
+.hero .meter {
+  flex: 1;
+  max-width: 160px;
+  margin: 0;
+}
+.hero .percent,
+.shelf-book .percent {
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row of covers that scrolls sideways. */
+.shelf.covers {
+  grid-auto-columns: clamp(104px, 28vw, 150px);
+  gap: clamp(14px, 2.4vw, 22px);
+  align-items: start;
+}
+.shelf-book {
+  position: relative;
+  display: grid;
+  gap: 7px;
+  text-align: left;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+.shelf-book .cover {
+  transition: transform 0.2s ease;
+}
+.shelf-book:hover .cover {
+  transform: translateY(-3px);
+}
+.shelf-book .meter {
+  margin: 2px 0 0;
+}
+.shelf-book .title {
+  font-weight: 620;
+  font-size: 14px;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.shelf-book .author {
+  font-size: 13px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Whether it is the book or the audiobook that carries on, in the cover's corner. */
+.shelf-book .kind-badge {
+  position: absolute;
+  right: 8px;
+  /* The cover is 2:3 of the column's width; the badge sits inside its foot. */
+  top: calc(150cqw - 40px);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #1c1c1e;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.shelf-book {
+  container-type: inline-size;
+}
+.shelf-book .kind-badge svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Titles under covers, and on a book's own page, in the serif too. */
+.work-head h2 {
+  font-family: var(--font-title);
+  font-weight: 600;
+  letter-spacing: 0;
+}

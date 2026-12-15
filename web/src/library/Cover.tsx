@@ -3,16 +3,22 @@ import type { Work } from "../api/types";
 import { getApi } from "../session";
 import { BookIcon, HeadphonesIcon, DownloadedIcon } from "../ui/icons";
 
+// Cloth-binding colours for books with no cover of their own, top to bottom.
 const GRADIENTS = [
-  ["#ff9f0a", "#ff375f"],
-  ["#5e5ce6", "#bf5af2"],
-  ["#0a84ff", "#5ac8fa"],
-  ["#30b0c7", "#34c759"],
-  ["#ff6482", "#bf5af2"],
-  ["#8e8e93", "#48484a"],
-  ["#ac8e68", "#6e5a3c"],
-  ["#32ade6", "#5856d6"],
+  ["#6f8f5d", "#3f5a36"],
+  ["#8f7658", "#5c4631"],
+  ["#8a5674", "#59304c"],
+  ["#87514d", "#5a2f2d"],
+  ["#587f8f", "#2f4d5a"],
+  ["#5d6a9a", "#353d66"],
+  ["#9a7b45", "#66501f"],
+  ["#6a6a72", "#3c3c44"],
 ];
+
+/** The colour a book is known by when it has no cover: used by the player's backdrop too. */
+export function coverColour(work: Work): string {
+  return GRADIENTS[hash(work.id) % GRADIENTS.length]![0]!;
+}
 
 function hash(text: string): number {
   let h = 0;
@@ -45,7 +51,7 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
       {url ? (
         <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       ) : (
-        <span className="placeholder" style={{ background: `linear-gradient(150deg, ${from}, ${to})` }}>
+        <span className="placeholder" style={{ background: `linear-gradient(180deg, ${from}, ${to})` }}>
           <b>{work.title}</b>
           <small>{work.authors[0] ?? ""}</small>
         </span>

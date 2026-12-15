@@ -1,9 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { installFonts } from "./reader/fonts";
 import "./styles.css";
 import "./reader/reader.css";
 import "./player/player.css";
+
+// Book titles use the bundled reading serif; the file is fetched when first shown.
+installFonts();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

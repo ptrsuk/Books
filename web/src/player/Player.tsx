@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { alignmentFor, openBookAt, toBook, type Alignment } from "../align";
-import { Cover } from "../library/Cover";
+import { Cover, coverColour } from "../library/Cover";
 import { formatClock, formatDuration } from "../library/data";
 import { goBack, navigate } from "../router";
 import { getApi } from "../session";
@@ -133,7 +133,11 @@ export default function Player({ editionId }: { editionId: string }) {
 
   return (
     <div className="player">
-      {cover && <div className="player-backdrop" style={{ backgroundImage: `url("${cover}")` }} />}
+      {/* The screen takes its colour from the cover, or from the cloth of a drawn one. */}
+      <div
+        className="player-backdrop"
+        style={cover ? { backgroundImage: `url("${cover}")` } : { background: coverColour(work) }}
+      />
       <header className="player-top">
         <button className="icon-button glass" aria-label="Back to the library" onClick={goBack}>
           <ChevronDownIcon />

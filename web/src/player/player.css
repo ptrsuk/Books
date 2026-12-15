@@ -338,3 +338,58 @@ input[type="range"]::-moz-range-thumb {
   width: 17px;
   height: 17px;
 }
+
+/* Closer to the iPhone app's player: colour from the cover fading down the
+   screen, a pale round play button, the accent along the scrubber. */
+.player-backdrop {
+  inset: -80px -80px 35%;
+  opacity: 0.6;
+  -webkit-mask-image: linear-gradient(#000 35%, transparent);
+  mask-image: linear-gradient(#000 35%, transparent);
+}
+.play-button {
+  width: 84px;
+  height: 84px;
+  background: var(--glass-strong);
+  color: var(--text);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-shadow);
+}
+.player input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, var(--accent) var(--fill), var(--fill-strong) var(--fill));
+}
+.player input[type="range"]::-moz-range-progress {
+  background: var(--accent);
+}
+.player input[type="range"]::-webkit-slider-thumb {
+  width: 30px;
+  height: 20px;
+  margin-top: -7px;
+  border-radius: 10px;
+}
+.player input[type="range"]::-moz-range-thumb {
+  width: 30px;
+  height: 20px;
+  border-radius: 10px;
+}
+.player-panel {
+  /* A long title is cut short rather than widening the panel past the screen. */
+  grid-template-columns: minmax(0, 1fr);
+}
+.player-titles h1 {
+  font-family: var(--font-title);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+@media (max-width: 430px) {
+  /* The three tools stay on one line on a phone. */
+  .player-panel {
+    padding-inline: 16px;
+  }
+  .player-tools {
+    gap: 6px;
+  }
+  .player-tools .button.small {
+    padding-inline: 12px;
+  }
+}

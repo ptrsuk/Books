@@ -19,7 +19,10 @@ extension Image {
 
 enum ThisDevice {
     @MainActor static var name: String {
-        #if canImport(UIKit)
+        #if targetEnvironment(macCatalyst)
+        // UIDevice calls a Mac "iPad" here.
+        return "Mac"
+        #elseif canImport(UIKit)
         return UIDevice.current.name
         #else
         return Host.current().localizedName ?? "Mac"
@@ -27,7 +30,7 @@ enum ThisDevice {
     }
 
     @MainActor static var platform: String {
-        #if os(macOS)
+        #if os(macOS) || targetEnvironment(macCatalyst)
         return "macos"
         #else
         return UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"

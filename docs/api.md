@@ -320,7 +320,9 @@ restores the files' own metadata).
 
 `PUT /api/editions/{id}/work` with `{"work_id": "<work>"}` attaches an
 edition to another work, for example an audiobook whose title differs from
-its ebook's. `{"work_id": null}` splits it out into a new work of its own.
+its ebook's. `{"work_id": null}` splits it out into a new work of its own. That work
+takes its title, author, series and description from the edition's own
+file, as a scan would have read them.
 Returns the work the edition now belongs to. The edition stays where it was
 put through later scans; `DELETE /api/editions/{id}/work` lets the scanner
 group it again.

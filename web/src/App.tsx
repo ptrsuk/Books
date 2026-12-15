@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import "./appearance";
 import { SignIn } from "./auth/SignIn";
 import { Library } from "./library/Library";
+import { Notes } from "./notes/Notes";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { stopPlayer } from "./player/player";
 import { useRoute } from "./router";
@@ -59,6 +60,8 @@ export function App() {
         <Settings />
       ) : route.name === "stats" ? (
         <Stats />
+      ) : route.name === "notes" ? (
+        <Notes />
       ) : (
         <Library openWorkId={route.name === "work" ? route.workId : null} />
       )}

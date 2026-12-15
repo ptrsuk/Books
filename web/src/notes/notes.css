@@ -1,0 +1,194 @@
+/* The "Highlights and notes" screen: everything marked, in every book. */
+
+.notes-filters {
+  display: grid;
+  gap: 12px;
+}
+.notes .notes-search {
+  max-width: none;
+  margin: 0;
+}
+.notes .segmented {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.notes-narrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.notes-colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+@media (max-width: 350px) {
+  .notes-colors {
+    gap: 0;
+  }
+  .notes-any {
+    padding: 0 10px;
+  }
+}
+.notes-any {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--fill);
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.notes-any[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+.notes-dot {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.notes-dot::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.notes-dot[aria-pressed="true"]::before {
+  box-shadow:
+    0 0 0 2px var(--bg, var(--surface)),
+    0 0 0 4px var(--text);
+}
+.notes-narrow select {
+  flex: 1;
+  min-width: 140px;
+  max-width: 100%;
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid var(--border, color-mix(in srgb, var(--text) 16%, transparent));
+  background: var(--fill);
+  color: var(--text);
+  padding: 0 10px;
+  font: inherit;
+  font-size: 14px;
+}
+.notes-count {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.notes button.link {
+  color: var(--accent);
+  font-weight: 550;
+  min-height: 32px;
+  padding: 0 4px;
+}
+.notes button.link:hover {
+  text-decoration: underline;
+}
+
+.notes-book > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 6px;
+}
+.notes-book > header > div {
+  flex: 1;
+  min-width: 0;
+}
+.notes-book h3 {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-title, inherit);
+  font-size: 17px;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+.notes-book header small {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.notes-cover {
+  width: 34px;
+  flex: none;
+}
+.notes-cover .cover .placeholder > * {
+  display: none;
+}
+.notes-total {
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.notes-book ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 8px;
+  display: grid;
+  gap: 2px;
+}
+.notes-mark {
+  width: 100%;
+  text-align: left;
+  padding: 11px 10px;
+  border-radius: 12px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.45;
+}
+button.notes-mark:hover {
+  background: var(--fill);
+}
+.notes-mark q,
+.notes-swatch {
+  quotes: none;
+  border-left: 4px solid var(--tint);
+  padding-left: 10px;
+  font-family: var(--font-serif, Georgia, serif);
+  overflow-wrap: anywhere;
+}
+.notes-mark q {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.notes-swatch {
+  color: var(--text-2);
+  font-family: inherit;
+}
+.notes-note {
+  font-size: 14.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notes-bookmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+}
+.notes-bookmark svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.notes-mark small {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.notes-more {
+  justify-self: center;
+}

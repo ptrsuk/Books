@@ -10,7 +10,7 @@ import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
-import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, PlusIcon, SearchIcon } from "../ui/icons";
+import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, NoteIcon, PlusIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
@@ -216,6 +216,9 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             <PlusIcon />
           </button>
         )}
+        <button className="icon-button" aria-label="Highlights and notes" title="Highlights and notes" onClick={() => navigate({ name: "notes" })}>
+          <NoteIcon />
+        </button>
         <button className="icon-button" aria-label="Reading stats" onClick={() => navigate({ name: "stats" })}>
           <ChartIcon />
         </button>

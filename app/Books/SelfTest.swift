@@ -207,6 +207,14 @@ enum SelfTest {
         await pause(1.5)
         shot("07-library-with-mini-player")
 
+        // A shelf with two books on it.
+        if model.snapshot.collections.isEmpty, let shelf = model.createCollection(named: "To read", containing: works.first?.id),
+           works.count > 1 {
+            await pause(0.5)
+            if let fresh = model.snapshot.collections.first(where: { $0.id == shelf.id }) { model.toggle(workID: works[1].id, in: fresh) }
+        }
+        await pause(1)
+        note("collections: \(model.snapshot.collections.map { "\($0.name) (\($0.workIDs.count))" })")
         model.libraryPath = []
         await pause(1.5)
         shot("07b-library-series")

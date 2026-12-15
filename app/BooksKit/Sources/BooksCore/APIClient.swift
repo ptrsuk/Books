@@ -208,9 +208,11 @@ public final class APIClient: Sendable {
 
     // MARK: Sync
 
-    public func push(progress: [ProgressRow], annotations: [AnnotationRow] = []) async throws -> PushResponse {
+    public func push(progress: [ProgressRow], annotations: [AnnotationRow] = [],
+                     collections: [CollectionRow] = []) async throws -> PushResponse {
         try decode(PushResponse.self,
-                   await send("POST", "/sync/push", body: PushBody(progress: progress, annotations: annotations)))
+                   await send("POST", "/sync/push",
+                              body: PushBody(progress: progress, annotations: annotations, collections: collections)))
     }
 
     public func pull(since: Int64, limit: Int = 500) async throws -> PullResponse {

@@ -236,10 +236,55 @@ public struct AnnotationRow: Codable, Equatable, Sendable {
     }
 }
 
+/// A shelf the user made. Its books are part of the row, in order.
+public struct CollectionRow: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var workIDs: [String]
+    public var createdAt: Millis
+    public var updatedAt: Millis
+    public var deleted: Bool
+    public var deviceID: String?
+
+    public init(id: String = UUID().uuidString.lowercased(), name: String, workIDs: [String] = [],
+                createdAt: Millis, updatedAt: Millis, deleted: Bool = false, deviceID: String? = nil) {
+        self.id = id
+        self.name = name
+        self.workIDs = workIDs
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.deviceID = deviceID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, deleted
+        case workIDs = "work_ids"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case deviceID = "device_id"
+    }
+
+    func encodeForPush(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(workIDs, forKey: .workIDs)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(deleted, forKey: .deleted)
+    }
+}
+
 struct PushBody: Encodable {
     var progress: [ProgressRow]
     var annotations: [AnnotationRow]
+    var collections: [CollectionRow] = []
 
+    private struct PushedCollection: Encodable {
+        let row: CollectionRow
+        func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
+    }
     private struct PushedProgress: Encodable {
         let row: ProgressRow
         func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
@@ -248,11 +293,12 @@ struct PushBody: Encodable {
         let row: AnnotationRow
         func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
     }
-    enum CodingKeys: String, CodingKey { case progress, annotations }
+    enum CodingKeys: String, CodingKey { case progress, annotations, collections }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(progress.map(PushedProgress.init), forKey: .progress)
         try c.encode(annotations.map(PushedAnnotation.init), forKey: .annotations)
+        try c.encode(collections.map(PushedCollection.init), forKey: .collections)
     }
 }
 
@@ -271,16 +317,19 @@ public struct PushResponse: Codable, Sendable {
     public var seq: Int64
     public var progress: [PushResult<ProgressRow>]
     public var annotations: [PushResult<AnnotationRow>]
+    /// Absent on servers from before collections existed.
+    public var collections: [PushResult<CollectionRow>]?
 }
 
 public struct PullResponse: Codable, Sendable {
     public var progress: [ProgressRow]
     public var annotations: [AnnotationRow]
+    public var collections: [CollectionRow]?
     public var seq: Int64
     public var hasMore: Bool
     public var libraryVersion: Int64
     enum CodingKeys: String, CodingKey {
-        case progress, annotations, seq
+        case progress, annotations, collections, seq
         case hasMore = "has_more"
         case libraryVersion = "library_version"
     }

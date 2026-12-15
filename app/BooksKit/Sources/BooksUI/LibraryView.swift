@@ -34,6 +34,10 @@ struct LibraryView: View {
     @State private var search = ""
     @AppStorage("library.status") private var status = Status.any
     @AppStorage("library.groupSeries") private var groupSeries = true
+    @AppStorage("library.collection") private var collectionID = ""
+    @State private var renaming: CollectionRow?
+    @State private var newName = ""
+    @State private var creating = false
     @AppStorage("library.filter") private var filter = Filter.all
     @AppStorage("library.sort") private var sort = Sort.title
 
@@ -50,6 +54,10 @@ struct LibraryView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
+
+                if !model.snapshot.collections.isEmpty {
+                    shelfRow
+                }
 
                 if shown.isEmpty {
                     emptyState
@@ -80,6 +88,19 @@ struct LibraryView: View {
         }
         .searchable(text: $search, prompt: "Title, author or series")
         .refreshable { await model.refreshNow() }
+        .alert("New collection", isPresented: $creating) {
+            TextField("Name", text: $newName)
+            Button("Create") { model.createCollection(named: newName) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Rename collection", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") {
+                if let shelf = renaming { model.rename(shelf, to: newName) }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -90,10 +111,58 @@ struct LibraryView: View {
                         ForEach(Status.allCases) { Text($0.rawValue).tag($0) }
                     }
                     Toggle("Group series", isOn: $groupSeries)
+                    Button("New collection", systemImage: "plus.rectangle.on.folder") {
+                        newName = ""
+                        creating = true
+                    }
                 } label: {
                     Label("Sort and filter", systemImage: status == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
             }
+        }
+    }
+
+    // MARK: Collections
+
+    private var selectedShelf: CollectionRow? {
+        model.snapshot.collections.first { $0.id == collectionID }
+    }
+
+    /// The user's shelves as a row of chips; tapping one narrows the grid to it.
+    private var shelfRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(model.snapshot.collections) { shelf in
+                    let selected = shelf.id == collectionID
+                    Button {
+                        collectionID = selected ? "" : shelf.id
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: selected ? "folder.fill" : "folder")
+                            Text(shelf.name)
+                            Text("\(shelf.workIDs.count)").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Collection \(shelf.name), \(shelf.workIDs.count) books")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .contextMenu {
+                        Button("Rename", systemImage: "pencil") {
+                            newName = shelf.name
+                            renaming = shelf
+                        }
+                        Button("Delete collection", systemImage: "trash", role: .destructive) {
+                            if selected { collectionID = "" }
+                            model.delete(shelf)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal)
         }
     }
 
@@ -106,6 +175,10 @@ struct LibraryView: View {
         case .books: works = works.filter { $0.edition(.epub) != nil || $0.edition(.pdf) != nil }
         case .audio: works = works.filter { $0.edition(.audio) != nil }
         case .downloaded: works = works.filter { $0.editions.contains { model.snapshot.downloads[$0.id]?.isComplete == true } }
+        }
+        if let shelf = selectedShelf {
+            let wanted = Set(shelf.workIDs)
+            works = works.filter { wanted.contains($0.id) }
         }
         switch status {
         case .any: break
@@ -221,7 +294,8 @@ struct LibraryView: View {
             ContentUnavailableView.search(text: search).padding(.top, 60)
         } else {
             ContentUnavailableView("Nothing here", systemImage: "tray",
-                                   description: Text(status != .any ? "No titles match the \"\(status.rawValue)\" filter."
+                                   description: Text(selectedShelf != nil && status == .any && filter == .all ? "This collection is empty. Add books to it from a book's page."
+                                                        : status != .any ? "No titles match the \"\(status.rawValue)\" filter."
                                                         : filter == .downloaded ? "Books you download appear here and work offline." : "No titles of this kind."))
                 .padding(.top, 60)
         }

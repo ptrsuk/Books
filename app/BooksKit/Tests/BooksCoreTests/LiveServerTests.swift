@@ -233,6 +233,38 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @Test func aShelfAndItsChangesReachTheOtherDevice() async throws {
+        let phone = try await TestDevice(name: "test-shelf-phone")
+        let pad = try await TestDevice(name: "test-shelf-pad")
+        let works = try await phone.api.works().works
+        let now = Date().millis
+        var shelf = CollectionRow(name: "To read \(now)", workIDs: [works[0].id], createdAt: now, updatedAt: now)
+        shelf = try phone.db.saveLocalCollection(shelf, deviceID: phone.deviceID)
+        await phone.sync.syncNow()
+        #expect(try phone.db.dirtyCollections().isEmpty)
+
+        await pad.sync.syncNow()
+        var onPad = try #require(try pad.db.collections().first { $0.id == shelf.id })
+        #expect(onPad.name == shelf.name)
+        #expect(onPad.workIDs == [works[0].id])
+
+        // The iPad adds a second book in front; the order is kept as sent.
+        onPad.workIDs.insert(works[1].id, at: 0)
+        onPad = try pad.db.saveLocalCollection(onPad, deviceID: pad.deviceID)
+        await pad.sync.syncNow()
+        await phone.sync.syncNow()
+        #expect(try phone.db.collections().first { $0.id == shelf.id }?.workIDs == [works[1].id, works[0].id])
+
+        var gone = onPad
+        gone.deleted = true
+        try pad.db.saveLocalCollection(gone, deviceID: pad.deviceID)
+        await pad.sync.syncNow()
+        await phone.sync.syncNow()
+        #expect(try phone.db.collections().contains { $0.id == shelf.id } == false)
+        await phone.signOut()
+        await pad.signOut()
+    }
+
     @Test func aRevokedTokenIsReportedAsSignedOut() async throws {
         let device = try await TestDevice(name: "test-revoked")
         try await device.api.logout()

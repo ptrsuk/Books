@@ -9,6 +9,7 @@ pub mod error;
 pub mod library;
 pub mod scanner;
 pub mod sync;
+pub mod web;
 
 use std::{
     collections::HashMap,
@@ -107,11 +108,16 @@ pub fn build_app(state: AppState) -> Router {
         .merge(library::routes())
         .merge(sync::routes());
 
-    let app = Router::new().nest("/api", api);
+    let app = Router::new().nest("/api", api).merge(web::routes());
     let app = if state.config.base_path.is_empty() {
         app
     } else {
-        Router::new().nest(&state.config.base_path, app)
+        // A nested "/" only answers at the bare prefix; the page itself
+        // lives at the prefix with a trailing slash.
+        let page = format!("{}/", state.config.base_path);
+        Router::new()
+            .nest(&state.config.base_path, app)
+            .route(&page, get(web::index))
     };
     app.layer(TraceLayer::new_for_http()).with_state(state)
 }

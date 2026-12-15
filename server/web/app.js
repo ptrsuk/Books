@@ -1,0 +1,327 @@
+// Books server: the built-in setup and status page.
+// Plain JavaScript, no dependencies. All text is inserted with textContent.
+"use strict";
+
+const api = new URL("api/", document.baseURI).pathname;
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem("books.token");
+let me = null;
+let scanTimer = null;
+
+function show(id, visible) {
+  $(id).hidden = !visible;
+}
+
+function say(text, isError) {
+  const el = $("message");
+  el.textContent = text || "";
+  el.hidden = !text;
+  el.classList.toggle("error", Boolean(isError));
+}
+
+async function call(method, path, body, raw) {
+  const headers = {};
+  if (token) headers.Authorization = "Bearer " + token;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(api + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let message = response.statusText;
+    let code = "";
+    try {
+      const error = (await response.json()).error;
+      message = error.message;
+      code = error.code;
+    } catch (_) { /* not JSON */ }
+    // "unauthorized" means the token is no longer valid; a wrong password
+    // (bad_credentials) is also a 401 but must not sign the user out.
+    if (code === "unauthorized" && token) {
+      signedOut();
+      throw new Error("Please sign in again.");
+    }
+    throw new Error(message);
+  }
+  if (raw) return response;
+  return response.status === 204 || response.status === 202 ? null : response.json();
+}
+
+function attempt(action) {
+  return async (event) => {
+    if (event) event.preventDefault();
+    say("");
+    try {
+      await action(event);
+    } catch (error) {
+      say(error.message, true);
+    }
+  };
+}
+
+function formData(form) {
+  const data = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") data[el.name] = el.checked;
+    else if (el.value !== "") data[el.name] = el.value;
+  }
+  return data;
+}
+
+function when(ms) {
+  return ms ? new Date(ms).toLocaleString() : "never";
+}
+
+function cell(row, text) {
+  const td = row.insertCell();
+  td.textContent = text;
+  return td;
+}
+
+function actionButton(label, action) {
+  const button = document.createElement("button");
+  button.className = "danger";
+  button.textContent = label;
+  button.addEventListener("click", attempt(action));
+  return button;
+}
+
+// ------------------------------------------------------------------ session
+
+function signedOut() {
+  token = null;
+  me = null;
+  localStorage.removeItem("books.token");
+  clearTimeout(scanTimer);
+  start();
+}
+
+async function signIn(body) {
+  const result = await call("POST", "auth/login", { ...body, device_name: "Web page", platform: "web" });
+  token = result.token;
+  localStorage.setItem("books.token", token);
+  await start();
+}
+
+async function start() {
+  const info = await call("GET", "info");
+  $("version").textContent = "books-server " + info.version;
+  show("setup", false);
+  show("login", false);
+  show("app", false);
+  show("sign-out", false);
+  $("who").textContent = "";
+
+  if (info.needs_setup) {
+    show("setup", true);
+    // A trusted proxy may be able to create the first account by itself.
+    show("login", info.auth.trusted_header);
+    show("login-form", false);
+    show("proxy-login", info.auth.trusted_header);
+    return;
+  }
+  show("login-form", true);
+  if (token) {
+    try {
+      me = await call("GET", "me");
+    } catch (_) {
+      return; // signedOut() restarted us
+    }
+    $("who").textContent = me.display_name;
+    show("sign-out", true);
+    show("app", true);
+    show("users-section", me.is_admin);
+    show("scan", me.is_admin);
+    show("scan-force", me.is_admin);
+    await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null]);
+    return;
+  }
+  show("login", true);
+  show("proxy-login", info.auth.trusted_header);
+}
+
+// ------------------------------------------------------------------ library
+
+async function loadCover(img, workId) {
+  try {
+    const response = await call("GET", "works/" + workId + "/cover?size=thumb", undefined, true);
+    img.src = URL.createObjectURL(await response.blob());
+  } catch (_) { /* leave the placeholder */ }
+}
+
+const coverObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    coverObserver.unobserve(entry.target);
+    loadCover(entry.target, entry.target.dataset.work);
+  }
+});
+
+async function loadLibrary() {
+  const q = $("search").value.trim();
+  const list = await call("GET", "works?limit=200" + (q ? "&q=" + encodeURIComponent(q) : ""));
+  $("library-count").textContent =
+    list.total === 0
+      ? (q ? "Nothing matches." : "No books found yet. Put files in the library folder and scan.")
+      : list.total + (list.total === 1 ? " title" : " titles") +
+        (list.total > list.works.length ? ", showing the first " + list.works.length : "");
+  const ul = $("works");
+  ul.replaceChildren();
+  for (const work of list.works) {
+    const li = document.createElement("li");
+    let cover;
+    if (work.cover_edition_id) {
+      cover = document.createElement("img");
+      cover.alt = "";
+      cover.dataset.work = work.id;
+      coverObserver.observe(cover);
+    } else {
+      cover = document.createElement("div");
+      cover.className = "nocover";
+    }
+    const text = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = work.title;
+    for (const edition of work.editions) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = edition.kind;
+      title.append(badge);
+    }
+    const sub = document.createElement("div");
+    sub.className = "muted";
+    const series = work.series
+      ? work.series + (work.series_index != null ? " #" + work.series_index : "")
+      : "";
+    sub.textContent = [work.authors.join(", "), series].filter(Boolean).join(" · ");
+    text.append(title, sub);
+    li.append(cover, text);
+    ul.append(li);
+  }
+}
+
+async function loadScan() {
+  clearTimeout(scanTimer);
+  const status = await call("GET", "library/scan");
+  let text;
+  if (status.running) {
+    text = "Scanning…";
+  } else if (status.last_error) {
+    text = "Last scan failed: " + status.last_error;
+  } else if (status.last_summary) {
+    const s = status.last_summary;
+    text = "Last scan " + when(status.last_finished_at) + ": " + s.found + " found, " + s.added +
+      " added, " + s.updated + " updated, " + s.missing + " missing" +
+      (s.errors ? ", " + s.errors + " errors (see the server log)" : "") + ".";
+  } else {
+    text = "Not scanned yet.";
+  }
+  $("scan-status").textContent = text;
+  $("scan").disabled = status.running;
+  $("scan-force").disabled = status.running;
+  if (status.running) {
+    scanTimer = setTimeout(attempt(async () => {
+      await loadScan();
+      const now = await call("GET", "library/scan");
+      if (!now.running) await loadLibrary();
+    }), 1500);
+  }
+}
+
+async function scan(force) {
+  await call("POST", "library/scan" + (force ? "?force=true" : ""));
+  $("scan-status").textContent = "Scanning…";
+  scanTimer = setTimeout(attempt(async () => {
+    await loadScan();
+    await loadLibrary();
+  }), 1200);
+}
+
+// --------------------------------------------------------- devices and users
+
+async function loadDevices() {
+  const devices = await call("GET", "devices");
+  const body = $("devices");
+  body.replaceChildren();
+  for (const device of devices) {
+    const row = body.insertRow();
+    cell(row, device.name + (device.current ? " (this one)" : ""));
+    cell(row, "last seen " + when(device.last_seen_at)).className = "muted";
+    const actions = cell(row, "");
+    if (!device.current) {
+      actions.append(actionButton("Sign out", async () => {
+        await call("DELETE", "devices/" + device.id);
+        await loadDevices();
+      }));
+    }
+  }
+}
+
+async function loadUsers() {
+  const users = await call("GET", "users");
+  const body = $("users");
+  body.replaceChildren();
+  for (const user of users) {
+    const row = body.insertRow();
+    cell(row, user.username);
+    cell(row, user.is_admin ? "administrator" : "").className = "muted";
+    const actions = cell(row, "");
+    if (user.id !== me.id) {
+      actions.append(actionButton("Delete", async () => {
+        if (!confirm("Delete " + user.username + " and all their progress?")) return;
+        await call("DELETE", "users/" + user.id);
+        await loadUsers();
+      }));
+    }
+  }
+}
+
+// ------------------------------------------------------------------- wiring
+
+$("setup-form").addEventListener("submit", attempt(async (event) => {
+  const data = formData(event.target);
+  await call("POST", "setup", data);
+  await signIn(data);
+}));
+
+$("login-form").addEventListener("submit", attempt(async (event) => {
+  await signIn(formData(event.target));
+  event.target.reset();
+}));
+
+$("proxy-login").addEventListener("click", attempt(() => signIn({})));
+
+$("sign-out").addEventListener("click", attempt(async () => {
+  try {
+    await call("POST", "auth/logout");
+  } finally {
+    signedOut();
+  }
+}));
+
+$("scan").addEventListener("click", attempt(() => scan(false)));
+$("scan-force").addEventListener("click", attempt(() => scan(true)));
+
+let searchTimer = null;
+$("search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(attempt(loadLibrary), 250);
+});
+
+$("user-form").addEventListener("submit", attempt(async (event) => {
+  await call("POST", "users", formData(event.target));
+  event.target.reset();
+  await loadUsers();
+}));
+
+$("password-form").addEventListener("submit", attempt(async (event) => {
+  await call("PUT", "me/password", formData(event.target));
+  event.target.reset();
+  say("Password changed.");
+  await loadDevices();
+}));
+
+attempt(start)();

@@ -54,11 +54,19 @@ pub struct EditionOut {
     /// Changes when the file content changes; use it to refresh downloads.
     pub file_hash: String,
     pub duration_ms: Option<i64>,
+    /// PDF only: number of pages.
+    pub pages: Option<i64>,
     pub narrators: Vec<String>,
     pub publisher: Option<String>,
     pub published: Option<String>,
     pub identifier: Option<String>,
     pub has_cover: bool,
+    /// `null` when the book is fine. `unreadable`: the file is empty, cut
+    /// short or not a book. `damaged`: some audio tracks cannot be read.
+    pub problem: Option<String>,
+    /// Editions of the other form (ebook for an audiobook and the reverse)
+    /// that this one has a read-and-listen map with.
+    pub aligned_with: Vec<String>,
     pub added_at: i64,
     pub updated_at: i64,
     /// Only on single-work and single-edition responses.
@@ -75,6 +83,8 @@ pub struct TrackOut {
     pub size: i64,
     pub duration_ms: i64,
     pub mime: String,
+    /// Changes when this file's content changes.
+    pub hash: Option<String>,
 }
 
 #[derive(Serialize, Clone, sqlx::FromRow)]
@@ -113,17 +123,26 @@ struct EditionRow {
     size: i64,
     file_hash: String,
     duration_ms: Option<i64>,
+    pages: Option<i64>,
     narrators: String,
     publisher: Option<String>,
     published: Option<String>,
     identifier: Option<String>,
     has_cover: bool,
+    problem: Option<String>,
+    aligned_with: String,
     added_at: i64,
     updated_at: i64,
 }
 
-const EDITION_COLUMNS: &str = "id, work_id, kind, mime, size, file_hash, duration_ms, narrators, \
-     publisher, published, identifier, has_cover, added_at, updated_at";
+const EDITION_COLUMNS: &str =
+    "id, work_id, kind, mime, size, file_hash, duration_ms, pages, narrators, \
+     publisher, published, identifier, has_cover, problem, added_at, updated_at, \
+     (SELECT json_group_array(other) FROM ( \
+        SELECT audio_edition_id AS other FROM alignment WHERE ebook_edition_id = edition.id \
+        UNION \
+        SELECT ebook_edition_id FROM alignment WHERE audio_edition_id = edition.id)) \
+     AS aligned_with";
 
 fn string_list(json: &str) -> Vec<String> {
     serde_json::from_str(json).unwrap_or_default()
@@ -139,11 +158,14 @@ impl From<EditionRow> for EditionOut {
             size: r.size,
             file_hash: r.file_hash,
             duration_ms: r.duration_ms,
+            pages: r.pages,
             narrators: string_list(&r.narrators),
             publisher: r.publisher,
             published: r.published,
             identifier: r.identifier,
             has_cover: r.has_cover,
+            problem: r.problem,
+            aligned_with: string_list(&r.aligned_with),
             added_at: r.added_at,
             updated_at: r.updated_at,
             tracks: None,
@@ -173,7 +195,7 @@ fn work_out(r: WorkRow, editions: Vec<EditionOut>) -> WorkOut {
 async fn with_details(state: &AppState, mut edition: EditionOut) -> sqlx::Result<EditionOut> {
     edition.tracks = Some(
         sqlx::query_as(
-            "SELECT idx AS \"index\", title, size, duration_ms, mime FROM audio_track
+            "SELECT idx AS \"index\", title, size, duration_ms, mime, hash FROM audio_track
              WHERE edition_id = ? ORDER BY idx",
         )
         .bind(&edition.id)
@@ -223,7 +245,8 @@ async fn list_works(
     State(state): State<AppState>,
     _user: AuthUser,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<ListOut>> {
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
     if let Some(kind) = &q.kind {
         if !["epub", "pdf", "audio"].contains(&kind.as_str()) {
             return Err(ApiError::bad_request("kind must be epub, pdf or audio"));
@@ -302,26 +325,31 @@ async fn list_works(
             work_out(w, editions)
         })
         .collect();
-    Ok(Json(ListOut {
-        works,
-        total,
-        library_version: db::meta_get_i64(&state.db, "library_version").await?,
-    }))
+    tagged_json(
+        &headers,
+        &ListOut {
+            works,
+            total,
+            library_version: db::meta_get_i64(&state.db, "library_version").await?,
+        },
+    )
 }
 
 async fn get_work(
     State(state): State<AppState>,
     _user: AuthUser,
     Path(id): Path<String>,
-) -> ApiResult<Json<WorkOut>> {
-    Ok(Json(load_work(&state, &id).await?))
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
+    tagged_json(&headers, &load_work(&state, &id).await?)
 }
 
 async fn get_edition(
     State(state): State<AppState>,
     _user: AuthUser,
     Path(id): Path<String>,
-) -> ApiResult<Json<EditionOut>> {
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
     let row: EditionRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {EDITION_COLUMNS} FROM edition WHERE id = ?"
     )))
@@ -329,7 +357,7 @@ async fn get_edition(
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
-    Ok(Json(with_details(&state, row.into()).await?))
+    tagged_json(&headers, &with_details(&state, row.into()).await?)
 }
 
 /// Serve a file from disk with Range, If-Modified-Since and HEAD support.
@@ -341,12 +369,94 @@ pub(crate) async fn serve_file(path: &FsPath, mime: &str, request: Request) -> A
         .parse()
         .unwrap_or(mime_guess::mime::APPLICATION_OCTET_STREAM);
     // Only the method and headers matter to ServeFile; drop the request body.
-    let (parts, _) = request.into_parts();
+    let (mut parts, _) = request.into_parts();
+    // ServeFile knows dates only. The tag is the file's size and time of
+    // last change, so it stays the same across restarts and rescans.
+    let tag = std::fs::metadata(path).ok().map(|m| {
+        let changed = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        format!("\"{:x}-{:x}\"", m.len(), changed)
+    });
+    if let Some(tag) = &tag {
+        let tag_value = HeaderValue::from_str(tag).ok();
+        if not_modified(&parts.headers, tag) {
+            let mut response = StatusCode::NOT_MODIFIED.into_response();
+            if let Some(v) = tag_value {
+                response.headers_mut().insert(header::ETAG, v);
+            }
+            return Ok(response);
+        }
+        // "Carry on from byte N if the file is still the one I have."
+        let if_range = parts
+            .headers
+            .get(header::IF_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        if let Some(if_range) = if_range.filter(|v| v.starts_with('"') || v.starts_with("W/")) {
+            parts.headers.remove(header::IF_RANGE);
+            if if_range != *tag {
+                parts.headers.remove(header::RANGE);
+            }
+        }
+        // A tag was given and did not match; dates must not overrule it.
+        if parts.headers.contains_key(header::IF_NONE_MATCH) {
+            parts.headers.remove(header::IF_MODIFIED_SINCE);
+        }
+    }
     let response = ServeFile::new_with_mime(path, &mime)
         .oneshot(Request::from_parts(parts, Body::empty()))
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("serving {}: {e}", path.display())))?;
-    Ok(response.map(Body::new))
+    let mut response = response.map(Body::new);
+    if let Some(v) = tag.and_then(|t| HeaderValue::from_str(&t).ok()) {
+        response.headers_mut().insert(header::ETAG, v);
+    }
+    Ok(response)
+}
+
+/// Whether `If-None-Match` names this tag.
+fn not_modified(headers: &axum::http::HeaderMap, tag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|given| {
+            given
+                .split(',')
+                .map(|t| t.trim().trim_start_matches("W/"))
+                .any(|t| t == tag || t == "*")
+        })
+}
+
+/// A JSON answer with a tag made from its content, or `304` when the client
+/// already has exactly this answer.
+fn tagged_json<T: Serialize>(headers: &axum::http::HeaderMap, value: &T) -> ApiResult<Response> {
+    use sha2::{Digest, Sha256};
+    let body = serde_json::to_vec(value).map_err(|e| ApiError::Internal(e.into()))?;
+    let tag = format!("\"{}\"", &hex::encode(Sha256::digest(&body))[..32]);
+    let tag_value = HeaderValue::from_str(&tag).map_err(|e| ApiError::Internal(e.into()))?;
+    let cache = HeaderValue::from_static("private, no-cache");
+    if not_modified(headers, &tag) {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, tag_value), (header::CACHE_CONTROL, cache)],
+        )
+            .into_response());
+    }
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (header::ETAG, tag_value),
+            (header::CACHE_CONTROL, cache),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -472,7 +582,97 @@ async fn scan_status(State(state): State<AppState>, _user: AuthUser) -> Json<Sca
     Json(state.scan_status.lock().unwrap().clone())
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct ProblemOut {
+    edition_id: String,
+    work_id: String,
+    title: String,
+    kind: String,
+    /// Where the file or folder is, as the server sees it.
+    path: String,
+    problem: String,
+}
+
+/// Books that are in the library but cannot be used (administrators), so
+/// that someone can replace the files.
+async fn list_problems(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    let problems: Vec<ProblemOut> = sqlx::query_as(
+        "SELECT e.id AS edition_id, e.work_id, w.title, e.kind, e.path, e.problem
+         FROM edition e JOIN work w ON w.id = e.work_id
+         WHERE e.problem IS NOT NULL AND e.missing_since IS NULL
+         ORDER BY e.path",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(serde_json::json!({ "problems": problems })))
+}
+
 // ---------------------------------------------------------------------- ink
+
+/// Most pages one request may ask for, and most drawing bytes it gets back.
+const INK_BATCH_PAGES: usize = 200;
+const INK_BATCH_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct InkBatchQuery {
+    /// Page numbers, comma-separated: `0,1,2`.
+    pages: String,
+}
+
+/// Several pages' drawings in one answer, base64 as they are pushed. Pages
+/// without ink are left out. When the drawings together are very large the
+/// answer stops early and names the pages still to fetch in `more`.
+async fn edition_ink_batch(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<InkBatchQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use base64::Engine;
+    let mut pages: Vec<i64> = Vec::new();
+    for part in q.pages.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let page = part
+            .parse()
+            .map_err(|_| ApiError::bad_request("pages must be numbers separated by commas"))?;
+        if !pages.contains(&page) {
+            pages.push(page);
+        }
+    }
+    if pages.is_empty() || pages.len() > INK_BATCH_PAGES {
+        return Err(ApiError::bad_request(format!(
+            "ask for 1 to {INK_BATCH_PAGES} pages"
+        )));
+    }
+    let mut out = Vec::new();
+    let mut more = Vec::new();
+    let mut bytes = 0usize;
+    for page in pages {
+        if bytes >= INK_BATCH_BYTES {
+            more.push(page);
+            continue;
+        }
+        let row: Option<(String, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT format, data, updated_at FROM ink
+             WHERE user_id = ? AND edition_id = ? AND page = ? AND deleted = 0",
+        )
+        .bind(&user.user_id)
+        .bind(&id)
+        .bind(page)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some((format, data, updated_at)) = row {
+            bytes += data.len();
+            out.push(serde_json::json!({
+                "page": page, "format": format, "updated_at": updated_at,
+                "data": base64::engine::general_purpose::STANDARD.encode(&data),
+            }));
+        }
+    }
+    Ok(Json(serde_json::json!({ "pages": out, "more": more })))
+}
 
 /// One page's drawing, exactly as the client stored it. The list of pages
 /// that have ink comes from sync pull.
@@ -631,6 +831,8 @@ async fn put_alignment(
     .bind(crate::now_ms())
     .execute(&state.db)
     .await?;
+    // Editions say what they are lined up with, so the library changed.
+    crate::enrich::announce(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -648,6 +850,7 @@ async fn delete_alignment(
     if done.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    crate::enrich::announce(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -950,6 +1153,7 @@ pub fn routes() -> Router<AppState> {
         .route("/editions/{id}/cover", get(edition_cover))
         .route("/editions/{id}/file", get(edition_file))
         .route("/editions/{id}/tracks/{index}", get(edition_track))
+        .route("/editions/{id}/ink", get(edition_ink_batch))
         .route("/editions/{id}/ink/{page}", get(edition_ink))
         .route("/editions/{id}/alignments", get(edition_alignments))
         .route(
@@ -960,4 +1164,5 @@ pub fn routes() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(MAX_ALIGNMENT_BYTES)),
         )
         .route("/library/scan", get(scan_status).post(start_scan))
+        .route("/library/problems", get(list_problems))
 }

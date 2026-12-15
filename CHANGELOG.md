@@ -24,6 +24,10 @@ Nothing has been released yet. The first release will contain:
   different folders under slightly different titles or author spellings.
 - Optional lookup of missing descriptions and covers at Open Library (off
   by default; it sends titles and authors to openlibrary.org).
+- Files that are empty, cut short or not books are still listed but marked
+  (`problem`), and administrators get a list of them.
+- Resumable downloads (`Range`, `ETag`, `If-Range`), per-track fingerprints,
+  and `304 Not Modified` for library pages and book details.
 - An optional OPDS catalogue for e-readers and other reading apps.
 - Optional KOReader progress sync: KOReader devices keep their place with a
   Books account, and with the Books apps for books in the library.

@@ -469,6 +469,11 @@ async fn websocket_nudges_other_devices() {
     let _ = f.server.call(Method::GET, "/api/health", None, None).await;
 }
 
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
 fn ink(edition: &str, page: i64, bytes: &[u8], updated_at: i64) -> Value {
     use base64::Engine;
     json!({
@@ -511,6 +516,33 @@ async fn ink_syncs_per_page_without_bloating_pulls() {
     assert_eq!(page.status, StatusCode::OK);
     assert_eq!(page.headers["x-ink-format"], "pencilkit");
     assert_eq!(page.bytes, drawing);
+    // Or several pages in one request; pages without ink are left out.
+    let batch = f
+        .server
+        .get(
+            &format!("/api/editions/{}/ink?pages=4,3,7,3", f.epub),
+            &f.tablet,
+        )
+        .await;
+    assert_eq!(batch.status, StatusCode::OK);
+    let batch = batch.json();
+    let got = batch["pages"].as_array().unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!((&got[0]["page"], &got[1]["page"]), (&json!(4), &json!(3)));
+    assert_eq!(got[0]["data"], b64(b"second page"));
+    assert_eq!(got[1]["data"], b64(&drawing));
+    assert_eq!(got[1]["format"], "pencilkit");
+    assert_eq!(batch["more"], json!([]));
+    for bad in ["", "a,b", "1;2"] {
+        let reply = f
+            .server
+            .get(
+                &format!("/api/editions/{}/ink?pages={bad}", f.epub),
+                &f.tablet,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
 
     // Last write wins per page; erasing a page is a delete.
     let stale = push(

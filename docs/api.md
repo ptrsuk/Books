@@ -158,7 +158,11 @@ Every work that has at least one edition on disk.
 Query: `q` (matches part of a title, author or series), `series` and
 `author` (exact names, as listed by the endpoints below), `kind` (`epub` |
 `pdf` | `audio`), `sort` (`title` default, or `added` for newest first), `limit`,
-`offset`. Without `limit`, everything is returned.
+`offset`. Without `limit`, everything is returned; there is no upper bound
+on `limit`. The order is fixed (by sort title, then id; for `added`, newest
+first, then id), so pages fetched one after another with `limit` and
+`offset` neither repeat nor skip a work as long as `library_version` in the
+answers stays the same. If it changes between pages, start again.
 
 ```json
 {
@@ -174,10 +178,11 @@ Query: `q` (matches part of a title, author or series), `series` and
     "editions": [{
       "id": "0193...", "work_id": "0193...", "kind": "audio",
       "mime": "audio/mp4", "size": 312000000,
-      "file_hash": "6ac6...", "duration_ms": 39600000,
+      "file_hash": "6ac6...", "duration_ms": 39600000, "pages": null,
       "narrators": ["Andy Serkis"],
       "publisher": null, "published": "2020", "identifier": null,
-      "has_cover": true, "added_at": 1765763000000, "updated_at": 1765763000000
+      "has_cover": true, "problem": null, "aligned_with": ["0193..."],
+      "added_at": 1765763000000, "updated_at": 1765763000000
     }]
   }]
 }
@@ -189,17 +194,39 @@ Query: `q` (matches part of a title, author or series), `series` and
 - `file_hash` changes when an edition's content changes: a downloaded copy
   with a different hash is out of date.
 - Edition ids are stable across moves and renames of the files.
+- `pages` is the number of pages of a PDF, `null` for other kinds.
+- `problem` is `null` for a usable book. `"unreadable"`: the file is empty,
+  cut short or not what its name says (also an audiobook none of whose files
+  can be read; its `duration_ms` is then `null` or 0 and it may have no
+  tracks). `"damaged"`: some tracks of an audiobook cannot be read. Show
+  such an edition as unavailable instead of offering to open or download
+  it. Treat any other value as unusable too. The mark goes away when a scan
+  finds the file replaced.
+- `aligned_with`: the ids of the editions of the other form (the audiobook
+  for an ebook, and the reverse) that this one has a read-and-listen map
+  with; empty when there is none. Storing or removing a map raises
+  `library_version`, so a client that refetches the list on that signal
+  always knows where "Listen from here" can be offered, without asking per
+  edition.
+- This answer, and those of `GET /api/works/{id}` and
+  `GET /api/editions/{id}`, carry an `ETag`. Send it back in `If-None-Match`
+  to get `304` with no body when nothing changed.
 
 ### `GET /api/works/{id}`, `GET /api/editions/{id}`
 One work (with its editions) or one edition, with two extra fields per edition:
 
 ```json
-"tracks":   [{ "index": 0, "title": "Part 1", "size": 104000000, "duration_ms": 13200000, "mime": "audio/mpeg" }],
+"tracks":   [{ "index": 0, "title": "Part 1", "size": 104000000, "duration_ms": 13200000, "mime": "audio/mpeg", "hash": "51b0..." }],
 "chapters": [{ "index": 0, "title": "An Unexpected Party", "level": 0, "start_ms": 0, "href": null }]
 ```
 
 - `tracks` (audio only): the files to play, in order. A single-file audiobook
-  has exactly one track.
+  has exactly one track. A track's `hash` changes when that file's content
+  changes, as `file_hash` does for the whole edition, so only the tracks
+  that changed need downloading again (`null` for a file that could not be
+  read). Track addresses have no file extension: take the type from `mime`
+  here or from `Content-Type`, never from the address (FLAC, Opus and MP3
+  tracks all look alike).
 - `chapters`: for audio, `start_ms` is the offset from the start of the whole
   audiobook (across tracks). For EPUB, `href` is the resource path inside the
   book, with fragment, as in the table of contents. For PDF, `href` is
@@ -257,9 +284,17 @@ cacheable and support `If-Modified-Since`.
 - `GET /api/editions/{id}/file`: the EPUB or PDF, or a single-file audiobook.
 - `GET /api/editions/{id}/tracks/{index}`: one audio track.
 
-Both support `Range` requests (`206` with `Content-Range`), `HEAD`, and
-`If-Modified-Since`, so they work for streaming, seeking and resumable
-background downloads. The token goes in the `Authorization` header as usual.
+Both support `Range` requests (`206` with `Content-Range`, and
+`Accept-Ranges: bytes` on every answer), `HEAD`, `If-Modified-Since`, and an
+`ETag` with `If-None-Match` and `If-Range`, so they work for streaming,
+seeking and resumable background downloads. The token goes in the
+`Authorization` header as usual.
+
+To resume a download, send `Range: bytes=<bytes you have>-` together with
+`If-Range: <the ETag you were given>`. The answer is `206` with the rest if
+the file is still the same, or `200` with the whole file if it changed. The
+tag is made from the file's size and time of last change, so it survives
+server restarts and rescans, and changes when the file is replaced.
 
 ### Alignment maps
 
@@ -296,24 +331,30 @@ Both answer with the start of one sentence:
 
 ```json
 { "matched": true, "href": "OEBPS/ch3.xhtml", "progression": 0.4187,
-  "audio_ms": 751320, "distance": 2680 }
+  "audio_ms": 751320, "distance": 2680, "distance_unit": "ms",
+  "confident": true }
 ```
 
 - `audio_ms` is counted from the start of the whole audiobook, as
   `position_ms` in an audio locator. `progression` is within the chapter.
 - `distance` is how far the place you asked about lies from the start of
-  that sentence: milliseconds when you asked by time, characters of chapter
-  text when you asked by place. It is normally small (one sentence). A large
-  value (say over 60 seconds, or over 3,000 characters) means you asked
-  about a stretch that could not be lined up, such as unread notes or the
-  recording's credits: offer the jump with a warning, or not at all.
-- `{"matched": false}`: nothing is lined up there (before the first sentence
+  that sentence, and `distance_unit` says in what: `"ms"` when you asked by
+  time (`audio_ms`), `"chars"` (characters of chapter text) when you asked
+  by place (`href` and `progression`). It is normally small (one sentence).
+- `confident` is the server's verdict on that distance: `true` up to 60
+  seconds or 3,000 characters. `false` means you asked about a stretch that
+  could not be lined up, such as unread notes or the recording's credits:
+  offer the jump with a warning, or not at all. Apps need not keep
+  thresholds of their own.
+- `{"matched": false, "confident": false}`: nothing is lined up there (before the first sentence
   of the recording, or a chapter that is not in the recording).
 - `404`: no map for this pair. `409`: the stored map is in a layout the
   server cannot read (fetch it and use it yourself). `400`: `href` is not a
   chapter of the book.
 
-To offer the switch, look for a map with `GET /api/editions/{id}/alignments`.
+To offer the switch, look at `aligned_with` on the edition (in
+`GET /api/works` and the detail answers); `GET /api/editions/{id}/alignments`
+gives the maps' formats and sizes.
 
 ### Alignment jobs
 
@@ -366,7 +407,13 @@ scan starts shortly after.
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",
 "last_summary"}`. `POST` (administrators): start a scan now, `202`. Add
-`?force=true` to re-read files that have not changed.
+`?force=true` to re-read files that have not changed (a forced rescan).
+
+### `GET /api/library/problems`
+Administrators: the books that are in the library but cannot be used, so
+someone can replace the files.
+`{"problems": [{"edition_id", "work_id", "title", "kind", "path", "problem"}]}`,
+with `problem` as on editions and `path` as the server sees it.
 
 ## Sync
 
@@ -551,6 +598,20 @@ The signed-in user's drawing for one page, as the raw bytes that were pushed
 (`application/octet-stream`, with the format in an `X-Ink-Format` header).
 `404` if the page has no ink. Use the ink rows from a pull to know which
 pages to fetch and when one has changed.
+
+### `GET /api/editions/{id}/ink?pages=0,1,2`
+
+Several pages at once (up to 200 page numbers), for opening a book with ink
+on many pages:
+
+```json
+{ "pages": [{ "page": 0, "format": "pencilkit", "updated_at": 1765763000000, "data": "<base64>" }],
+  "more": [] }
+```
+
+Pages without ink are left out. `data` is base64, as in a push. When the
+drawings add up to more than about 16 MB the answer stops early and `more`
+lists the pages still to ask for.
 
 ### `GET /api/editions/{id}/ink/{page}/preview`
 

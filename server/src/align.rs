@@ -335,7 +335,17 @@ pub struct Place {
     /// jumping.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distance: Option<i64>,
+    /// What `distance` counts: `ms` or `chars`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distance_unit: Option<&'static str>,
+    /// True when the place was found within one ordinary stretch of text or
+    /// speech: safe to jump without asking.
+    pub confident: bool,
 }
+
+/// Beyond these the asked-for place lies in something that was not lined up.
+const CONFIDENT_MS: i64 = 60_000;
+const CONFIDENT_CHARS: i64 = 3_000;
 
 const NOWHERE: Place = Place {
     matched: false,
@@ -343,6 +353,8 @@ const NOWHERE: Place = Place {
     progression: None,
     audio_ms: None,
     distance: None,
+    distance_unit: None,
+    confident: false,
 };
 
 fn same_href(a: &str, b: &str) -> bool {
@@ -374,7 +386,7 @@ fn same_href(a: &str, b: &str) -> bool {
 }
 
 impl Map {
-    fn place(&self, point: (usize, i64, i64), distance: i64) -> Place {
+    fn place(&self, point: (usize, i64, i64), distance: i64, by_time: bool) -> Place {
         let Some(resource) = self.resources.get(point.0) else {
             return NOWHERE;
         };
@@ -388,6 +400,13 @@ impl Map {
             }),
             audio_ms: Some(point.2),
             distance: Some(distance),
+            distance_unit: Some(if by_time { "ms" } else { "chars" }),
+            confident: distance
+                <= if by_time {
+                    CONFIDENT_MS
+                } else {
+                    CONFIDENT_CHARS
+                },
         }
     }
 
@@ -395,7 +414,7 @@ impl Map {
     pub fn at_time(&self, audio_ms: i64) -> Place {
         let after = self.points.partition_point(|p| p.2 <= audio_ms);
         match after.checked_sub(1).map(|i| self.points[i]) {
-            Some(point) => self.place(point, audio_ms - point.2),
+            Some(point) => self.place(point, audio_ms - point.2, true),
             None => NOWHERE,
         }
     }
@@ -419,7 +438,7 @@ impl Map {
                 .and_then(in_chapter)
                 .or_else(|| in_chapter(after))
             {
-                Some(point) => self.place(point, (char - point.1).abs()),
+                Some(point) => self.place(point, (char - point.1).abs(), false),
                 None => NOWHERE,
             },
         )
@@ -508,6 +527,10 @@ mod tests {
         assert_eq!(p.href.as_deref(), Some("OEBPS/one.xhtml"));
         assert_eq!(p.progression, Some(0.4));
         assert_eq!((p.audio_ms, p.distance), (Some(9000), Some(500)));
+        assert_eq!((p.distance_unit, p.confident), (Some("ms"), true));
+        // Long after the last sentence that was lined up: found, not trusted.
+        let late = m.at_time(10_000_000);
+        assert!(late.matched && !late.confident);
         assert_eq!(m.at_time(10_000_000).progression, Some(0.5));
     }
 
@@ -517,6 +540,7 @@ mod tests {
         // Before a chapter's first placed sentence: that sentence.
         let p = m.at_place("OEBPS/one.xhtml", 0.05).unwrap();
         assert_eq!((p.audio_ms, p.distance), (Some(5000), Some(50)));
+        assert_eq!((p.distance_unit, p.confident), (Some("chars"), true));
         let p = m.at_place("OEBPS/one.xhtml#para7", 0.45).unwrap();
         assert_eq!((p.audio_ms, p.distance), (Some(9000), Some(50)));
         // Encoded and plain spellings of a file name are the same chapter.

@@ -1,4 +1,7 @@
-# Deployment
+# Deployment reference
+
+Installing for the first time? Start with the [install guide](install.md).
+This page is the reference: every setting and how each part behaves.
 
 The server is one Docker image. It needs two folders:
 
@@ -125,7 +128,8 @@ runs the server behind Tailscale Serve: private to your tailnet, a real
 
 ### Caddy or another reverse proxy
 
-[`deploy/Caddyfile.example`](../deploy/Caddyfile.example) shows Caddy. Any
+[`deploy/Caddyfile.example`](../deploy/Caddyfile.example) shows Caddy and
+[`deploy/nginx.conf.example`](../deploy/nginx.conf.example) nginx. Any
 proxy works; it must pass `Range` headers and WebSocket upgrades (all common
 proxies do by default). If you expose the server to the internet, add the
 proxy's address to `TRUSTED_PROXIES` so that sign-in rate limiting sees real
@@ -141,7 +145,8 @@ for plain HTTP, and background downloads are most reliable over HTTPS.
 [`deploy/unraid/books-server.xml`](../deploy/unraid/books-server.xml) is a
 template for the same image. Copy it to
 `/boot/config/plugins/dockerMan/templates-user/` on the Unraid flash drive, then
-choose it under Docker > Add Container > Template.
+choose it under Docker > Add Container > Template. The
+[install guide](install.md#unraid) has the steps.
 
 ## Without Docker
 

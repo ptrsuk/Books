@@ -17,6 +17,8 @@ Settings (environment variables):
   ALIGN_THREADS     CPU threads to use (default: all)
   ALIGN_POLL_SECONDS  how often to look for work (default 30)
   ALIGN_ONCE        set to 1 to stop when the queue is empty
+  PUID, PGID        when started as root (as in the container), the user and
+                    group to work as and to own the models (default 1000)
 """
 
 from __future__ import annotations
@@ -55,26 +57,65 @@ class Server:
         self.token = token
 
     @classmethod
-    def from_env(cls) -> "Server":
+    def from_env(cls, keep_in: str | None = None) -> "Server":
+        """Sign in, waiting for a server that is not up yet. With a user name
+        and password the token is kept in `keep_in`, so that each restart
+        does not add another device to the account."""
         base = os.environ.get("BOOKS_SERVER", "").rstrip("/")
         if not base:
             sys.exit("BOOKS_SERVER is not set")
         token = os.environ.get("BOOKS_TOKEN")
-        if not token:
-            user, password = os.environ.get("BOOKS_USER"), os.environ.get("BOOKS_PASSWORD")
-            if not (user and password):
-                sys.exit("set BOOKS_TOKEN, or BOOKS_USER and BOOKS_PASSWORD")
-            request = urllib.request.Request(
-                base + "/api/auth/login",
-                data=json.dumps({
-                    "username": user, "password": password,
-                    "device_name": f"Aligner on {socket.gethostname()}", "platform": "aligner",
-                }).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(request) as response:
-                token = json.load(response)["token"]
-        return cls(base, token)
+        if token:
+            return cls(base, token)
+        user, password = os.environ.get("BOOKS_USER"), os.environ.get("BOOKS_PASSWORD")
+        if not (user and password):
+            sys.exit("set BOOKS_TOKEN, or BOOKS_USER and BOOKS_PASSWORD")
+        kept = os.path.join(keep_in, ".token") if keep_in else None
+        waited = False
+        while True:
+            try:
+                if kept and os.path.exists(kept):
+                    with open(kept) as file:
+                        saved = json.load(file)
+                    if saved.get("server") == base and saved.get("user") == user:
+                        server = cls(base, saved["token"])
+                        try:
+                            server.json("/api/me")
+                            return server
+                        except urllib.error.HTTPError as error:
+                            if error.code != 401:
+                                raise
+                request = urllib.request.Request(
+                    base + "/api/auth/login",
+                    data=json.dumps({
+                        "username": user, "password": password,
+                        "device_name": f"Aligner on {socket.gethostname()}",
+                        "platform": "aligner",
+                    }).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    token = json.load(response)["token"]
+                if kept:
+                    try:
+                        os.makedirs(keep_in, exist_ok=True)
+                        with open(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+                            json.dump({"server": base, "user": user, "token": token}, file)
+                    except OSError as error:
+                        log("could not keep the sign-in:", error)
+                return cls(base, token)
+            except urllib.error.HTTPError as error:
+                if error.code in (401, 403):
+                    log(f"the server at {base} refused the name and password for {user!r}; "
+                        "check BOOKS_USER and BOOKS_PASSWORD")
+                    time.sleep(60)  # a restart loop must not hammer the sign-in
+                    sys.exit(1)
+                log(f"the server at {base} answered {error.code}; trying again in 15 s")
+            except (urllib.error.URLError, OSError, ValueError) as error:
+                if not waited:
+                    log(f"cannot reach the server at {base} yet ({error}); waiting for it")
+                    waited = True
+            time.sleep(15)
 
     def open(self, path: str, method="GET", body=None):
         request = urllib.request.Request(
@@ -99,13 +140,86 @@ class Server:
 # ------------------------------------------------------------------- speech
 
 
-def fetch(url: str, destination: str):
-    log("downloading", url)
+def fetch(url: str, destination: str, attempts: int = 4):
+    """Download to `destination`, saying how far it is and trying again when
+    the connection drops. Nothing is left under that name unless it is whole."""
     partial = destination + ".part"
-    with urllib.request.urlopen(url) as response, open(partial, "wb") as out:
-        while chunk := response.read(1 << 20):
-            out.write(chunk)
-    os.replace(partial, destination)
+    for attempt in range(1, attempts + 1):
+        log("downloading", url)
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response, open(partial, "wb") as out:
+                total = int(response.headers.get("Content-Length") or 0)
+                done, said = 0, time.monotonic()
+                while chunk := response.read(1 << 20):
+                    out.write(chunk)
+                    done += len(chunk)
+                    if time.monotonic() - said > 10:
+                        said = time.monotonic()
+                        of = f" of {total >> 20} MB" if total else ""
+                        log(f"  {done >> 20} MB{of}")
+                if total and done != total:
+                    raise OSError(f"the download stopped at {done} of {total} bytes")
+            os.replace(partial, destination)
+            return
+        except (urllib.error.URLError, OSError) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code == 404:
+                raise RuntimeError(f"nothing to download at {url}") from error
+            if attempt == attempts:
+                raise
+            log(f"download failed ({error}); trying again in {10 * attempt} s")
+            time.sleep(10 * attempt)
+
+
+MODELS = ("tiny.en", "base.en", "small.en", "medium.en", "tiny", "base", "small", "medium")
+
+
+def ensure_model(model: str, folder: str) -> tuple[str, str]:
+    """Make sure the speech model and the voice detector are in `folder`,
+    downloading what is missing. Returns (model prefix, detector path)."""
+    os.makedirs(folder, exist_ok=True)
+    name = f"sherpa-onnx-whisper-{model}"
+    prefix = os.path.join(folder, name, model)
+    if not os.path.exists(prefix + "-tokens.txt"):
+        archive = os.path.join(folder, name + ".tar.bz2")
+        fetch(f"{MODELS_URL}/{name}.tar.bz2", archive)
+        log("unpacking", name)
+        # Unpacked beside its final place and moved in whole, so that a stop
+        # half way never leaves a model that looks complete.
+        with tempfile.TemporaryDirectory(dir=folder, prefix="unpacking-") as scratch:
+            with tarfile.open(archive) as tar:
+                tar.extractall(scratch, filter="data")
+            target = os.path.join(folder, name)
+            if os.path.isdir(target):
+                import shutil
+
+                shutil.rmtree(target)
+            os.replace(os.path.join(scratch, name), target)
+        os.remove(archive)
+    vad = os.path.join(folder, "silero_vad.onnx")
+    if not os.path.exists(vad):
+        fetch(f"{MODELS_URL}/silero_vad.onnx", vad)
+    return prefix, vad
+
+
+def drop_privileges(folder: str):
+    """In the container the worker starts as root only to make the models
+    folder its own (a freshly mounted folder belongs to root), then carries
+    on as an ordinary user."""
+    if os.environ.get("ALIGN_DROP_ROOT") != "1" or not hasattr(os, "getuid") or os.getuid() != 0:
+        return
+    uid = int(os.environ.get("PUID") or 1000)
+    gid = int(os.environ.get("PGID") or 1000)
+    os.makedirs(folder, exist_ok=True)
+    for root, folders, files in os.walk(folder):
+        for entry in [root] + [os.path.join(root, f) for f in files]:
+            try:
+                os.chown(entry, uid, gid)
+            except OSError as error:
+                log("cannot take ownership of", entry, error)
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    os.environ["HOME"] = "/tmp"
 
 
 class Listener:
@@ -114,19 +228,7 @@ class Listener:
     def __init__(self, model: str, folder: str, threads: int):
         import sherpa_onnx  # imported late so --help works without it
 
-        os.makedirs(folder, exist_ok=True)
-        name = f"sherpa-onnx-whisper-{model}"
-        if not os.path.isdir(os.path.join(folder, name)):
-            archive = os.path.join(folder, name + ".tar.bz2")
-            fetch(f"{MODELS_URL}/{name}.tar.bz2", archive)
-            with tarfile.open(archive) as tar:
-                tar.extractall(folder, filter="data")
-            os.remove(archive)
-        vad = os.path.join(folder, "silero_vad.onnx")
-        if not os.path.exists(vad):
-            fetch(f"{MODELS_URL}/silero_vad.onnx", vad)
-
-        prefix = os.path.join(folder, name, model)
+        prefix, vad = ensure_model(model, folder)
         self.recognizer = sherpa_onnx.OfflineRecognizer.from_whisper(
             encoder=prefix + "-encoder.int8.onnx",
             decoder=prefix + "-decoder.int8.onnx",
@@ -254,14 +356,26 @@ def main() -> int:
     if len(sys.argv) > 1:
         print(__doc__)
         return 0
-    server = Server.from_env()
-    model = os.environ.get("ALIGN_MODEL", "base.en")
+    model = os.environ.get("ALIGN_MODEL") or "base.en"
+    folder = os.environ.get("ALIGN_MODEL_DIR") or "models"
+    if model not in MODELS:
+        log(f"ALIGN_MODEL is {model!r}; it must be one of: {', '.join(MODELS)}")
+        return 2
+    drop_privileges(folder)
+    server = Server.from_env(keep_in=folder)
     threads = int(os.environ.get("ALIGN_THREADS", "0")) or os.cpu_count() or 2
     once = os.environ.get("ALIGN_ONCE") == "1"
     poll = int(os.environ.get("ALIGN_POLL_SECONDS", "30"))
     name = socket.gethostname()
     listener = None
     log(f"aligner started: server {server.base}, model {model}, {threads} threads")
+    # Fetched now rather than with the first book, so that a machine that
+    # cannot reach the download says so at once and not hours later.
+    try:
+        ensure_model(model, folder)
+        log("speech model ready; waiting for books to line up")
+    except Exception as error:
+        log("could not fetch the speech model yet:", error, "(it is tried again with the first book)")
     while True:
         try:
             job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name})
@@ -277,10 +391,8 @@ def main() -> int:
             continue
         log("job", job["id"], "started")
         try:
-            # The model is loaded (and downloaded) only when there is work.
-            listener = listener or Listener(
-                model, os.environ.get("ALIGN_MODEL_DIR", "models"), threads
-            )
+            # The model is loaded only when there is work: it takes memory.
+            listener = listener or Listener(model, folder, threads)
             run_job(server, listener, job)
             log("job", job["id"], "done")
         except Stopped:

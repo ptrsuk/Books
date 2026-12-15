@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>books-aligner</Name>
+  <Repository>ghcr.io/ptrsuk/books-aligner:edge</Repository>
+  <Registry>https://github.com/ptrsuk/Books/pkgs/container/books-aligner</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/ptrsuk/Books/issues</Support>
+  <Project>https://github.com/ptrsuk/Books</Project>
+  <Overview>Optional companion to books-server. Listens to audiobooks and lines them up with their ebooks, so the Books apps can switch between reading and listening at the same sentence. It has no web page of its own: start a job from the server's admin page and watch it there. Heavy on the CPU while it works, idle otherwise.</Overview>
+  <Category>MediaServer:Books Tools:</Category>
+  <Config Name="Server address" Target="BOOKS_SERVER" Default="" Description="Address of books-server as other machines reach it, for example http://192.168.1.10:8080. Not localhost: this container has its own." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Administrator" Target="BOOKS_USER" Default="" Description="User name of an administrator on books-server." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Password" Target="BOOKS_PASSWORD" Default="" Description="That administrator's password." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Speech model" Target="ALIGN_MODEL" Default="base.en" Description="tiny.en, base.en, small.en or medium.en for English; tiny, base, small or medium for other languages. Bigger is slower and a little more exact. Downloaded when the container first starts (base.en is about 200 MB)." Type="Variable" Display="always" Required="false" Mask="false">base.en</Config>
+  <Config Name="Models" Target="/models" Default="/mnt/user/appdata/books-aligner" Mode="rw" Description="Where the downloaded speech models are kept." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/books-aligner</Config>
+  <Config Name="CPU threads" Target="ALIGN_THREADS" Default="" Description="Optional. How many CPU threads to use while listening. Empty uses all of them; set fewer to leave room for other containers." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="PUID" Target="PUID" Default="99" Description="User that owns the models folder." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Description="Group that owns the models folder." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>

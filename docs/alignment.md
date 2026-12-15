@@ -17,14 +17,17 @@ machine is fastest. It is optional; without it nothing changes.
 
 1. Start the aligner. With Docker Compose it is already in the reference
    file: fill in an administrator's name and password under `aligner`, then
-   `docker compose --profile align up -d`. It can equally run on another
-   computer, pointed at the server's address (see below).
+   `docker compose --profile align up -d`. On Unraid there is a template
+   for it ([install-unraid.md](install-unraid.md#reading-and-listening-to-the-same-book-optional)).
+   It can equally run on another computer, pointed at the server's address
+   (see below).
 2. On the admin page, under "Read and listen", press "Line up every book
    that has an audiobook". This queues each EPUB that shares a work with an
    audiobook. (If a pair shows as two separate titles in the library, attach
    one to the other first: see "Correcting metadata" in [api.md](api.md).)
-3. The aligner downloads its speech model on first use (base.en is about
-   200 MB), then works through the queue. Progress shows on the admin page.
+3. The aligner downloads its speech model when it first starts (base.en is
+   about 200 MB; its log says `speech model ready` when it has it), then
+   works through the queue. Progress shows on the admin page.
 
 How long it takes: on four cores of a cloud machine, Whisper `tiny.en`
 transcribed 24 minutes of narration in 94 seconds and `base.en` in 163
@@ -37,11 +40,16 @@ is about an hour of work, once. A NAS with a weaker CPU will take longer.
 | --- | --- | --- |
 | `BOOKS_SERVER` | | Address of the server, for example `http://books:8080`. |
 | `BOOKS_TOKEN`, or `BOOKS_USER` and `BOOKS_PASSWORD` | | An administrator's device token, or an account to sign in with. |
-| `ALIGN_MODEL` | `base.en` | `tiny.en`, `base.en`, `small.en` for English; `tiny`, `base`, `small`, `medium` for other languages. |
+| `ALIGN_MODEL` | `base.en` | `tiny.en`, `base.en`, `small.en`, `medium.en` for English; `tiny`, `base`, `small`, `medium` for other languages. |
 | `ALIGN_MODEL_DIR` | `/models` in the image | Where models are kept. Mount a volume. |
 | `ALIGN_THREADS` | all cores | CPU threads to use. |
 | `ALIGN_POLL_SECONDS` | `30` | How often to look for work. |
 | `ALIGN_ONCE` | | Set to `1` to stop when the queue is empty. |
+| `PUID`, `PGID` | `1000` | In the container: the user and group that work and own the models folder. |
+
+The aligner waits for a server that is not up yet, tries a broken download
+again, and keeps its sign-in beside the models so that restarts do not add
+devices to the account.
 
 Without Docker: `pip install -r tools/align/requirements.txt`, then
 `BOOKS_SERVER=... BOOKS_TOKEN=... python3 tools/align/worker.py`. This works
@@ -111,8 +119,13 @@ front matter and an unread notes chapter: over 97% of sentences placed, half
 of them within half a second, about a second of computing. The text of the
 whole of Moby-Dick (217,000 words) with simulated errors takes 1.3 seconds.
 
-**Not yet tried:** a whole audiobook of many hours and many files from
-start to finish; other languages; a narration that departs a lot from the
+**Many files.** The same 24 minutes cut into five MP3 files, in a different
+folder from the EPUB and tagged "Moby Dick" where the EPUB says
+"Moby-Dick": the scanner paired them, the aligner placed 161 sentences
+(92% of the narration found), and the times stay true across the file
+boundaries (within 0.3 to 0.9 s of the hand-made timings in every file).
+
+**Not yet tried:** a whole audiobook of many hours from start to finish; other languages; a narration that departs a lot from the
 text (abridged editions will mostly fail the "half the narration" rule, on
 purpose).
 

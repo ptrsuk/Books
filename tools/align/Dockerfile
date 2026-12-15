@@ -13,9 +13,12 @@ COPY align.py worker.py ./
 # Speech models are downloaded here on first use (75 MB to 1.5 GB each);
 # mount a volume to keep them.
 ENV ALIGN_MODEL_DIR=/models \
+    ALIGN_DROP_ROOT=1 \
     PYTHONUNBUFFERED=1
 RUN mkdir /models && chown 1000:1000 /models
 VOLUME /models
-USER 1000:1000
+# Starts as root only to make a freshly mounted /models its own, then works
+# as PUID:PGID (default 1000:1000). `--user` works too if the folder is
+# already writable by that user.
 
 CMD ["python", "worker.py"]

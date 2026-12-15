@@ -422,3 +422,18 @@ input[type="range"]::-moz-range-thumb {
   line-height: 1.4;
   color: var(--text-2);
 }
+
+/* Letters with tails ("g", "y") were cut off under the title. */
+.player-titles h1 {
+  line-height: 1.4;
+}
+/* The narrowest phones: the five transport buttons stay inside the panel. */
+@media (max-width: 350px) {
+  .transport {
+    gap: 0;
+  }
+  .transport .icon-button {
+    width: 46px;
+    height: 46px;
+  }
+}

@@ -179,3 +179,8 @@
 .stats button.link:hover {
   color: var(--accent);
 }
+
+/* A book's name in the list is a link: tall enough to tap. */
+.stats button.link {
+  min-height: 32px;
+}

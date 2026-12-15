@@ -1,0 +1,295 @@
+import { ApiError, type Api } from "../api/client";
+import type { LocatorJson, ProgressRow } from "../api/types";
+import { Store } from "../store";
+import { decide } from "./merge";
+
+// Reading and listening positions, offline first: every change is written
+// here and queued, pushed when the server is reachable, and everything that
+// changed elsewhere is pulled (docs/api.md, "Sync").
+
+interface Saved {
+  /** The newest position known for each edition, ours or another device's. */
+  progress: Record<string, ProgressRow>;
+  /** Positions not yet accepted by the server, newest only, by edition. */
+  queue: Record<string, ProgressRow>;
+  /** The last sequence number pulled. */
+  seq: number;
+  libraryVersion: number;
+}
+
+const EMPTY: Saved = { progress: {}, queue: {}, seq: 0, libraryVersion: 0 };
+
+export type SyncStatus = "idle" | "syncing" | "offline";
+
+/** A position that arrived from another device for an edition. */
+export type RemoteListener = (row: ProgressRow) => void;
+
+const PUSH_DELAY_MS = 1500;
+const PUSH_LIMIT = 2000;
+
+export class SyncEngine {
+  readonly progress: Store<Record<string, ProgressRow>>;
+  readonly status = new Store<SyncStatus>("idle");
+  readonly libraryVersion: Store<number>;
+
+  private saved: Saved;
+  private pushTimer: number | undefined;
+  private pushing: Promise<void> | null = null;
+  private pulling: Promise<void> | null = null;
+  private socket: WebSocket | null = null;
+  private socketRetry = 0;
+  private socketTimer: number | undefined;
+  private stopped = false;
+  private remoteListeners = new Map<string, Set<RemoteListener>>();
+
+  constructor(
+    private readonly api: Api,
+    private readonly deviceId: string,
+    private readonly storageKey: string,
+  ) {
+    this.saved = load(storageKey);
+    this.progress = new Store(this.saved.progress);
+    this.libraryVersion = new Store(this.saved.libraryVersion);
+  }
+
+  // ------------------------------------------------------------ lifecycle
+
+  start() {
+    window.addEventListener("online", this.onReturn);
+    window.addEventListener("pagehide", this.onLeave);
+    document.addEventListener("visibilitychange", this.onVisibility);
+    void this.sync();
+    this.connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    window.removeEventListener("online", this.onReturn);
+    window.removeEventListener("pagehide", this.onLeave);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.clearTimeout(this.pushTimer);
+    window.clearTimeout(this.socketTimer);
+    this.socket?.close();
+    this.socket = null;
+  }
+
+  private onReturn = () => {
+    void this.sync();
+    this.connect();
+  };
+
+  private onVisibility = () => {
+    if (document.visibilityState === "visible") this.onReturn();
+    else this.onLeave();
+  };
+
+  /** The tab is going away: send what is queued without waiting for an answer. */
+  private onLeave = () => {
+    const rows = Object.values(this.saved.queue);
+    if (rows.length === 0) return;
+    window.clearTimeout(this.pushTimer);
+    this.api.push(rows.slice(0, PUSH_LIMIT), true).then(
+      (response) => this.settle(rows, response.progress),
+      () => {},
+    );
+  };
+
+  // ------------------------------------------------------------- reading
+
+  get(editionId: string): ProgressRow | undefined {
+    return this.saved.progress[editionId];
+  }
+
+  /** Records where the user is now, and queues it for the server. */
+  setProgress(editionId: string, locator: LocatorJson, percent: number, finished = false) {
+    const row: ProgressRow = {
+      edition_id: editionId,
+      locator,
+      percent: Math.min(1, Math.max(0, percent)),
+      finished,
+      // Never go backwards in time against a row we already hold, or a clock
+      // that was set back would make this device lose to its own past.
+      updated_at: Math.max(Date.now(), (this.saved.progress[editionId]?.updated_at ?? 0) + 1),
+      device_id: this.deviceId,
+    };
+    this.saved.progress = { ...this.saved.progress, [editionId]: row };
+    this.saved.queue = { ...this.saved.queue, [editionId]: row };
+    this.commit();
+    this.schedulePush();
+  }
+
+  /** Calls `listener` when another device moves this edition's position. */
+  onRemote(editionId: string, listener: RemoteListener): () => void {
+    let set = this.remoteListeners.get(editionId);
+    if (!set) this.remoteListeners.set(editionId, (set = new Set()));
+    set.add(listener);
+    return () => set.delete(listener);
+  }
+
+  // ------------------------------------------------------------- syncing
+
+  /** Push what is queued, then pull what changed. Safe to call at any time. */
+  async sync(): Promise<void> {
+    await this.push();
+    await this.pull();
+  }
+
+  private schedulePush() {
+    window.clearTimeout(this.pushTimer);
+    this.pushTimer = window.setTimeout(() => void this.push(), PUSH_DELAY_MS);
+  }
+
+  push(): Promise<void> {
+    this.pushing ??= this.doPush().finally(() => {
+      this.pushing = null;
+    });
+    return this.pushing;
+  }
+
+  private async doPush() {
+    window.clearTimeout(this.pushTimer);
+    const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
+    if (rows.length === 0) return;
+    this.status.set("syncing");
+    try {
+      const response = await this.api.push(rows);
+      this.settle(rows, response.progress);
+      this.status.set("idle");
+    } catch (error) {
+      this.failed(error);
+    }
+  }
+
+  /** Applies the server's verdicts on pushed rows. */
+  private settle(sent: ProgressRow[], results: { id: string; status: string; current?: ProgressRow }[]) {
+    const queue = { ...this.saved.queue };
+    const progress = { ...this.saved.progress };
+    const remote: ProgressRow[] = [];
+    for (const result of results) {
+      const pushed = sent.find((row) => row.edition_id === result.id);
+      // Whatever the verdict, retrying will not change it. Leave the queue
+      // alone only if the user has moved on since this row was sent.
+      if (pushed && queue[result.id]?.updated_at === pushed.updated_at) delete queue[result.id];
+      if (result.status !== "stale" || !result.current) continue;
+      // The server holds something newer: adopt it unless we moved since.
+      const local = progress[result.id];
+      if (!local || result.current.updated_at >= local.updated_at) {
+        progress[result.id] = result.current;
+        if (result.current.device_id !== this.deviceId) remote.push(result.current);
+      }
+    }
+    this.saved.queue = queue;
+    this.saved.progress = progress;
+    this.commit();
+    for (const row of remote) this.announce(row);
+  }
+
+  pull(): Promise<void> {
+    this.pulling ??= this.doPull().finally(() => {
+      this.pulling = null;
+    });
+    return this.pulling;
+  }
+
+  private async doPull() {
+    this.status.set("syncing");
+    try {
+      for (;;) {
+        const page = await this.api.pull(this.saved.seq);
+        const progress = { ...this.saved.progress };
+        const remote: ProgressRow[] = [];
+        for (const row of page.progress) {
+          const local = progress[row.edition_id];
+          if (decide(local?.updated_at, row.updated_at, Date.now()).result !== "applied") continue;
+          progress[row.edition_id] = row;
+          if (row.device_id !== this.deviceId) remote.push(row);
+        }
+        this.saved.progress = progress;
+        this.saved.seq = Math.max(this.saved.seq, page.seq);
+        this.saved.libraryVersion = page.library_version;
+        this.commit();
+        for (const row of remote) this.announce(row);
+        if (!page.has_more) break;
+      }
+      this.status.set("idle");
+    } catch (error) {
+      this.failed(error);
+    }
+  }
+
+  private failed(error: unknown) {
+    // A refusal from the server is not a connection problem; a 401 has
+    // already signed the session out through the API client.
+    this.status.set(error instanceof ApiError ? "idle" : "offline");
+  }
+
+  private announce(row: ProgressRow) {
+    for (const listener of this.remoteListeners.get(row.edition_id) ?? []) listener(row);
+  }
+
+  private commit() {
+    this.progress.set(this.saved.progress);
+    this.libraryVersion.set(this.saved.libraryVersion);
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.saved));
+    } catch {
+      // Storage full or blocked: positions still sync while the tab is open.
+    }
+  }
+
+  // ------------------------------------------------------------ WebSocket
+
+  /** The socket is only a nudge that says when to pull. */
+  private connect() {
+    if (this.stopped || this.socket || !this.api.token) return;
+    window.clearTimeout(this.socketTimer);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(this.api.mediaUrl("/sync/ws").replace(/^http/, "ws"));
+    } catch {
+      return;
+    }
+    this.socket = socket;
+    socket.onopen = () => {
+      this.socketRetry = 0;
+    };
+    socket.onmessage = (event) => {
+      let message: { type?: string; seq?: number; device_id?: string | null; library_version?: number };
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (message.type === "hello") {
+        if ((message.seq ?? 0) > this.saved.seq) void this.pull();
+        this.noteLibrary(message.library_version);
+      } else if (message.type === "changes") {
+        if (message.device_id !== this.deviceId) void this.pull();
+      } else if (message.type === "library") {
+        this.noteLibrary(message.library_version);
+      }
+    };
+    socket.onclose = () => {
+      if (this.socket === socket) this.socket = null;
+      if (this.stopped) return;
+      const delay = Math.min(60_000, 1000 * 2 ** this.socketRetry++);
+      this.socketTimer = window.setTimeout(() => this.connect(), delay);
+    };
+  }
+
+  private noteLibrary(version: number | undefined) {
+    if (version === undefined || version === this.saved.libraryVersion) return;
+    this.saved.libraryVersion = version;
+    this.commit();
+  }
+}
+
+function load(key: string): Saved {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return { ...EMPTY, ...JSON.parse(raw) };
+  } catch {
+    // Unreadable: start again from the server's copy.
+  }
+  return { ...EMPTY };
+}

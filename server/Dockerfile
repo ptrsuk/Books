@@ -45,23 +45,32 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp "target/$triple/release/books-server" /books-server
 
 
+# The web reader: static files, the same for every architecture.
+FROM --platform=$BUILDPLATFORM node:22-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web/ ./
+RUN npx vite build
+
+
 FROM debian:trixie-slim
 
-# ffmpeg provides ffprobe, used to read chapter markers from audiobooks.
-RUN set -eux; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates ffmpeg; \
-    rm -rf /var/lib/apt/lists/*
+# Nothing to install: the server is self-contained. Chapter markers in M4B
+# and MP3 files are read natively; ffprobe is used as a fallback for other
+# containers only if you add it (apt-get install ffmpeg) in a derived image.
 
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
 COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE
 COPY --from=build /books-server /usr/local/bin/books-server
+COPY --from=web /src/web/dist /usr/share/books/web
 COPY server/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 ENV PORT=8080 \
     LIBRARY_DIRS=/library \
     CONFIG_DIR=/config \
     PDFIUM_LIB_PATH=/usr/local/lib/libpdfium.so \
+    WEB_DIR=/usr/share/books/web \
     PUID=1000 \
     PGID=1000
 

@@ -6,7 +6,7 @@ use axum::{
     body::Body,
     http::{header, Method, Request, StatusCode},
 };
-use common::{ffprobe_available, fill_library, TestServer};
+use common::{fill_library, TestServer};
 use serde_json::Value;
 
 fn work<'a>(list: &'a Value, title: &str) -> &'a Value {
@@ -84,12 +84,10 @@ async fn scan_indexes_books_and_audiobooks() {
     assert_eq!(chapters[0]["href"], "OEBPS/chapter1.xhtml");
     let audio_detail = edition(&detail, "audio");
     assert_eq!(audio_detail["tracks"].as_array().unwrap().len(), 1);
-    if ffprobe_available() {
-        let chapters = audio_detail["chapters"].as_array().unwrap();
-        assert_eq!(chapters.len(), 2);
-        assert_eq!(chapters[1]["title"], "The Middle");
-        assert_eq!(chapters[1]["start_ms"], 1000);
-    }
+    let chapters = audio_detail["chapters"].as_array().unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[1]["title"], "The Middle");
+    assert_eq!(chapters[1]["start_ms"], 1000);
 
     // The folder of MP3s is one audiobook with two ordered tracks.
     let folder = work(&list, "Folder Audiobook");
@@ -429,4 +427,85 @@ async fn pdf_metadata_cover_and_outline() {
         .json();
     assert_eq!(detail["chapters"][0]["title"], "Introduction");
     assert_eq!(detail["chapters"][0]["href"], "#page=1");
+}
+
+#[tokio::test]
+async fn alignment_maps_are_stored_per_edition_pair() {
+    let server = TestServer::new().await;
+    let admin = server.setup_admin().await;
+    fill_library(&server.library());
+    server.scan().await;
+    let list = server.get("/api/works", &admin).await.json();
+    let both = work(&list, "The Test Audiobook");
+    let epub = edition(both, "epub")["id"].as_str().unwrap();
+    let audio = edition(both, "audio")["id"].as_str().unwrap();
+    let path = format!("/api/alignments/{epub}/{audio}");
+    let body = serde_json::json!({
+        "format": "sentences-v1",
+        "map": { "fragments": [{ "href": "OEBPS/chapter1.xhtml#s1", "start_ms": 0, "end_ms": 1500 }] },
+    });
+
+    assert_eq!(
+        server.get(&path, &admin).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let put = server
+        .call(Method::PUT, &path, Some(&admin), Some(body.clone()))
+        .await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT);
+
+    let got = server.get(&path, &admin).await.json();
+    assert_eq!(got["format"], "sentences-v1");
+    assert_eq!(got["map"], body["map"]);
+    assert_eq!(got["ebook_edition_id"], epub);
+    for id in [epub, audio] {
+        let listed = server
+            .get(&format!("/api/editions/{id}/alignments"), &admin)
+            .await
+            .json();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["audio_edition_id"], audio);
+        assert!(listed[0].get("map").is_none());
+    }
+
+    // The pair must be (book, audiobook), and only administrators may write.
+    let swapped = server
+        .call(
+            Method::PUT,
+            &format!("/api/alignments/{audio}/{epub}"),
+            Some(&admin),
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(swapped.status, StatusCode::BAD_REQUEST);
+    let unknown = server
+        .call(
+            Method::PUT,
+            &format!("/api/alignments/{epub}/nope"),
+            Some(&admin),
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    let created = server
+        .post(
+            "/api/users",
+            Some(&admin),
+            serde_json::json!({ "username": "r", "password": "reader password" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let reader = server.login("r", "reader password", "x").await;
+    assert_eq!(server.get(&path, &reader).await.status, StatusCode::OK);
+    let denied = server
+        .call(Method::PUT, &path, Some(&reader), Some(body))
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+
+    let deleted = server.call(Method::DELETE, &path, Some(&admin), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        server.get(&path, &admin).await.status,
+        StatusCode::NOT_FOUND
+    );
 }

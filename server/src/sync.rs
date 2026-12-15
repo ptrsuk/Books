@@ -5,7 +5,7 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        Query, State, WebSocketUpgrade,
+        DefaultBodyLimit, Query, State, WebSocketUpgrade,
     },
     http::HeaderMap,
     response::Response,
@@ -30,6 +30,12 @@ pub const MAX_FUTURE_MS: i64 = 86_400_000;
 const MAX_BATCH: usize = 2000;
 const MAX_LOCATOR_BYTES: usize = 32 * 1024;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
+/// One page's drawing, decoded.
+const MAX_INK_BYTES: usize = 8 * 1024 * 1024;
+/// A whole push request; a few pages of dense ink must fit.
+const MAX_PUSH_BYTES: usize = 48 * 1024 * 1024;
+const MAX_COLLECTION_WORKS: usize = 10_000;
+const MAX_NAME_CHARS: usize = 200;
 const DEFAULT_PULL_LIMIT: i64 = 500;
 const MAX_PULL_LIMIT: i64 = 2000;
 
@@ -112,12 +118,75 @@ pub struct AnnotationOut {
     pub device_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct InkIn {
+    pub edition_id: String,
+    /// 0-based page index.
+    pub page: i64,
+    /// What `data` is, for example `pencilkit`.
+    pub format: Option<String>,
+    /// The drawing, base64. Not needed when `deleted`.
+    pub data: Option<String>,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+/// Ink rows travel without their drawing; fetch it from
+/// `/api/editions/{id}/ink/{page}` when needed.
+#[derive(Debug, Serialize, Clone, sqlx::FromRow)]
+pub struct InkOut {
+    pub edition_id: String,
+    pub page: i64,
+    pub format: String,
+    /// Bytes of the stored drawing.
+    pub size: i64,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub deleted: bool,
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CollectionIn {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub work_ids: Vec<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CollectionOut {
+    pub id: String,
+    pub name: String,
+    pub work_ids: Vec<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub deleted: bool,
+    pub device_id: Option<String>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct PushIn {
     #[serde(default)]
     pub progress: Vec<ProgressIn>,
     #[serde(default)]
     pub annotations: Vec<AnnotationIn>,
+    #[serde(default)]
+    pub ink: Vec<InkIn>,
+    #[serde(default)]
+    pub collections: Vec<CollectionIn>,
+}
+
+impl PushIn {
+    fn len(&self) -> usize {
+        self.progress.len() + self.annotations.len() + self.ink.len() + self.collections.len()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -140,12 +209,26 @@ pub struct PushOut {
     pub seq: i64,
     pub progress: Vec<ItemResult<ProgressOut>>,
     pub annotations: Vec<ItemResult<AnnotationOut>>,
+    /// Ink ids are `<edition_id>:<page>`.
+    pub ink: Vec<ItemResult<InkOut>>,
+    pub collections: Vec<ItemResult<CollectionOut>>,
+}
+
+impl PushOut {
+    fn anything_applied(&self) -> bool {
+        fn any<T>(results: &[ItemResult<T>]) -> bool {
+            results.iter().any(|r| r.status == "applied")
+        }
+        any(&self.progress) || any(&self.annotations) || any(&self.ink) || any(&self.collections)
+    }
 }
 
 #[derive(Debug, Serialize)]
 pub struct PullOut {
     pub progress: Vec<ProgressOut>,
     pub annotations: Vec<AnnotationOut>,
+    pub ink: Vec<InkOut>,
+    pub collections: Vec<CollectionOut>,
     /// Pass this as `since` on the next pull.
     pub seq: i64,
     pub has_more: bool,
@@ -418,6 +501,214 @@ async fn push_annotation(
     }
 }
 
+const INK_COLUMNS: &str = "edition_id, page, format, LENGTH(data) AS size, updated_at, \
+     server_updated_at, deleted, device_id";
+
+async fn load_ink(
+    tx: &mut Transaction<'_, Sqlite>,
+    user_id: &str,
+    edition_id: &str,
+    page: i64,
+) -> sqlx::Result<Option<InkOut>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {INK_COLUMNS} FROM ink WHERE user_id = ? AND edition_id = ? AND page = ?"
+    )))
+    .bind(user_id)
+    .bind(edition_id)
+    .bind(page)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+pub fn ink_id(edition_id: &str, page: i64) -> String {
+    format!("{edition_id}:{page}")
+}
+
+async fn push_ink(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    item: InkIn,
+    now: i64,
+) -> sqlx::Result<ItemResult<InkOut>> {
+    use base64::Engine;
+
+    let id = ink_id(&item.edition_id, item.page);
+    if item.page < 0 {
+        return Ok(rejected(&id, "page_out_of_range", None));
+    }
+    let stored = load_ink(tx, &user.user_id, &item.edition_id, item.page).await?;
+    let data = match (&item.data, item.deleted) {
+        (_, true) => Vec::new(),
+        (None, false) => return Ok(rejected(&id, "data_missing", stored)),
+        (Some(encoded), false) => {
+            // Check the size before decoding anything.
+            if encoded.len() / 4 * 3 > MAX_INK_BYTES + 3 {
+                return Ok(rejected(&id, "data_too_large", stored));
+            }
+            match base64::engine::general_purpose::STANDARD.decode(encoded) {
+                Ok(bytes) => bytes,
+                Err(_) => return Ok(rejected(&id, "data_not_base64", stored)),
+            }
+        }
+    };
+    let format = item.format.as_deref().unwrap_or("pencilkit");
+    if format.is_empty() || format.len() > 32 {
+        return Ok(rejected(&id, "unknown_format", stored));
+    }
+    if !edition_exists(tx, &item.edition_id).await? {
+        return Ok(rejected(&id, "unknown_edition", None));
+    }
+    match decide(stored.as_ref().map(|s| s.updated_at), item.updated_at, now) {
+        Decision::Rejected(reason) => Ok(rejected(&id, reason, stored)),
+        Decision::Stale => Ok(ItemResult {
+            id,
+            status: "stale",
+            reason: None,
+            current: stored,
+        }),
+        Decision::Applied => {
+            sqlx::query(
+                "INSERT INTO ink (user_id, edition_id, page, format, data, updated_at,
+                                  server_updated_at, deleted, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (user_id, edition_id, page) DO UPDATE SET
+                    format = excluded.format, data = excluded.data,
+                    updated_at = excluded.updated_at,
+                    server_updated_at = excluded.server_updated_at,
+                    deleted = excluded.deleted, device_id = excluded.device_id",
+            )
+            .bind(&user.user_id)
+            .bind(&item.edition_id)
+            .bind(item.page)
+            .bind(format)
+            .bind(data)
+            .bind(item.updated_at)
+            .bind(now)
+            .bind(item.deleted)
+            .bind(&user.device_id)
+            .execute(&mut **tx)
+            .await?;
+            let op = if item.deleted { "delete" } else { "upsert" };
+            log_change(tx, user, "ink", &id, op, now).await?;
+            let current = load_ink(tx, &user.user_id, &item.edition_id, item.page).await?;
+            Ok(ItemResult {
+                id,
+                status: "applied",
+                reason: None,
+                current,
+            })
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct CollectionRow {
+    id: String,
+    user_id: String,
+    name: String,
+    work_ids: String,
+    created_at: i64,
+    updated_at: i64,
+    server_updated_at: i64,
+    deleted: bool,
+    device_id: Option<String>,
+}
+
+impl From<CollectionRow> for CollectionOut {
+    fn from(r: CollectionRow) -> Self {
+        Self {
+            id: r.id,
+            name: r.name,
+            work_ids: serde_json::from_str(&r.work_ids).unwrap_or_default(),
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            server_updated_at: r.server_updated_at,
+            deleted: r.deleted,
+            device_id: r.device_id,
+        }
+    }
+}
+
+async fn push_collection(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    item: CollectionIn,
+    now: i64,
+) -> sqlx::Result<ItemResult<CollectionOut>> {
+    let Ok(uuid) = uuid::Uuid::parse_str(&item.id) else {
+        return Ok(rejected(&item.id, "id_not_a_uuid", None));
+    };
+    let id = uuid.to_string();
+    let stored: Option<CollectionRow> = sqlx::query_as("SELECT * FROM collection WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if stored
+        .as_ref()
+        .is_some_and(|row| row.user_id != user.user_id)
+    {
+        return Ok(rejected(&id, "id_in_use", None));
+    }
+    let stored_at = stored.as_ref().map(|s| s.updated_at);
+    let stored: Option<CollectionOut> = stored.map(Into::into);
+
+    let name = item.name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        return Ok(rejected(&id, "name_invalid", stored));
+    }
+    if item.work_ids.len() > MAX_COLLECTION_WORKS {
+        return Ok(rejected(&id, "too_many_works", stored));
+    }
+    // Works come and go with the library, so unknown ids are stored as they
+    // are; clients skip the ones they cannot find.
+    let work_ids = serde_json::to_string(&item.work_ids).unwrap_or_else(|_| "[]".into());
+    match decide(stored_at, item.updated_at, now) {
+        Decision::Rejected(reason) => Ok(rejected(&id, reason, stored)),
+        Decision::Stale => Ok(ItemResult {
+            id,
+            status: "stale",
+            reason: None,
+            current: stored,
+        }),
+        Decision::Applied => {
+            sqlx::query(
+                "INSERT INTO collection (id, user_id, name, work_ids, created_at, updated_at,
+                                         server_updated_at, deleted, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (id) DO UPDATE SET
+                    name = excluded.name, work_ids = excluded.work_ids,
+                    updated_at = excluded.updated_at,
+                    server_updated_at = excluded.server_updated_at,
+                    deleted = excluded.deleted, device_id = excluded.device_id",
+            )
+            .bind(&id)
+            .bind(&user.user_id)
+            .bind(name)
+            .bind(work_ids)
+            .bind(item.created_at)
+            .bind(item.updated_at)
+            .bind(now)
+            .bind(item.deleted)
+            .bind(&user.device_id)
+            .execute(&mut **tx)
+            .await?;
+            let op = if item.deleted { "delete" } else { "upsert" };
+            log_change(tx, user, "collection", &id, op, now).await?;
+            let current: Option<CollectionRow> =
+                sqlx::query_as("SELECT * FROM collection WHERE id = ?")
+                    .bind(&id)
+                    .fetch_optional(&mut **tx)
+                    .await?;
+            Ok(ItemResult {
+                id,
+                status: "applied",
+                reason: None,
+                current: current.map(Into::into),
+            })
+        }
+    }
+}
+
 pub async fn user_seq(pool: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
     let (seq,): (i64,) =
         sqlx::query_as("SELECT COALESCE(MAX(seq), 0) FROM change_log WHERE user_id = ?")
@@ -445,12 +736,22 @@ pub async fn apply_push(
     for item in body.annotations {
         annotations.push(push_annotation(&mut tx, user, item, now).await?);
     }
+    let mut ink = Vec::with_capacity(body.ink.len());
+    for item in body.ink {
+        ink.push(push_ink(&mut tx, user, item, now).await?);
+    }
+    let mut collections = Vec::with_capacity(body.collections.len());
+    for item in body.collections {
+        collections.push(push_collection(&mut tx, user, item, now).await?);
+    }
     tx.commit().await?;
     let seq = user_seq(pool, &user.user_id).await?;
     Ok(PushOut {
         seq,
         progress,
         annotations,
+        ink,
+        collections,
     })
 }
 
@@ -461,15 +762,13 @@ async fn push(
     user: AuthUser,
     Json(body): Json<PushIn>,
 ) -> ApiResult<Json<PushOut>> {
-    if body.progress.len() + body.annotations.len() > MAX_BATCH {
+    if body.len() > MAX_BATCH {
         return Err(ApiError::bad_request(format!(
             "at most {MAX_BATCH} items per push; send several batches"
         )));
     }
     let out = apply_push(&state.db, &user, body, now_ms()).await?;
-    let changed = out.progress.iter().any(|r| r.status == "applied")
-        || out.annotations.iter().any(|r| r.status == "applied");
-    if changed {
+    if out.anything_applied() {
         let _ = state.events.send(Event::Changes {
             user_id: user.user_id.clone(),
             seq: out.seq,
@@ -515,6 +814,8 @@ async fn pull(
 
     let mut progress = Vec::new();
     let mut annotations = Vec::new();
+    let mut ink = Vec::new();
+    let mut collections = Vec::new();
     for (entity, entity_id, _) in page {
         match entity.as_str() {
             "progress" => {
@@ -536,6 +837,32 @@ async fn pull(
                         .await?;
                 annotations.extend(row.map(AnnotationOut::from));
             }
+            "ink" => {
+                let Some((edition_id, page)) = entity_id
+                    .rsplit_once(':')
+                    .and_then(|(e, p)| Some((e, p.parse::<i64>().ok()?)))
+                else {
+                    continue;
+                };
+                let row: Option<InkOut> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                    "SELECT {INK_COLUMNS} FROM ink WHERE user_id = ? AND edition_id = ? AND page = ?"
+                )))
+                .bind(&user.user_id)
+                .bind(edition_id)
+                .bind(page)
+                .fetch_optional(&state.db)
+                .await?;
+                ink.extend(row);
+            }
+            "collection" => {
+                let row: Option<CollectionRow> =
+                    sqlx::query_as("SELECT * FROM collection WHERE id = ? AND user_id = ?")
+                        .bind(entity_id)
+                        .bind(&user.user_id)
+                        .fetch_optional(&state.db)
+                        .await?;
+                collections.extend(row.map(CollectionOut::from));
+            }
             _ => {}
         }
     }
@@ -547,6 +874,8 @@ async fn pull(
     Ok(Json(PullOut {
         progress,
         annotations,
+        ink,
+        collections,
         seq,
         has_more,
         library_version: db::meta_get_i64(&state.db, "library_version").await?,
@@ -631,7 +960,10 @@ async fn nudge_loop(mut socket: WebSocket, state: AppState, user: AuthUser) {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/sync/push", post(push))
+        .route(
+            "/sync/push",
+            post(push).layer(DefaultBodyLimit::max(MAX_PUSH_BYTES)),
+        )
         .route("/sync/pull", get(pull))
         .route("/sync/ws", get(ws))
 }

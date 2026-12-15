@@ -1,0 +1,136 @@
+// Shapes of the server's JSON, as documented in docs/api.md.
+
+export type EditionKind = "epub" | "pdf" | "audio";
+
+export interface User {
+  id: string;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+}
+
+export interface ServerInfo {
+  name: string;
+  version: string;
+  api_version: number;
+  needs_setup: boolean;
+  auth: { password: boolean; trusted_header: boolean };
+}
+
+export interface LoginResult {
+  token: string;
+  device_id: string;
+  user: User;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  platform: string | null;
+  created_at: number;
+  last_seen_at: number;
+  current: boolean;
+}
+
+export interface Track {
+  index: number;
+  title: string | null;
+  size: number;
+  duration_ms: number;
+  mime: string;
+}
+
+export interface Chapter {
+  index: number;
+  title: string | null;
+  level: number;
+  start_ms: number | null;
+  href: string | null;
+}
+
+export interface Edition {
+  id: string;
+  work_id: string;
+  kind: EditionKind;
+  mime: string;
+  size: number;
+  file_hash: string;
+  duration_ms: number | null;
+  narrators: string[];
+  publisher: string | null;
+  published: string | null;
+  identifier: string | null;
+  has_cover: boolean;
+  added_at: number;
+  updated_at: number;
+  tracks?: Track[];
+  chapters?: Chapter[];
+}
+
+export interface Work {
+  id: string;
+  title: string;
+  sort_title: string;
+  authors: string[];
+  series: string | null;
+  series_index: number | null;
+  description: string | null;
+  language: string | null;
+  cover_edition_id: string | null;
+  created_at: number;
+  updated_at: number;
+  editions: Edition[];
+}
+
+export interface WorkList {
+  total: number;
+  library_version: number;
+  works: Work[];
+}
+
+/** Any JSON object: a Readium Locator for books, the audio shape for audio. */
+export type LocatorJson = Record<string, unknown>;
+
+export interface AudioLocator {
+  type: "audio";
+  position_ms: number;
+  track: number;
+  track_position_ms: number;
+}
+
+export interface ProgressRow {
+  edition_id: string;
+  locator: LocatorJson;
+  percent: number;
+  finished: boolean;
+  updated_at: number;
+  server_updated_at?: number;
+  device_id?: string | null;
+}
+
+export interface PushResult {
+  id: string;
+  status: "applied" | "stale" | "rejected";
+  reason?: string;
+  current?: ProgressRow;
+}
+
+export interface PushResponse {
+  seq: number;
+  progress: PushResult[];
+}
+
+export interface PullResponse {
+  progress: ProgressRow[];
+  seq: number;
+  has_more: boolean;
+  library_version: number;
+}
+
+export interface ScanStatus {
+  running: boolean;
+  last_started_at: number | null;
+  last_finished_at: number | null;
+  last_error: string | null;
+  last_summary: Record<string, number> | null;
+}

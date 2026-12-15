@@ -8,9 +8,9 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/ptrsuk/Books/issues</Support>
   <Project>https://github.com/ptrsuk/Books</Project>
-  <Overview>Self-hosted ebook and audiobook library server. Scans a library folder for EPUB, PDF and audiobooks, serves them to the Books apps, and syncs reading and listening position between devices.</Overview>
+  <Overview>Self-hosted ebook and audiobook library server. Scans a library folder for EPUB, PDF and audiobooks, serves them to the Books apps and to its built-in web reader, and syncs reading and listening position between devices.</Overview>
   <Category>MediaServer:Books MediaApp:Books</Category>
-  <WebUI>http://[IP]:[PORT:8080]/api/info</WebUI>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Config Name="Port" Target="8080" Default="8080" Mode="tcp" Description="HTTP port. Put Tailscale or a reverse proxy in front for HTTPS." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
   <Config Name="Library" Target="/library" Default="/mnt/user/media/books" Mode="ro" Description="Folder with your ebooks and audiobooks." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media/books</Config>
   <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/books-server" Mode="rw" Description="Database, covers and nightly database snapshots." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/books-server</Config>

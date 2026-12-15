@@ -1,0 +1,327 @@
+/* Audiobook player and the mini player. */
+
+.player {
+  position: relative;
+  min-height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+  isolation: isolate;
+}
+.player-backdrop {
+  position: absolute;
+  inset: -80px;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
+  filter: blur(70px) saturate(160%);
+  opacity: 0.55;
+  transform: scale(1.1);
+}
+.player-top {
+  padding: calc(12px + var(--safe-top)) 14px 0;
+}
+.player-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  gap: clamp(18px, 4vh, 36px);
+  padding: 8px 18px calc(26px + var(--safe-bottom));
+}
+.player-art {
+  width: min(42vh, 78vw, 400px);
+  display: grid;
+  justify-items: center;
+  transition: transform 0.45s cubic-bezier(0.3, 1.4, 0.5, 1);
+  transform: scale(0.9);
+}
+.player-art.playing {
+  transform: scale(1);
+}
+.player-art .cover:not(.square) {
+  /* A book-shaped cover: as tall as a square one would be. */
+  width: 66.7%;
+}
+.player-art .cover {
+  border-radius: 18px;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.55);
+}
+.player-panel {
+  width: min(560px, 100%);
+  border-radius: 32px;
+  padding: 22px 24px 20px;
+  display: grid;
+  gap: 16px;
+}
+.player-titles {
+  text-align: center;
+  min-width: 0;
+}
+.player-titles h1 {
+  font: 700 21px/1.2 var(--font-display);
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.player-titles p {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chapter-name {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 18px;
+}
+.scrubber {
+  display: grid;
+  gap: 6px;
+}
+.times {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.times .whole {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  --fill: 0%;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--text) var(--fill), var(--fill-strong) var(--fill));
+}
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--fill-strong);
+}
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--text);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  border: 0;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  border: 0;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(4px, 3vw, 18px);
+}
+.transport .icon-button {
+  width: 52px;
+  height: 52px;
+}
+.play-button {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--text);
+  color: var(--bg);
+  transition: transform 0.12s ease;
+  flex: none;
+}
+.play-button svg {
+  width: 34px;
+  height: 34px;
+}
+.play-button:active {
+  transform: scale(0.93);
+}
+.play-button[data-buffering="true"] {
+  animation: pulse 1s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+.player-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 130px;
+  color: var(--text-2);
+}
+@media (hover: none) {
+  /* Phones and tablets set the volume with their own buttons. */
+  .volume {
+    display: none;
+  }
+}
+
+.scrim.clear {
+  background: rgba(0, 0, 0, 0.18);
+  z-index: 60;
+}
+.sheet.panel {
+  width: min(440px, 100%);
+  padding: 22px;
+  display: grid;
+  gap: 16px;
+  max-height: min(640px, calc(100dvh - 36px));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.sheet.panel h2 {
+  font: 700 19px/1.2 var(--font-display);
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.choice {
+  min-height: 46px;
+  border-radius: 14px;
+  background: var(--fill);
+  font-weight: 600;
+  padding: 0 10px;
+}
+.choice:hover {
+  background: var(--fill-strong);
+}
+.choice[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.chapter-list {
+  list-style: none;
+  margin: 0 -8px;
+  padding: 0;
+  overflow: auto;
+}
+.chapter-list button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.chapter-list button:hover {
+  background: var(--fill);
+}
+.chapter-list button[aria-current="true"] {
+  color: var(--accent);
+  font-weight: 650;
+}
+.chapter-list small {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.mini-player {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(14px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 24px;
+  overflow: hidden;
+}
+.mini-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.mini-open .cover {
+  width: 46px;
+  border-radius: 8px;
+  flex: none;
+  box-shadow: none;
+}
+.mini-text {
+  min-width: 0;
+  display: grid;
+}
+.mini-text b,
+.mini-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-text b {
+  font-weight: 650;
+}
+.mini-text small {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.mini-meter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--fill);
+}
+.mini-meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+@media (max-width: 420px) {
+  .mini-close {
+    display: none;
+  }
+}

@@ -38,12 +38,27 @@ jobs:
         run: xcodebuild -version && swift --version
       - uses: actions/cache@v4
         with:
-          path: app/BooksKit/.build
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('app/BooksKit/Package.resolved') }}-${{ github.sha }}
-          restore-keys: swiftpm-${{ runner.os }}-${{ hashFiles('app/BooksKit/Package.resolved') }}-
+          path: app/BooksKit/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      # xcodebuild rather than `swift test`: the command-line package manager
+      # refuses the whole package on macOS because Readium (used only on iOS)
+      # declares no macOS version, while Xcode builds just what macOS needs.
+      - name: Schemes
+        working-directory: app/BooksKit
+        run: xcodebuild -list
       - name: Test
         working-directory: app/BooksKit
-        run: swift test
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme BooksKit-Package -destination 'platform=macOS' \
+            -derivedDataPath build -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log \
+            | grep -E "error:|Test Suite|Test Case .* failed|Executed|✘|✔|\*\* TEST" || true
+          grep -q "TEST SUCCEEDED" test.log
+      - name: Errors, if the tests failed
+        if: failure()
+        working-directory: app/BooksKit
+        run: grep -E "error:|failed|✘" test.log | sort -u | head -80 || tail -80 test.log
 
   build:
     name: Build (${{ matrix.name }})

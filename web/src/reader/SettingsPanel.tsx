@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { MinusIcon, PlusIcon } from "../ui/icons";
+import { installFonts } from "./fonts";
 import { DEFAULT_PREFS, FONTS, THEMES, updatePrefs, useReaderPrefs, type ReaderPrefs } from "./prefs";
 
 interface Props {
@@ -8,6 +9,9 @@ interface Props {
 }
 
 /** Display settings. Changes apply to the page behind as they are made. */
+// The font buttons are drawn in their own fonts.
+installFonts();
+
 export function SettingsPanel({ kind, onClose }: Props) {
   const prefs = useReaderPrefs();
 

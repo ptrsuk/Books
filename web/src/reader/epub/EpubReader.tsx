@@ -22,6 +22,7 @@ import {
   type Color,
 } from "../annotations";
 import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { installFontsInFrame } from "../fonts";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
@@ -166,6 +167,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
 
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
+        void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         frame.addEventListener("keydown", onKey);
         for (const other of frames.current) if (other.closed) frames.current.delete(other);
         frames.current.add(frame);
@@ -267,6 +269,9 @@ export function EpubReader({ work, edition, book, start }: Props) {
   // ---------------------------------------------------------- preferences
   useEffect(() => {
     if (!ready) return;
+    for (const frame of frames.current) {
+      if (!frame.closed) void installFontsInFrame(frame.document, readium.fontFamily);
+    }
     void navigator.current?.submitPreferences(new EpubPreferences(readium));
   }, [readium, ready]);
 

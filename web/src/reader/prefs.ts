@@ -31,10 +31,14 @@ export interface FontChoice {
   stack: string | null;
 }
 
-// Stacks of fonts that ship with Apple, Windows and Android devices, so
-// nothing has to be downloaded and every choice has a close match everywhere.
+// The first three after "Original" ship with the app (src/reader/fonts.ts)
+// and look the same everywhere. The rest are stacks of fonts that come with
+// Apple, Windows and Android devices, each with a close match on the others.
 export const FONTS: FontChoice[] = [
   { key: "original", label: "Original", stack: null },
+  { key: "literata", label: "Literata", stack: 'Literata, "Iowan Old Style", Georgia, serif' },
+  { key: "hyperlegible", label: "Hyperlegible", stack: '"Atkinson Hyperlegible", Verdana, system-ui, sans-serif' },
+  { key: "dyslexic", label: "Dyslexic", stack: 'OpenDyslexic, "Comic Sans MS", Verdana, sans-serif' },
   { key: "bookerly", label: "Book", stack: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif' },
   { key: "charter", label: "Charter", stack: 'Charter, "Bitstream Charter", "Sitka Text", Cambria, "Noto Serif", serif' },
   { key: "georgia", label: "Georgia", stack: 'Georgia, "Times New Roman", "Noto Serif", serif' },

@@ -99,6 +99,12 @@ To try a build the way it is deployed, run the server with
   and on each title's page. They are synced by the same engine as positions;
   a change sends the whole shelf (`src/library/Shelves.tsx`).
 
+- **Fonts.** Literata, Atkinson Hyperlegible and OpenDyslexic ship with the
+  app (`src/reader/fonts.ts`, licences in `THIRD-PARTY-FONTS.md`); the other
+  choices are stacks of fonts that come with the device. A book's pages only
+  accept fonts from blob addresses, so a bundled font is fetched by the app
+  and handed to the page as a blob when it is chosen.
+
 ## Not here yet
 
 Search in PDFs. A downloaded book is not refreshed if its file changes on the

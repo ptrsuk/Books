@@ -1,0 +1,15 @@
+{
+  "name": "books-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "End-to-end tests: the real server, the built web reader in a browser, and the API acting as other devices",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.0.0",
+    "fflate": "^0.8.4"
+  }
+}

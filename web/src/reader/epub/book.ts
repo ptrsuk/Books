@@ -117,6 +117,8 @@ export interface OpenBook {
   publication: Publication;
   positions: Locator[];
   toc: TocEntry[];
+  /** The readable text of a chapter, as the page shows it, for searching. */
+  text(href: string): string;
   /** Frees the blob URLs made for this book. */
   close(): void;
 }
@@ -142,5 +144,25 @@ export function openEpub(bytes: Uint8Array): OpenBook {
   };
   flatten(info.manifest.toc, 0);
 
-  return { publication, positions, toc, close: () => fetcher.close() };
+  const texts = new Map<string, string>();
+  const text = (href: string): string => {
+    let found = texts.get(href);
+    if (found === undefined) {
+      const bytes = archive.read(hrefToPath(href));
+      found = bytes ? chapterText(new TextDecoder().decode(bytes)) : "";
+      texts.set(href, found);
+    }
+    return found;
+  };
+
+  return { publication, positions, toc, text, close: () => fetcher.close() };
+}
+
+/** The text inside a chapter's body, the same string the page's own text search sees. */
+export function chapterText(source: string): string {
+  let doc = new DOMParser().parseFromString(source, "application/xhtml+xml");
+  if (doc.getElementsByTagName("parsererror").length > 0 || !doc.body) {
+    doc = new DOMParser().parseFromString(source, "text/html");
+  }
+  return doc.body?.textContent ?? "";
 }

@@ -75,7 +75,11 @@ To try a build the way it is deployed, run the server with
   Readium's decorations, found again by their quoted text
   (`src/reader/annotations.ts`, conventions in `docs/api.md`).
 
+- **Search inside an EPUB.** The search button (or Ctrl/Cmd+F) reads each
+  chapter's text from the copy of the book already in memory, so it needs
+  nothing from the server. A result is a quote locator like a highlight's,
+  which is how the page finds and outlines it (`src/reader/epub/search.ts`).
+
 ## Not here yet
 
-Highlighting in PDFs, search inside a book, and offline reading in the
-browser.
+Highlighting and search in PDFs, and offline reading in the browser.

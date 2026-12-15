@@ -46,7 +46,13 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
-        .navigationDestination(for: String.self) { WorkDetailView(workID: $0).environment(model) }
+        .navigationDestination(for: String.self) { id in
+            if let name = LibraryRoute.seriesName(id) {
+                SeriesView(name: name).environment(model)
+            } else {
+                WorkDetailView(workID: id).environment(model)
+            }
+        }
     }
 
     private func status(_ edition: Edition, _ download: DownloadSummary) -> String {

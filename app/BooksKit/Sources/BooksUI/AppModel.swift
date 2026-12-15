@@ -48,7 +48,7 @@ public final class AppModel {
     public let player = AudioPlayer()
 
     @ObservationIgnored private var files: LibraryFiles?
-    @ObservationIgnored private(set) var db: AppDatabase?
+    @ObservationIgnored public private(set) var db: AppDatabase?
     @ObservationIgnored private(set) var api: APIClient?
     @ObservationIgnored private(set) var covers: CoverStore?
     @ObservationIgnored private var sync: SyncEngine?
@@ -305,6 +305,23 @@ public final class AppModel {
         let saved = try? db.saveLocalAnnotation(annotation, deviceID: session.deviceID)
         schedulePush()
         return saved
+    }
+
+    /// Bookmarks the moment the audiobook is at. Returns false if there is
+    /// already a bookmark within a few seconds of it.
+    @discardableResult
+    public func bookmarkPlayerMoment() -> Bool {
+        guard let db, let book = player.book else { return false }
+        let position = player.positionMs
+        let existing = (try? db.annotations(editionID: book.edition.id)) ?? []
+        let taken = existing.contains {
+            $0.kind == AnnotationRow.bookmark && abs((AudioLocator.positionMs($0.locator) ?? -10_000) - position) < 3000
+        }
+        guard !taken else { return false }
+        let now = Date().millis
+        return saveAnnotation(AnnotationRow(editionID: book.edition.id, kind: AnnotationRow.bookmark,
+                                            locator: player.locator(at: position),
+                                            text: player.currentChapter?.title, createdAt: now, updatedAt: now)) != nil
     }
 
     private func schedulePush() {

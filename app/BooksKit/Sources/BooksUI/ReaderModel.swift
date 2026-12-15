@@ -358,12 +358,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     func goToFraction(_ fraction: Double) {
-        Task {
-            if let target = await publication?.locate(progression: min(max(fraction, 0), 1)) {
-                await navigator?.go(to: target)
+        jumpTask?.cancel()
+        jumpTask = Task { [weak self] in
+            guard let target = await self?.publication?.locate(progression: min(max(fraction, 0), 1)) else { return }
+            // The page view refuses a jump while it is still settling from the
+            // last one (a heavy chapter can take a second or two), so ask again
+            // rather than lose it. A newer jump cancels this one.
+            for _ in 0..<12 {
+                guard !Task.isCancelled, let navigator = self?.navigator else { return }
+                if await navigator.go(to: target) { return }
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
     }
+    @ObservationIgnored private var jumpTask: Task<Void, Never>?
 
     // MARK: Bookmarks, highlights and notes
 

@@ -109,8 +109,9 @@ or an `audio` edition. Progress and annotations belong to an edition.
 ### `GET /api/works`
 Every work that has at least one edition on disk.
 
-Query: `q` (matches title, author or series), `kind` (`epub` | `pdf` |
-`audio`), `sort` (`title` default, or `added` for newest first), `limit`,
+Query: `q` (matches part of a title, author or series), `series` and
+`author` (exact names, as listed by the endpoints below), `kind` (`epub` |
+`pdf` | `audio`), `sort` (`title` default, or `added` for newest first), `limit`,
 `offset`. Without `limit`, everything is returned.
 
 ```json
@@ -122,7 +123,7 @@ Query: `q` (matches title, author or series), `kind` (`epub` | `pdf` |
     "authors": ["J.R.R. Tolkien"],
     "series": "Middle-earth", "series_index": 1.0,
     "description": "...", "language": "en",
-    "cover_edition_id": "0193...",
+    "cover_edition_id": "0193...", "locked": false,
     "created_at": 1765763000000, "updated_at": 1765763000000,
     "editions": [{
       "id": "0193...", "work_id": "0193...", "kind": "audio",
@@ -157,6 +158,30 @@ One work (with its editions) or one edition, with two extra fields per edition:
   audiobook (across tracks). For EPUB, `href` is the resource path inside the
   book, with fragment, as in the table of contents. For PDF, `href` is
   `#page=N` (1-based). `level` is the nesting depth.
+
+### `GET /api/series`, `GET /api/authors`
+
+The series and authors that have books on disk, alphabetically:
+`[{"name": "Discworld", "works": 41}]`. Pass a `name` back as `series=` or
+`author=` on `GET /api/works`.
+
+### Correcting metadata (administrators)
+
+`PATCH /api/works/{id}` changes only the fields in the body: `title`,
+`sort_title`, `authors` (list), `series`, `series_index`, `description`,
+`language`. `series`, `series_index`, `description` and `language` accept
+`null` to clear them. Returns the work.
+
+An edited work is `locked`: scans no longer overwrite its details. Send
+`{"locked": false}` to hand it back to the scanner (the next forced scan
+restores the files' own metadata).
+
+`PUT /api/editions/{id}/work` with `{"work_id": "<work>"}` attaches an
+edition to another work, for example an audiobook whose title differs from
+its ebook's. `{"work_id": null}` splits it out into a new work of its own.
+Returns the work the edition now belongs to. The edition stays where it was
+put through later scans; `DELETE /api/editions/{id}/work` lets the scanner
+group it again.
 
 ### Covers
 `GET /api/works/{id}/cover` and `GET /api/editions/{id}/cover`. Always JPEG.

@@ -9,6 +9,13 @@ The server is one Docker image. It needs two folders:
 
 [`docker-compose.yml`](../docker-compose.yml) is the reference install.
 
+## The admin page
+
+`/admin/` on the server is a small built-in page for first-run setup,
+signing in, checking what the scanner found, starting a scan, and managing
+users, devices and your password. It is a convenience on top of the
+[API](api.md), not a reader.
+
 ## Settings
 
 All settings are environment variables and all are optional.
@@ -64,6 +71,24 @@ as a fallback.
   title with two editions.
 - A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
   no embedded cover.
+
+### Metadata files beside a book
+
+When a book has a folder to itself, these files in that folder override the
+metadata embedded in the book, so you can fix details without retagging:
+
+| File | Format |
+| --- | --- |
+| `metadata.json` | Audiobookshelf's format: `title`, `authors`, `narrators`, `series` (`"Name #2"`), `description`, `publisher`, `publishedYear`, `isbn`, `asin`, `language` |
+| `metadata.opf` | Calibre's format (used if there is no `metadata.json`) |
+| `desc.txt` | A description, used if nothing else supplies one |
+| `reader.txt` | Narrators, one per line, used if nothing else supplies them |
+
+A folder that holds several books of the same kind (two EPUBs, say) is a
+shelf, and metadata files in it are ignored. Titles lose a trailing
+"(Unabridged)", "Surname, Forename" authors are turned round, and HTML in
+descriptions is reduced to plain text. Anything still wrong can be corrected
+through the API, and those corrections survive rescans.
 
 ## Accounts and sign-in
 

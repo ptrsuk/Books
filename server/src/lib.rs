@@ -1,5 +1,6 @@
 //! Books server: a self-hosted ebook and audiobook library with offline-first sync.
 
+pub mod admin;
 pub mod auth;
 pub mod backup;
 pub mod config;
@@ -155,7 +156,7 @@ pub fn build_app(state: AppState) -> Router {
         api = api.layer(cors_layer(&state.config.cors_origins));
     }
 
-    let mut app = Router::new().nest("/api", api);
+    let mut app = Router::new().nest("/api", api).merge(admin::routes());
     if let Some(web_dir) = &state.config.web_dir {
         // Built assets have content hashes in their names, so only the page
         // itself must be revalidated; that is what makes an upgrade show up.

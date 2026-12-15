@@ -4,6 +4,7 @@
 pub mod chapters;
 pub mod extract;
 pub mod naming;
+pub mod sidecar;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -40,6 +41,16 @@ impl Kind {
     }
 }
 
+/// Newest modification time of the sidecar files in `dir`, so that editing
+/// one triggers a re-read of the book.
+fn sidecar_mtime(dir: &Path) -> i64 {
+    ["metadata.json", "metadata.opf", "desc.txt", "reader.txt"]
+        .iter()
+        .map(|name| stat(&dir.join(name)).1)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Something on disk that should be an edition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -52,6 +63,9 @@ pub struct Candidate {
     pub is_folder: bool,
     pub size: i64,
     pub mtime: i64,
+    /// The folder whose sidecar metadata files describe this book, when the
+    /// book has a folder to itself.
+    pub sidecar_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -147,6 +161,7 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
                 is_folder: false,
                 size,
                 mtime,
+                sidecar_dir: None,
             }
         };
         match ext.as_str() {
@@ -203,6 +218,7 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
                     is_folder: false,
                     size,
                     mtime,
+                    sidecar_dir: None,
                 });
             }
         } else {
@@ -215,7 +231,32 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
                 mtime: stats.iter().map(|s| s.1).max().unwrap_or(0),
                 tracks: files,
                 is_folder: true,
+                sidecar_dir: None,
             });
+        }
+    }
+    // Sidecar files describe one book, so they only apply where a folder
+    // holds a single book of each kind (an EPUB and its audiobook may share).
+    let mut per_dir: HashMap<(PathBuf, Kind), usize> = HashMap::new();
+    let home = |c: &Candidate| -> Option<PathBuf> {
+        if c.is_folder {
+            Some(c.path.clone())
+        } else {
+            c.path
+                .parent()
+                .filter(|p| *p != root)
+                .map(Path::to_path_buf)
+        }
+    };
+    for c in &out {
+        if let Some(dir) = home(c) {
+            *per_dir.entry((dir, c.kind)).or_default() += 1;
+        }
+    }
+    for c in &mut out {
+        c.sidecar_dir = home(c).filter(|dir| per_dir.get(&(dir.clone(), c.kind)) == Some(&1));
+        if let Some(dir) = &c.sidecar_dir {
+            c.mtime = c.mtime.max(sidecar_mtime(dir));
         }
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -240,17 +281,31 @@ fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prep
         Kind::Audio => extract::extract_audio(&candidate.tracks, candidate.is_folder),
     };
     // A file we cannot parse is still listed, under its file name.
-    let meta = meta.unwrap_or_else(|e| {
+    let mut meta = meta.unwrap_or_else(|e| {
         tracing::warn!("{e:#}");
         Extracted::default()
     });
+    if let Some(dir) = &candidate.sidecar_dir {
+        sidecar::apply(dir, &mut meta);
+    }
+    meta.description = meta
+        .description
+        .as_deref()
+        .map(naming::strip_html)
+        .filter(|d| !d.is_empty());
+    for people in [&mut meta.authors, &mut meta.narrators] {
+        for person in people.iter_mut() {
+            *person = naming::normalise_person(person);
+        }
+        people.dedup();
+    }
     let hash = match candidate.kind {
         Kind::Audio => extract::quick_hash_many(&candidate.tracks)?,
         _ => extract::quick_hash(&candidate.path)?,
     };
     let (path_title, path_author) =
         naming::from_path(&candidate.root, &candidate.path, candidate.is_folder);
-    let title = meta.title.clone().unwrap_or(path_title);
+    let title = naming::clean_title(&meta.title.clone().unwrap_or(path_title));
     let authors = if meta.authors.is_empty() {
         path_author.into_iter().collect()
     } else {
@@ -279,11 +334,12 @@ async fn find_or_create_work(
 ) -> sqlx::Result<String> {
     let key = naming::match_key(&p.title, &p.authors);
     let authors = serde_json::to_string(&p.authors).unwrap_or_else(|_| "[]".into());
-    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM work WHERE match_key = ?")
-        .bind(&key)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let Some((work_id,)) = existing else {
+    let existing: Option<(String, bool)> =
+        sqlx::query_as("SELECT id, locked FROM work WHERE match_key = ?")
+            .bind(&key)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some((work_id, locked)) = existing else {
         let id = new_id();
         sqlx::query(
             "INSERT INTO work (id, title, sort_title, authors, series, series_index, description,
@@ -305,6 +361,10 @@ async fn find_or_create_work(
         .await?;
         return Ok(id);
     };
+    if locked {
+        // Someone corrected this work by hand; leave it exactly as it is.
+        return Ok(work_id);
+    }
     let (others,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM edition WHERE work_id = ? AND id != ?")
             .bind(&work_id)
@@ -405,7 +465,16 @@ async fn apply(
         covers::remove(&state.config.covers_dir(), &edition_id);
     }
 
-    let work_id = find_or_create_work(&mut tx, &p, &edition_id, now).await?;
+    // An edition that was moved to a work by hand stays with that work.
+    let pinned: Option<(String,)> =
+        sqlx::query_as("SELECT work_id FROM edition WHERE id = ? AND work_locked = 1")
+            .bind(&edition_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let work_id = match pinned {
+        Some((work_id,)) => work_id,
+        None => find_or_create_work(&mut tx, &p, &edition_id, now).await?,
+    };
     let narrators = serde_json::to_string(&p.meta.narrators).unwrap_or_else(|_| "[]".into());
     sqlx::query(
         "INSERT INTO edition (id, work_id, kind, path, file_hash, size, mtime, mime, duration_ms,
@@ -481,7 +550,7 @@ async fn apply(
 }
 
 /// After a scan: drop works left without editions and pick each work's cover.
-async fn tidy(state: &AppState) -> sqlx::Result<()> {
+pub async fn tidy(state: &AppState) -> sqlx::Result<()> {
     sqlx::query(
         "DELETE FROM work WHERE NOT EXISTS (SELECT 1 FROM edition e WHERE e.work_id = work.id)",
     )

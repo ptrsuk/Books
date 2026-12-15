@@ -382,6 +382,26 @@ enum SelfTest {
         model.tab = .settings
         await pause(4)
         shot("09-settings")
+        // A shelf and a rating: set, shown on the book's page, sent, and taken back.
+        if let work = model.snapshot.works.first(where: { model.shelf(of: $0) == nil }) {
+            model.setShelf(.want, for: work)
+            model.setRating(3.5, for: work)
+            model.tab = .library
+            model.libraryPath = [work.id]
+            _ = await wait("the shelf to be saved", seconds: 15) { model.shelf(of: work) == .want && model.rating(of: work) == 3.5 }
+            _ = await wait("the shelf to be sent", seconds: 15) { model.snapshot.waiting == 0 }
+            await pause(1)
+            shot("09b-shelf-and-rating")
+            check("a book can be shelved and rated", model.shelf(of: work) == .want && model.rating(of: work) == 3.5 && model.snapshot.waiting == 0)
+            model.setRating(nil, for: work)
+            model.setShelf(nil, for: work)
+            _ = await wait("the shelf to be cleared", seconds: 15) { model.shelf(of: work) == nil && model.rating(of: work) == nil }
+            _ = await wait("the clearing to be sent", seconds: 15) { model.snapshot.waiting == 0 }
+            check("the shelf and rating can be taken back", model.shelf(of: work) == nil && model.rating(of: work) == nil)
+            model.libraryPath = []
+            model.tab = .settings
+            await pause(1)
+        }
         // The server adds up the time spent; the screen shows it.
         let stats = await model.stats(days: 30)
         note("stats: read \(stats?.total.readMs ?? -1) ms, listened \(stats?.total.listenMs ?? -1) ms, days \(stats?.days.count ?? -1), books \(stats?.books.count ?? -1)")

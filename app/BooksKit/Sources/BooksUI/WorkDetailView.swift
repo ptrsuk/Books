@@ -29,6 +29,7 @@ struct WorkDetailView: View {
                             }
                         }
                     }
+                    ShelfAndRating(work: work)
                     VStack(spacing: 12) {
                         ForEach(work.editions) { edition in
                             EditionCard(work: work, edition: edition)
@@ -251,5 +252,73 @@ struct DownloadButton: View {
         }
         .buttonStyle(.glass)
         .controlSize(.large)
+    }
+}
+
+/// The book's shelf (a menu) and the user's rating (five stars, halves by tapping twice).
+struct ShelfAndRating: View {
+    @Environment(AppModel.self) private var model
+    let work: Work
+
+    var body: some View {
+        let shelf = model.shelf(of: work)
+        let rating = model.rating(of: work) ?? 0
+        HStack(spacing: 16) {
+            Menu {
+                ForEach(Shelf.allCases, id: \.self) { option in
+                    Button {
+                        model.setShelf(option, for: work)
+                    } label: {
+                        if option == shelf { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
+                    }
+                }
+                if model.snapshot.states[work.id]?.status != nil {
+                    Divider()
+                    Button("Let my reading decide") { model.setShelf(nil, for: work) }
+                }
+            } label: {
+                Label(shelf?.title ?? "Not started", systemImage: Self.icon(shelf))
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .glassEffect(.regular, in: .capsule)
+            }
+            .accessibilityLabel("Shelf: \(shelf?.title ?? "Not started")")
+            HStack(spacing: 4) {
+                ForEach(1...5, id: \.self) { star in
+                    Button {
+                        // First tap gives the whole star, a second the half, a third clears.
+                        let whole = Double(star)
+                        if rating == whole { model.setRating(whole - 0.5, for: work) }
+                        else if rating == whole - 0.5 { model.setRating(nil, for: work) }
+                        else { model.setRating(whole, for: work) }
+                    } label: {
+                        Image(systemName: rating >= Double(star) ? "star.fill" : rating >= Double(star) - 0.5 ? "star.leadinghalf.filled" : "star")
+                            .foregroundStyle(rating >= Double(star) - 0.5 ? Color.yellow : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Rating")
+            .accessibilityValue(rating == 0 ? "Not rated" : "\(rating.formatted()) of 5 stars")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: model.setRating(min(5, rating + 0.5), for: work)
+                case .decrement: model.setRating(rating <= 0.5 ? nil : rating - 0.5, for: work)
+                @unknown default: break
+                }
+            }
+        }
+    }
+
+    private static func icon(_ shelf: Shelf?) -> String {
+        switch shelf {
+        case .want: return "bookmark"
+        case .reading: return "book"
+        case .finished: return "checkmark.circle"
+        case .dropped: return "xmark.circle"
+        case nil: return "circle.dashed"
+        }
     }
 }

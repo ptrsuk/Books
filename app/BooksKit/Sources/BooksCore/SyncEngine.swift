@@ -69,9 +69,12 @@ public actor SyncEngine {
             // Drawings can be large, so only a few travel per request.
             let drawings = try db.dirtyInk(limit: 8)
             let sessions = try db.dirtySessions(limit: 200)
-            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty, drawings.isEmpty, sessions.isEmpty { return }
+            let states = try db.dirtyStates(limit: 500)
+            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty, drawings.isEmpty, sessions.isEmpty, states.isEmpty { return }
             let response = try await api.push(progress: waiting, annotations: notes, collections: shelves, ink: drawings,
-                                              sessions: sessions)
+                                              sessions: sessions, states: states)
+            let stateVerdicts = Dictionary((response.states ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for row in states { try db.settlePushedState(sent: row, current: stateVerdicts[row.workID]?.current) }
             // Sent is settled, whatever the verdict: the same session is saved again as it grows.
             for row in sessions { try db.settlePushedSession(sent: row) }
             let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
@@ -101,7 +104,7 @@ public actor SyncEngine {
             for upload in drawings {
                 try db.settlePushedInk(sent: upload.row, current: inkVerdicts[upload.row.key]?.current)
             }
-            if waiting.count < 500, notes.count < 500, shelves.count < 500, drawings.count < 8, sessions.count < 200 { return }
+            if waiting.count < 500, notes.count < 500, shelves.count < 500, drawings.count < 8, sessions.count < 200, states.count < 500 { return }
         }
     }
 
@@ -110,7 +113,8 @@ public actor SyncEngine {
             let since = try db.int(.syncSeq)
             let page = try await api.pull(since: since)
             let applied = try db.applyPulled(progress: page.progress, annotations: page.annotations,
-                                             collections: page.collections ?? [], ink: page.ink ?? [], seq: page.seq)
+                                             collections: page.collections ?? [], ink: page.ink ?? [],
+                                             states: page.states ?? [], seq: page.seq)
             for row in applied where row.deviceID != deviceID {
                 emit.yield(.remoteProgress(row))
             }

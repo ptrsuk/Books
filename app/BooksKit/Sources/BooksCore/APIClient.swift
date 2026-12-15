@@ -228,11 +228,16 @@ public final class APIClient: Sendable {
 
     public func push(progress: [ProgressRow], annotations: [AnnotationRow] = [],
                      collections: [CollectionRow] = [], ink: [InkUpload] = [],
-                     sessions: [SessionRow] = []) async throws -> PushResponse {
+                     sessions: [SessionRow] = [], states: [StateRow] = []) async throws -> PushResponse {
         try decode(PushResponse.self,
                    await send("POST", "/sync/push",
                               body: PushBody(progress: progress, annotations: annotations, collections: collections,
-                                             ink: ink, sessions: sessions)))
+                                             ink: ink, sessions: sessions, states: states)))
+    }
+
+    /// Takes back the reading sessions this device has sent (tests tidy up with it).
+    public func clearOwnSessions() async throws {
+        _ = try await send("DELETE", "/stats/sessions", query: [URLQueryItem(name: "device_id", value: "current")])
     }
 
     /// Reading and listening time between two days (2026-12-15), as seen from `today` on this device.

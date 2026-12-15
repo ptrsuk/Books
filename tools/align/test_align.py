@@ -1,0 +1,231 @@
+"""Checks the aligner against a made-up book whose true timings are known."""
+
+import io
+import json
+import random
+import time
+import unittest
+import zipfile
+
+import align
+
+CONTAINER = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"""
+
+
+def vocabulary(rng, size=6000):
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    words = set()
+    while len(words) < size:
+        words.add("".join(rng.choice(letters) for _ in range(rng.randint(2, 9))))
+    return sorted(words)
+
+
+def make_book(rng, chapters=24, sentences_per_chapter=220):
+    """Chapters of sentences; common words repeat a lot, as in real prose."""
+    vocab = vocabulary(rng)
+    weights = [1 / (rank + 1) for rank in range(len(vocab))]
+    book = []
+    for _ in range(chapters):
+        chapter = []
+        for _ in range(sentences_per_chapter):
+            words = rng.choices(vocab, weights, k=rng.randint(4, 28))
+            chapter.append(words)
+        book.append(chapter)
+    return book
+
+
+def make_epub(book) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", CONTAINER)
+        manifest, spine = [], []
+        for n, chapter in enumerate(book):
+            paragraphs = []
+            for start in range(0, len(chapter), 5):
+                text = " ".join(
+                    " ".join(s).capitalize() + "." for s in chapter[start : start + 5]
+                )
+                paragraphs.append(f"<p>{text}</p>")
+            z.writestr(
+                f"OEBPS/chapter {n}.xhtml",
+                "<html><head><title>skip me</title><style>p{}</style></head>"
+                f"<body><h1>Chapter {n}</h1>{''.join(paragraphs)}</body></html>",
+            )
+            manifest.append(
+                f'<item id="c{n}" href="chapter%20{n}.xhtml" media-type="application/xhtml+xml"/>'
+            )
+            spine.append(f'<itemref idref="c{n}"/>')
+        z.writestr(
+            "OEBPS/content.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            f"<manifest>{''.join(manifest)}</manifest><spine>{''.join(spine)}</spine></package>",
+        )
+    return buffer.getvalue()
+
+
+def narrate(rng, book, skip=(), error_rate=0.06):
+    """A transcript as a speech recogniser would give it, and the truth.
+
+    Returns the transcript (faster-whisper layout) and, for every sentence
+    that was read, the time its first word really starts.
+    """
+    words, truth = [], {}
+    clock = 0.0
+
+    def say(word):
+        nonlocal clock
+        length = 0.18 + 0.03 * len(word)
+        words.append({"word": " " + word, "start": round(clock, 3), "end": round(clock + length, 3)})
+        clock += length + 0.05
+
+    for word in "this is a recording made for testing read for you by nobody at all".split():
+        say(word)
+    for c, chapter in enumerate(book):
+        clock += 2.0
+        if c in skip:
+            continue
+        for s, sentence in enumerate(chapter):
+            truth[(c, s)] = clock
+            for word in sentence:
+                roll = rng.random()
+                if roll < error_rate / 3:
+                    continue  # the recogniser dropped it
+                if roll < 2 * error_rate / 3:
+                    say(word[::-1] + "x")  # misheard
+                    continue
+                if roll < error_rate:
+                    say("um")  # something extra
+                say(word)
+            clock += 0.4
+    segments = [
+        {"start": chunk[0]["start"], "end": chunk[-1]["end"], "words": chunk}
+        for chunk in (words[i : i + 30] for i in range(0, len(words), 30))
+    ]
+    return {"segments": segments}, truth
+
+
+class AlignTest(unittest.TestCase):
+    def test_a_noisy_narration_is_placed_sentence_by_sentence(self):
+        rng = random.Random(7)
+        book = make_book(rng)
+        # Chapter 0 (front matter) and chapter 20 (notes) are not narrated.
+        transcript, truth = narrate(rng, book, skip={0, 20})
+        resources = align.read_epub(io.BytesIO(make_epub(book)))
+        self.assertEqual(len(resources), len(book))
+        self.assertEqual(resources[3].href, "OEBPS/chapter%203.xhtml")
+        self.assertNotIn("skip me", resources[3].text)
+
+        started = time.monotonic()
+        map_ = align.build_map(resources, align.read_transcript(transcript))
+        elapsed = time.monotonic() - started
+        stats = map_["stats"]
+        self.assertGreater(stats["book_words"], 80_000)
+        self.assertLess(elapsed, 60, "aligning a novel must take seconds, not minutes")
+
+        # Find each point's sentence and compare with when it was really said.
+        sentence_at = {}
+        for c, chapter in enumerate(book):
+            text = resources[c].text
+            cursor = 0
+            for s, sentence in enumerate(chapter):
+                cursor = text.index(" ".join(sentence).capitalize() + ".", cursor)
+                sentence_at[(c, cursor)] = s
+        errors, placed = [], set()
+        for resource, char, ms in map_["points"]:
+            self.assertNotIn(resource, (0, 20), "unread chapters must get no points")
+            start = max(k[1] for k in sentence_at if k[0] == resource and k[1] <= char)
+            s = sentence_at[(resource, start)]
+            placed.add((resource, s))
+            errors.append(abs(ms / 1000 - truth[(resource, s)]))
+        errors.sort()
+        narrated = len(truth)
+        self.assertGreater(len(placed) / narrated, 0.97)
+        # Typical error well under a second; nearly all within a few words.
+        self.assertLess(errors[len(errors) // 2], 0.5)
+        self.assertLess(errors[int(len(errors) * 0.99)], 4.0)
+        times = [p[2] for p in map_["points"]]
+        self.assertEqual(times, sorted(times))
+        self.assertEqual(map_["points"], sorted(map_["points"]))
+
+        # The two lookups a reader makes.
+        resource, char, ms = map_["points"][len(map_["points"]) // 2]
+        self.assertEqual(align.audio_time(map_, resource, char + 3), ms)
+        self.assertEqual(align.book_place(map_, ms + 10), (resource, char))
+        self.assertIsNone(align.audio_time(map_, 0, 5))
+
+    def test_the_wrong_book_matches_almost_nothing(self):
+        rng = random.Random(1)
+        book = make_book(rng, chapters=4, sentences_per_chapter=80)
+        other = make_book(random.Random(2), chapters=4, sentences_per_chapter=80)
+        transcript, _ = narrate(rng, other)
+        resources = align.read_epub(io.BytesIO(make_epub(book)))
+        stats = align.build_map(resources, align.read_transcript(transcript))["stats"]
+        self.assertLess(stats["book_coverage"], 0.1)
+
+    def test_transcript_layouts(self):
+        whisper_cpp = {
+            "transcription": [
+                {
+                    "offsets": {"from": 0, "to": 900},
+                    "text": " Hello world",
+                    "tokens": [
+                        {"text": "[_BEG_]", "offsets": {"from": 0, "to": 0}},
+                        {"text": " Hel", "offsets": {"from": 100, "to": 200}},
+                        {"text": "lo", "offsets": {"from": 200, "to": 300}},
+                        {"text": " world", "offsets": {"from": 400, "to": 900}},
+                    ],
+                },
+                {"offsets": {"from": 1000, "to": 2000}, "text": " Two words."},
+            ]
+        }
+        heard = align.read_transcript(whisper_cpp, offset_ms=5000)
+        self.assertEqual(
+            [(w.norm, w.ms) for w in heard],
+            [("hello", 5100), ("world", 5400), ("two", 6000), ("words", 6500)],
+        )
+        whisperx = {"word_segments": [{"word": "It's", "start": 1.5, "end": 1.7}, {"word": "1999"}]}
+        self.assertEqual(
+            [(w.norm, w.ms) for w in align.read_transcript(whisperx)],
+            [("its", 1500), ("1999", 1700)],
+        )
+        plain = {"segments": [{"start": 2.0, "end": 4.0, "text": "Café au lait"}]}
+        self.assertEqual(
+            [(w.norm, w.ms) for w in align.read_transcript(plain)],
+            [("cafe", 2000), ("au", 2666), ("lait", 3333)],
+        )
+
+    def test_command_line_writes_a_map(self):
+        import os
+        import tempfile
+
+        rng = random.Random(3)
+        book = make_book(rng, chapters=3, sentences_per_chapter=60)
+        half = len(book) // 2 + 1
+        first, _ = narrate(rng, book[:half])
+        second, _ = narrate(rng, book[half:])
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {n: os.path.join(folder, n) for n in ("b.epub", "1.json", "2.json", "map.json")}
+            with open(paths["b.epub"], "wb") as f:
+                f.write(make_epub(book))
+            for name, data in (("1.json", first), ("2.json", second)):
+                with open(paths[name], "w") as f:
+                    json.dump(data, f)
+            code = align.main([
+                "--epub", paths["b.epub"], "--transcript", paths["1.json"], paths["2.json"],
+                "--durations-ms", "3600000", "--out", paths["map.json"],
+            ])
+            self.assertEqual(code, 0)
+            with open(paths["map.json"]) as f:
+                map_ = json.load(f)
+        self.assertEqual(map_["version"], 1)
+        # The second file's words land after the first track's length.
+        last = [p for p in map_["points"] if p[0] == len(book) - 1]
+        self.assertTrue(last and all(p[2] > 3_600_000 for p in last))
+
+
+if __name__ == "__main__":
+    unittest.main()

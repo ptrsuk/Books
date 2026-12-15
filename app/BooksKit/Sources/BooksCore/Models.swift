@@ -170,12 +170,14 @@ public struct Work: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var description: String?
     public var language: String?
     public var coverEditionID: String?
+    /// Someone corrected the details by hand, so scans leave them alone.
+    public var locked: Bool?
     public var createdAt: Millis?
     public var updatedAt: Millis?
     public var editions: [Edition]
 
     enum CodingKeys: String, CodingKey {
-        case id, title, authors, series, description, language, editions
+        case id, title, authors, series, description, language, editions, locked
         case sortTitle = "sort_title"
         case seriesIndex = "series_index"
         case coverEditionID = "cover_edition_id"
@@ -185,6 +187,80 @@ public struct Work: Codable, Identifiable, Equatable, Hashable, Sendable {
 
     public var authorLine: String { authors.joined(separator: ", ") }
     public func edition(_ kind: EditionKind) -> Edition? { editions.first { $0.kind == kind } }
+}
+
+/// A correction to a work's details (`PATCH /api/works/{id}`). Only what is
+/// set is sent; series, its number and the description are sent as `null`
+/// when cleared.
+public struct WorkPatch: Encodable, Equatable, Sendable {
+    public var title: String?
+    public var authors: [String]?
+    /// `.some(nil)` clears the value on the server.
+    public var series: String??
+    public var seriesIndex: Double??
+    public var description: String??
+    public var locked: Bool?
+
+    public init(title: String? = nil, authors: [String]? = nil, series: String?? = nil,
+                seriesIndex: Double?? = nil, description: String?? = nil, locked: Bool? = nil) {
+        self.title = title; self.authors = authors; self.series = series
+        self.seriesIndex = seriesIndex; self.description = description; self.locked = locked
+    }
+
+    public var isEmpty: Bool { self == WorkPatch() }
+
+    /// What has to be sent to turn `work` into the edited values.
+    public static func changes(from work: Work, title: String, authors: String, series: String,
+                               seriesIndex: String, description: String) -> WorkPatch {
+        func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var patch = WorkPatch()
+        let newTitle = clean(title)
+        if !newTitle.isEmpty, newTitle != work.title { patch.title = newTitle }
+        let names = authors.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" }).map { clean(String($0)) }.filter { !$0.isEmpty }
+        if names != work.authors { patch.authors = names }
+        let newSeries = clean(series)
+        if newSeries != (work.series ?? "") { patch.series = .some(newSeries.isEmpty ? nil : newSeries) }
+        let number = Double(clean(seriesIndex).replacingOccurrences(of: ",", with: "."))
+        let wantedNumber = newSeries.isEmpty ? nil : number
+        if wantedNumber != work.seriesIndex { patch.seriesIndex = .some(wantedNumber) }
+        let newDescription = clean(description)
+        if newDescription != clean(work.description ?? "") { patch.description = .some(newDescription.isEmpty ? nil : newDescription) }
+        return patch
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title, authors, series, description, locked
+        case seriesIndex = "series_index"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(authors, forKey: .authors)
+        if let series { try c.encode(series, forKey: .series) }
+        if let seriesIndex { try c.encode(seriesIndex, forKey: .seriesIndex) }
+        if let description { try c.encode(description, forKey: .description) }
+        try c.encodeIfPresent(locked, forKey: .locked)
+    }
+}
+
+/// Which books of a series to offer next.
+public enum SeriesOrder {
+    /// The first book not yet started that comes after one the reader has
+    /// finished, for each series nobody is in the middle of.
+    public static func next(in works: [Work], shelf: (Work) -> Shelf?) -> [Work] {
+        var out: [Work] = []
+        let bySeries = Dictionary(grouping: works.filter { $0.series?.isEmpty == false }, by: { $0.series! })
+        for name in bySeries.keys.sorted() {
+            let ordered = bySeries[name]!.sorted { ($0.seriesIndex ?? .infinity, $0.title) < ($1.seriesIndex ?? .infinity, $1.title) }
+            let shelves = ordered.map(shelf)
+            guard !shelves.contains(.reading), let last = shelves.lastIndex(of: .finished) else { continue }
+            if let index = ordered.indices.first(where: { $0 > last && (shelves[$0] == nil || shelves[$0] == .want) }) {
+                out.append(ordered[index])
+            }
+        }
+        return out
+    }
 }
 
 public struct WorksResponse: Codable, Sendable {

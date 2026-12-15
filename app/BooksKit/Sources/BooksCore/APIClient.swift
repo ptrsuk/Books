@@ -214,6 +214,26 @@ public final class APIClient: Sendable {
         try decode(WorksResponse.self, await send("GET", "/works"))
     }
 
+    /// Corrects a work's details (administrators). The work is then locked
+    /// against scans until `locked: false` is sent.
+    public func updateWork(id: String, _ patch: WorkPatch) async throws -> Work {
+        try decode(Work.self, await send("PATCH", "/works/\(id)", body: patch))
+    }
+
+    private struct EditionHome: Encodable {
+        var workID: String?
+        enum CodingKeys: String, CodingKey { case workID = "work_id" }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(workID, forKey: .workID)
+        }
+    }
+
+    /// Moves an edition to another work, or with `nil` into a work of its own.
+    public func moveEdition(id: String, toWork workID: String?) async throws -> Work {
+        try decode(Work.self, await send("PUT", "/editions/\(id)/work", body: EditionHome(workID: workID)))
+    }
+
     public func work(id: String) async throws -> Work {
         try decode(Work.self, await send("GET", "/works/\(id)"))
     }

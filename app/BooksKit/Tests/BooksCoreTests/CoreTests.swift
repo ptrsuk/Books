@@ -149,3 +149,33 @@ struct Vectors: Decodable {
     #expect(try JSONDecoder().decode(ServerInfo.self, from: on).uploads == true)
     #expect(try JSONDecoder().decode(ServerInfo.self, from: old).uploads == nil)
 }
+
+private func seriesWork(_ id: String, _ series: String?, _ index: Double?) -> Work {
+    Work(id: id, title: id, sortTitle: nil, authors: ["A"], series: series, seriesIndex: index, description: "Old",
+         language: nil, coverEditionID: nil, locked: nil, createdAt: nil, updatedAt: nil, editions: [])
+}
+
+@Test func nextInSeriesFollowsTheLastFinishedBook() {
+    let works = [seriesWork("one", "Saga", 1), seriesWork("two", "Saga", 2), seriesWork("three", "Saga", 3),
+                 seriesWork("lone", nil, nil), seriesWork("other", "Unread", 1)]
+    #expect(SeriesOrder.next(in: works) { $0.id == "one" ? .finished : nil }.map(\.id) == ["two"])
+    #expect(SeriesOrder.next(in: works) { ["one", "two"].contains($0.id) ? .finished : nil }.map(\.id) == ["three"])
+    // Nothing is offered while a book of the series is being read, or when all are done.
+    #expect(SeriesOrder.next(in: works) { $0.id == "one" ? .finished : $0.id == "two" ? .reading : nil }.isEmpty)
+    #expect(SeriesOrder.next(in: works) { $0.series == "Saga" ? .finished : nil }.isEmpty)
+}
+
+@Test func detailCorrectionsSendOnlyWhatChanged() throws {
+    var work = seriesWork("Emma", "Saga", 2)
+    work.title = "Emma"
+    let same = WorkPatch.changes(from: work, title: "Emma", authors: "A", series: "Saga", seriesIndex: "2", description: "Old")
+    #expect(same.isEmpty)
+    let patch = WorkPatch.changes(from: work, title: " Emma! ", authors: "Jane Austen, B", series: "", seriesIndex: "2", description: "")
+    let json = String(decoding: try JSONEncoder().encode(patch), as: UTF8.self)
+    #expect(patch.title == "Emma!")
+    #expect(patch.authors == ["Jane Austen", "B"])
+    #expect(json.contains(#""series":null"#))
+    #expect(json.contains(#""series_index":null"#))
+    #expect(json.contains(#""description":null"#))
+    #expect(!json.contains("locked"))
+}

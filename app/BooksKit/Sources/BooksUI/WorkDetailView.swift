@@ -5,7 +5,10 @@ struct WorkDetailView: View {
     @Environment(AppModel.self) private var model
     let workID: String
     @State private var expanded = false
+    @Environment(\.dismiss) private var dismiss
     @State private var namingShelf = false
+    @State private var editing = false
+    @State private var combining = false
     @State private var newShelfName = ""
 
     var body: some View {
@@ -72,7 +75,28 @@ struct WorkDetailView: View {
                         Label("Collections", systemImage: model.snapshot.collections.contains { $0.workIDs.contains(work.id) } ? "folder.fill" : "folder.badge.plus")
                     }
                 }
+                if model.canEditLibrary {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button("Edit details", systemImage: "pencil") { editing = true }
+                            Button("Combine with another book", systemImage: "arrow.triangle.merge") { combining = true }
+                            if work.editions.count > 1 {
+                                Menu("Separate", systemImage: "arrow.triangle.branch") {
+                                    ForEach(work.editions) { edition in
+                                        Button(separateLabel(edition)) {
+                                            Task { if let problem = await model.separate(edition) { model.alertMessage = problem } }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Edit", systemImage: "ellipsis")
+                        }
+                    }
+                }
             }
+            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).environment(model) }
+            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).environment(model) }
             .alert("New collection", isPresented: $namingShelf) {
                 TextField("Name", text: $newShelfName)
                 Button("Create") { model.createCollection(named: newShelfName, containing: work.id) }
@@ -83,6 +107,12 @@ struct WorkDetailView: View {
         } else {
             ContentUnavailableView("No longer in the library", systemImage: "book.closed")
         }
+    }
+
+    private func separateLabel(_ edition: Edition) -> String {
+        let kind = edition.kind == .audio ? "Audiobook" : edition.kindRaw.uppercased()
+        guard let size = edition.size else { return kind }
+        return "\(kind), \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))"
     }
 
     private func seriesLine(_ series: String, _ index: Double?) -> String {

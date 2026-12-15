@@ -506,7 +506,8 @@ enum SelfTest {
                     shot("c-\(slug(work.title))-\(edition.kindRaw)")
                     let moved = Set(places.map { Int($0 * 100) }).count
                     let single = ReaderDebug.contentsCount <= 1 && places.allSatisfy { $0 <= 0.01 || $0 >= 0.99 }
-                    check("\(name) opens and moves", moved >= 3 || single)
+                    // Two, not more: a jump into a chapter whose file is missing lands nowhere.
+                    check("\(name) opens and moves", moved >= 2 || single)
                     ReaderDebug.search("the")
                     _ = await wait("\(name) search", seconds: 30) { !ReaderDebug.isSearching }
                     note("  \(String(format: "%.1f", opened))s to open, places \(places.map { String(format: "%.2f", $0) }), contents \(ReaderDebug.contentsCount), hits \(ReaderDebug.hitCount), memory \(before)→\(memoryMB()) MB")

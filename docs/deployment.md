@@ -35,6 +35,7 @@ All settings are environment variables and all are optional.
 | `SCAN_INTERVAL_HOURS` | `24` | Hours between full scans. `0` turns periodic scans off. |
 | `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
 | `UPLOADS_ENABLED` | `false` | Let administrators add books through the API and the admin page. The library must then be mounted writable (drop `:ro`). Files go into the first library folder. |
+| `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |

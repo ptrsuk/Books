@@ -174,8 +174,10 @@ fn query_token(query: Option<&str>) -> Option<String> {
         .split('&')
         .filter_map(|pair| pair.split_once('='))
         .find(|(key, _)| *key == "access_token")
+        // Tokens are plain letters and digits, so one that needs decoding
+        // is not a token; it is simply not found.
         .map(|(_, value)| value.to_string())
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty() && value.len() <= 128)
 }
 
 /// Like [`AuthUser`], but only for administrators.
@@ -376,13 +378,9 @@ async fn setup(
     State(state): State<AppState>,
     Json(body): Json<SetupIn>,
 ) -> ApiResult<(StatusCode, Json<UserOut>)> {
-    // The count check and the insert are not one transaction; the unique
-    // admin is still guaranteed in practice because setup is a one-off and a
-    // second concurrent caller would need a different user name to succeed.
+    let done = || ApiError::Conflict("setup has already been completed".into());
     if user_count(&state).await? > 0 {
-        return Err(ApiError::Conflict(
-            "setup has already been completed".into(),
-        ));
+        return Err(done());
     }
     let user = create_user(
         &state,
@@ -392,6 +390,18 @@ async fn setup(
         true,
     )
     .await?;
+    // Two setups at the same moment could both get this far. Only the
+    // earlier account stands, so a race cannot make a second administrator.
+    let (first,): (String,) = sqlx::query_as("SELECT id FROM user ORDER BY created_at, id LIMIT 1")
+        .fetch_one(&state.db)
+        .await?;
+    if first != user.id {
+        sqlx::query("DELETE FROM user WHERE id = ?")
+            .bind(&user.id)
+            .execute(&state.db)
+            .await?;
+        return Err(done());
+    }
     Ok((StatusCode::CREATED, Json(user)))
 }
 
@@ -500,10 +510,20 @@ pub(crate) async fn issue_device(
     let (token, token_hash) = new_token();
     let device_id = new_id();
     let now = now_ms();
+    // Shown in device lists, so keep both short and printable.
+    let tidy = |text: &str, max: usize| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(max)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
     let device_name = name
-        .map(str::trim)
+        .map(|n| tidy(n, 100))
         .filter(|n| !n.is_empty())
-        .unwrap_or("Unnamed device");
+        .unwrap_or_else(|| "Unnamed device".into());
+    let platform = platform.map(|p| tidy(p, 32)).filter(|p| !p.is_empty());
     sqlx::query(
         "INSERT INTO device (id, user_id, name, platform, token_hash, created_at, last_seen_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)",

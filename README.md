@@ -32,6 +32,7 @@ itself. The admin page for users, devices and scans is at `/admin/`.
 ## Documentation
 
 - [Deployment](docs/deployment.md): settings, HTTPS with Tailscale or Caddy, Unraid, backups.
+- [Security](docs/security.md): how a library is kept private, and the known limits.
 - [HTTP API](docs/api.md): everything the apps use.
 - [Reading and listening in step](docs/alignment.md): how an ebook is lined up with its audiobook.
 - [Web reader](web/README.md): development and how it works.

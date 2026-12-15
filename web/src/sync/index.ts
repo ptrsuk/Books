@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { Annotation, ProgressRow } from "../api/types";
+import type { Annotation, Collection, ProgressRow } from "../api/types";
 import { accountKey, getApi, getSession } from "../session";
 import { SyncEngine } from "./engine";
 
@@ -55,4 +55,17 @@ function place(annotation: Annotation): number {
   if (typeof total === "number") return total;
   const position = locations?.position;
   return typeof position === "number" ? position : 0;
+}
+
+/** The user's shelves, oldest first. */
+export function useCollections(): Collection[] {
+  const sync = getSync();
+  const all = useSyncExternalStore(sync.collections.subscribe, sync.collections.get);
+  return useMemo(
+    () =>
+      Object.values(all)
+        .filter((collection) => !collection.deleted)
+        .sort((a, b) => a.created_at - b.created_at || a.name.localeCompare(b.name)),
+    [all],
+  );
 }

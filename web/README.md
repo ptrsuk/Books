@@ -95,6 +95,10 @@ To try a build the way it is deployed, run the server with
   On a plain-HTTP address the downloads still save a slow or metered link,
   but the page needs the server to load.
 
+- **Collections.** Shelves the user makes, shown as chips above the library
+  and on each title's page. They are synced by the same engine as positions;
+  a change sends the whole shelf (`src/library/Shelves.tsx`).
+
 ## Not here yet
 
 Search in PDFs. A downloaded book is not refreshed if its file changes on the

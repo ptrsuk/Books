@@ -129,6 +129,39 @@ export class Api {
     return (await response.json()) as T;
   }
 
+  /**
+   * Adds a file to the library folder (administrators, where the server
+   * allows it). Sent with XMLHttpRequest, the only way to hear how far an
+   * upload has got.
+   */
+  upload(path: string, file: Blob, onProgress?: (sent: number) => void, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", this.url(`/library/upload?path=${encodeURIComponent(path)}`));
+      for (const [name, value] of Object.entries(this.authHeaders)) request.setRequestHeader(name, value);
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.upload.onprogress = (event) => onProgress?.(event.loaded);
+      request.onload = () => {
+        if (request.status >= 200 && request.status < 300) return resolve();
+        let code = "http_error";
+        let message = `The server answered ${request.status}.`;
+        try {
+          const data = JSON.parse(request.responseText);
+          if (data?.error?.code) code = data.error.code;
+          if (data?.error?.message) message = data.error.message;
+        } catch {
+          // Not our JSON: probably a proxy's error page.
+        }
+        if (request.status === 401 && code === "unauthorized") this.onUnauthorized?.();
+        reject(new ApiError(request.status, code, message));
+      };
+      request.onerror = () => reject(new NetworkError(this.url("/library/upload")));
+      request.onabort = () => reject(new DOMException("Stopped", "AbortError"));
+      signal?.addEventListener("abort", () => request.abort(), { once: true });
+      request.send(file);
+    });
+  }
+
   info = (signal?: AbortSignal) => this.request<ServerInfo>("GET", "/info", undefined, { signal });
   setup = (username: string, password: string) =>
     this.request<User>("POST", "/setup", { username, password });

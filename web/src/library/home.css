@@ -156,3 +156,127 @@
 .grid-more {
   height: 1px;
 }
+
+/* Adding books from this device. */
+.import-sheet {
+  width: min(620px, 100%);
+  display: grid;
+  gap: 16px;
+}
+.import-sheet h2 {
+  font: 700 24px/1.15 var(--font-display);
+}
+.import-drop {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  text-align: center;
+  padding: 26px 18px;
+  border: 2px dashed var(--line);
+  border-radius: 20px;
+  color: var(--text-2);
+}
+.import-drop[data-over="true"] {
+  border-color: var(--accent);
+  background: var(--fill);
+}
+.import-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+.import-pick label {
+  cursor: pointer;
+}
+.import-pick label:focus-within {
+  outline: 2.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+.import-name {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.import-name input {
+  font: inherit;
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.import-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+}
+.import-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.import-list li span:first-child {
+  overflow-wrap: anywhere;
+}
+.import-list small {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.import-list li[data-state="failed"] small {
+  color: var(--danger);
+}
+.import-list .meter {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill-strong);
+  overflow: hidden;
+}
+.import-list .meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.import-note {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+  display: grid;
+  gap: 8px;
+}
+.import-note:empty {
+  display: none;
+}
+.import-note code {
+  font-size: 13px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--text);
+}
+.import-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+/* Shown over the library while files are dragged across it. */
+.library-drop {
+  position: fixed;
+  inset: 12px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--accent);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  font: 700 22px var(--font-display);
+  pointer-events: none;
+}

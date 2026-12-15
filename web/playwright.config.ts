@@ -47,6 +47,8 @@ export default defineConfig({
       ADMIN_USER: "reader",
       ADMIN_PASSWORD: "correct-horse",
       WEB_DIR: resolve("dist"),
+      // For the test that adds a book from the browser.
+      UPLOADS_ENABLED: "true",
       ...(process.env.PDFIUM_LIB_PATH ? { PDFIUM_LIB_PATH: process.env.PDFIUM_LIB_PATH } : {}),
     },
   },

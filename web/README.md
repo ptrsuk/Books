@@ -160,3 +160,12 @@ To try a build the way it is deployed, run the server with
 
 The server's home shelves and search endpoints are not used (the whole
 library is in the page).
+
+## Adding books
+
+An administrator sees a + button in the library, and can also drop files or a
+folder anywhere on it. Files go to the server's library folder through
+`POST /api/library/upload`, which the server only allows with
+`UPLOADS_ENABLED=true`; when that is off the sheet says so. Loose books get a
+folder each, several loose audio files become one audiobook, and a dropped
+folder keeps its own layout (`library/import.ts`).

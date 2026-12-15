@@ -1,3 +1,6 @@
+import { droppedFiles, ImportSheet } from "./Import";
+import type { Picked } from "./import";
+import { useSession } from "../session";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { BookStatus, EditionKind, Work } from "../api/types";
 import { useKept } from "../offline";
@@ -5,7 +8,7 @@ import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
-import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
+import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, PlusIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
@@ -137,6 +140,46 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
     [library.works],
   );
 
+  // Administrators can add books: with the + button, or by dropping files on the library.
+  const admin = useSession()?.user.is_admin ?? false;
+  const [adding, setAdding] = useState<Picked<File>[] | null>(null);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    if (!admin) return;
+    const files = (event: DragEvent) => [...(event.dataTransfer?.types ?? [])].includes("Files");
+    let depth = 0;
+    const enter = (event: DragEvent) => {
+      if (!files(event)) return;
+      depth += 1;
+      setDragging(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!files(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    };
+    const over = (event: DragEvent) => {
+      if (files(event)) event.preventDefault();
+    };
+    const drop = (event: DragEvent) => {
+      if (!files(event) || event.defaultPrevented) return;
+      event.preventDefault();
+      depth = 0;
+      setDragging(false);
+      void droppedFiles(event.dataTransfer!).then((found) => setAdding((now) => now ?? found));
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, [admin]);
+
   const openWork = openWorkId ? library.works.find((work) => work.id === openWorkId) : undefined;
   const loadingFirst = library.loading && library.works.length === 0;
 
@@ -155,6 +198,11 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
+        {admin && (
+          <button className="icon-button" aria-label="Add books" title="Add books" onClick={() => setAdding([])}>
+            <PlusIcon />
+          </button>
+        )}
         <button className="icon-button" aria-label="Reading stats" onClick={() => navigate({ name: "stats" })}>
           <ChartIcon />
         </button>
@@ -349,6 +397,8 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       </main>
 
       {openWork && <WorkSheet work={openWork} />}
+      {dragging && !adding && <div className="library-drop">Drop to add to the library</div>}
+      {adding && <ImportSheet first={adding} onClose={() => setAdding(null)} />}
     </>
   );
 }

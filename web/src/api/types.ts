@@ -14,6 +14,8 @@ export interface ServerInfo {
   version: string;
   api_version: number;
   needs_setup: boolean;
+  /** Whether an administrator may add files to the library through the API. */
+  uploads?: boolean;
   auth: {
     password: boolean;
     trusted_header: boolean;

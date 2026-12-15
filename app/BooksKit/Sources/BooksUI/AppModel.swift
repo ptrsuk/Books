@@ -40,13 +40,63 @@ public final class AppModel {
 
     public enum TabID: Hashable { case library, downloads, settings }
 
-    public var reading: Reading? {
-        didSet { if reading?.id != oldValue?.id { incomingProgress = nil } }
+    /// What one window is showing. Each window has its own; the model's
+    /// `reading`, `tab` and so on speak for the window last used.
+    @MainActor @Observable
+    public final class WindowState {
+        public var reading: Reading?
+        public var showPlayer = false
+        public var tab = TabID.library
+        /// The work pages open on top of the library list.
+        public var libraryPath: [String] = []
+        @ObservationIgnored fileprivate var claimed = false
+        public init() {}
     }
-    public var showPlayer = false
-    public var tab = TabID.library
-    /// The work pages open on top of the library list.
-    public var libraryPath: [String] = []
+
+    /// The window that links, shortcuts, menu commands and playback act on.
+    public private(set) var window = WindowState()
+
+    /// A new window's state: the first window takes the one made at launch.
+    public func makeWindow() -> WindowState {
+        if !window.claimed {
+            window.claimed = true
+            return window
+        }
+        let made = WindowState()
+        made.claimed = true
+        return made
+    }
+
+    /// Call when a window is used, before an action that opens something in it.
+    public func focus(_ window: WindowState) {
+        if self.window !== window { self.window = window }
+    }
+
+    /// A window closed: stop acting on it.
+    public func release(_ window: WindowState) {
+        if self.window === window { self.window = WindowState() }
+    }
+
+    public var reading: Reading? {
+        get { window.reading }
+        set {
+            let changed = newValue?.id != window.reading?.id
+            window.reading = newValue
+            if changed { incomingProgress = nil }
+        }
+    }
+    public var showPlayer: Bool {
+        get { window.showPlayer }
+        set { window.showPlayer = newValue }
+    }
+    public var tab: TabID {
+        get { window.tab }
+        set { window.tab = newValue }
+    }
+    public var libraryPath: [String] {
+        get { window.libraryPath }
+        set { window.libraryPath = newValue }
+    }
     public var alertMessage: String?
 
     public let player = AudioPlayer()

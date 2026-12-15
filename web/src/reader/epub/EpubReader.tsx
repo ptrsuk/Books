@@ -55,6 +55,19 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   return undefined;
 }
 
+/** Resolves once one of the book's chapter frames is being shown, or after four seconds regardless. */
+function pageShown(container: HTMLElement): Promise<void> {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const look = () => {
+      const shown = [...container.querySelectorAll("iframe")].some((frame) => frame.style.visibility !== "hidden");
+      if (shown || Date.now() - started > 4000) resolve();
+      else window.setTimeout(look, 50);
+    };
+    look();
+  });
+}
+
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
@@ -105,7 +118,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     const frame = [...frames.current].find((each) => {
       try {
         const box = each.frameElement?.getBoundingClientRect();
-        return !each.closed && box && stage && box.width > 0 && box.left < stage.right && box.right > stage.left;
+        // Readium keeps the neighbouring chapters loaded and hidden in the same place.
+        if (each.closed || (each.frameElement as HTMLElement | null)?.style.visibility === "hidden") return false;
+        return box && stage && box.width > 0 && box.left < stage.right && box.right > stage.left;
       } catch {
         return false;
       }
@@ -291,7 +306,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       { preferences: readiumRef.current, defaults: {} },
     );
     navigator.current = nav;
-    nav.load().then(
+    nav
+      .load()
+      // Firefox says the book is loaded a moment before any page of it is
+      // shown, and a move asked for in that moment is lost.
+      .then(() => pageShown(element))
+      .then(
       () => {
         if (!alive) return;
         if (startAt) {
@@ -607,7 +627,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
               locations: Locator.deserialize({
                 href: path,
                 type: "text/html",
-                locations: fragment ? { fragments: [fragment] } : { progression: 0 },
+                // Not exactly 0: Readium takes that as "no place given" and, in
+                // the chapter already open, stays where it is.
+                locations: fragment ? { fragments: [fragment] } : { progression: 1e-6 },
               })!.locations,
             });
             navigator.current?.go(target, false, () => {});

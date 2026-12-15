@@ -25,6 +25,14 @@ test("opens a chapter from the contents and comes back to it", async ({ page }) 
   await expect(page.getByRole("dialog").locator('[aria-current="true"]')).toContainText("Chapter 3.");
 });
 
+test("picking the chapter being read goes back to its start", async ({ page }) => {
+  await goToChapter(page, /Chapter 4\./);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(800);
+  await goToChapter(page, /Chapter 4\./);
+});
+
 test("typography settings change the page", async ({ page }) => {
   await goToChapter(page, /Chapter 2\./);
   const sizeOf = () => letterHeight(page);

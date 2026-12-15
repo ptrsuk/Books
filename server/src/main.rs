@@ -11,12 +11,14 @@ async fn main() -> anyhow::Result<()> {
         Some("healthcheck") => return healthcheck().await,
         Some("backup") => return backup_now(args.get(1)).await,
         Some("restore") => return restore(args.get(1)).await,
+        Some("reset-password") => return reset_password(args.get(1)).await,
         Some(other) => {
             eprintln!(
                 "unknown command {other:?}\n\n\
                  books-server                 run the server\n\
                  books-server backup [FILE]   write a copy of the database (the server may be running)\n\
                  books-server restore FILE    replace the database with a backup (stop the server first)\n\
+                 books-server reset-password USER   set a new password for an account\n\
                  books-server healthcheck     exit 0 if the server on this machine answers"
             );
             std::process::exit(2);
@@ -172,5 +174,42 @@ async fn restore(source: Option<&String>) -> anyhow::Result<()> {
         println!("The database it replaced is kept at {}", previous.display());
     }
     println!("Start the server again now.");
+    Ok(())
+}
+
+/// `books-server reset-password USER`: for when nobody can sign in to change
+/// it. The new password comes from `NEW_PASSWORD` or is asked for. The
+/// server may be running; the user's devices are signed out.
+async fn reset_password(username: Option<&String>) -> anyhow::Result<()> {
+    let Some(username) = username else {
+        anyhow::bail!("say whose password to reset: books-server reset-password USER");
+    };
+    let config = Config::from_env()?;
+    let live = config.db_path();
+    anyhow::ensure!(live.exists(), "there is no database at {}", live.display());
+    let password = match std::env::var("NEW_PASSWORD") {
+        Ok(password) if !password.is_empty() => password,
+        _ => {
+            eprint!("New password for {username} (it will be shown as you type): ");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            line.trim_end_matches(['\r', '\n']).to_string()
+        }
+    };
+    let pool = db::open_existing(&live).await?;
+    let found = auth::reset_password(&pool, username, &password).await;
+    let names: Vec<(String,)> = sqlx::query_as("SELECT username FROM user ORDER BY username")
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+    pool.close().await;
+    if !found? {
+        let names: Vec<String> = names.into_iter().map(|(name,)| name).collect();
+        anyhow::bail!(
+            "there is no account named {username:?}. Accounts: {}",
+            names.join(", ")
+        );
+    }
+    println!("Password changed for {username}. Their devices have been signed out.");
     Ok(())
 }

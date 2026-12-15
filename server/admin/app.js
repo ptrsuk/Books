@@ -139,6 +139,12 @@ async function start() {
     show("scan-force", me.is_admin);
     show("align-section", me.is_admin);
     show("backup-section", me.is_admin);
+    // With single sign-on or a proxy that names the user, an account needs
+    // no password of its own.
+    const passwordOptional = Boolean(info.auth.oidc) || info.auth.trusted_header;
+    const newPassword = $("user-form").elements.password;
+    newPassword.required = !passwordOptional;
+    newPassword.placeholder = passwordOptional ? "Password (optional)" : "Password";
     show("upload-form", me.is_admin && info.uploads);
     await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null,
       me.is_admin ? loadAlignJobs() : null]);

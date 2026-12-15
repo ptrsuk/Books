@@ -6,7 +6,7 @@ are lowercase UUID strings.
 
 ## Conventions
 
-**Authentication.** Every endpoint except `/api/health`, `/api/info`,
+**Authentication.** Every endpoint except `/api/health`, `/api/ready`, `/api/info`,
 `/api/setup` and `/api/auth/login` needs a device token:
 
 ```
@@ -44,7 +44,23 @@ Cookies are never used.
 ## Server and accounts
 
 ### `GET /api/health`
-`{"status": "ok"}`. Public.
+`{"status": "ok"}`. Public. Says only that the server is running.
+
+### `GET /api/ready`
+Public. Whether the server can do its work:
+
+```json
+{ "status": "ok", "checks": { "database": "ok", "library": "ok", "data": "ok" }, "scanning": false }
+```
+
+`200` when every check is `ok`, otherwise `503` with `status`
+`unavailable` and the failing check named: `library` is `missing`,
+`unreadable` or `empty` (every library folder is empty although books are
+on record, which is what an unmounted share looks like); `data` is
+`not writable`; `database` is `failing` or `not answering`. `scanning` is
+only information. The container's health check asks this, so `docker ps`
+and Unraid show the container as unhealthy while something is wrong;
+`docker inspect` shows which check.
 
 ### `GET /api/info`
 Public. Call this first to check a server URL the user typed.

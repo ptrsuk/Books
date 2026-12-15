@@ -25,6 +25,8 @@ Nothing has been released yet. The first release will contain:
   with an optional rating.
 - Full-text search of the library by title, author, series, narrator and
   description.
+- A readiness check (`/api/ready`) behind the container's health status: an
+  unmounted library or an unwritable data folder shows as unhealthy.
 - Read and listen in step: alignment maps, a job queue for the optional
   aligner container, and an API to jump between text and audio.
 - An ebook and its audiobook are shown as one title even when they sit in

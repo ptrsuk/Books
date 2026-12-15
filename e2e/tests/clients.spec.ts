@@ -46,7 +46,8 @@ test("first run: the browser creates the administrator and shows the library", a
   await page.getByLabel("Password").fill(ADMIN.password);
   await page.getByRole("button", { name: "Create account" }).click();
 
-  await expect(page.getByRole("button", { name: `${BOOK_TITLE}, by ${BOOK_AUTHOR}, Book` })).toBeVisible();
+  // The button is named by what it shows: title, author, then the kind for screen readers.
+  await expect(page.getByRole("button", { name: new RegExp(`^${BOOK_TITLE}\\s*${BOOK_AUTHOR}\\s*Book$`) })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Six Pages/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^The Test Audiobook/ })).toBeVisible();
 

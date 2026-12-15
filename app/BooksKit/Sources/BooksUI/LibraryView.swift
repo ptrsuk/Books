@@ -285,9 +285,14 @@ struct WorkCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            CoverView(work: work)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .topTrailing) { badges }
+            // Every cover sits on the floor of the same 2:3 slot, so a row's
+            // titles line up whatever shape the pictures are.
+            Color.clear
+                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .overlay(alignment: .bottom) {
+                    CoverView(work: work)
+                        .overlay(alignment: .topTrailing) { badges }
+                }
             if let percent = started {
                 ProgressView(value: percent).tint(.accentColor)
             }
@@ -360,6 +365,7 @@ struct SeriesCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            Color.clear.aspectRatio(2.0 / 3.0, contentMode: .fit).overlay(alignment: .bottomLeading) {
             ZStack(alignment: .bottomLeading) {
                 ForEach(Array(works.prefix(3).enumerated().reversed()), id: \.element.id) { index, work in
                     CoverView(work: work)
@@ -370,7 +376,7 @@ struct SeriesCell: View {
                 }
             }
             .padding(.trailing, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Text(name).font(.footnote.weight(.semibold)).lineLimit(2)
             Text("\(works.count) books").font(.caption).foregroundStyle(.secondary)
         }

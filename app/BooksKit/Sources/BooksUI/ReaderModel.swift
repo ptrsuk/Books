@@ -760,6 +760,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return true
     }
 
+    /// The contents entry for the file being read, when exactly one points
+    /// into it. (Several chapters in one file cannot be told apart by place.)
+    private func soleContentsTitle(for locator: Locator) -> String? {
+        let file = locator.href.string.split(separator: "#").first.map(String.init)
+        let matches = contents.filter { $0.link.href.split(separator: "#").first.map(String.init) == file }
+        return matches.count == 1 ? matches[0].title : nil
+    }
+
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         if isFalseStart(locator) { return }
         latest = locator
@@ -768,7 +776,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         location = locator
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
-        chapterTitle = locator.title ?? locator.locations.position.map { "Page \($0)" }
+        chapterTitle = locator.title ?? soleContentsTitle(for: locator) ?? locator.locations.position.map { "Page \($0)" }
         currentHref = locator.href.string
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in

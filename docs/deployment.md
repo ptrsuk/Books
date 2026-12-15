@@ -41,6 +41,7 @@ All settings are environment variables and all are optional.
 | `UPLOADS_ENABLED` | `false` | Let administrators add books through the API and the admin page. The library must then be mounted writable (drop `:ro`). Files go into the first library folder. |
 | `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
+| `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
 | `WEB_DIR` | set in the image | Folder holding the built web reader, served at the server's address. Unset, the server is API only. |

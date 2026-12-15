@@ -333,7 +333,7 @@ async fn get_edition(
 }
 
 /// Serve a file from disk with Range, If-Modified-Since and HEAD support.
-async fn serve_file(path: &FsPath, mime: &str, request: Request) -> ApiResult<Response> {
+pub(crate) async fn serve_file(path: &FsPath, mime: &str, request: Request) -> ApiResult<Response> {
     if !path.is_file() {
         return Err(ApiError::NotFound);
     }

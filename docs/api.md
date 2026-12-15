@@ -54,7 +54,7 @@ Public. Call this first to check a server URL the user typed.
   "name": "books-server", "version": "0.1.0", "api_version": 1,
   "needs_setup": false,
   "auth": { "password": true, "trusted_header": false, "oidc": null },
-  "uploads": false
+  "uploads": false, "abs_compat": false, "opds": false
 }
 ```
 
@@ -576,6 +576,33 @@ While the app is open, the server says when to pull. Authenticate with the
 
 The socket is only a nudge. Always pull on launch, on returning to the
 foreground and after reconnecting, in case a message was missed.
+
+## OPDS catalogue (optional)
+
+With `OPDS_ENABLED=true` (`"opds": true` in `/api/info`) the server offers
+its ebooks as an [OPDS 1.2](https://specs.opds.io/opds-1.2) catalogue, the
+format e-readers and many reading apps browse. The address to enter in such
+an app is `<server>/opds`.
+
+- Sign-in is HTTP Basic with a Books user name and password, because that is
+  what OPDS clients support. Device tokens are not accepted here. Use HTTPS
+  outside your own network: the password travels with every request.
+- It is read-only and lists EPUB and PDF editions. Audiobooks, reading
+  positions and notes are not part of OPDS.
+
+| Address | Feed |
+| --- | --- |
+| `/opds` | Start: links to the feeds below |
+| `/opds/recent`, `/opds/all` | Titles, newest first or by title, 50 to a page (`?page=1` and so on; feeds carry `next` and `previous` links) |
+| `/opds/authors`, `/opds/author?name=` | Authors, and one author's titles |
+| `/opds/series`, `/opds/series/titles?name=` | Series, and one series in order |
+| `/opds/search?q=` | Search in titles, authors and series; described by `/opds/opensearch.xml` |
+| `/opds/download/{edition id}/{file name}` | The file. The name is only there so readers save it sensibly |
+| `/opds/cover/{edition id}` | Cover, `?size=thumb` for the small one |
+
+Wrong passwords count toward the same limit as sign-in. A password that was
+just checked is remembered for five minutes so that browsing is fast;
+changing the password forgets it at once.
 
 ## Audiobookshelf-compatible progress API (optional)
 

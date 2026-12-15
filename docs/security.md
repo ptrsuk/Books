@@ -35,6 +35,9 @@ what was checked. To report a problem, see [SECURITY.md](../SECURITY.md).
 - Whoever can run commands in the container can reset any password
   (`books-server reset-password`) and read the database. Access to the
   machine is access to the library.
+- The OPDS catalogue (off unless `OPDS_ENABLED=true`) is the one place a
+  password is sent with every request, because OPDS readers know no other
+  way. It is read-only. Use it over HTTPS.
 - First-run setup works once. If nobody has created the administrator yet,
   whoever reaches the server first can, so do it straight after installing
   (or set `ADMIN_USER` and `ADMIN_PASSWORD`).

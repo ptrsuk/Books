@@ -387,6 +387,9 @@ pub(crate) async fn serve_file(path: &FsPath, mime: &str, request: Request) -> A
             if let Some(v) = tag_value {
                 response.headers_mut().insert(header::ETAG, v);
             }
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static(FILE_CACHE));
             return Ok(response);
         }
         // "Carry on from byte N if the file is still the one I have."
@@ -433,8 +436,17 @@ pub(crate) async fn serve_file(path: &FsPath, mime: &str, request: Request) -> A
     if let Some(v) = tag.and_then(|t| HeaderValue::from_str(&t).ok()) {
         response.headers_mut().insert(header::ETAG, v);
     }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(FILE_CACHE));
     Ok(response)
 }
+
+/// A browser may keep a book file or a track, but must ask whether it is
+/// still current before using its copy. Without this a browser guesses from
+/// `Last-Modified` and can go on serving the old bytes after the file was
+/// replaced on disk.
+const FILE_CACHE: &str = "private, no-cache";
 
 /// Whether `If-None-Match` names this tag.
 fn not_modified(headers: &axum::http::HeaderMap, tag: &str) -> bool {

@@ -346,6 +346,10 @@ the file is still the same, or `200` with the whole file if it changed. The
 tag is made from the file's size and time of last change, so it survives
 server restarts and rescans, and changes when the file is replaced.
 
+Both answer with `Cache-Control: private, no-cache`: a browser may keep its
+copy but asks with `If-None-Match` before using it, and gets `304` while the
+file is unchanged.
+
 ### Alignment maps
 
 A map between the text of an ebook edition and the audio of an audiobook

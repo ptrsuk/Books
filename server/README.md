@@ -1,0 +1,59 @@
+# Books server
+
+Rust (axum + SQLite through sqlx). One binary, no other services.
+
+## Run from source
+
+```sh
+cd server
+LIBRARY_DIRS=/path/to/books CONFIG_DIR=./data ADMIN_USER=me ADMIN_PASSWORD='a long password' cargo run
+```
+
+Optional run-time tools, both included in the Docker image:
+
+- `ffprobe` (from ffmpeg) on the `PATH`: chapter markers inside audio files.
+- PDFium (`PDFIUM_LIB_PATH=/path/to/libpdfium.so`, from
+  [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases)):
+  PDF titles, covers and outlines. Without it PDFs are listed by file name.
+
+## Test
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Tests build their own library from the small files in `tests/fixtures`.
+The PDF test runs only when `PDFIUM_LIB_PATH` is set, and audio chapter
+assertions only when `ffprobe` is installed; CI has both.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/config.rs` | Settings from environment variables |
+| `src/auth.rs` | Accounts, passwords (argon2), device tokens, trusted-header sign-in |
+| `src/scanner/` | Finding books on disk, reading metadata, keeping the index in step |
+| `src/covers.rs` | Cover normalisation and thumbnails |
+| `src/library.rs` | Browsing, covers, downloads and range-request streaming |
+| `src/sync.rs` | Push/pull sync, the merge rule, WebSocket nudges |
+| `src/backup.rs` | Nightly database snapshots |
+| `migrations/` | SQLite schema |
+| `../shared/sync-vectors.json` | Merge-rule test vectors shared with the apps |
+
+## Design notes
+
+- **Ids are stable.** A moved or renamed file keeps its edition id (matched
+  by a content fingerprint), and a file that disappears is hidden rather than
+  deleted, so progress survives reorganising the library or an unmounted share.
+- **Works and editions.** Editions (an EPUB, a PDF, an audiobook) with the same
+  title and first author are grouped into one work, which is what makes
+  switching between reading and listening possible later.
+- **The merge rule is one function** (`sync::decide`): last write wins by the
+  client's timestamp, ties keep the stored row, and timestamps more than a day
+  ahead of the server are refused. The apps implement the same rule and run
+  the same vectors.
+- **SQL is checked by tests, not at compile time.** Queries use sqlx's
+  run-time API so the project builds without a database or prepared query
+  cache.

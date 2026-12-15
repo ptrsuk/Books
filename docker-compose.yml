@@ -1,0 +1,30 @@
+# Reference install. Copy this file, adjust the two volume paths, then:
+#   docker compose up -d
+# The server listens on plain HTTP; see docs/deployment.md for HTTPS options
+# (Tailscale, Caddy or any other reverse proxy).
+
+services:
+  books:
+    image: ghcr.io/ptrsuk/books-server:edge
+    # To build from source instead of pulling the image:
+    # build:
+    #   context: .
+    #   dockerfile: server/Dockerfile
+    container_name: books
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # User and group that own the files written to /config.
+      PUID: "1000"
+      PGID: "1000"
+      # Optional: create the first administrator without the setup call.
+      # ADMIN_USER: "admin"
+      # ADMIN_PASSWORD: "change-me-please"
+      # Optional: the public URL when behind a reverse proxy on a sub-path.
+      # BASE_URL: "https://example.org/books"
+    volumes:
+      # Your ebooks and audiobooks. Read-only is enough.
+      - /path/to/your/library:/library:ro
+      # Database, covers and nightly database snapshots. Back this up.
+      - /path/to/appdata/books:/config

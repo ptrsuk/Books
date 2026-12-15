@@ -1,0 +1,432 @@
+mod common;
+
+use std::fs;
+
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+};
+use common::{ffprobe_available, fill_library, TestServer};
+use serde_json::Value;
+
+fn work<'a>(list: &'a Value, title: &str) -> &'a Value {
+    list["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["title"] == title)
+        .unwrap_or_else(|| panic!("no work titled {title} in {list}"))
+}
+
+fn edition<'a>(work: &'a Value, kind: &str) -> &'a Value {
+    work["editions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} edition in {work}"))
+}
+
+#[tokio::test]
+async fn scan_indexes_books_and_audiobooks() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    fill_library(&server.library());
+
+    let summary = server.scan().await;
+    assert_eq!(
+        (summary.found, summary.added, summary.errors),
+        (4, 4, 0),
+        "{summary:?}"
+    );
+
+    let list = server.get("/api/works", &token).await.json();
+    assert_eq!(list["total"], 3);
+    assert_eq!(list["library_version"], 1);
+    let titles: Vec<&str> = list["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["title"].as_str().unwrap())
+        .collect();
+    // Sorted ignoring the leading article.
+    assert_eq!(
+        titles,
+        ["Folder Audiobook", "Loose Paper", "The Test Audiobook"]
+    );
+
+    // The EPUB and the M4B are two editions of one work.
+    let both = work(&list, "The Test Audiobook");
+    assert_eq!(both["authors"], serde_json::json!(["Ann Author"]));
+    assert_eq!(both["series"], "Test Series");
+    assert_eq!(both["series_index"], 2.0);
+    assert_eq!(both["editions"].as_array().unwrap().len(), 2);
+    let epub = edition(both, "epub");
+    let audio = edition(both, "audio");
+    assert_eq!(epub["identifier"], "urn:isbn:9780000000001");
+    assert_eq!(audio["narrators"], serde_json::json!(["Nick Narrator"]));
+    assert!((2900..=3200).contains(&audio["duration_ms"].as_i64().unwrap()));
+    // The book cover wins over the audiobook's.
+    assert_eq!(both["cover_edition_id"], epub["id"]);
+
+    // Details carry chapters and tracks.
+    let detail = server
+        .get(
+            &format!("/api/works/{}", both["id"].as_str().unwrap()),
+            &token,
+        )
+        .await
+        .json();
+    let epub_detail = edition(&detail, "epub");
+    let chapters = epub_detail["chapters"].as_array().unwrap();
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(chapters[0]["title"], "Chapter One");
+    assert_eq!(chapters[0]["href"], "OEBPS/chapter1.xhtml");
+    let audio_detail = edition(&detail, "audio");
+    assert_eq!(audio_detail["tracks"].as_array().unwrap().len(), 1);
+    if ffprobe_available() {
+        let chapters = audio_detail["chapters"].as_array().unwrap();
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[1]["title"], "The Middle");
+        assert_eq!(chapters[1]["start_ms"], 1000);
+    }
+
+    // The folder of MP3s is one audiobook with two ordered tracks.
+    let folder = work(&list, "Folder Audiobook");
+    assert_eq!(folder["authors"], serde_json::json!(["Fred Folder"]));
+    let folder_edition = server
+        .get(
+            &format!(
+                "/api/editions/{}",
+                edition(folder, "audio")["id"].as_str().unwrap()
+            ),
+            &token,
+        )
+        .await
+        .json();
+    let tracks = folder_edition["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[0]["title"], "Part 1");
+    assert_eq!(tracks[1]["title"], "Part 2");
+    let chapters = folder_edition["chapters"].as_array().unwrap();
+    assert_eq!(chapters[0]["start_ms"], 0);
+    assert_eq!(chapters[1]["start_ms"], tracks[0]["duration_ms"]);
+
+    // An unreadable PDF is still listed, named after its file.
+    let paper = work(&list, "Loose Paper");
+    assert_eq!(edition(paper, "pdf")["has_cover"], false);
+    assert_eq!(paper["cover_edition_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn list_can_be_filtered_and_paged() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    fill_library(&server.library());
+    server.scan().await;
+
+    let titles = |v: Value| -> Vec<String> {
+        v["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let audio = server.get("/api/works?kind=audio", &token).await.json();
+    assert_eq!(titles(audio), ["Folder Audiobook", "The Test Audiobook"]);
+    let by_author = server.get("/api/works?q=ann%20auth", &token).await.json();
+    assert_eq!(titles(by_author), ["The Test Audiobook"]);
+    let literal = server.get("/api/works?q=%25", &token).await.json();
+    assert_eq!(literal["total"], 0);
+    let page = server
+        .get("/api/works?limit=1&offset=1", &token)
+        .await
+        .json();
+    assert_eq!(page["total"], 3);
+    assert_eq!(titles(page), ["Loose Paper"]);
+    assert_eq!(
+        server.get("/api/works?kind=vinyl", &token).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        server.get("/api/works/nope", &token).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn covers_files_and_ranges_are_served() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    fill_library(&server.library());
+    server.scan().await;
+    let list = server.get("/api/works", &token).await.json();
+    let both = work(&list, "The Test Audiobook");
+    let work_id = both["id"].as_str().unwrap();
+    let epub_id = edition(both, "epub")["id"].as_str().unwrap();
+    let audio_id = edition(both, "audio")["id"].as_str().unwrap();
+
+    // Covers are normalised to JPEG, with a thumbnail.
+    for path in [
+        format!("/api/works/{work_id}/cover"),
+        format!("/api/works/{work_id}/cover?size=thumb"),
+        format!("/api/editions/{audio_id}/cover"),
+    ] {
+        let cover = server.get(&path, &token).await;
+        assert_eq!(cover.status, StatusCode::OK, "{path}");
+        assert_eq!(cover.headers[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(&cover.bytes[..3], [0xFF, 0xD8, 0xFF], "{path}");
+    }
+    let anonymous = server
+        .call(
+            Method::GET,
+            &format!("/api/works/{work_id}/cover"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+    // The EPUB downloads byte for byte.
+    let on_disk = fs::read(
+        server
+            .library()
+            .join("Ann Author/The Test Audiobook/book.epub"),
+    )
+    .unwrap();
+    let file = server
+        .get(&format!("/api/editions/{epub_id}/file"), &token)
+        .await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.headers[header::CONTENT_TYPE], "application/epub+zip");
+    assert_eq!(file.headers[header::ACCEPT_RANGES], "bytes");
+    assert_eq!(file.bytes, on_disk);
+
+    // Audio streams with Range requests.
+    let audio_bytes = fs::read(
+        server
+            .library()
+            .join("Ann Author/The Test Audiobook/book.m4b"),
+    )
+    .unwrap();
+    let ranged = |range: &'static str| {
+        Request::builder()
+            .uri(format!("/api/editions/{audio_id}/tracks/0"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::RANGE, range)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let part = server.send(ranged("bytes=100-199")).await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.headers[header::CONTENT_TYPE], "audio/mp4");
+    assert_eq!(
+        part.headers[header::CONTENT_RANGE],
+        format!("bytes 100-199/{}", audio_bytes.len())
+    );
+    assert_eq!(part.bytes, &audio_bytes[100..200]);
+    let tail = server.send(ranged("bytes=-50")).await;
+    assert_eq!(tail.bytes, &audio_bytes[audio_bytes.len() - 50..]);
+    let beyond = server.send(ranged("bytes=999999-")).await;
+    assert_eq!(beyond.status, StatusCode::RANGE_NOT_SATISFIABLE);
+
+    // A single-file audiobook is also available as a plain file.
+    let whole = server
+        .get(&format!("/api/editions/{audio_id}/file"), &token)
+        .await;
+    assert_eq!(whole.bytes, audio_bytes);
+    let no_track = server
+        .get(&format!("/api/editions/{audio_id}/tracks/7"), &token)
+        .await;
+    assert_eq!(no_track.status, StatusCode::NOT_FOUND);
+
+    // A multi-file audiobook is fetched track by track.
+    let folder = work(&list, "Folder Audiobook");
+    let folder_id = edition(folder, "audio")["id"].as_str().unwrap();
+    let as_file = server
+        .get(&format!("/api/editions/{folder_id}/file"), &token)
+        .await;
+    assert_eq!(as_file.status, StatusCode::BAD_REQUEST);
+    let second = server
+        .get(&format!("/api/editions/{folder_id}/tracks/1"), &token)
+        .await;
+    assert_eq!(second.headers[header::CONTENT_TYPE], "audio/mpeg");
+    assert_eq!(
+        second.bytes,
+        fs::read(
+            server
+                .library()
+                .join("Fred Folder/Folder Audiobook/02 - two.mp3")
+        )
+        .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn rescans_follow_moves_changes_and_deletions() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    let library = server.library();
+    fill_library(&library);
+    server.scan().await;
+    let list = server.get("/api/works", &token).await.json();
+    let epub_id = edition(work(&list, "The Test Audiobook"), "epub")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Nothing changed: nothing is re-read and the version stays put.
+    let again = server.scan().await;
+    assert_eq!(
+        (again.unchanged, again.added, again.updated),
+        (4, 0, 0),
+        "{again:?}"
+    );
+    assert_eq!(
+        server.get("/api/works", &token).await.json()["library_version"],
+        1
+    );
+
+    // Moving a file keeps its edition id, so progress follows it.
+    fs::create_dir_all(library.join("Moved")).unwrap();
+    fs::rename(
+        library.join("Ann Author/The Test Audiobook/book.epub"),
+        library.join("Moved/renamed.epub"),
+    )
+    .unwrap();
+    let moved = server.scan().await;
+    assert_eq!(
+        (moved.relinked, moved.added, moved.missing),
+        (1, 0, 0),
+        "{moved:?}"
+    );
+    let list = server.get("/api/works", &token).await.json();
+    assert_eq!(
+        edition(work(&list, "The Test Audiobook"), "epub")["id"],
+        epub_id.as_str()
+    );
+    let file = server
+        .get(&format!("/api/editions/{epub_id}/file"), &token)
+        .await;
+    assert_eq!(file.status, StatusCode::OK);
+
+    // Changed metadata is picked up; the work it leaves behind keeps its audiobook.
+    common::write_epub(
+        &library.join("Moved/renamed.epub"),
+        "A New Title",
+        "Ann Author",
+    );
+    let changed = server.scan().await;
+    assert_eq!(changed.updated, 1, "{changed:?}");
+    let list = server.get("/api/works", &token).await.json();
+    assert_eq!(
+        edition(work(&list, "A New Title"), "epub")["id"],
+        epub_id.as_str()
+    );
+    assert_eq!(
+        work(&list, "The Test Audiobook")["editions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Deleting a file hides it but keeps the row, so progress is not lost
+    // if it comes back.
+    fs::remove_file(library.join("Moved/renamed.epub")).unwrap();
+    let removed = server.scan().await;
+    assert_eq!(removed.missing, 1, "{removed:?}");
+    let list = server.get("/api/works", &token).await.json();
+    assert_eq!(list["total"], 3);
+    assert!(list["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|w| w["title"] != "A New Title"));
+    let file = server
+        .get(&format!("/api/editions/{epub_id}/file"), &token)
+        .await;
+    assert_eq!(file.status, StatusCode::NOT_FOUND);
+
+    common::write_epub(
+        &library.join("Moved/renamed.epub"),
+        "A New Title",
+        "Ann Author",
+    );
+    server.scan().await;
+    let list = server.get("/api/works", &token).await.json();
+    assert_eq!(
+        edition(work(&list, "A New Title"), "epub")["id"],
+        epub_id.as_str()
+    );
+}
+
+#[tokio::test]
+async fn an_empty_library_folder_does_not_wipe_the_index() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    let library = server.library();
+    fill_library(&library);
+    server.scan().await;
+
+    // Simulate the share not being mounted.
+    let aside = server.dir.path().join("aside");
+    fs::rename(&library, &aside).unwrap();
+    fs::create_dir_all(&library).unwrap();
+    let empty = server.scan().await;
+    assert_eq!(empty.missing, 0, "{empty:?}");
+    fs::remove_dir(&library).unwrap();
+    let gone = server.scan().await;
+    assert_eq!(gone.missing, 0, "{gone:?}");
+    assert_eq!(server.get("/api/works", &token).await.json()["total"], 3);
+
+    fs::rename(&aside, &library).unwrap();
+    let back = server.scan().await;
+    assert_eq!((back.unchanged, back.added), (4, 0), "{back:?}");
+}
+
+#[tokio::test]
+async fn scan_status_is_reported() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    fill_library(&server.library());
+    assert!(books_server::scanner::run_scan(&server.state, false).await);
+    let status = server.get("/api/library/scan", &token).await.json();
+    assert_eq!(status["running"], false);
+    assert_eq!(status["last_summary"]["added"], 4);
+    assert_eq!(status["last_error"], Value::Null);
+}
+
+/// Runs only where PDFium is installed (set `PDFIUM_LIB_PATH`), as it is in
+/// CI and in the Docker image.
+#[tokio::test]
+async fn pdf_metadata_cover_and_outline() {
+    let Some(lib) = std::env::var_os("PDFIUM_LIB_PATH") else {
+        eprintln!("PDFIUM_LIB_PATH not set; skipping");
+        return;
+    };
+    let server = TestServer::with_config(|c| c.pdfium_lib_path = Some(lib.into())).await;
+    let token = server.setup_admin().await;
+    common::copy_fixture("paper.pdf", &server.library().join("paper.pdf"));
+    server.scan().await;
+
+    let list = server.get("/api/works", &token).await.json();
+    let paper = work(&list, "A Test Paper");
+    assert_eq!(paper["authors"], serde_json::json!(["Pat Paper"]));
+    let pdf = edition(paper, "pdf");
+    assert_eq!(pdf["has_cover"], true);
+    let id = pdf["id"].as_str().unwrap();
+    let cover = server
+        .get(&format!("/api/editions/{id}/cover"), &token)
+        .await;
+    assert_eq!(cover.status, StatusCode::OK);
+    let image = image::load_from_memory(&cover.bytes).unwrap();
+    assert!(image.width() >= 300 && image.height() > image.width());
+    let detail = server
+        .get(&format!("/api/editions/{id}"), &token)
+        .await
+        .json();
+    assert_eq!(detail["chapters"][0]["title"], "Introduction");
+    assert_eq!(detail["chapters"][0]["href"], "#page=1");
+}

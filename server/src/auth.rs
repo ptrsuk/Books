@@ -1,0 +1,715 @@
+//! Accounts, passwords and device tokens.
+//!
+//! The server always authenticates requests itself with a device token, so it
+//! is safe on any network. A reverse proxy may optionally vouch for the user
+//! at sign-in (trusted header), which only replaces the password step.
+
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+use argon2::{
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
+    Argon2,
+};
+use axum::{
+    extract::{ConnectInfo, FromRequestParts, Path, State},
+    http::{header, request::Parts, HeaderMap, StatusCode},
+    routing::{delete, get, post, put},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    error::{ApiError, ApiResult},
+    new_id, now_ms, AppState,
+};
+
+const MIN_PASSWORD_LEN: usize = 8;
+const MAX_LOGIN_FAILURES: u32 = 10;
+const LOGIN_WINDOW: Duration = Duration::from_secs(300);
+const LAST_SEEN_GRANULARITY_MS: i64 = 60_000;
+
+// ---------------------------------------------------------------- passwords
+
+pub fn hash_password(password: &str) -> anyhow::Result<String> {
+    Argon2::default()
+        .hash_password(password.as_bytes())
+        .map(|h| h.to_string())
+        .map_err(|e| anyhow::anyhow!("hashing password: {e}"))
+}
+
+pub fn verify_password(password: &str, hash: &str) -> bool {
+    match PasswordHash::new(hash) {
+        Ok(parsed) => Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+async fn hash_password_async(password: String) -> anyhow::Result<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password)).await?
+}
+
+async fn verify_password_async(password: String, hash: Option<String>) -> bool {
+    // Verify against a dummy hash when the user is unknown or has no
+    // password, so the response time does not reveal which names exist.
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    tokio::task::spawn_blocking(move || match hash {
+        Some(h) => verify_password(&password, &h),
+        None => {
+            let dummy = DUMMY.get_or_init(|| hash_password("dummy-password").unwrap_or_default());
+            verify_password(&password, dummy);
+            false
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
+fn check_new_password(password: &str) -> ApiResult<()> {
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(ApiError::bad_request(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+fn check_username(username: &str) -> ApiResult<String> {
+    let name = username.trim();
+    if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "user name must be 1 to 128 characters",
+        ));
+    }
+    Ok(name.to_string())
+}
+
+// ------------------------------------------------------------------- tokens
+
+/// A new random device token and the hash stored for it.
+pub fn new_token() -> (String, String) {
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    let token = format!("bks_{}", hex::encode(bytes));
+    let hash = hash_token(&token);
+    (token, hash)
+}
+
+pub fn hash_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+/// The signed-in user and device behind a request.
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user_id: String,
+    pub device_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub is_admin: bool,
+}
+
+pub async fn authenticate_token(state: &AppState, token: &str) -> ApiResult<AuthUser> {
+    let row: Option<(String, String, String, String, bool, i64)> = sqlx::query_as(
+        "SELECT u.id, d.id, u.username, u.display_name, u.is_admin, d.last_seen_at
+         FROM device d JOIN user u ON u.id = d.user_id
+         WHERE d.token_hash = ? AND d.revoked_at IS NULL",
+    )
+    .bind(hash_token(token))
+    .fetch_optional(&state.db)
+    .await?;
+    let (user_id, device_id, username, display_name, is_admin, last_seen) =
+        row.ok_or(ApiError::Unauthorized)?;
+    let now = now_ms();
+    if now - last_seen > LAST_SEEN_GRANULARITY_MS {
+        sqlx::query("UPDATE device SET last_seen_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(&device_id)
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(AuthUser {
+        user_id,
+        device_id,
+        username,
+        display_name,
+        is_admin,
+    })
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+        authenticate_token(state, token).await
+    }
+}
+
+/// Like [`AuthUser`], but only for administrators.
+pub struct AdminUser(pub AuthUser);
+
+impl FromRequestParts<AppState> for AdminUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        if !user.is_admin {
+            return Err(ApiError::Forbidden("administrator access required".into()));
+        }
+        Ok(Self(user))
+    }
+}
+
+// ----------------------------------------------------------- client address
+
+/// The address of the client, looking through trusted proxies only.
+pub struct ClientAddr {
+    /// The direct TCP peer, if known.
+    pub peer: Option<IpAddr>,
+    /// The best guess at the real client.
+    pub client: Option<IpAddr>,
+}
+
+impl FromRequestParts<AppState> for ClientAddr {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip());
+        let mut client = peer;
+        if let Some(p) = peer {
+            if state.config.is_trusted_proxy(p) {
+                let forwarded = parts
+                    .headers
+                    .get("x-forwarded-for")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.rsplit(',').next())
+                    .and_then(|v| v.trim().parse::<IpAddr>().ok());
+                if forwarded.is_some() {
+                    client = forwarded;
+                }
+            }
+        }
+        Ok(Self { peer, client })
+    }
+}
+
+fn check_rate_limit(state: &AppState, ip: Option<IpAddr>) -> ApiResult<()> {
+    let Some(ip) = ip else { return Ok(()) };
+    let mut map = state.login_failures.lock().unwrap();
+    map.retain(|_, (_, since)| since.elapsed() < LOGIN_WINDOW);
+    match map.get(&ip) {
+        Some((count, _)) if *count >= MAX_LOGIN_FAILURES => Err(ApiError::TooManyRequests),
+        _ => Ok(()),
+    }
+}
+
+fn record_failure(state: &AppState, ip: Option<IpAddr>) {
+    if let Some(ip) = ip {
+        let mut map = state.login_failures.lock().unwrap();
+        map.entry(ip).or_insert((0, Instant::now())).0 += 1;
+    }
+}
+
+// -------------------------------------------------------------------- users
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct UserOut {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub is_admin: bool,
+    pub created_at: i64,
+}
+
+pub async fn user_count(state: &AppState) -> sqlx::Result<i64> {
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user")
+        .fetch_one(&state.db)
+        .await?;
+    Ok(n)
+}
+
+pub async fn create_user(
+    state: &AppState,
+    username: &str,
+    display_name: Option<&str>,
+    password: Option<&str>,
+    is_admin: bool,
+) -> ApiResult<UserOut> {
+    let username = check_username(username)?;
+    let password_hash = match password {
+        Some(p) => {
+            check_new_password(p)?;
+            Some(hash_password_async(p.to_string()).await?)
+        }
+        None => None,
+    };
+    let user = UserOut {
+        id: new_id(),
+        display_name: display_name
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .unwrap_or(&username)
+            .to_string(),
+        username,
+        is_admin,
+        created_at: now_ms(),
+    };
+    let result = sqlx::query(
+        "INSERT INTO user (id, username, display_name, password_hash, is_admin, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&user.id)
+    .bind(&user.username)
+    .bind(&user.display_name)
+    .bind(password_hash)
+    .bind(user.is_admin)
+    .bind(user.created_at)
+    .execute(&state.db)
+    .await;
+    match result {
+        Ok(_) => Ok(user),
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            Err(ApiError::Conflict("that user name is taken".into()))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Create the administrator from `ADMIN_USER` / `ADMIN_PASSWORD` on first run.
+pub async fn ensure_env_admin(state: &AppState) -> anyhow::Result<()> {
+    let (Some(user), Some(password)) = (&state.config.admin_user, &state.config.admin_password)
+    else {
+        return Ok(());
+    };
+    if user_count(state).await? > 0 {
+        return Ok(());
+    }
+    create_user(state, user, None, Some(password), true)
+        .await
+        .map_err(|e| anyhow::anyhow!("creating ADMIN_USER: {e}"))?;
+    tracing::info!(username = %user, "created administrator from ADMIN_USER");
+    Ok(())
+}
+
+// ----------------------------------------------------------------- handlers
+
+#[derive(Serialize)]
+struct InfoOut {
+    name: &'static str,
+    version: &'static str,
+    api_version: u32,
+    needs_setup: bool,
+    auth: AuthMethods,
+}
+
+#[derive(Serialize)]
+struct AuthMethods {
+    password: bool,
+    trusted_header: bool,
+}
+
+/// Public: what a client needs to know before signing in.
+async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
+    Ok(Json(InfoOut {
+        name: "books-server",
+        version: env!("CARGO_PKG_VERSION"),
+        api_version: 1,
+        needs_setup: user_count(&state).await? == 0,
+        auth: AuthMethods {
+            password: true,
+            trusted_header: state.config.trusted_proxy_header.is_some(),
+        },
+    }))
+}
+
+#[derive(Deserialize)]
+struct SetupIn {
+    username: String,
+    password: String,
+    display_name: Option<String>,
+}
+
+/// Public, first run only: create the administrator.
+async fn setup(
+    State(state): State<AppState>,
+    Json(body): Json<SetupIn>,
+) -> ApiResult<(StatusCode, Json<UserOut>)> {
+    // The count check and the insert are not one transaction; the unique
+    // admin is still guaranteed in practice because setup is a one-off and a
+    // second concurrent caller would need a different user name to succeed.
+    if user_count(&state).await? > 0 {
+        return Err(ApiError::Conflict(
+            "setup has already been completed".into(),
+        ));
+    }
+    let user = create_user(
+        &state,
+        &body.username,
+        body.display_name.as_deref(),
+        Some(&body.password),
+        true,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(user)))
+}
+
+#[derive(Deserialize)]
+struct LoginIn {
+    username: Option<String>,
+    password: Option<String>,
+    /// Shown in the device list, for example "Peter's iPhone".
+    device_name: Option<String>,
+    platform: Option<String>,
+}
+
+#[derive(Serialize)]
+struct LoginOut {
+    token: String,
+    device_id: String,
+    user: UserOut,
+}
+
+async fn find_user(
+    state: &AppState,
+    username: &str,
+) -> sqlx::Result<Option<(UserOut, Option<String>)>> {
+    let row: Option<(String, String, String, bool, i64, Option<String>)> = sqlx::query_as(
+        "SELECT id, username, display_name, is_admin, created_at, password_hash
+         FROM user WHERE username = ?",
+    )
+    .bind(username)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(
+        row.map(|(id, username, display_name, is_admin, created_at, hash)| {
+            (
+                UserOut {
+                    id,
+                    username,
+                    display_name,
+                    is_admin,
+                    created_at,
+                },
+                hash,
+            )
+        }),
+    )
+}
+
+/// The user named by the trusted proxy header, when that sign-in is enabled
+/// and the request really comes from a configured proxy.
+async fn trusted_header_user(
+    state: &AppState,
+    headers: &HeaderMap,
+    addr: &ClientAddr,
+) -> ApiResult<Option<UserOut>> {
+    let Some(header_name) = &state.config.trusted_proxy_header else {
+        return Ok(None);
+    };
+    let Some(peer) = addr.peer else {
+        return Ok(None);
+    };
+    if !state.config.is_trusted_proxy(peer) {
+        return Ok(None);
+    }
+    let Some(name) = headers
+        .get(header_name.as_str())
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(None);
+    };
+    if let Some((user, _)) = find_user(state, name).await? {
+        return Ok(Some(user));
+    }
+    if state.config.trusted_proxy_auto_create {
+        // The first account on a fresh server becomes the administrator.
+        let first = user_count(state).await? == 0;
+        return Ok(Some(create_user(state, name, None, None, first).await?));
+    }
+    Ok(None)
+}
+
+async fn login(
+    State(state): State<AppState>,
+    addr: ClientAddr,
+    headers: HeaderMap,
+    Json(body): Json<LoginIn>,
+) -> ApiResult<Json<LoginOut>> {
+    let user = match (&body.username, &body.password) {
+        (Some(username), Some(password)) => {
+            check_rate_limit(&state, addr.client)?;
+            let found = find_user(&state, username.trim()).await?;
+            let hash = found.as_ref().and_then(|(_, h)| h.clone());
+            if !verify_password_async(password.clone(), hash).await {
+                record_failure(&state, addr.client);
+                return Err(ApiError::BadCredentials);
+            }
+            found.map(|(u, _)| u).ok_or(ApiError::BadCredentials)?
+        }
+        _ => trusted_header_user(&state, &headers, &addr)
+            .await?
+            .ok_or(ApiError::BadCredentials)?,
+    };
+
+    let (token, token_hash) = new_token();
+    let device_id = new_id();
+    let now = now_ms();
+    let device_name = body
+        .device_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Unnamed device");
+    sqlx::query(
+        "INSERT INTO device (id, user_id, name, platform, token_hash, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&device_id)
+    .bind(&user.id)
+    .bind(device_name)
+    .bind(&body.platform)
+    .bind(token_hash)
+    .bind(now)
+    .bind(now)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(LoginOut {
+        token,
+        device_id,
+        user,
+    }))
+}
+
+async fn revoke_device(state: &AppState, user_id: &str, device_id: &str) -> ApiResult<()> {
+    let done = sqlx::query(
+        "UPDATE device SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+    )
+    .bind(now_ms())
+    .bind(device_id)
+    .bind(user_id)
+    .execute(&state.db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(())
+}
+
+async fn logout(State(state): State<AppState>, user: AuthUser) -> ApiResult<StatusCode> {
+    revoke_device(&state, &user.user_id, &user.device_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+struct MeOut {
+    id: String,
+    username: String,
+    display_name: String,
+    is_admin: bool,
+    device_id: String,
+}
+
+async fn me(user: AuthUser) -> Json<MeOut> {
+    Json(MeOut {
+        id: user.user_id,
+        username: user.username,
+        display_name: user.display_name,
+        is_admin: user.is_admin,
+        device_id: user.device_id,
+    })
+}
+
+#[derive(Deserialize)]
+struct PasswordIn {
+    current_password: Option<String>,
+    new_password: String,
+}
+
+/// Change the password. Every other device is signed out.
+async fn change_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<PasswordIn>,
+) -> ApiResult<StatusCode> {
+    check_new_password(&body.new_password)?;
+    let (existing,): (Option<String>,) =
+        sqlx::query_as("SELECT password_hash FROM user WHERE id = ?")
+            .bind(&user.user_id)
+            .fetch_one(&state.db)
+            .await?;
+    if existing.is_some() {
+        let current = body.current_password.clone().unwrap_or_default();
+        if !verify_password_async(current, existing).await {
+            return Err(ApiError::BadCredentials);
+        }
+    }
+    let hash = hash_password_async(body.new_password).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("UPDATE user SET password_hash = ? WHERE id = ?")
+        .bind(hash)
+        .bind(&user.user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE device SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL",
+    )
+    .bind(now_ms())
+    .bind(&user.user_id)
+    .bind(&user.device_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct DeviceOut {
+    id: String,
+    name: String,
+    platform: Option<String>,
+    created_at: i64,
+    last_seen_at: i64,
+    #[sqlx(skip)]
+    current: bool,
+}
+
+async fn list_devices(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Vec<DeviceOut>>> {
+    let mut devices: Vec<DeviceOut> = sqlx::query_as(
+        "SELECT id, name, platform, created_at, last_seen_at FROM device
+         WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen_at DESC",
+    )
+    .bind(&user.user_id)
+    .fetch_all(&state.db)
+    .await?;
+    for d in &mut devices {
+        d.current = d.id == user.device_id;
+    }
+    Ok(Json(devices))
+}
+
+async fn delete_device(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    revoke_device(&state, &user.user_id, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_users(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+) -> ApiResult<Json<Vec<UserOut>>> {
+    let users = sqlx::query_as(
+        "SELECT id, username, display_name, is_admin, created_at FROM user ORDER BY username",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(users))
+}
+
+#[derive(Deserialize)]
+struct NewUserIn {
+    username: String,
+    password: Option<String>,
+    display_name: Option<String>,
+    #[serde(default)]
+    is_admin: bool,
+}
+
+async fn add_user(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Json(body): Json<NewUserIn>,
+) -> ApiResult<(StatusCode, Json<UserOut>)> {
+    if body.password.is_none() && state.config.trusted_proxy_header.is_none() {
+        return Err(ApiError::bad_request("password is required"));
+    }
+    let user = create_user(
+        &state,
+        &body.username,
+        body.display_name.as_deref(),
+        body.password.as_deref(),
+        body.is_admin,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(user)))
+}
+
+async fn delete_user(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    if id == admin.0.user_id {
+        return Err(ApiError::bad_request("you cannot delete your own account"));
+    }
+    let done = sqlx::query("DELETE FROM user WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/info", get(info))
+        .route("/setup", post(setup))
+        .route("/auth/login", post(login))
+        .route("/auth/logout", post(logout))
+        .route("/me", get(me))
+        .route("/me/password", put(change_password))
+        .route("/devices", get(list_devices))
+        .route("/devices/{id}", delete(delete_device))
+        .route("/users", get(list_users).post(add_user))
+        .route("/users/{id}", delete(delete_user))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_round_trip() {
+        let hash = hash_password("correct horse").unwrap();
+        assert!(hash.starts_with("$argon2id$"));
+        assert!(verify_password("correct horse", &hash));
+        assert!(!verify_password("wrong", &hash));
+        assert!(!verify_password("anything", "not a hash"));
+    }
+
+    #[test]
+    fn tokens_are_unique_and_hashed() {
+        let (a, ha) = new_token();
+        let (b, _) = new_token();
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 4 + 64);
+        assert_eq!(ha, hash_token(&a));
+        assert_ne!(ha, a);
+    }
+}

@@ -1,0 +1,676 @@
+//! Offline-first sync: clients push batches of changed rows, the server
+//! merges them (last write wins), logs each accepted change with a sequence
+//! number, and clients pull everything after the last sequence they saw.
+
+use axum::{
+    extract::{
+        ws::{Message, WebSocket},
+        Query, State, WebSocketUpgrade,
+    },
+    http::HeaderMap,
+    response::Response,
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::{Sqlite, SqlitePool, Transaction};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::{
+    auth::{authenticate_token, AuthUser},
+    db,
+    error::{ApiError, ApiResult},
+    now_ms, AppState, Event,
+};
+
+/// Client timestamps further ahead of the server clock than this are refused,
+/// so a wrong device clock cannot pin a row forever.
+pub const MAX_FUTURE_MS: i64 = 86_400_000;
+const MAX_BATCH: usize = 2000;
+const MAX_LOCATOR_BYTES: usize = 32 * 1024;
+const MAX_TEXT_BYTES: usize = 256 * 1024;
+const DEFAULT_PULL_LIMIT: i64 = 500;
+const MAX_PULL_LIMIT: i64 = 2000;
+
+// --------------------------------------------------------------- merge rule
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// The incoming row replaces whatever is stored.
+    Applied,
+    /// The stored row is as new or newer and is kept.
+    Stale,
+    /// The incoming row is refused.
+    Rejected(&'static str),
+}
+
+/// The whole merge rule. `shared/sync-vectors.json` pins its behaviour for
+/// every implementation (this one and the apps').
+pub fn decide(stored_updated_at: Option<i64>, incoming_updated_at: i64, now: i64) -> Decision {
+    if incoming_updated_at < 0 {
+        return Decision::Rejected("invalid_timestamp");
+    }
+    if incoming_updated_at > now.saturating_add(MAX_FUTURE_MS) {
+        return Decision::Rejected("clock_too_far_ahead");
+    }
+    match stored_updated_at {
+        Some(stored) if incoming_updated_at <= stored => Decision::Stale,
+        _ => Decision::Applied,
+    }
+}
+
+// ------------------------------------------------------------------- shapes
+
+#[derive(Debug, Deserialize)]
+pub struct ProgressIn {
+    pub edition_id: String,
+    pub locator: Value,
+    pub percent: f64,
+    #[serde(default)]
+    pub finished: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ProgressOut {
+    pub edition_id: String,
+    pub locator: Value,
+    pub percent: f64,
+    pub finished: bool,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AnnotationIn {
+    pub id: String,
+    pub edition_id: String,
+    pub kind: String,
+    pub locator: Value,
+    pub text: Option<String>,
+    pub color: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct AnnotationOut {
+    pub id: String,
+    pub edition_id: String,
+    pub kind: String,
+    pub locator: Value,
+    pub text: Option<String>,
+    pub color: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub server_updated_at: i64,
+    pub deleted: bool,
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct PushIn {
+    #[serde(default)]
+    pub progress: Vec<ProgressIn>,
+    #[serde(default)]
+    pub annotations: Vec<AnnotationIn>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ItemResult<T> {
+    /// `edition_id` for progress, `id` for annotations.
+    pub id: String,
+    /// `applied`, `stale` or `rejected`.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+    /// The row the server holds after the merge (absent when rejected and
+    /// nothing is stored).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<T>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PushOut {
+    /// The user's latest sequence number after this push.
+    pub seq: i64,
+    pub progress: Vec<ItemResult<ProgressOut>>,
+    pub annotations: Vec<ItemResult<AnnotationOut>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PullOut {
+    pub progress: Vec<ProgressOut>,
+    pub annotations: Vec<AnnotationOut>,
+    /// Pass this as `since` on the next pull.
+    pub seq: i64,
+    pub has_more: bool,
+    /// Changes whenever the library index changes; refetch works when it moves.
+    pub library_version: i64,
+}
+
+// ------------------------------------------------------------------ storage
+
+type ProgressRow = (String, String, f64, bool, i64, i64, Option<String>);
+
+fn progress_from_row(r: ProgressRow) -> ProgressOut {
+    ProgressOut {
+        edition_id: r.0,
+        locator: serde_json::from_str(&r.1).unwrap_or(Value::Null),
+        percent: r.2,
+        finished: r.3,
+        updated_at: r.4,
+        server_updated_at: r.5,
+        device_id: r.6,
+    }
+}
+
+const PROGRESS_COLUMNS: &str =
+    "edition_id, locator, percent, finished, updated_at, server_updated_at, device_id";
+
+async fn load_progress(
+    tx: &mut Transaction<'_, Sqlite>,
+    user_id: &str,
+    edition_id: &str,
+) -> sqlx::Result<Option<ProgressOut>> {
+    let row: Option<ProgressRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {PROGRESS_COLUMNS} FROM progress WHERE user_id = ? AND edition_id = ?"
+    )))
+    .bind(user_id)
+    .bind(edition_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.map(progress_from_row))
+}
+
+#[derive(sqlx::FromRow)]
+struct AnnotationRow {
+    id: String,
+    user_id: String,
+    edition_id: String,
+    kind: String,
+    locator: String,
+    text: Option<String>,
+    color: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    server_updated_at: i64,
+    deleted: bool,
+    device_id: Option<String>,
+}
+
+impl From<AnnotationRow> for AnnotationOut {
+    fn from(r: AnnotationRow) -> Self {
+        Self {
+            id: r.id,
+            edition_id: r.edition_id,
+            kind: r.kind,
+            locator: serde_json::from_str(&r.locator).unwrap_or(Value::Null),
+            text: r.text,
+            color: r.color,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            server_updated_at: r.server_updated_at,
+            deleted: r.deleted,
+            device_id: r.device_id,
+        }
+    }
+}
+
+async fn edition_exists(tx: &mut Transaction<'_, Sqlite>, id: &str) -> sqlx::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM edition WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row.is_some())
+}
+
+async fn log_change(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    entity: &str,
+    entity_id: &str,
+    op: &str,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&user.user_id)
+    .bind(entity)
+    .bind(entity_id)
+    .bind(op)
+    .bind(&user.device_id)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+fn locator_json(locator: &Value) -> Result<String, &'static str> {
+    if !locator.is_object() {
+        return Err("locator_not_an_object");
+    }
+    let s = locator.to_string();
+    if s.len() > MAX_LOCATOR_BYTES {
+        return Err("locator_too_large");
+    }
+    Ok(s)
+}
+
+fn rejected<T>(id: &str, reason: &'static str, current: Option<T>) -> ItemResult<T> {
+    ItemResult {
+        id: id.to_string(),
+        status: "rejected",
+        reason: Some(reason),
+        current,
+    }
+}
+
+async fn push_progress(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    item: ProgressIn,
+    now: i64,
+) -> sqlx::Result<ItemResult<ProgressOut>> {
+    let id = item.edition_id.clone();
+    let stored = load_progress(tx, &user.user_id, &id).await?;
+    let locator = match locator_json(&item.locator) {
+        Ok(l) => l,
+        Err(reason) => return Ok(rejected(&id, reason, stored)),
+    };
+    if !item.percent.is_finite() || !(0.0..=1.0).contains(&item.percent) {
+        return Ok(rejected(&id, "percent_out_of_range", stored));
+    }
+    if !edition_exists(tx, &id).await? {
+        return Ok(rejected(&id, "unknown_edition", None));
+    }
+    match decide(stored.as_ref().map(|s| s.updated_at), item.updated_at, now) {
+        Decision::Rejected(reason) => Ok(rejected(&id, reason, stored)),
+        Decision::Stale => Ok(ItemResult {
+            id,
+            status: "stale",
+            reason: None,
+            current: stored,
+        }),
+        Decision::Applied => {
+            sqlx::query(
+                "INSERT INTO progress
+                    (user_id, edition_id, locator, percent, finished, updated_at, server_updated_at, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (user_id, edition_id) DO UPDATE SET
+                    locator = excluded.locator, percent = excluded.percent,
+                    finished = excluded.finished, updated_at = excluded.updated_at,
+                    server_updated_at = excluded.server_updated_at, device_id = excluded.device_id",
+            )
+            .bind(&user.user_id)
+            .bind(&id)
+            .bind(locator)
+            .bind(item.percent)
+            .bind(item.finished)
+            .bind(item.updated_at)
+            .bind(now)
+            .bind(&user.device_id)
+            .execute(&mut **tx)
+            .await?;
+            log_change(tx, user, "progress", &id, "upsert", now).await?;
+            let current = load_progress(tx, &user.user_id, &id).await?;
+            Ok(ItemResult {
+                id,
+                status: "applied",
+                reason: None,
+                current,
+            })
+        }
+    }
+}
+
+async fn push_annotation(
+    tx: &mut Transaction<'_, Sqlite>,
+    user: &AuthUser,
+    item: AnnotationIn,
+    now: i64,
+) -> sqlx::Result<ItemResult<AnnotationOut>> {
+    let Ok(uuid) = uuid::Uuid::parse_str(&item.id) else {
+        return Ok(rejected(&item.id, "id_not_a_uuid", None));
+    };
+    let id = uuid.to_string();
+    let stored: Option<AnnotationRow> = sqlx::query_as("SELECT * FROM annotation WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if let Some(row) = &stored {
+        // Never reveal or touch another user's annotation.
+        if row.user_id != user.user_id {
+            return Ok(rejected(&id, "id_in_use", None));
+        }
+    }
+    let stored_at = stored.as_ref().map(|s| s.updated_at);
+    let stored: Option<AnnotationOut> = stored.map(Into::into);
+
+    if !["highlight", "note", "bookmark"].contains(&item.kind.as_str()) {
+        return Ok(rejected(&id, "unknown_kind", stored));
+    }
+    let locator = match locator_json(&item.locator) {
+        Ok(l) => l,
+        Err(reason) => return Ok(rejected(&id, reason, stored)),
+    };
+    if item.text.as_ref().is_some_and(|t| t.len() > MAX_TEXT_BYTES) {
+        return Ok(rejected(&id, "text_too_large", stored));
+    }
+    if !edition_exists(tx, &item.edition_id).await? {
+        return Ok(rejected(&id, "unknown_edition", stored));
+    }
+    match decide(stored_at, item.updated_at, now) {
+        Decision::Rejected(reason) => Ok(rejected(&id, reason, stored)),
+        Decision::Stale => Ok(ItemResult {
+            id,
+            status: "stale",
+            reason: None,
+            current: stored,
+        }),
+        Decision::Applied => {
+            sqlx::query(
+                "INSERT INTO annotation
+                    (id, user_id, edition_id, kind, locator, text, color, created_at, updated_at,
+                     server_updated_at, deleted, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (id) DO UPDATE SET
+                    edition_id = excluded.edition_id, kind = excluded.kind,
+                    locator = excluded.locator, text = excluded.text, color = excluded.color,
+                    updated_at = excluded.updated_at,
+                    server_updated_at = excluded.server_updated_at,
+                    deleted = excluded.deleted, device_id = excluded.device_id",
+            )
+            .bind(&id)
+            .bind(&user.user_id)
+            .bind(&item.edition_id)
+            .bind(&item.kind)
+            .bind(locator)
+            .bind(&item.text)
+            .bind(&item.color)
+            .bind(item.created_at)
+            .bind(item.updated_at)
+            .bind(now)
+            .bind(item.deleted)
+            .bind(&user.device_id)
+            .execute(&mut **tx)
+            .await?;
+            let op = if item.deleted { "delete" } else { "upsert" };
+            log_change(tx, user, "annotation", &id, op, now).await?;
+            let current: Option<AnnotationRow> =
+                sqlx::query_as("SELECT * FROM annotation WHERE id = ?")
+                    .bind(&id)
+                    .fetch_optional(&mut **tx)
+                    .await?;
+            Ok(ItemResult {
+                id,
+                status: "applied",
+                reason: None,
+                current: current.map(Into::into),
+            })
+        }
+    }
+}
+
+pub async fn user_seq(pool: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
+    let (seq,): (i64,) =
+        sqlx::query_as("SELECT COALESCE(MAX(seq), 0) FROM change_log WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await?;
+    Ok(seq)
+}
+
+/// Merge one pushed batch. Exposed for tests; `now` is the server clock.
+pub async fn apply_push(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    body: PushIn,
+    now: i64,
+) -> sqlx::Result<PushOut> {
+    // IMMEDIATE takes the write lock up front, so the read-then-write merge
+    // cannot be invalidated by another writer.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut progress = Vec::with_capacity(body.progress.len());
+    for item in body.progress {
+        progress.push(push_progress(&mut tx, user, item, now).await?);
+    }
+    let mut annotations = Vec::with_capacity(body.annotations.len());
+    for item in body.annotations {
+        annotations.push(push_annotation(&mut tx, user, item, now).await?);
+    }
+    tx.commit().await?;
+    let seq = user_seq(pool, &user.user_id).await?;
+    Ok(PushOut {
+        seq,
+        progress,
+        annotations,
+    })
+}
+
+// ----------------------------------------------------------------- handlers
+
+async fn push(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<PushIn>,
+) -> ApiResult<Json<PushOut>> {
+    if body.progress.len() + body.annotations.len() > MAX_BATCH {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_BATCH} items per push; send several batches"
+        )));
+    }
+    let out = apply_push(&state.db, &user, body, now_ms()).await?;
+    let changed = out.progress.iter().any(|r| r.status == "applied")
+        || out.annotations.iter().any(|r| r.status == "applied");
+    if changed {
+        let _ = state.events.send(Event::Changes {
+            user_id: user.user_id.clone(),
+            seq: out.seq,
+            device_id: Some(user.device_id.clone()),
+        });
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct PullQuery {
+    #[serde(default)]
+    since: i64,
+    limit: Option<i64>,
+}
+
+async fn pull(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<PullQuery>,
+) -> ApiResult<Json<PullOut>> {
+    let limit = q
+        .limit
+        .unwrap_or(DEFAULT_PULL_LIMIT)
+        .clamp(1, MAX_PULL_LIMIT);
+    // Read the high-water mark first: anything committed after it is simply
+    // picked up by the next pull.
+    let head = user_seq(&state.db, &user.user_id).await?;
+    // One entry per changed row, at its latest sequence number.
+    let changed: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT entity, entity_id, MAX(seq) AS last_seq FROM change_log
+         WHERE user_id = ? AND seq > ? AND seq <= ?
+         GROUP BY entity, entity_id ORDER BY last_seq LIMIT ?",
+    )
+    .bind(&user.user_id)
+    .bind(q.since)
+    .bind(head)
+    .bind(limit + 1)
+    .fetch_all(&state.db)
+    .await?;
+    let has_more = changed.len() as i64 > limit;
+    let page = &changed[..changed.len().min(limit as usize)];
+
+    let mut progress = Vec::new();
+    let mut annotations = Vec::new();
+    for (entity, entity_id, _) in page {
+        match entity.as_str() {
+            "progress" => {
+                let row: Option<ProgressRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                    "SELECT {PROGRESS_COLUMNS} FROM progress WHERE user_id = ? AND edition_id = ?"
+                )))
+                .bind(&user.user_id)
+                .bind(entity_id)
+                .fetch_optional(&state.db)
+                .await?;
+                progress.extend(row.map(progress_from_row));
+            }
+            "annotation" => {
+                let row: Option<AnnotationRow> =
+                    sqlx::query_as("SELECT * FROM annotation WHERE id = ? AND user_id = ?")
+                        .bind(entity_id)
+                        .bind(&user.user_id)
+                        .fetch_optional(&state.db)
+                        .await?;
+                annotations.extend(row.map(AnnotationOut::from));
+            }
+            _ => {}
+        }
+    }
+    let seq = if has_more {
+        page.last().map(|p| p.2).unwrap_or(q.since)
+    } else {
+        head.max(q.since)
+    };
+    Ok(Json(PullOut {
+        progress,
+        annotations,
+        seq,
+        has_more,
+        library_version: db::meta_get_i64(&state.db, "library_version").await?,
+    }))
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    /// Browsers cannot set headers on a WebSocket, so the token may be passed
+    /// here instead of in `Authorization`.
+    access_token: Option<String>,
+}
+
+async fn ws(
+    State(state): State<AppState>,
+    Query(q): Query<WsQuery>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let header_token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, t)| t.trim().to_string());
+    let token = header_token
+        .or(q.access_token)
+        .ok_or(ApiError::Unauthorized)?;
+    let user = authenticate_token(&state, &token).await?;
+    Ok(upgrade.on_upgrade(move |socket| nudge_loop(socket, state, user)))
+}
+
+/// Tell a connected client when to pull. Messages are small JSON objects:
+/// `hello` on connect, `changes` when the user's rows changed, `library`
+/// when the library index changed.
+async fn nudge_loop(mut socket: WebSocket, state: AppState, user: AuthUser) {
+    let mut events = state.events.subscribe();
+    let seq = user_seq(&state.db, &user.user_id).await.unwrap_or(0);
+    let library_version = db::meta_get_i64(&state.db, "library_version")
+        .await
+        .unwrap_or(0);
+    let hello = json!({ "type": "hello", "seq": seq, "library_version": library_version });
+    if socket
+        .send(Message::Text(hello.to_string().into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    loop {
+        let message = tokio::select! {
+            incoming = socket.recv() => match incoming {
+                // Pings are answered by axum; anything else from the client is ignored.
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => continue,
+            },
+            event = events.recv() => match event {
+                Ok(Event::Changes { user_id, seq, device_id }) if user_id == user.user_id => {
+                    json!({ "type": "changes", "seq": seq, "device_id": device_id })
+                }
+                Ok(Event::Library { version }) => {
+                    json!({ "type": "library", "library_version": version })
+                }
+                Ok(_) => continue,
+                // We fell behind and missed events: send a catch-all nudge.
+                Err(RecvError::Lagged(_)) => {
+                    let seq = user_seq(&state.db, &user.user_id).await.unwrap_or(0);
+                    json!({ "type": "changes", "seq": seq, "device_id": null })
+                }
+                Err(RecvError::Closed) => return,
+            },
+        };
+        if socket
+            .send(Message::Text(message.to_string().into()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/sync/push", post(push))
+        .route("/sync/pull", get(pull))
+        .route("/sync/ws", get(ws))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Vectors {
+        max_future_ms: i64,
+        cases: Vec<Case>,
+    }
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        stored_updated_at: Option<i64>,
+        incoming_updated_at: i64,
+        now: i64,
+        expect: String,
+        reason: Option<String>,
+    }
+
+    #[test]
+    fn shared_vectors() {
+        let raw = include_str!("../../shared/sync-vectors.json");
+        let vectors: Vectors = serde_json::from_str(raw).unwrap();
+        assert_eq!(vectors.max_future_ms, MAX_FUTURE_MS);
+        assert!(!vectors.cases.is_empty());
+        for case in vectors.cases {
+            let got = decide(case.stored_updated_at, case.incoming_updated_at, case.now);
+            let (status, reason) = match got {
+                Decision::Applied => ("applied", None),
+                Decision::Stale => ("stale", None),
+                Decision::Rejected(r) => ("rejected", Some(r.to_string())),
+            };
+            assert_eq!(status, case.expect, "case: {}", case.name);
+            assert_eq!(reason, case.reason, "case: {}", case.name);
+        }
+    }
+}

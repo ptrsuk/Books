@@ -1,0 +1,49 @@
+# Example: Books behind Tailscale Serve, reachable only on your tailnet at
+# https://books.<your-tailnet>.ts.net with a real certificate and no open ports.
+#
+# 1. Create an auth key at https://login.tailscale.com/admin/settings/keys
+#    and put it in a .env file next to this one:  TS_AUTHKEY=tskey-auth-...
+# 2. Enable HTTPS certificates for your tailnet (DNS page of the admin console).
+# 3. docker compose -f docker-compose.tailscale.yml up -d
+#
+# Tailscale Serve adds a Tailscale-User-Login header naming the tailnet user.
+# The TRUSTED_PROXY_* settings below let that header stand in for the
+# password at sign-in. They are optional: delete them to always use passwords.
+
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    hostname: books
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: "${TS_AUTHKEY}"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "false"
+    volumes:
+      - ./tailscale-state:/var/lib/tailscale
+      - ./tailscale-serve.json:/config/serve.json:ro
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+
+  books:
+    image: ghcr.io/ptrsuk/books-server:edge
+    restart: unless-stopped
+    # Share the Tailscale container's network: the server is reachable only
+    # through Tailscale Serve, which connects from 127.0.0.1.
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TRUSTED_PROXY_HEADER: "Tailscale-User-Login"
+      TRUSTED_PROXIES: "127.0.0.1"
+      # Create an account the first time a tailnet user signs in. The first
+      # one becomes the administrator.
+      TRUSTED_PROXY_AUTO_CREATE: "true"
+    volumes:
+      - /path/to/your/library:/library:ro
+      - /path/to/appdata/books:/config

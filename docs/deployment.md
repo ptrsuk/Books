@@ -1,0 +1,111 @@
+# Deployment
+
+The server is one Docker image. It needs two folders:
+
+| In the container | Purpose |
+| --- | --- |
+| `/library` | Your ebooks and audiobooks. Read-only is enough. |
+| `/config` | Database, covers and nightly database snapshots. Back this up. |
+
+[`docker-compose.yml`](../docker-compose.yml) is the reference install.
+
+## Settings
+
+All settings are environment variables and all are optional.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8080` | HTTP port. The server speaks plain HTTP; put TLS in front. |
+| `BIND_ADDRESS` | `0.0.0.0` | Address to listen on. |
+| `BASE_URL` | none | Public URL when served on a sub-path, for example `https://example.org/books`. Only the path part is used. |
+| `LIBRARY_DIRS` | `/library` | Library folders, comma separated. |
+| `CONFIG_DIR` | `/config` | Data folder. |
+| `PUID`, `PGID` | `1000` | Docker only: user and group that own files in `/config`. |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | none | Create the first administrator at start-up if no account exists yet. Otherwise call `POST /api/setup`. |
+| `TRUSTED_PROXY_HEADER` | off | Header in which a proxy names the signed-in user (see below). |
+| `TRUSTED_PROXIES` | none | Required with the header: IPs or CIDR ranges allowed to set it. |
+| `TRUSTED_PROXY_AUTO_CREATE` | `false` | Create accounts for unknown users named by the header. |
+| `SCAN_INTERVAL_HOURS` | `24` | Hours between full scans. `0` turns periodic scans off. |
+| `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
+| `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
+| `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
+| `LOG_LEVEL` | `info` | For example `debug`, or `info,books_server=debug`. |
+
+## Library layout
+
+`Author/Title/files` is the expected layout, but loose files work too: titles
+and authors come from the files' own metadata first and from folder names only
+as a fallback.
+
+- Every `.epub` and `.pdf` is a book.
+- Every `.m4b` is an audiobook.
+- Other audio files (`.mp3`, `.m4a`, `.flac`, `.opus`, ...) that share a folder
+  are one audiobook, played in file-name order. `CD 1`, `Disc 2`-style
+  sub-folders are folded into their parent. Audio files sitting loose in the
+  library root or directly in an author folder are one audiobook each.
+- An ebook and an audiobook with the same title and author are shown as one
+  title with two editions.
+- A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
+  no embedded cover.
+
+## Accounts and sign-in
+
+The server always does its own sign-in, whatever network it is on. Apps sign
+in once with a user name and password and receive a device token, which can be
+revoked from any other device.
+
+### Optional: let a proxy vouch for the user
+
+If a proxy you control already knows who the user is, it can replace the
+password step. Set `TRUSTED_PROXY_HEADER` to the header the proxy sets and
+`TRUSTED_PROXIES` to the proxy's address:
+
+| Proxy | Header |
+| --- | --- |
+| Tailscale Serve | `Tailscale-User-Login` |
+| Authelia, Authentik | `Remote-User` |
+
+The header is honoured only on connections from `TRUSTED_PROXIES`, and only at
+sign-in; every later request still carries a device token. Make sure the
+server cannot be reached except through the proxy, and that the proxy strips
+the header from incoming requests (Tailscale Serve does).
+
+## HTTPS
+
+### Tailscale
+
+[`deploy/docker-compose.tailscale.yml`](../deploy/docker-compose.tailscale.yml)
+runs the server behind Tailscale Serve: private to your tailnet, a real
+`*.ts.net` certificate and no open ports.
+
+### Caddy or another reverse proxy
+
+[`deploy/Caddyfile.example`](../deploy/Caddyfile.example) shows Caddy. Any
+proxy works; it must pass `Range` headers and WebSocket upgrades (all common
+proxies do by default). If you expose the server to the internet, add the
+proxy's address to `TRUSTED_PROXIES` so that sign-in rate limiting sees real
+client addresses from `X-Forwarded-For` rather than the proxy's.
+
+### Plain LAN
+
+Works without HTTPS. Note that iOS needs an App Transport Security exception
+for plain HTTP, and background downloads are most reliable over HTTPS.
+
+## Unraid
+
+[`deploy/unraid/books-server.xml`](../deploy/unraid/books-server.xml) is a
+template for the same image. Copy it to
+`/boot/config/plugins/dockerMan/templates-user/` on the Unraid flash drive, then
+choose it under Docker > Add Container > Template.
+
+## Without Docker
+
+Build with `cargo build --release` in `server/` and run the binary with the
+same environment variables. See [server/README.md](../server/README.md).
+
+## Backups
+
+Everything worth keeping is in `/config`. The server also writes a consistent
+snapshot of its database to `/config/backups` once a day and keeps the newest
+seven. To restore, stop the server and copy a snapshot over `/config/books.db`
+(delete `books.db-wal` and `books.db-shm` if present).

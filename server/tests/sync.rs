@@ -1,0 +1,470 @@
+mod common;
+
+use axum::http::{Method, StatusCode};
+use books_server::now_ms;
+use common::{fill_library, TestServer};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+
+struct Fixture {
+    server: TestServer,
+    phone: String,
+    tablet: String,
+    epub: String,
+    audio: String,
+}
+
+async fn fixture() -> Fixture {
+    let server = TestServer::new().await;
+    let phone = server.setup_admin().await;
+    let tablet = server.login("admin", "correct horse", "Tablet").await;
+    fill_library(&server.library());
+    server.scan().await;
+    let list = server
+        .get("/api/works?q=test%20audiobook", &phone)
+        .await
+        .json();
+    let editions = list["works"][0]["editions"].as_array().unwrap().clone();
+    let id = |kind: &str| {
+        editions.iter().find(|e| e["kind"] == kind).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    Fixture {
+        phone,
+        tablet,
+        epub: id("epub"),
+        audio: id("audio"),
+        server,
+    }
+}
+
+fn progress(edition: &str, percent: f64, updated_at: i64) -> Value {
+    json!({
+        "edition_id": edition,
+        "locator": { "href": "OEBPS/chapter1.xhtml", "locations": { "totalProgression": percent } },
+        "percent": percent,
+        "updated_at": updated_at,
+    })
+}
+
+async fn push(f: &Fixture, token: &str, body: Value) -> Value {
+    let reply = f.server.post("/api/sync/push", Some(token), body).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    reply.json()
+}
+
+async fn pull(f: &Fixture, token: &str, since: i64) -> Value {
+    f.server
+        .get(&format!("/api/sync/pull?since={since}"), token)
+        .await
+        .json()
+}
+
+#[tokio::test]
+async fn progress_follows_you_between_devices() {
+    let f = fixture().await;
+    let t = now_ms();
+
+    let empty = pull(&f, &f.tablet, 0).await;
+    assert_eq!(empty["seq"], 0);
+    assert_eq!(empty["progress"], json!([]));
+    assert_eq!(empty["library_version"], 1);
+
+    // Read on the phone...
+    let pushed = push(
+        &f,
+        &f.phone,
+        json!({ "progress": [progress(&f.epub, 0.25, t)] }),
+    )
+    .await;
+    assert_eq!(pushed["progress"][0]["status"], "applied");
+    assert_eq!(pushed["progress"][0]["id"], f.epub.as_str());
+    let seq = pushed["seq"].as_i64().unwrap();
+    assert!(seq > 0);
+
+    // ...and the tablet opens at the same place.
+    let pulled = pull(&f, &f.tablet, 0).await;
+    assert_eq!(pulled["seq"], seq);
+    assert_eq!(pulled["has_more"], false);
+    let row = &pulled["progress"][0];
+    assert_eq!(row["edition_id"], f.epub.as_str());
+    assert_eq!(row["percent"], 0.25);
+    assert_eq!(row["updated_at"], t);
+    assert_eq!(row["locator"]["href"], "OEBPS/chapter1.xhtml");
+    let me = f.server.get("/api/me", &f.phone).await.json();
+    assert_eq!(row["device_id"], me["device_id"]);
+
+    // Nothing new since then.
+    let nothing = pull(&f, &f.tablet, seq).await;
+    assert_eq!(nothing["progress"], json!([]));
+    assert_eq!(nothing["seq"], seq);
+}
+
+#[tokio::test]
+async fn last_write_wins_and_stale_pushes_get_the_current_row() {
+    let f = fixture().await;
+    let t = now_ms();
+    push(
+        &f,
+        &f.phone,
+        json!({ "progress": [progress(&f.epub, 0.50, t)] }),
+    )
+    .await;
+
+    // The tablet was offline and pushes an older position: refused, and it
+    // is told where the phone got to so it can offer to jump there.
+    let stale = push(
+        &f,
+        &f.tablet,
+        json!({ "progress": [progress(&f.epub, 0.10, t - 60_000)] }),
+    )
+    .await;
+    assert_eq!(stale["progress"][0]["status"], "stale");
+    assert_eq!(stale["progress"][0]["current"]["percent"], 0.50);
+
+    // Replaying the same push is harmless.
+    let replay = push(
+        &f,
+        &f.phone,
+        json!({ "progress": [progress(&f.epub, 0.50, t)] }),
+    )
+    .await;
+    assert_eq!(replay["progress"][0]["status"], "stale");
+    assert_eq!(replay["seq"], stale["seq"]);
+
+    // A newer write wins, even if it moves backwards in the book.
+    let newer = push(
+        &f,
+        &f.tablet,
+        json!({ "progress": [progress(&f.epub, 0.05, t + 1)] }),
+    )
+    .await;
+    assert_eq!(newer["progress"][0]["status"], "applied");
+    let pulled = pull(&f, &f.phone, 0).await;
+    assert_eq!(pulled["progress"].as_array().unwrap().len(), 1);
+    assert_eq!(pulled["progress"][0]["percent"], 0.05);
+}
+
+#[tokio::test]
+async fn bad_rows_are_rejected_one_by_one() {
+    let f = fixture().await;
+    let t = now_ms();
+    let out = push(
+        &f,
+        &f.phone,
+        json!({ "progress": [
+            progress(&f.epub, 0.3, t + 2 * 86_400_000),
+            progress("no-such-edition", 0.3, t),
+            progress(&f.epub, 1.5, t),
+            { "edition_id": f.epub, "locator": "not an object", "percent": 0.1, "updated_at": t },
+            progress(&f.audio, 0.3, t),
+        ] }),
+    )
+    .await;
+    let results = out["progress"].as_array().unwrap();
+    let summary: Vec<(&str, &str)> = results
+        .iter()
+        .map(|r| {
+            (
+                r["status"].as_str().unwrap(),
+                r["reason"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("rejected", "clock_too_far_ahead"),
+            ("rejected", "unknown_edition"),
+            ("rejected", "percent_out_of_range"),
+            ("rejected", "locator_not_an_object"),
+            ("applied", ""),
+        ]
+    );
+    // Only the good row was stored.
+    let pulled = pull(&f, &f.phone, 0).await;
+    assert_eq!(pulled["progress"].as_array().unwrap().len(), 1);
+    assert_eq!(pulled["progress"][0]["edition_id"], f.audio.as_str());
+}
+
+fn note(id: &str, edition: &str, text: &str, updated_at: i64, deleted: bool) -> Value {
+    json!({
+        "id": id, "edition_id": edition, "kind": "note",
+        "locator": { "href": "OEBPS/chapter2.xhtml" },
+        "text": text, "color": "yellow",
+        "created_at": updated_at, "updated_at": updated_at, "deleted": deleted,
+    })
+}
+
+#[tokio::test]
+async fn annotations_sync_and_deletes_stick() {
+    let f = fixture().await;
+    let t = now_ms();
+    let id = "6f1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11";
+
+    let made = push(
+        &f,
+        &f.phone,
+        json!({ "annotations": [note(id, &f.epub, "first", t, false)] }),
+    )
+    .await;
+    assert_eq!(made["annotations"][0]["status"], "applied");
+    let edited = push(
+        &f,
+        &f.tablet,
+        json!({ "annotations": [note(id, &f.epub, "edited", t + 10, false)] }),
+    )
+    .await;
+    assert_eq!(edited["annotations"][0]["current"]["text"], "edited");
+
+    // Deleted on the tablet; an old copy from the phone must not bring it back.
+    push(
+        &f,
+        &f.tablet,
+        json!({ "annotations": [note(id, &f.epub, "edited", t + 20, true)] }),
+    )
+    .await;
+    let zombie = push(
+        &f,
+        &f.phone,
+        json!({ "annotations": [note(id, &f.epub, "first", t + 5, false)] }),
+    )
+    .await;
+    assert_eq!(zombie["annotations"][0]["status"], "stale");
+    assert_eq!(zombie["annotations"][0]["current"]["deleted"], true);
+
+    // Pull returns the row once, in its latest state.
+    let pulled = pull(&f, &f.phone, 0).await;
+    let rows = pulled["annotations"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["deleted"], true);
+    assert_eq!(rows[0]["id"], id);
+
+    let bad = push(
+        &f,
+        &f.phone,
+        json!({ "annotations": [
+            note("not-a-uuid", &f.epub, "x", t, false),
+            { "id": "7f1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11", "edition_id": f.epub, "kind": "doodle",
+              "locator": {}, "created_at": t, "updated_at": t },
+        ] }),
+    )
+    .await;
+    assert_eq!(bad["annotations"][0]["reason"], "id_not_a_uuid");
+    assert_eq!(bad["annotations"][1]["reason"], "unknown_kind");
+}
+
+#[tokio::test]
+async fn users_never_see_each_others_rows() {
+    let f = fixture().await;
+    let t = now_ms();
+    let created = f
+        .server
+        .post(
+            "/api/users",
+            Some(&f.phone),
+            json!({ "username": "other", "password": "other password" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let other = f
+        .server
+        .login("other", "other password", "Their phone")
+        .await;
+
+    let id = "8f1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11";
+    push(
+        &f,
+        &f.phone,
+        json!({ "progress": [progress(&f.epub, 0.9, t)], "annotations": [note(id, &f.epub, "mine", t, false)] }),
+    )
+    .await;
+
+    let theirs = pull(&f, &other, 0).await;
+    assert_eq!(theirs["progress"], json!([]));
+    assert_eq!(theirs["annotations"], json!([]));
+    assert_eq!(theirs["seq"], 0);
+
+    // Each user has their own position in the same book.
+    let own = push(
+        &f,
+        &other,
+        json!({ "progress": [progress(&f.epub, 0.1, t - 5000)] }),
+    )
+    .await;
+    assert_eq!(own["progress"][0]["status"], "applied");
+    // And cannot overwrite someone else's annotation by reusing its id.
+    let hijack = push(
+        &f,
+        &other,
+        json!({ "annotations": [note(id, &f.epub, "theirs", t + 100, false)] }),
+    )
+    .await;
+    assert_eq!(hijack["annotations"][0]["status"], "rejected");
+    assert_eq!(hijack["annotations"][0]["reason"], "id_in_use");
+    assert!(hijack["annotations"][0].get("current").is_none());
+    assert_eq!(
+        pull(&f, &f.phone, 0).await["annotations"][0]["text"],
+        "mine"
+    );
+}
+
+#[tokio::test]
+async fn pull_pages_through_large_backlogs() {
+    let f = fixture().await;
+    let t = now_ms();
+    let notes: Vec<Value> = (0..25)
+        .map(|i| {
+            note(
+                &format!("00000000-0000-4000-8000-{i:012}"),
+                &f.epub,
+                &format!("n{i}"),
+                t + i,
+                false,
+            )
+        })
+        .collect();
+    push(&f, &f.phone, json!({ "annotations": notes })).await;
+    // Edit one early row so its latest change is at the end of the log.
+    push(
+        &f,
+        &f.phone,
+        json!({ "annotations": [note("00000000-0000-4000-8000-000000000003", &f.epub, "edited", t + 500, false)] }),
+    )
+    .await;
+
+    let mut since = 0;
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        let page = f
+            .server
+            .get(&format!("/api/sync/pull?since={since}&limit=10"), &f.tablet)
+            .await
+            .json();
+        let rows = page["annotations"].as_array().unwrap();
+        assert!(rows.len() <= 10);
+        seen.extend(
+            rows.iter()
+                .map(|r| (r["id"].as_str().unwrap().to_string(), r["text"].clone())),
+        );
+        since = page["seq"].as_i64().unwrap();
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 25, "each row exactly once");
+    assert_eq!(since, 26);
+    assert!(seen.contains(&(
+        "00000000-0000-4000-8000-000000000003".into(),
+        json!("edited")
+    )));
+}
+
+#[tokio::test]
+async fn oversized_batches_are_refused() {
+    let f = fixture().await;
+    let t = now_ms();
+    let many: Vec<Value> = (0..2001).map(|i| progress(&f.epub, 0.5, t + i)).collect();
+    let reply = f
+        .server
+        .post(
+            "/api/sync/push",
+            Some(&f.phone),
+            json!({ "progress": many }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let empty = f
+        .server
+        .post("/api/sync/push", Some(&f.phone), json!({}))
+        .await;
+    assert_eq!(empty.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn websocket_nudges_other_devices() {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+
+    let f = fixture().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = f.server.app.clone();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    // No token, no socket.
+    let refused = tokio_tungstenite::connect_async(format!("ws://{addr}/api/sync/ws")).await;
+    assert!(refused.is_err());
+
+    // Header auth (apps) and query auth (browsers) both work.
+    let mut request = format!("ws://{addr}/api/sync/ws")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {}", f.tablet).parse().unwrap(),
+    );
+    let (mut tablet_ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let (mut browser_ws, _) = tokio_tungstenite::connect_async(format!(
+        "ws://{addr}/api/sync/ws?access_token={}",
+        f.tablet
+    ))
+    .await
+    .unwrap();
+
+    async fn next_json<S>(ws: &mut S) -> Value
+    where
+        S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        let message = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .expect("timed out waiting for a nudge")
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+
+    let hello = next_json(&mut tablet_ws).await;
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(hello["seq"], 0);
+    assert_eq!(next_json(&mut browser_ws).await["type"], "hello");
+
+    let pushed = push(
+        &f,
+        &f.phone,
+        json!({ "progress": [progress(&f.epub, 0.4, now_ms())] }),
+    )
+    .await;
+    let nudge = next_json(&mut tablet_ws).await;
+    assert_eq!(nudge["type"], "changes");
+    assert_eq!(nudge["seq"], pushed["seq"]);
+    let me = f.server.get("/api/me", &f.phone).await.json();
+    assert_eq!(nudge["device_id"], me["device_id"]);
+
+    // A library change is announced too.
+    common::write_epub(&f.server.library().join("new.epub"), "Brand New", "Someone");
+    f.server.scan().await;
+    let library = next_json(&mut tablet_ws).await;
+    assert_eq!(library["type"], "library");
+    assert_eq!(library["library_version"], 2);
+
+    // A stale push changes nothing, so nobody is nudged.
+    push(
+        &f,
+        &f.phone,
+        json!({ "progress": [progress(&f.epub, 0.1, 5)] }),
+    )
+    .await;
+    let quiet = tokio::time::timeout(std::time::Duration::from_millis(300), tablet_ws.next()).await;
+    assert!(quiet.is_err());
+
+    let _ = f.server.call(Method::GET, "/api/health", None, None).await;
+}

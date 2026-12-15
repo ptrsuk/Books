@@ -1,0 +1,14 @@
+# Example: Books on the public internet behind Caddy, which obtains and
+# renews the HTTPS certificate by itself. Password sign-in is always required
+# in this setup; do not set TRUSTED_PROXY_HEADER.
+
+books.example.org {
+	reverse_proxy books:8080
+}
+
+# Or on a sub-path of an existing site (also set BASE_URL=https://example.org/books
+# on the server):
+#
+# example.org {
+# 	reverse_proxy /books/* books:8080
+# }

@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1
+#
+# Build from the repository root:
+#   docker build -f server/Dockerfile -t books-server .
+#
+# The build stage always runs on the build machine's own architecture and
+# cross-compiles when the target differs, so multi-arch builds stay fast.
+
+FROM --platform=$BUILDPLATFORM rust:1-trixie AS build
+ARG TARGETARCH
+# PDFium build from https://github.com/bblanchon/pdfium-binaries/releases
+ARG PDFIUM_VERSION=8206
+
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) triple=x86_64-unknown-linux-gnu;  gnu=x86-64-linux-gnu;  pdfium=x64 ;; \
+      arm64) triple=aarch64-unknown-linux-gnu; gnu=aarch64-linux-gnu; pdfium=arm64 ;; \
+      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    echo "$triple" > /triple; \
+    rustup target add "$triple"; \
+    if [ "$(dpkg --print-architecture)" != "$TARGETARCH" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends "gcc-$gnu" "libc6-dev-$TARGETARCH-cross"; \
+      rm -rf /var/lib/apt/lists/*; \
+      env_triple=$(echo "$triple" | tr 'a-z-' 'A-Z_'); \
+      cc=$(echo "$triple" | sed 's/-unknown//')-gcc; \
+      { echo "export CARGO_TARGET_${env_triple}_LINKER=$cc"; \
+        echo "export CC_$(echo "$triple" | tr - _)=$cc"; } > /cross-env; \
+    else \
+      : > /cross-env; \
+    fi; \
+    mkdir /pdfium; \
+    curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-linux-${pdfium}.tgz" \
+      | tar -xz -C /pdfium lib/libpdfium.so LICENSE
+
+WORKDIR /src/server
+COPY server/ ./
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/server/target,sharing=locked \
+    set -eux; \
+    . /cross-env; \
+    triple=$(cat /triple); \
+    cargo build --release --locked --target "$triple"; \
+    cp "target/$triple/release/books-server" /books-server
+
+
+FROM debian:trixie-slim
+
+# ffmpeg provides ffprobe, used to read chapter markers from audiobooks.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates ffmpeg; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
+COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE
+COPY --from=build /books-server /usr/local/bin/books-server
+COPY server/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+ENV PORT=8080 \
+    LIBRARY_DIRS=/library \
+    CONFIG_DIR=/config \
+    PDFIUM_LIB_PATH=/usr/local/lib/libpdfium.so \
+    PUID=1000 \
+    PGID=1000
+
+VOLUME ["/config"]
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=6s --start-period=10s --retries=3 \
+    CMD ["books-server", "healthcheck"]
+
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["books-server"]

@@ -1,0 +1,56 @@
+[package]
+name = "books-server"
+version = "0.1.0"
+edition = "2021"
+description = "Self-hosted ebook and audiobook library server with offline-first sync"
+repository = "https://github.com/ptrsuk/Books"
+
+[[bin]]
+name = "books-server"
+path = "src/main.rs"
+
+[lib]
+name = "books_server"
+path = "src/lib.rs"
+
+[features]
+default = ["pdf"]
+# PDF covers and metadata through PDFium (loaded at run time; the server still
+# runs without the library present, PDFs just get no cover).
+pdf = ["dep:pdfium-render"]
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+axum = { version = "0.8", features = ["ws", "macros"] }
+epub = "2.1"
+futures-util = "0.3"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+ipnet = "2"
+lofty = "0.26"
+mime_guess = "2"
+notify = "9"
+pdfium-render = { version = "0.9", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+walkdir = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tokio-tungstenite = "0.30"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+lto = "thin"
+strip = true

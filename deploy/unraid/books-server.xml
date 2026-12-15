@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>books-server</Name>
+  <Repository>ghcr.io/ptrsuk/books-server:edge</Repository>
+  <Registry>https://github.com/ptrsuk/Books/pkgs/container/books-server</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/ptrsuk/Books/issues</Support>
+  <Project>https://github.com/ptrsuk/Books</Project>
+  <Overview>Self-hosted ebook and audiobook library server. Scans a library folder for EPUB, PDF and audiobooks, serves them to the Books apps, and syncs reading and listening position between devices.</Overview>
+  <Category>MediaServer:Books MediaApp:Books</Category>
+  <WebUI>http://[IP]:[PORT:8080]/api/info</WebUI>
+  <Config Name="Port" Target="8080" Default="8080" Mode="tcp" Description="HTTP port. Put Tailscale or a reverse proxy in front for HTTPS." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Library" Target="/library" Default="/mnt/user/media/books" Mode="ro" Description="Folder with your ebooks and audiobooks." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media/books</Config>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/books-server" Mode="rw" Description="Database, covers and nightly database snapshots." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/books-server</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Description="User that owns files in appdata." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Description="Group that owns files in appdata." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Admin user" Target="ADMIN_USER" Default="" Description="Optional. Creates the first administrator on first start." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Admin password" Target="ADMIN_PASSWORD" Default="" Description="Optional. Password for the administrator above (at least 8 characters)." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Base URL" Target="BASE_URL" Default="" Description="Optional. Public URL when served on a sub-path behind a reverse proxy." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Trusted proxy header" Target="TRUSTED_PROXY_HEADER" Default="" Description="Optional. Header in which a proxy names the signed-in user, for example Tailscale-User-Login or Remote-User." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Description="Required with the header above. IPs or CIDR ranges of the proxies allowed to set it." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Scan interval (hours)" Target="SCAN_INTERVAL_HOURS" Default="24" Description="Hours between full library scans. Changes are also picked up by a file watcher." Type="Variable" Display="advanced" Required="false" Mask="false">24</Config>
+</Container>

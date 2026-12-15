@@ -1,0 +1,485 @@
+//! Browsing the library, covers, and downloading or streaming files.
+
+use std::{collections::HashMap, path::Path as FsPath};
+
+use axum::{
+    body::Body,
+    extract::{Path, Query, Request, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+use crate::{
+    auth::{AdminUser, AuthUser},
+    covers, db,
+    error::{ApiError, ApiResult},
+    AppState, ScanStatus,
+};
+
+// ------------------------------------------------------------------- shapes
+
+#[derive(Serialize)]
+pub struct WorkOut {
+    pub id: String,
+    pub title: String,
+    pub sort_title: String,
+    pub authors: Vec<String>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
+    pub description: Option<String>,
+    pub language: Option<String>,
+    /// The edition whose cover represents the work, if any has one.
+    pub cover_edition_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub editions: Vec<EditionOut>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct EditionOut {
+    pub id: String,
+    pub work_id: String,
+    /// `epub`, `pdf` or `audio`.
+    pub kind: String,
+    pub mime: Option<String>,
+    /// Total bytes (all tracks for a multi-file audiobook).
+    pub size: i64,
+    /// Changes when the file content changes; use it to refresh downloads.
+    pub file_hash: String,
+    pub duration_ms: Option<i64>,
+    pub narrators: Vec<String>,
+    pub publisher: Option<String>,
+    pub published: Option<String>,
+    pub identifier: Option<String>,
+    pub has_cover: bool,
+    pub added_at: i64,
+    pub updated_at: i64,
+    /// Only on single-work and single-edition responses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracks: Option<Vec<TrackOut>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapters: Option<Vec<ChapterOut>>,
+}
+
+#[derive(Serialize, Clone, sqlx::FromRow)]
+pub struct TrackOut {
+    pub index: i64,
+    pub title: Option<String>,
+    pub size: i64,
+    pub duration_ms: i64,
+    pub mime: String,
+}
+
+#[derive(Serialize, Clone, sqlx::FromRow)]
+pub struct ChapterOut {
+    pub index: i64,
+    pub title: String,
+    pub level: i64,
+    /// Audio: offset from the start of the whole audiobook.
+    pub start_ms: Option<i64>,
+    /// EPUB: resource path inside the book. PDF: `#page=N`.
+    pub href: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct WorkRow {
+    id: String,
+    title: String,
+    sort_title: String,
+    authors: String,
+    series: Option<String>,
+    series_index: Option<f64>,
+    description: Option<String>,
+    language: Option<String>,
+    cover_edition_id: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct EditionRow {
+    id: String,
+    work_id: String,
+    kind: String,
+    mime: Option<String>,
+    size: i64,
+    file_hash: String,
+    duration_ms: Option<i64>,
+    narrators: String,
+    publisher: Option<String>,
+    published: Option<String>,
+    identifier: Option<String>,
+    has_cover: bool,
+    added_at: i64,
+    updated_at: i64,
+}
+
+const EDITION_COLUMNS: &str = "id, work_id, kind, mime, size, file_hash, duration_ms, narrators, \
+     publisher, published, identifier, has_cover, added_at, updated_at";
+
+fn string_list(json: &str) -> Vec<String> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+impl From<EditionRow> for EditionOut {
+    fn from(r: EditionRow) -> Self {
+        Self {
+            id: r.id,
+            work_id: r.work_id,
+            kind: r.kind,
+            mime: r.mime,
+            size: r.size,
+            file_hash: r.file_hash,
+            duration_ms: r.duration_ms,
+            narrators: string_list(&r.narrators),
+            publisher: r.publisher,
+            published: r.published,
+            identifier: r.identifier,
+            has_cover: r.has_cover,
+            added_at: r.added_at,
+            updated_at: r.updated_at,
+            tracks: None,
+            chapters: None,
+        }
+    }
+}
+
+fn work_out(r: WorkRow, editions: Vec<EditionOut>) -> WorkOut {
+    WorkOut {
+        id: r.id,
+        title: r.title,
+        sort_title: r.sort_title,
+        authors: string_list(&r.authors),
+        series: r.series,
+        series_index: r.series_index,
+        description: r.description,
+        language: r.language,
+        cover_edition_id: r.cover_edition_id,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        editions,
+    }
+}
+
+async fn with_details(state: &AppState, mut edition: EditionOut) -> sqlx::Result<EditionOut> {
+    edition.tracks = Some(
+        sqlx::query_as(
+            "SELECT idx AS \"index\", title, size, duration_ms, mime FROM audio_track
+             WHERE edition_id = ? ORDER BY idx",
+        )
+        .bind(&edition.id)
+        .fetch_all(&state.db)
+        .await?,
+    );
+    edition.chapters = Some(
+        sqlx::query_as(
+            "SELECT idx AS \"index\", title, level, start_ms, href FROM chapter
+             WHERE edition_id = ? ORDER BY idx",
+        )
+        .bind(&edition.id)
+        .fetch_all(&state.db)
+        .await?,
+    );
+    Ok(edition)
+}
+
+// ----------------------------------------------------------------- handlers
+
+#[derive(Deserialize)]
+struct ListQuery {
+    /// Case-insensitive match on title, author or series.
+    q: Option<String>,
+    /// Only works that have an edition of this kind.
+    kind: Option<String>,
+    /// `title` (default) or `added` (newest first).
+    sort: Option<String>,
+    limit: Option<i64>,
+    #[serde(default)]
+    offset: i64,
+}
+
+#[derive(Serialize)]
+struct ListOut {
+    works: Vec<WorkOut>,
+    total: i64,
+    library_version: i64,
+}
+
+/// List works that have at least one edition present on disk.
+async fn list_works(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<ListOut>> {
+    if let Some(kind) = &q.kind {
+        if !["epub", "pdf", "audio"].contains(&kind.as_str()) {
+            return Err(ApiError::bad_request("kind must be epub, pdf or audio"));
+        }
+    }
+    let order = match q.sort.as_deref() {
+        None | Some("title") => "w.sort_title, w.id",
+        Some("added") => "w.created_at DESC, w.id",
+        Some(_) => return Err(ApiError::bad_request("sort must be title or added")),
+    };
+    let pattern =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                format!(
+                    "%{}%",
+                    s.replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                )
+            });
+    // Both optional filters are bound every time so one statement serves all cases.
+    let filter =
+        "EXISTS (SELECT 1 FROM edition e WHERE e.work_id = w.id AND e.missing_since IS NULL
+                          AND (?1 IS NULL OR e.kind = ?1))
+                  AND (?2 IS NULL OR w.title LIKE ?2 ESCAPE '\\' OR w.authors LIKE ?2 ESCAPE '\\'
+                       OR w.series LIKE ?2 ESCAPE '\\')";
+
+    let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM work w WHERE {filter}"
+    )))
+    .bind(&q.kind)
+    .bind(&pattern)
+    .fetch_one(&state.db)
+    .await?;
+
+    let rows: Vec<WorkRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.id, w.title, w.sort_title, w.authors, w.series, w.series_index, w.description,
+                w.language, w.cover_edition_id, w.created_at, w.updated_at
+         FROM work w WHERE {filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"
+    )))
+    .bind(&q.kind)
+    .bind(&pattern)
+    .bind(q.limit.map(|l| l.max(0)).unwrap_or(-1))
+    .bind(q.offset.max(0))
+    .fetch_all(&state.db)
+    .await?;
+
+    // The library is small enough to load every present edition in one go
+    // rather than querying per work.
+    let editions: Vec<EditionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {EDITION_COLUMNS} FROM edition WHERE missing_since IS NULL ORDER BY added_at, id"
+    )))
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_work: HashMap<String, Vec<EditionOut>> = HashMap::new();
+    for e in editions {
+        by_work.entry(e.work_id.clone()).or_default().push(e.into());
+    }
+    let works = rows
+        .into_iter()
+        .map(|w| {
+            let editions = by_work.remove(&w.id).unwrap_or_default();
+            work_out(w, editions)
+        })
+        .collect();
+    Ok(Json(ListOut {
+        works,
+        total,
+        library_version: db::meta_get_i64(&state.db, "library_version").await?,
+    }))
+}
+
+async fn get_work(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<WorkOut>> {
+    let row: WorkRow = sqlx::query_as(
+        "SELECT id, title, sort_title, authors, series, series_index, description, language,
+                cover_edition_id, created_at, updated_at FROM work WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let rows: Vec<EditionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {EDITION_COLUMNS} FROM edition
+         WHERE work_id = ? AND missing_since IS NULL ORDER BY added_at, id"
+    )))
+    .bind(&id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut editions = Vec::with_capacity(rows.len());
+    for r in rows {
+        editions.push(with_details(&state, r.into()).await?);
+    }
+    Ok(Json(work_out(row, editions)))
+}
+
+async fn get_edition(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<EditionOut>> {
+    let row: EditionRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {EDITION_COLUMNS} FROM edition WHERE id = ?"
+    )))
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(with_details(&state, row.into()).await?))
+}
+
+/// Serve a file from disk with Range, If-Modified-Since and HEAD support.
+async fn serve_file(path: &FsPath, mime: &str, request: Request) -> ApiResult<Response> {
+    if !path.is_file() {
+        return Err(ApiError::NotFound);
+    }
+    let mime = mime
+        .parse()
+        .unwrap_or(mime_guess::mime::APPLICATION_OCTET_STREAM);
+    // Only the method and headers matter to ServeFile; drop the request body.
+    let (parts, _) = request.into_parts();
+    let response = ServeFile::new_with_mime(path, &mime)
+        .oneshot(Request::from_parts(parts, Body::empty()))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("serving {}: {e}", path.display())))?;
+    Ok(response.map(Body::new))
+}
+
+#[derive(Deserialize)]
+struct CoverQuery {
+    /// `thumb` for the small version; anything else is the full cover.
+    size: Option<String>,
+}
+
+async fn serve_cover(
+    state: &AppState,
+    edition_id: &str,
+    q: &CoverQuery,
+    request: Request,
+) -> ApiResult<Response> {
+    let thumb = q.size.as_deref() == Some("thumb");
+    let path = covers::cover_path(&state.config.covers_dir(), edition_id, thumb);
+    let mut response = serve_file(&path, "image/jpeg", request).await?;
+    // Covers only change when the file does; let clients revalidate daily.
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    Ok(response)
+}
+
+async fn work_cover(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<CoverQuery>,
+    request: Request,
+) -> ApiResult<Response> {
+    let (edition_id,): (Option<String>,) =
+        sqlx::query_as("SELECT cover_edition_id FROM work WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    let edition_id = edition_id.ok_or(ApiError::NotFound)?;
+    serve_cover(&state, &edition_id, &q, request).await
+}
+
+async fn edition_cover(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<CoverQuery>,
+    request: Request,
+) -> ApiResult<Response> {
+    let (has_cover,): (bool,) = sqlx::query_as("SELECT has_cover FROM edition WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if !has_cover {
+        return Err(ApiError::NotFound);
+    }
+    serve_cover(&state, &id, &q, request).await
+}
+
+/// Download an EPUB or PDF, or a single-file audiobook.
+async fn edition_file(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    let (path, mime, kind): (String, Option<String>, String) =
+        sqlx::query_as("SELECT path, mime, kind FROM edition WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    if kind == "audio" && FsPath::new(&path).is_dir() {
+        return Err(ApiError::bad_request(
+            "this audiobook has several files; fetch them from /editions/{id}/tracks/{index}",
+        ));
+    }
+    let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
+    serve_file(FsPath::new(&path), &mime, request).await
+}
+
+/// Stream or download one audio track. Supports Range requests.
+async fn edition_track(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path((id, index)): Path<(String, i64)>,
+    request: Request,
+) -> ApiResult<Response> {
+    let (path, mime): (String, String) =
+        sqlx::query_as("SELECT path, mime FROM audio_track WHERE edition_id = ? AND idx = ?")
+            .bind(&id)
+            .bind(index)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    serve_file(FsPath::new(&path), &mime, request).await
+}
+
+#[derive(Deserialize, Default)]
+struct ScanQuery {
+    /// Re-read every file, not only new and changed ones.
+    #[serde(default)]
+    force: bool,
+}
+
+/// Start a scan in the background (administrators only).
+async fn start_scan(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Query(q): Query<ScanQuery>,
+) -> impl IntoResponse {
+    if q.force {
+        let state = state.clone();
+        tokio::spawn(async move { crate::scanner::run_scan(&state, true).await });
+    } else {
+        state.scan_trigger.notify_one();
+    }
+    StatusCode::ACCEPTED
+}
+
+async fn scan_status(State(state): State<AppState>, _user: AuthUser) -> Json<ScanStatus> {
+    Json(state.scan_status.lock().unwrap().clone())
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/works", get(list_works))
+        .route("/works/{id}", get(get_work))
+        .route("/works/{id}/cover", get(work_cover))
+        .route("/editions/{id}", get(get_edition))
+        .route("/editions/{id}/cover", get(edition_cover))
+        .route("/editions/{id}/file", get(edition_file))
+        .route("/editions/{id}/tracks/{index}", get(edition_track))
+        .route("/library/scan", get(scan_status).post(start_scan))
+}

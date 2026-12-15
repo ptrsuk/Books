@@ -1,0 +1,776 @@
+//! Library scanner: walks the library folders, reads metadata and covers,
+//! and keeps the `work` / `edition` index in step with what is on disk.
+
+pub mod extract;
+pub mod naming;
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+
+use anyhow::Context;
+use serde::Serialize;
+use sqlx::{Sqlite, Transaction};
+use walkdir::WalkDir;
+
+use crate::{covers, db, new_id, now_ms, AppState, Event};
+use extract::{Cover, Extracted};
+
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Epub,
+    Pdf,
+    Audio,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Epub => "epub",
+            Kind::Pdf => "pdf",
+            Kind::Audio => "audio",
+        }
+    }
+}
+
+/// Something on disk that should be an edition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub kind: Kind,
+    pub root: PathBuf,
+    /// The file, or the folder of a multi-file audiobook.
+    pub path: PathBuf,
+    /// Audio files in playing order (one entry for a single-file audiobook).
+    pub tracks: Vec<PathBuf>,
+    pub is_folder: bool,
+    pub size: i64,
+    pub mtime: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ScanSummary {
+    pub found: usize,
+    pub added: usize,
+    pub updated: usize,
+    pub relinked: usize,
+    pub unchanged: usize,
+    pub missing: usize,
+    pub errors: usize,
+    pub duration_ms: u64,
+}
+
+impl ScanSummary {
+    fn changed(&self) -> bool {
+        self.added + self.updated + self.relinked + self.missing > 0
+    }
+}
+
+// ---------------------------------------------------------------- discovery
+
+fn is_hidden(name: &str) -> bool {
+    // Dot files plus the junk folders NAS systems leave around.
+    name.starts_with('.') || name.starts_with('@') || name.starts_with('#') || name == "lost+found"
+}
+
+/// "CD 1", "Disc2", "Part 03": a sub-folder that is a piece of its parent book.
+fn is_disc_folder(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    ["cd", "disc", "disk", "part"].iter().any(|prefix| {
+        lower.strip_prefix(prefix).is_some_and(|rest| {
+            let rest = rest.trim_start_matches([' ', '_', '-', '.']);
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+        })
+    })
+}
+
+fn extension(path: &Path) -> Option<String> {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+}
+
+fn stat(path: &Path) -> (i64, i64) {
+    match std::fs::metadata(path) {
+        Ok(m) => {
+            let mtime = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            (m.len() as i64, mtime)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
+/// Find every book under one library folder.
+///
+/// EPUB and PDF files are one edition each. For audio: an `.m4b` is always
+/// one audiobook; other audio files that share a folder (including its
+/// "CD 1"-style sub-folders) form one multi-file audiobook, unless they sit
+/// loose in the library root or beside other books' folders, in which case
+/// each file is its own audiobook.
+pub fn discover(root: &Path) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    // Folder -> loose (non-m4b) audio files directly inside it.
+    let mut audio_by_dir: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    let mut dirs_with_book_subfolders: HashSet<PathBuf> = HashSet::new();
+
+    let walker = WalkDir::new(root)
+        .follow_links(true)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !is_hidden(&e.file_name().to_string_lossy()));
+    for entry in walker.filter_map(Result::ok) {
+        let path = entry.path();
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Some(ext) = extension(path) else { continue };
+        let single = |kind| {
+            let (size, mtime) = stat(path);
+            Candidate {
+                kind,
+                root: root.to_path_buf(),
+                path: path.to_path_buf(),
+                tracks: if kind == Kind::Audio {
+                    vec![path.to_path_buf()]
+                } else {
+                    vec![]
+                },
+                is_folder: false,
+                size,
+                mtime,
+            }
+        };
+        match ext.as_str() {
+            "epub" => out.push(single(Kind::Epub)),
+            "pdf" => out.push(single(Kind::Pdf)),
+            "m4b" => out.push(single(Kind::Audio)),
+            e if AUDIO_EXTENSIONS.contains(&e) => {
+                let dir = path.parent().unwrap_or(root).to_path_buf();
+                audio_by_dir
+                    .entry(dir)
+                    .or_default()
+                    .push(path.to_path_buf());
+            }
+            _ => {}
+        }
+    }
+
+    // Fold "CD 1"-style folders into their parent.
+    let mut books: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for (dir, files) in audio_by_dir {
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let target = match dir.parent() {
+            Some(parent) if dir != root && is_disc_folder(&name) => parent.to_path_buf(),
+            _ => dir,
+        };
+        books.entry(target).or_default().extend(files);
+    }
+    // A folder that contains other audiobooks' folders is a shelf (an author
+    // or the root), not a book: files directly in it stand alone.
+    for dir in books.keys() {
+        let mut ancestor = dir.parent();
+        while let Some(a) = ancestor {
+            if !a.starts_with(root) {
+                break;
+            }
+            dirs_with_book_subfolders.insert(a.to_path_buf());
+            ancestor = a.parent();
+        }
+    }
+    for (dir, mut files) in books {
+        extract::order_tracks(&mut files);
+        let standalone = dir == root || dirs_with_book_subfolders.contains(&dir);
+        if standalone || files.len() == 1 {
+            for file in files {
+                let (size, mtime) = stat(&file);
+                out.push(Candidate {
+                    kind: Kind::Audio,
+                    root: root.to_path_buf(),
+                    path: file.clone(),
+                    tracks: vec![file],
+                    is_folder: false,
+                    size,
+                    mtime,
+                });
+            }
+        } else {
+            let stats: Vec<(i64, i64)> = files.iter().map(|f| stat(f)).collect();
+            out.push(Candidate {
+                kind: Kind::Audio,
+                root: root.to_path_buf(),
+                path: dir,
+                size: stats.iter().map(|s| s.0).sum(),
+                mtime: stats.iter().map(|s| s.1).max().unwrap_or(0),
+                tracks: files,
+                is_folder: true,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+// ----------------------------------------------------------------- applying
+
+struct Prepared {
+    candidate: Candidate,
+    hash: String,
+    title: String,
+    authors: Vec<String>,
+    meta: Extracted,
+}
+
+/// Blocking: read one candidate's metadata and fingerprint.
+fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prepared> {
+    let meta = match candidate.kind {
+        Kind::Epub => extract::extract_epub(&candidate.path),
+        Kind::Pdf => extract::extract_pdf(&candidate.path, pdfium.as_deref()),
+        Kind::Audio => extract::extract_audio(&candidate.tracks, candidate.is_folder),
+    };
+    // A file we cannot parse is still listed, under its file name.
+    let meta = meta.unwrap_or_else(|e| {
+        tracing::warn!("{e:#}");
+        Extracted::default()
+    });
+    let hash = match candidate.kind {
+        Kind::Audio => extract::quick_hash_many(&candidate.tracks)?,
+        _ => extract::quick_hash(&candidate.path)?,
+    };
+    let (path_title, path_author) =
+        naming::from_path(&candidate.root, &candidate.path, candidate.is_folder);
+    let title = meta.title.clone().unwrap_or(path_title);
+    let authors = if meta.authors.is_empty() {
+        path_author.into_iter().collect()
+    } else {
+        meta.authors.clone()
+    };
+    Ok(Prepared {
+        candidate,
+        hash,
+        title,
+        authors,
+        meta,
+    })
+}
+
+enum Outcome {
+    Added,
+    Updated,
+    Relinked,
+}
+
+async fn find_or_create_work(
+    tx: &mut Transaction<'_, Sqlite>,
+    p: &Prepared,
+    edition_id: &str,
+    now: i64,
+) -> sqlx::Result<String> {
+    let key = naming::match_key(&p.title, &p.authors);
+    let authors = serde_json::to_string(&p.authors).unwrap_or_else(|_| "[]".into());
+    let existing: Option<(String,)> = sqlx::query_as("SELECT id FROM work WHERE match_key = ?")
+        .bind(&key)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some((work_id,)) = existing else {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO work (id, title, sort_title, authors, series, series_index, description,
+                               language, match_key, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&p.title)
+        .bind(naming::sort_title(&p.title))
+        .bind(&authors)
+        .bind(&p.meta.series)
+        .bind(p.meta.series_index)
+        .bind(&p.meta.description)
+        .bind(&p.meta.language)
+        .bind(&key)
+        .bind(now)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+        return Ok(id);
+    };
+    let (others,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM edition WHERE work_id = ? AND id != ?")
+            .bind(&work_id)
+            .bind(edition_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if others == 0 {
+        // This edition is the work's only source: take its metadata whole.
+        sqlx::query(
+            "UPDATE work SET title = ?, sort_title = ?, authors = ?, series = ?, series_index = ?,
+                             description = ?, language = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&p.title)
+        .bind(naming::sort_title(&p.title))
+        .bind(&authors)
+        .bind(&p.meta.series)
+        .bind(p.meta.series_index)
+        .bind(&p.meta.description)
+        .bind(&p.meta.language)
+        .bind(now)
+        .bind(&work_id)
+        .execute(&mut **tx)
+        .await?;
+    } else {
+        // Shared with other editions: only fill in what is still blank.
+        sqlx::query(
+            "UPDATE work SET series = COALESCE(series, ?), series_index = COALESCE(series_index, ?),
+                             description = COALESCE(description, ?), language = COALESCE(language, ?),
+                             updated_at = ? WHERE id = ?",
+        )
+        .bind(&p.meta.series)
+        .bind(p.meta.series_index)
+        .bind(&p.meta.description)
+        .bind(&p.meta.language)
+        .bind(now)
+        .bind(&work_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(work_id)
+}
+
+async fn apply(
+    state: &AppState,
+    p: Prepared,
+    existing_id: Option<String>,
+) -> anyhow::Result<Outcome> {
+    let now = now_ms();
+    let path = p.candidate.path.to_string_lossy().into_owned();
+    let kind = p.candidate.kind.as_str();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+
+    // A new path whose content matches an edition that is no longer on disk
+    // is that edition, moved: keep its id so progress follows the file.
+    let mut outcome = Outcome::Updated;
+    let edition_id = match existing_id {
+        Some(id) => id,
+        None => {
+            let same_content: Vec<(String, String)> = sqlx::query_as(
+                "SELECT id, path FROM edition WHERE file_hash = ? AND kind = ? AND path != ?",
+            )
+            .bind(&p.hash)
+            .bind(kind)
+            .bind(&path)
+            .fetch_all(&mut *tx)
+            .await?;
+            match same_content
+                .into_iter()
+                .find(|(_, old)| !Path::new(old).exists())
+            {
+                Some((id, _)) => {
+                    outcome = Outcome::Relinked;
+                    id
+                }
+                None => {
+                    outcome = Outcome::Added;
+                    new_id()
+                }
+            }
+        }
+    };
+
+    let has_cover = match &p.meta.cover {
+        Some(cover) => {
+            let dir = state.config.covers_dir();
+            let stored = match cover {
+                Cover::Encoded(bytes) => covers::store_bytes(&dir, &edition_id, bytes),
+                Cover::Decoded(image) => covers::store_image(&dir, &edition_id, image),
+            };
+            if let Err(e) = &stored {
+                tracing::warn!("cover of {path}: {e:#}");
+            }
+            stored.is_ok()
+        }
+        None => false,
+    };
+    if !has_cover {
+        covers::remove(&state.config.covers_dir(), &edition_id);
+    }
+
+    let work_id = find_or_create_work(&mut tx, &p, &edition_id, now).await?;
+    let narrators = serde_json::to_string(&p.meta.narrators).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO edition (id, work_id, kind, path, file_hash, size, mtime, mime, duration_ms,
+                              narrators, publisher, published, identifier, has_cover, added_at,
+                              updated_at, missing_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT (id) DO UPDATE SET
+            work_id = excluded.work_id, path = excluded.path, file_hash = excluded.file_hash,
+            size = excluded.size, mtime = excluded.mtime, mime = excluded.mime,
+            duration_ms = excluded.duration_ms, narrators = excluded.narrators,
+            publisher = excluded.publisher, published = excluded.published,
+            identifier = excluded.identifier, has_cover = excluded.has_cover,
+            updated_at = excluded.updated_at, missing_since = NULL",
+    )
+    .bind(&edition_id)
+    .bind(&work_id)
+    .bind(kind)
+    .bind(&path)
+    .bind(&p.hash)
+    .bind(p.candidate.size)
+    .bind(p.candidate.mtime)
+    .bind(&p.meta.mime)
+    .bind(p.meta.duration_ms)
+    .bind(narrators)
+    .bind(&p.meta.publisher)
+    .bind(&p.meta.published)
+    .bind(&p.meta.identifier)
+    .bind(has_cover)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DELETE FROM audio_track WHERE edition_id = ?")
+        .bind(&edition_id)
+        .execute(&mut *tx)
+        .await?;
+    for (idx, track) in p.meta.tracks.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO audio_track (edition_id, idx, path, title, size, duration_ms, mime)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&edition_id)
+        .bind(idx as i64)
+        .bind(track.path.to_string_lossy().as_ref())
+        .bind(&track.title)
+        .bind(track.size)
+        .bind(track.duration_ms)
+        .bind(&track.mime)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("DELETE FROM chapter WHERE edition_id = ?")
+        .bind(&edition_id)
+        .execute(&mut *tx)
+        .await?;
+    for (idx, chapter) in p.meta.chapters.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO chapter (edition_id, idx, title, level, start_ms, href)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&edition_id)
+        .bind(idx as i64)
+        .bind(&chapter.title)
+        .bind(chapter.level)
+        .bind(chapter.start_ms)
+        .bind(&chapter.href)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+/// After a scan: drop works left without editions and pick each work's cover.
+async fn tidy(state: &AppState) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM work WHERE NOT EXISTS (SELECT 1 FROM edition e WHERE e.work_id = work.id)",
+    )
+    .execute(&state.db)
+    .await?;
+    // Prefer a book cover to the (usually square) audiobook one.
+    sqlx::query(
+        "UPDATE work SET cover_edition_id = (
+            SELECT e.id FROM edition e
+            WHERE e.work_id = work.id AND e.has_cover = 1 AND e.missing_since IS NULL
+            ORDER BY CASE e.kind WHEN 'epub' THEN 0 WHEN 'pdf' THEN 1 ELSE 2 END, e.added_at, e.id
+            LIMIT 1)",
+    )
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+/// Scan every library folder once. With `force`, unchanged files are re-read too.
+pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> {
+    let started = Instant::now();
+    let mut summary = ScanSummary::default();
+
+    type Known = (String, String, i64, i64, Option<i64>);
+    let known: Vec<Known> =
+        sqlx::query_as("SELECT id, path, size, mtime, missing_since FROM edition")
+            .fetch_all(&state.db)
+            .await?;
+    let mut by_path: HashMap<String, Known> =
+        known.iter().cloned().map(|k| (k.1.clone(), k)).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut unreadable_roots: Vec<PathBuf> = Vec::new();
+
+    for root in &state.config.library_dirs {
+        let root_for_walk = root.clone();
+        let candidates = tokio::task::spawn_blocking(move || {
+            std::fs::read_dir(&root_for_walk).map(|_| discover(&root_for_walk))
+        })
+        .await?;
+        let candidates = match candidates {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("library folder {} is not readable: {e}", root.display());
+                unreadable_roots.push(root.clone());
+                continue;
+            }
+        };
+        // An empty folder that used to hold books is almost certainly an
+        // unmounted share, not a deleted library: leave the index alone.
+        if candidates.is_empty() && known.iter().any(|k| Path::new(&k.1).starts_with(root)) {
+            tracing::warn!(
+                "library folder {} is empty but had books before; keeping its index",
+                root.display()
+            );
+            unreadable_roots.push(root.clone());
+            continue;
+        }
+        summary.found += candidates.len();
+
+        for candidate in candidates {
+            let path = candidate.path.to_string_lossy().into_owned();
+            let existing = by_path.remove(&path);
+            if let Some((id, _, size, mtime, missing)) = &existing {
+                seen.insert(id.clone());
+                if !force && *size == candidate.size && *mtime == candidate.mtime {
+                    if missing.is_some() {
+                        sqlx::query("UPDATE edition SET missing_since = NULL WHERE id = ?")
+                            .bind(id)
+                            .execute(&state.db)
+                            .await?;
+                        summary.updated += 1;
+                    } else {
+                        summary.unchanged += 1;
+                    }
+                    continue;
+                }
+            }
+            let pdfium = state.config.pdfium_lib_path.clone();
+            let prepared = tokio::task::spawn_blocking(move || prepare(candidate, pdfium)).await?;
+            let result = match prepared {
+                Ok(p) => apply(state, p, existing.map(|e| e.0)).await,
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok(Outcome::Added) => summary.added += 1,
+                Ok(Outcome::Updated) => summary.updated += 1,
+                Ok(Outcome::Relinked) => summary.relinked += 1,
+                Err(e) => {
+                    summary.errors += 1;
+                    tracing::warn!("scanning {path}: {e:#}");
+                }
+            }
+        }
+    }
+
+    // Whatever is left in `by_path` was not found on disk this time.
+    let now = now_ms();
+    for (id, path, _, _, missing) in by_path.into_values() {
+        if missing.is_some() || seen.contains(&id) {
+            continue;
+        }
+        if unreadable_roots
+            .iter()
+            .any(|r| Path::new(&path).starts_with(r))
+        {
+            continue;
+        }
+        // Relinked editions have a new path by now; only flag rows still
+        // pointing at the vanished one.
+        let done = sqlx::query(
+            "UPDATE edition SET missing_since = ? WHERE id = ? AND path = ? AND missing_since IS NULL",
+        )
+        .bind(now)
+        .bind(&id)
+        .bind(&path)
+        .execute(&state.db)
+        .await?;
+        summary.missing += done.rows_affected() as usize;
+    }
+
+    tidy(state).await?;
+    if summary.changed() {
+        let version = db::bump_library_version(&state.db).await?;
+        let _ = state.events.send(Event::Library { version });
+    }
+    summary.duration_ms = started.elapsed().as_millis() as u64;
+    Ok(summary)
+}
+
+/// Run a scan and record its outcome in the shared status. Returns `false`
+/// if a scan was already running.
+pub async fn run_scan(state: &AppState, force: bool) -> bool {
+    {
+        let mut status = state.scan_status.lock().unwrap();
+        if status.running {
+            return false;
+        }
+        status.running = true;
+        status.last_started_at = Some(now_ms());
+    }
+    let result = scan(state, force).await;
+    let mut status = state.scan_status.lock().unwrap();
+    status.running = false;
+    status.last_finished_at = Some(now_ms());
+    match result {
+        Ok(summary) => {
+            tracing::info!(?summary, "library scan finished");
+            status.last_error = None;
+            status.last_summary = Some(summary);
+        }
+        Err(e) => {
+            tracing::error!("library scan failed: {e:#}");
+            status.last_error = Some(format!("{e:#}"));
+        }
+    }
+    true
+}
+
+/// Background task: scan at start-up, then whenever triggered (by the file
+/// watcher or the API) or when the periodic interval passes.
+pub async fn background_loop(state: AppState) {
+    let interval = match state.config.scan_interval_hours {
+        0 => None,
+        hours => Some(Duration::from_secs(hours * 3600)),
+    };
+    loop {
+        run_scan(&state, false).await;
+        match interval {
+            Some(d) => {
+                let _ = tokio::time::timeout(d, state.scan_trigger.notified()).await;
+            }
+            None => state.scan_trigger.notified().await,
+        }
+    }
+}
+
+/// Watch the library folders and trigger a scan once changes settle.
+/// Returns the watcher, which must be kept alive. Network shares often do
+/// not deliver change events; the periodic scan covers those.
+pub fn watch(state: AppState) -> anyhow::Result<notify::RecommendedWatcher> {
+    use notify::{EventKind, RecursiveMode, Watcher};
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if let Ok(event) = event {
+            if !matches!(event.kind, EventKind::Access(_)) {
+                let _ = tx.send(());
+            }
+        }
+    })
+    .context("creating file watcher")?;
+    for dir in &state.config.library_dirs {
+        if let Err(e) = watcher.watch(dir, RecursiveMode::Recursive) {
+            tracing::warn!("cannot watch {}: {e}", dir.display());
+        }
+    }
+    tokio::spawn(async move {
+        const QUIET: Duration = Duration::from_secs(10);
+        while rx.recv().await.is_some() {
+            // Wait until nothing has changed for a while (a copy in progress
+            // produces a stream of events).
+            while let Ok(Some(())) = tokio::time::timeout(QUIET, rx.recv()).await {}
+            state.scan_trigger.notify_one();
+        }
+    });
+    Ok(watcher)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn touch(root: &Path, rel: &str) {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, b"x").unwrap();
+    }
+
+    #[test]
+    fn disc_folders() {
+        assert!(is_disc_folder("CD 1"));
+        assert!(is_disc_folder("disc02"));
+        assert!(is_disc_folder("Part_3"));
+        assert!(!is_disc_folder("Partners"));
+        assert!(!is_disc_folder("CD"));
+    }
+
+    #[test]
+    fn discovery_groups_audio_sensibly() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        touch(root, "loose.epub");
+        touch(root, "loose one.mp3");
+        touch(root, "loose two.mp3");
+        touch(root, "Author/Book/book.epub");
+        touch(root, "Author/Book/book.pdf");
+        touch(root, "Author/Book/notes.txt");
+        touch(root, "Author/Audio Book/02.mp3");
+        touch(root, "Author/Audio Book/01.mp3");
+        touch(root, "Author/Audio Book/10.mp3");
+        touch(root, "Author/Audio Book/cover.jpg");
+        touch(root, "Author/Discs/CD 1/01.mp3");
+        touch(root, "Author/Discs/CD 2/01.mp3");
+        touch(root, "Author/standalone.mp3");
+        touch(root, "Author/Single/whole.m4b");
+        touch(root, "Author/Two/part1.m4b");
+        touch(root, "Author/Two/part2.m4b");
+        touch(root, ".hidden/secret.epub");
+        touch(root, "@eaDir/thumb.pdf");
+
+        let found = discover(root);
+        let describe = |c: &Candidate| {
+            let rel = c
+                .path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            format!("{}:{}:{}", c.kind.as_str(), rel, c.tracks.len())
+        };
+        let mut got: Vec<String> = found.iter().map(describe).collect();
+        got.sort();
+        let mut want = vec![
+            "epub:loose.epub:0",
+            "audio:loose one.mp3:1",
+            "audio:loose two.mp3:1",
+            "epub:Author/Book/book.epub:0",
+            "pdf:Author/Book/book.pdf:0",
+            "audio:Author/Audio Book:3",
+            "audio:Author/Discs:2",
+            "audio:Author/standalone.mp3:1",
+            "audio:Author/Single/whole.m4b:1",
+            "audio:Author/Two/part1.m4b:1",
+            "audio:Author/Two/part2.m4b:1",
+        ];
+        want.sort();
+        assert_eq!(got, want);
+
+        let book = found
+            .iter()
+            .find(|c| c.path.ends_with("Audio Book"))
+            .unwrap();
+        let names: Vec<_> = book
+            .tracks
+            .iter()
+            .map(|t| t.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["01.mp3", "02.mp3", "10.mp3"]);
+        assert!(book.is_folder);
+        assert_eq!(book.size, 3);
+    }
+}

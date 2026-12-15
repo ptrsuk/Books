@@ -96,6 +96,21 @@ is `http://<your Unraid address>:8080`.
 5. On each device, open the same address in a browser, or enter it in the
    Books app, and sign in.
 
+### Nothing to read yet?
+
+A script in the repository fetches a few public-domain books (three EPUBs, a
+PDF and a short audiobook that is already lined up with its ebook), so every
+part of the reader can be tried straight away:
+
+```sh
+git clone https://github.com/ptrsuk/Books.git
+python3 Books/tools/demo-library/make.py --out /path/to/your/library/Sample \
+    --server http://<address>:8080 --user <your administrator name>
+```
+
+It needs Python 3.11 or newer and nothing else. What is in it:
+[tools/demo-library](../tools/demo-library/README.md).
+
 ## Reaching it from outside your home
 
 On your home network plain `http://` is fine. Away from home you want the

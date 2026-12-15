@@ -23,6 +23,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest -v test_align
         working-directory: tools/align
+      # The sample library script needs the network, so only check it loads.
+      - run: python tools/demo-library/make.py --help
 
   aligner-image:
     name: Aligner image

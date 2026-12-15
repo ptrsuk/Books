@@ -169,15 +169,14 @@ reading and listening" in [api.md](api.md).
 
 ## Open questions
 
-- The scanner puts an EPUB and an audiobook under one work only when title
-  and author agree. "Moby-Dick" and "Moby Dick, or The Whale" do not, and
-  had to be attached by hand. Files that sit in the same folder could be
-  grouped automatically.
 - Other languages: the matching is language-neutral except for word
   splitting, which assumes spaces between words (so not Chinese, Japanese or
   Thai yet).
 - Word-by-word highlighting while listening would need the more exact CTC
   pass as a second stage.
 - EPUBs that already carry Media Overlays (from Storyteller, for example)
-  could be read directly instead of being aligned again.
+  can be converted with `align.read_media_overlays` instead of being aligned
+  again; the sample library script does this. It is not yet wired into the
+  server or the aligner, which would have to match the audio inside the EPUB
+  to the audiobook edition.
 - PDFs are not covered; only EPUBs have text that can be located reliably.

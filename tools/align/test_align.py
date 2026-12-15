@@ -251,6 +251,68 @@ class AlignTest(unittest.TestCase):
         last = [p for p in map_["points"] if p[0] == len(book) - 1]
         self.assertTrue(last and all(p[2] > 3_600_000 for p in last))
 
+    def test_timings_inside_an_epub_become_a_map(self):
+        chapter = (
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>'
+            '<h1 id="h">One</h1><p id="a">First   sentence here.</p>'
+            '<p><span id="b">Second one.</span> <span id="c">Third.</span></p></body></html>'
+        )
+        overlay = lambda audio, clips: (  # noqa: E731
+            '<smil xmlns="http://www.w3.org/ns/SMIL" version="3.0"><body>'
+            + "".join(
+                f'<par><text src="{text}"/><audio src="{audio}" clipBegin="{begin}"/></par>'
+                for text, begin in clips
+            )
+            + "</body></smil>"
+        )
+        opf = (
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest>'
+            '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>'
+            '</manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>'
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("META-INF/container.xml", CONTAINER)
+            archive.writestr("OEBPS/content.opf", opf)
+            archive.writestr("OEBPS/c1.xhtml", chapter)
+            archive.writestr("OEBPS/c2.xhtml", chapter)
+            archive.writestr(
+                "OEBPS/smil/c1.smil",
+                overlay("../audio/one.mp3", [
+                    ("../c1.xhtml#h", "0:00:01.500"), ("../c1.xhtml#a", "3s"),
+                    ("../c1.xhtml#b", "0:07"), ("../c1.xhtml#c", "9500ms"),
+                    ("../c1.xhtml#missing", "11s"),
+                ]),
+            )
+            archive.writestr(
+                "OEBPS/smil/c2.smil",
+                overlay("../audio/two.mp3", [("../c2.xhtml#h", "0s"), ("../c2.xhtml#b", "4.25")]),
+            )
+        with self.assertRaises(ValueError):
+            align.read_media_overlays(io.BytesIO(buffer.getvalue()))
+        map_, audio = align.read_media_overlays(
+            io.BytesIO(buffer.getvalue()), {"OEBPS/audio/one.mp3": 60_000}
+        )
+        self.assertEqual(audio, ["OEBPS/audio/one.mp3", "OEBPS/audio/two.mp3"])
+        text = align.read_epub(io.BytesIO(buffer.getvalue()))[0].text
+        self.assertEqual(
+            map_["points"],
+            [
+                [0, 0, 1500],
+                [0, text.index("First"), 3000],
+                [0, text.index("Second"), 7000],
+                [0, text.index("Third"), 9500],
+                # The second file's times carry on after the first one's length.
+                [1, 0, 60_000],
+                [1, text.index("Second"), 64_250],
+            ],
+        )
+        self.assertEqual(map_["resources"][1], {"href": "OEBPS/c2.xhtml", "chars": len(text)})
+        # The same lookups work on it as on a map made by listening.
+        self.assertEqual(align.audio_time(map_, 0, text.index("Second") + 3), 7000)
+        self.assertEqual(align.book_place(map_, 61_000), (1, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

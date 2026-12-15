@@ -2,42 +2,73 @@
 
 To let someone stop reading on page 212 and carry on listening from the same
 sentence, the apps need a map between the text of an EPUB and the audio of
-its audiobook. This page records how that map is made, what it looks like,
-and which approaches were looked at. Status: **prototype**. The server
-stores and serves maps (see "Alignment maps" in [api.md](api.md)); the tool
-that makes them is in [`tools/align`](../tools/align); the web reader uses maps to
-switch between reading and listening.
+its audiobook. This page says how that map is made, what it looks like, how
+well it works, and which approaches were looked at.
 
-## How a map is made
+Status: the server side is complete and has been run end to end on a real
+recording. The web reader uses the maps to switch between reading and
+listening.
 
-1. The scanner already puts an EPUB and an audiobook of the same title and
-   author under one work, and an administrator can fix the grouping by hand.
-2. Someone transcribes the audiobook with a speech recogniser that gives
-   timestamps. This is the slow step and it runs wherever there is a fast
-   CPU or a GPU, not on the server.
-3. `tools/align/align.py` compares the transcript with the book's text and
-   writes the map, then stores it on the server.
+## Setting it up
+
+The listening is done by the **aligner**, a separate program, so that the
+server itself stays small and so that the heavy work can run on whichever
+machine is fastest. It is optional; without it nothing changes.
+
+1. Start the aligner. With Docker Compose it is already in the reference
+   file: fill in an administrator's name and password under `aligner`, then
+   `docker compose --profile align up -d`. It can equally run on another
+   computer, pointed at the server's address (see below).
+2. On the admin page, under "Read and listen", press "Line up every book
+   that has an audiobook". This queues each EPUB that shares a work with an
+   audiobook. (If a pair shows as two separate titles in the library, attach
+   one to the other first: see "Correcting metadata" in [api.md](api.md).)
+3. The aligner downloads its speech model on first use (base.en is about
+   200 MB), then works through the queue. Progress shows on the admin page.
+
+How long it takes: on four cores of a cloud machine, Whisper `tiny.en`
+transcribed 24 minutes of narration in 94 seconds and `base.en` in 163
+seconds, so roughly a tenth of a book's running time. A 10-hour audiobook
+is about an hour of work, once. A NAS with a weaker CPU will take longer.
+
+### Settings of the aligner
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BOOKS_SERVER` | | Address of the server, for example `http://books:8080`. |
+| `BOOKS_TOKEN`, or `BOOKS_USER` and `BOOKS_PASSWORD` | | An administrator's device token, or an account to sign in with. |
+| `ALIGN_MODEL` | `base.en` | `tiny.en`, `base.en`, `small.en` for English; `tiny`, `base`, `small`, `medium` for other languages. |
+| `ALIGN_MODEL_DIR` | `/models` in the image | Where models are kept. Mount a volume. |
+| `ALIGN_THREADS` | all cores | CPU threads to use. |
+| `ALIGN_POLL_SECONDS` | `30` | How often to look for work. |
+| `ALIGN_ONCE` | | Set to `1` to stop when the queue is empty. |
+
+Without Docker: `pip install -r tools/align/requirements.txt`, then
+`BOOKS_SERVER=... BOOKS_TOKEN=... python3 tools/align/worker.py`. This works
+on Linux, macOS and Windows; models come from the
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) project's releases on
+GitHub.
+
+### By hand, from a transcript
+
+`tools/align/align.py` does only the matching, needs nothing but Python
+3.11, and accepts a transcript from any Whisper tool (openai-whisper or
+faster-whisper JSON, WhisperX, or whisper.cpp's `-ojf` output):
 
 ```sh
-# 2. One JSON file per audio file. Any of these works:
-whisper-ctranslate2 book.m4b --model small --word_timestamps True --output_format json
-whisper-cli -m ggml-small.bin -f book.wav -ojf            # whisper.cpp
-whisperx book.m4b --output_format json
-
-# 3. Make the map and store it (needs an administrator's token):
 python3 tools/align/align.py --transcript book.json \
     --server https://books.example.org --token bks_... \
     --ebook <epub edition id> --audio <audio edition id>
 
-# Or work offline, from files:
+# Or offline, from files:
 python3 tools/align/align.py --epub book.epub --transcript 01.json 02.json \
     --durations-ms 3541000,3620000 --out map.json
 ```
 
-The tool needs only Python 3.11 or newer. It refuses to store a map when less
-than half the book was matched, which is what the wrong book looks like.
+It refuses to store a map when less than half of the narration was found in
+the book, which is what the wrong book looks like.
 
-### How the matching works
+## How the matching works
 
 A recogniser mishears words, and a narration is never exactly the book:
 there are opening credits, unread footnotes, a skipped index. So the tool
@@ -45,16 +76,45 @@ does not expect the two texts to be equal. It looks for phrases of eight
 words that occur exactly once in both, keeps the ones that appear in the
 same order, and uses them as fixed points. It then repeats this with shorter
 phrases inside each stretch between two fixed points, and finishes with a
-word-by-word comparison of what is left. Text with no counterpart stays
-unmatched and gets no entry in the map.
+word-by-word comparison of what is left. Matches that stand alone (a few
+words of the credits that also occur in a preface) are dropped. Text with no
+counterpart stays unmatched and gets no entry in the map.
 
-On a made-up 90,000-word book read with 6% recognition errors, an unread
-front matter and an unread notes chapter, it places over 97% of the
-sentences, half of them within half a second, in about a second of
-computing (`tools/align/test_align.py`). On the text of a real novel
-(Moby-Dick, 217,000 words) with simulated errors it takes 1.3 seconds.
-**Not yet tried on a real recogniser's output**: the build machine cannot
-download speech models. That is the next check to make, on a real pair.
+The audio is cut at pauses into pieces of at most 15 seconds before it is
+transcribed, and the words of a piece are spread evenly over it. That is
+exact enough to land on the right sentence.
+
+## How well it works
+
+**A real recording.** The LibriVox reading of Moby-Dick, chapters 1 and 2
+(24 minutes, read by Stewart Wills), against the full text of the novel. The
+EPUB 3 sample this comes from (`moby-dick-mo.epub`, from the IDPF samples)
+carries hand-made timings, which serve as the truth.
+
+| | Whisper tiny.en | Whisper base.en |
+| --- | --- | --- |
+| Narration found in the book | 91% | 93% |
+| Sentences of the two chapters placed | 165 of 168 | 163 of 168 |
+| Error against the hand-made timings, median | 0.50 s | 0.50 s |
+| Error, worst | 1.27 s | 1.27 s |
+| Placed outside the two chapters (wrongly) | 0 | 0 |
+| Time to transcribe, 4 cores | 94 s | 163 s |
+
+The remaining half second is mostly a constant: the hand-made timings start
+a sentence in the pause before it, the tool at its first sound. The whole
+pipeline (queue a job, worker downloads the model, transcribes, stores the
+map, the jump API answers) was run against a live server with this pair.
+The transcript and timings are kept as a test (`tools/align/fixtures`).
+
+**A made-up book.** 90,000 words read with 6% recognition errors, an unread
+front matter and an unread notes chapter: over 97% of sentences placed, half
+of them within half a second, about a second of computing. The text of the
+whole of Moby-Dick (217,000 words) with simulated errors takes 1.3 seconds.
+
+**Not yet tried:** a whole audiobook of many hours and many files from
+start to finish; other languages; a narration that departs a lot from the
+text (abridged editions will mostly fail the "half the narration" rule, on
+purpose).
 
 ## The map: `books-align-1`
 
@@ -89,16 +149,19 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
   screen; it can then find the exact sentence by its words.
 
 **Reading to listening:** take the last point at or before the reader's
-place (chapter, then `progression * chars`) and play from its time.
-**Listening to reading:** take the last point at or before the current time
-and open its chapter at `offset / chars`. If the nearest point is far away
-(the place is in an unmatched stretch) say so instead of jumping.
+place (chapter, then `progression * chars`) and play from its time. Only
+points of the same chapter count; before a chapter's first point, use that
+first point. **Listening to reading:** take the last point at or before the
+current time and open its chapter at `offset / chars`. If the nearest point
+is far away (the place is in an unmatched stretch) say so instead of
+jumping. The server does both lookups for the apps: see "Jumping between
+reading and listening" in [api.md](api.md).
 
 ## Approaches looked at (December 2026)
 
 | Approach | How it works | Verdict |
 | --- | --- | --- |
-| **Transcribe, then match text** (Whisper family: faster-whisper, whisper.cpp, WhisperX) | Speech recogniser gives words with times; text matching finds them in the book. | **Chosen for the prototype.** Tolerates narration that differs from the book, needs no chapter markers, MIT/BSD tools, runs on CPU, Apple Silicon or GPU. Word times from plain Whisper can drift by up to a second; WhisperX tightens them with a second model. Sentence-level switching does not need better. |
+| **Transcribe, then match text** (Whisper family: faster-whisper, whisper.cpp, WhisperX) | Speech recogniser gives words with times; text matching finds them in the book. | **Chosen.** Tolerates narration that differs from the book, needs no chapter markers, MIT/BSD tools, runs on CPU, Apple Silicon or GPU. Word times from plain Whisper can drift by up to a second; WhisperX tightens them with a second model. Sentence-level switching does not need better. |
 | **CTC forced alignment** (Meta MMS, wav2vec2, as in Storyteller's newer aligner and WhisperX's second pass) | An acoustic model scores every 20 ms of audio against the known text; a Viterbi pass finds the best path. | More exact (word-level, tens of ms) and needs no transcription, but must first find which text goes with which audio, and suffers where the narration departs from the text. A good second stage later, for word-by-word highlighting. |
 | **aeneas** | Synthesises the text with a TTS voice and warps it onto the recording (DTW). | Light on CPU, but needs matching chapter files on both sides, breaks on skipped or extra passages, and is no longer maintained. Rejected. |
 | **Storyteller** | A complete self-hosted service that produces EPUB 3 files with Media Overlays. | The closest existing project and worth interoperating with: a reader could also accept its EPUBs. It is its own server with its own library, so not a component to embed. A later import of Media Overlays (SMIL) into `books-align-1` would let people reuse books they already aligned. |
@@ -106,11 +169,15 @@ and open its chapter at `offset / chars`. If the nearest point is far away
 
 ## Open questions
 
-- Where the transcription should run for people without a strong machine:
-  the tool is separate on purpose, so it can run on a laptop or a rented GPU
-  and only the small map reaches the server. An optional job runner inside
-  the server image would add a few hundred MB.
+- The scanner puts an EPUB and an audiobook under one work only when title
+  and author agree. "Moby-Dick" and "Moby Dick, or The Whale" do not, and
+  had to be attached by hand. Files that sit in the same folder could be
+  grouped automatically.
 - Other languages: the matching is language-neutral except for word
   splitting, which assumes spaces between words (so not Chinese, Japanese or
   Thai yet).
+- Word-by-word highlighting while listening would need the more exact CTC
+  pass as a second stage.
+- EPUBs that already carry Media Overlays (from Storyteller, for example)
+  could be read directly instead of being aligned again.
 - PDFs are not covered; only EPUBs have text that can be located reliably.

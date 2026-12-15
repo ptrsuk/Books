@@ -31,3 +31,24 @@ services:
       - /path/to/your/library:/library:ro
       # Database, covers and nightly database snapshots. Back this up.
       - /path/to/appdata/books:/config
+
+  # Optional: the aligner, which lines up ebooks with their audiobooks so the
+  # apps can switch between reading and listening (docs/alignment.md). It is
+  # heavy on the CPU while it works, so it only starts when asked for:
+  #   docker compose --profile align up -d
+  aligner:
+    image: ghcr.io/ptrsuk/books-aligner:edge
+    profiles: ["align"]
+    container_name: books-aligner
+    restart: unless-stopped
+    environment:
+      BOOKS_SERVER: "http://books:8080"
+      # An administrator's account on the server.
+      BOOKS_USER: "admin"
+      BOOKS_PASSWORD: "change-me-please"
+      # tiny.en, base.en or small.en for English; tiny, base, small or medium
+      # for other languages. Bigger is slower and a little more exact.
+      ALIGN_MODEL: "base.en"
+    volumes:
+      # Speech models, downloaded on first use.
+      - /path/to/appdata/books-aligner:/models

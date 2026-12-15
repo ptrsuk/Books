@@ -150,6 +150,14 @@ same environment variables. See [server/README.md](../server/README.md). For
 the web reader, run `npm ci && npm run build` in `web/` and set `WEB_DIR` to
 `web/dist`.
 
+## Reading and listening in step (optional)
+
+A second, optional container, the aligner, lines up ebooks with their
+audiobooks so that the apps can switch between the two at the same sentence.
+It is in the reference `docker-compose.yml` under the `align` profile and
+does not start unless asked for. How to turn it on, what it costs in CPU
+time and how well it works: [alignment.md](alignment.md).
+
 ## Large libraries
 
 Measured in December 2026 on a 4-core cloud machine with a made-up library

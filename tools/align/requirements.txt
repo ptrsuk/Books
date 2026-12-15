@@ -1,0 +1,4 @@
+# For worker.py only; align.py itself needs nothing.
+sherpa-onnx>=1.12
+av>=13
+numpy>=1.26

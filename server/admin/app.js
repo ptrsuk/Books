@@ -136,8 +136,10 @@ async function start() {
     show("users-section", me.is_admin);
     show("scan", me.is_admin);
     show("scan-force", me.is_admin);
+    show("align-section", me.is_admin);
     show("upload-form", me.is_admin && info.uploads);
-    await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null]);
+    await Promise.all([loadLibrary(), loadScan(), loadDevices(), me.is_admin ? loadUsers() : null,
+      me.is_admin ? loadAlignJobs() : null]);
     return;
   }
   show("login", true);
@@ -244,6 +246,31 @@ async function scan(force) {
 
 // --------------------------------------------------------- devices and users
 
+let alignTimer = null;
+
+async function loadAlignJobs() {
+  clearTimeout(alignTimer);
+  const { jobs } = await call("GET", "alignments/jobs");
+  const body = $("align-jobs");
+  body.textContent = "";
+  const open = jobs.filter((j) => j.status === "queued" || j.status === "running");
+  $("align-status").textContent = jobs.length
+    ? open.length + " waiting or running, " + (jobs.length - open.length) + " finished."
+    : "Nothing has been lined up yet.";
+  for (const job of jobs.slice(0, 20)) {
+    const row = body.insertRow();
+    const states = { queued: "Waiting", running: "Running", done: "Done", failed: "Failed" };
+    cell(row, states[job.status] + (job.status === "running" ? " " + Math.round(job.progress * 100) + "%" : ""));
+    cell(row, job.message || "");
+    cell(row, when(job.finished_at || job.started_at || job.created_at));
+    row.insertCell().append(actionButton("Remove", async () => {
+      await call("DELETE", "alignments/jobs/" + job.id);
+      await loadAlignJobs();
+    }));
+  }
+  if (open.length) alignTimer = setTimeout(attempt(loadAlignJobs), 5000);
+}
+
 async function loadDevices() {
   const devices = await call("GET", "devices");
   const body = $("devices");
@@ -306,6 +333,11 @@ $("sign-out").addEventListener("click", attempt(async () => {
 
 $("scan").addEventListener("click", attempt(() => scan(false)));
 $("scan-force").addEventListener("click", attempt(() => scan(true)));
+$("align-missing").addEventListener("click", attempt(async () => {
+  const { jobs } = await call("POST", "alignments/jobs", { missing: true });
+  say(jobs.length ? jobs.length + " queued for the aligner." : "Nothing to do: no book with an audiobook is waiting.");
+  await loadAlignJobs();
+}));
 
 $("upload-form").addEventListener("submit", attempt(async (event) => {
   const form = event.target;

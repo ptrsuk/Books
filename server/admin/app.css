@@ -16,6 +16,8 @@ h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
 .muted, footer { color: var(--muted); font-size: .9rem; }
 footer { text-align: center; padding: 1rem; }
 form { display: grid; gap: .6rem; max-width: 22rem; }
+/* An author rule for display would otherwise win over the hidden attribute. */
+[hidden] { display: none !important; }
 form.row { display: flex; flex-wrap: wrap; align-items: center; max-width: none; }
 label { display: grid; gap: .2rem; font-size: .9rem; }
 label.check { display: flex; align-items: center; gap: .35rem; }

@@ -19,7 +19,12 @@ if [ "$in_lock" != "$version" ]; then
     failed=1
 fi
 
-if ! grep -q "^## $version\( \|\$\)" "$root/CHANGELOG.md"; then
+if grep -q "^## $version\( \|\$\)" "$root/CHANGELOG.md"; then
+    :
+elif [ -n "${ALLOW_UNRELEASED:-}" ] && grep -q "^## Unreleased" "$root/CHANGELOG.md"; then
+    # A rehearsal, before the section has been renamed.
+    echo "CHANGELOG.md has no \"## $version\" section yet; using \"Unreleased\" for this rehearsal."
+else
     echo "CHANGELOG.md has no \"## $version\" section" >&2
     failed=1
 fi

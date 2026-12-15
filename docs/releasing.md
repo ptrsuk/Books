@@ -34,6 +34,20 @@ match the version written in the code.
 A tag with a suffix, such as `v0.3.0-rc.1`, is published as a pre-release:
 its images get only their exact version tag, and `latest` does not move.
 
+## Rehearsing a release
+
+To see the whole thing work without publishing anything: on GitHub,
+**Actions**, **Release**, **Run workflow**, and give the version (`0.1.0`).
+From a terminal: `gh workflow run release.yml -f version=0.1.0`.
+
+A rehearsal runs the same jobs as a tag: the version check, the tests, both
+images built for amd64 and arm64, and the notes and pinned files. It pushes
+no image and creates no release or tag. What it would have attached is kept
+with the run as the artifact `release-rehearsal-X.Y.Z`, and the notes are
+shown on the run's summary page. If the changelog still says "Unreleased",
+the rehearsal uses that section; the real release insists on a section for
+the version.
+
 ## Image tags
 
 | Tag | Moves when |

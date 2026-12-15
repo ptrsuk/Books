@@ -3,6 +3,11 @@ name: Tools
 on:
   # Releases call this workflow from release.yml.
   workflow_call:
+    inputs:
+      # A rehearsal of a release: build everything, publish nothing.
+      dry_run:
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["tools/**", ".github/workflows/tools.yml"]
@@ -49,7 +54,7 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
             type=ref,event=pr
       - name: Log in to the registry
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !inputs.dry_run
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -60,7 +65,7 @@ jobs:
         with:
           context: tools/align
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=aligner

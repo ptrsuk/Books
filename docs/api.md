@@ -13,6 +13,17 @@ are lowercase UUID strings.
 Authorization: Bearer bks_...
 ```
 
+Where a browser cannot set that header (the requests made by `<img>`,
+`<audio>` and `<video>` elements, and the WebSocket), `GET` and `HEAD`
+requests may carry the token as an `access_token` query parameter instead:
+`/api/editions/{id}/tracks/0?access_token=bks_...`. Requests that change
+anything always need the header. Prefer the header wherever it can be set,
+since URLs end up in logs and browser history.
+
+**Other origins.** A page served from somewhere other than the server may call
+the API only if its origin is listed in the server's `CORS_ORIGINS` setting.
+Cookies are never used.
+
 **Errors** have one shape, with a matching HTTP status:
 
 ```json
@@ -204,7 +215,11 @@ everything that changed since the last sequence number it saw.
 ```
 
 - `locator` is any JSON object, stored and returned untouched. For books, use
-  the Readium Locator. For audio, use
+  the Readium Locator, with `href` as the resource's path from the root of the
+  EPUB (`OEBPS/ch3.xhtml`) and, for reflowable EPUBs, positions counted the
+  Readium way (one per 1024 bytes of each resource as stored in the archive).
+  For a PDF, put the 1-based page in `locations.fragments` as `page=N` and in
+  `locations.position`. For audio, use
   `{"type": "audio", "position_ms": <offset in the whole audiobook>, "track": <index>, "track_position_ms": <offset in that track>}`.
 - `percent` is 0.0 to 1.0. `updated_at` is the **device's** clock when the
   user was at that position.

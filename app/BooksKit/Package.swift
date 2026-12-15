@@ -28,7 +28,8 @@ let package = Package(
                 .product(name: "ReadiumShared", package: "swift-toolkit", condition: .when(platforms: [.iOS, .macCatalyst])),
                 .product(name: "ReadiumStreamer", package: "swift-toolkit", condition: .when(platforms: [.iOS, .macCatalyst])),
                 .product(name: "ReadiumNavigator", package: "swift-toolkit", condition: .when(platforms: [.iOS, .macCatalyst])),
-            ]
+            ],
+            resources: [.copy("Fonts")]
         ),
         .testTarget(
             name: "BooksCoreTests",

@@ -92,7 +92,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public static let fontWeightRange: ClosedRange<Double> = 0.6...1.8
 
     public static let fontFamilies: [String] = [
-        "Iowan Old Style", "Palatino", "Georgia", "Athelas", "Seravek", "Helvetica Neue", "OpenDyslexic",
+        "Literata", "Iowan Old Style", "Palatino", "Georgia", "Athelas", "Seravek", "Helvetica Neue", "OpenDyslexic",
     ]
     public static let fontSizeRange: ClosedRange<Double> = 0.7...2.6
     public static let lineHeightRange: ClosedRange<Double> = 1.0...2.2
@@ -120,7 +120,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
 
     public static let presets: [Preset] = [
         Preset(name: "Book's own", symbol: "book.closed", settings: ReaderSettings()),
-        Preset(name: "Comfortable", symbol: "sofa", settings: make("Iowan Old Style", size: 1.1, line: 1.6, margins: 1.2)),
+        Preset(name: "Comfortable", symbol: "sofa", settings: make("Literata", size: 1.1, line: 1.6, margins: 1.2)),
         Preset(name: "Compact", symbol: "rectangle.compress.vertical", settings: make("Georgia", size: 0.9, line: 1.3, margins: 0.7, justify: true)),
         Preset(name: "Large print", symbol: "textformat.size.larger", settings: make("Seravek", size: 1.5, line: 1.7, margins: 0.8)),
     ]

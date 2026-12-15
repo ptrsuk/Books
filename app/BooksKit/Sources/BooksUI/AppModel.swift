@@ -808,9 +808,7 @@ public final class AppModel {
             showPlayer = false
             // Let the player's sheet leave before the book covers the screen.
             try? await Task.sleep(nanoseconds: 450_000_000)
-            if downloads?.localFile(editionID: other.edition.id) == nil {
-                alertMessage = "The book is downloading. Open it when it is ready and it will be at this place."
-            }
+            // A book not yet on the device is fetched first, then opens at this place.
             openBook(other.work, other.edition)
         }
     }

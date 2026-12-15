@@ -258,6 +258,53 @@
   font-size: 12.5px;
 }
 
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 14px;
+  min-height: 46px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-field:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.search-field .icon-button {
+  width: 34px;
+  height: 34px;
+}
+.search-field .icon-button svg {
+  width: 16px;
+  height: 16px;
+}
+.search-panel .drawer-empty:empty {
+  display: none;
+}
+.hit {
+  overflow-wrap: anywhere;
+}
+.hit mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 2px;
+  font-weight: 650;
+}
+
 /* ------------------------------------------- highlighting and notes */
 
 .mark-bar {

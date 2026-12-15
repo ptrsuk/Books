@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Annotation } from "../api/types";
 import { goBack } from "../router";
-import { BackIcon, CopyIcon, ListIcon, NoteIcon, TextIcon, TrashIcon } from "../ui/icons";
+import { BackIcon, CopyIcon, ListIcon, NoteIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
 import { COLORS, changeAnnotation, deleteAnnotation, quoteOf, tint, whereOf, type Color } from "./annotations";
 import type { Theme } from "./prefs";
 
@@ -19,17 +19,23 @@ interface TopProps {
   visible: boolean;
   onContents: (() => void) | null;
   onSettings: () => void;
+  onSearch?: () => void;
   children?: ReactNode;
 }
 
 /** The bar over the page: back, title, contents and display settings. */
-export function ReaderTop({ title, visible, onContents, onSettings, children }: TopProps) {
+export function ReaderTop({ title, visible, onContents, onSettings, onSearch, children }: TopProps) {
   return (
     <header className="reader-bar top glass" data-visible={visible} inert={!visible}>
       <button className="icon-button" aria-label="Back to the library" onClick={goBack}>
         <BackIcon />
       </button>
       <h1>{title}</h1>
+      {onSearch && (
+        <button className="icon-button" aria-label="Search in this book" onClick={onSearch}>
+          <SearchIcon />
+        </button>
+      )}
       {children}
       {onContents && (
         <button className="icon-button" aria-label="Contents" onClick={onContents}>

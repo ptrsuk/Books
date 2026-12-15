@@ -152,7 +152,7 @@ struct Vectors: Decodable {
 
 private func seriesWork(_ id: String, _ series: String?, _ index: Double?) -> Work {
     Work(id: id, title: id, sortTitle: nil, authors: ["A"], series: series, seriesIndex: index, description: "Old",
-         language: nil, coverEditionID: nil, locked: nil, createdAt: nil, updatedAt: nil, editions: [])
+         language: nil, coverEditionID: nil, locked: nil, coverVersion: nil, createdAt: nil, updatedAt: nil, editions: [])
 }
 
 @Test func nextInSeriesFollowsTheLastFinishedBook() {

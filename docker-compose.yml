@@ -57,5 +57,7 @@ services:
       # for other languages. Bigger is slower and a little more exact.
       ALIGN_MODEL: "base.en"
     volumes:
-      # Speech models, downloaded on first use.
+      # Speech models, downloaded when the aligner first starts (base.en is
+      # about 200 MB). The folder is made the aligner's own; set PUID and
+      # PGID above if it should belong to someone other than user 1000.
       - /path/to/appdata/books-aligner:/models

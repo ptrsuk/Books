@@ -78,6 +78,8 @@ jobs:
           # Fail loudly if the files stop naming the images the way this expects.
           grep -q "books-server:$version" dist/docker-compose.yml
           grep -q "books-server:$version" dist/books-server.xml
+          sed "s|\(books-[a-z]*\):edge|\1:$version|" deploy/unraid/books-aligner.xml > dist/books-aligner.xml
+          grep -q "books-aligner:$version" dist/books-aligner.xml
       - name: "Rehearsal: keep what would have been released"
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -103,4 +105,4 @@ jobs:
             --title "Books ${GITHUB_REF_NAME#v}" \
             --notes-file dist/notes.md \
             --verify-tag $prerelease \
-            dist/docker-compose.yml dist/books-server.xml
+            dist/docker-compose.yml dist/books-server.xml dist/books-aligner.xml

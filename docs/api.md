@@ -41,6 +41,11 @@ Cookies are never used.
 | 429 | `too_many_requests` (too many failed sign-ins from this address) |
 | 500 | `internal` |
 
+JSON, pages and other text of a kilobyte or more are compressed when the
+request says `Accept-Encoding: gzip` or `br` (most HTTP libraries do this by
+themselves). Book files, tracks, covers and backups are never compressed, so
+their `Content-Length`, `Range` and `ETag` answers describe the file itself.
+
 ## Server and accounts
 
 ### `GET /api/health`

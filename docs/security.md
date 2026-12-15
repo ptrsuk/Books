@@ -89,6 +89,16 @@ server. If that log is shared with anyone, turn off query logging for
 - Text from book files and from users is inserted as text, never as HTML, on
   the admin page.
 
+## Outbound connections
+
+The server makes none by itself, with two opt-in exceptions: single sign-on
+talks to the provider you configure, and `METADATA_LOOKUP=openlibrary` sends
+the title and first author of books that lack a description or cover to
+openlibrary.org, and downloads cover pictures from there (which may redirect
+to archive.org). Answers are size-limited, pictures are decoded and
+re-encoded as JPEG before they are stored, and descriptions are shown as
+text.
+
 ## Known limits
 
 - No per-user library restrictions.

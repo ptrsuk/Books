@@ -54,7 +54,8 @@ Public. Call this first to check a server URL the user typed.
   "name": "books-server", "version": "0.1.0", "api_version": 1,
   "needs_setup": false,
   "auth": { "password": true, "trusted_header": false, "oidc": null },
-  "uploads": false, "abs_compat": false, "opds": false, "kosync": false
+  "uploads": false, "abs_compat": false, "opds": false, "kosync": false,
+  "metadata_lookup": false
 }
 ```
 
@@ -227,6 +228,24 @@ its ebook's. `{"work_id": null}` splits it out into a new work of its own.
 Returns the work the edition now belongs to. The edition stays where it was
 put through later scans; `DELETE /api/editions/{id}/work` lets the scanner
 group it again.
+
+### Looking a work up online (administrators)
+
+Only with `METADATA_LOOKUP=openlibrary` (`"metadata_lookup": true` in
+`/api/info`); `400` otherwise. The server then fills in missing descriptions
+and covers from [Open Library](https://openlibrary.org) by itself after each
+scan, so clients need do nothing. `POST /api/works/{id}/lookup` (no body)
+does it for one work now, also when it was tried before or the work is
+locked. It fills blanks only and never changes a title, author or series.
+
+```json
+{ "matched": "/works/OL102749W", "description": true, "cover": false, "work": { ... } }
+```
+
+`matched` is the Open Library record that was taken, or `null` when none had
+the same main title and author. `description` and `cover` say what was
+filled in. `502` with code `unavailable` when Open Library could not be
+reached.
 
 ### Covers
 `GET /api/works/{id}/cover` and `GET /api/editions/{id}/cover`. Always JPEG.

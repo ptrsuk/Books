@@ -8,6 +8,7 @@ pub mod backup;
 pub mod config;
 pub mod covers;
 pub mod db;
+pub mod enrich;
 pub mod epubnav;
 pub mod error;
 pub mod kosync;
@@ -93,6 +94,8 @@ pub struct Inner {
     pub password_memory: Mutex<HashMap<String, (auth::PasswordUser, Instant)>>,
     /// Sign-ins through an OpenID Connect provider that are in flight.
     pub oidc: oidc::OidcState,
+    /// Optional metadata lookups at Open Library.
+    pub lookup: enrich::LookupState,
 }
 
 #[derive(Clone)]
@@ -117,6 +120,7 @@ impl AppState {
             scan_trigger: Notify::new(),
             password_memory: Mutex::new(HashMap::new()),
             oidc: oidc::OidcState::default(),
+            lookup: enrich::LookupState::default(),
         }))
     }
 }

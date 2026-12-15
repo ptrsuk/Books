@@ -452,6 +452,8 @@ struct InfoOut {
     opds: bool,
     /// Whether KOReader progress sync is served under `/kosync`.
     kosync: bool,
+    /// Whether missing descriptions and covers are looked up online.
+    metadata_lookup: bool,
 }
 
 #[derive(Serialize)]
@@ -486,6 +488,7 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
         abs_compat: state.config.abs_compat,
         opds: state.config.opds_enabled,
         kosync: state.config.kosync_enabled,
+        metadata_lookup: state.config.metadata_lookup,
     }))
 }
 

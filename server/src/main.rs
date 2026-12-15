@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use anyhow::Context;
-use books_server::{auth, backup, build_app, config::Config, db, scanner, AppState};
+use books_server::{auth, backup, build_app, config::Config, db, enrich, scanner, AppState};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -60,6 +60,13 @@ async fn main() -> anyhow::Result<()> {
 
     tokio::spawn(scanner::background_loop(state.clone()));
     tokio::spawn(backup::background_loop(state.clone()));
+    if state.config.metadata_lookup {
+        tracing::info!(
+            catalogue = %state.config.openlibrary_url,
+            "metadata lookup is on: titles and authors of books without a description or cover are sent to the catalogue"
+        );
+        tokio::spawn(enrich::background_loop(state.clone()));
+    }
     // Kept alive for the life of the process.
     let _watcher = if state.config.watch_library {
         scanner::watch(state.clone())

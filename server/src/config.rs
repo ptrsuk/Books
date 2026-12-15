@@ -55,6 +55,15 @@ pub struct Config {
     /// different folders under slightly different titles into one title.
     /// `PAIR_FORMATS`, on by default.
     pub pair_formats: bool,
+    /// Look up missing descriptions and covers at Open Library.
+    /// `METADATA_LOOKUP=openlibrary`, off by default.
+    pub metadata_lookup: bool,
+    /// Where Open Library's catalogue and covers are. `OPENLIBRARY_URL` and
+    /// `OPENLIBRARY_COVERS_URL`, for a mirror or for tests.
+    pub openlibrary_url: String,
+    pub openlibrary_covers_url: String,
+    /// Pause between lookups, to be a polite guest.
+    pub lookup_delay: std::time::Duration,
     /// Serve KOReader's progress sync protocol under `/kosync`.
     /// `KOSYNC_ENABLED`, off by default.
     pub kosync_enabled: bool,
@@ -251,6 +260,23 @@ impl Config {
             opds_enabled: bool_var("OPDS_ENABLED", false)?,
             kosync_enabled: bool_var("KOSYNC_ENABLED", false)?,
             pair_formats: bool_var("PAIR_FORMATS", true)?,
+            metadata_lookup: match var("METADATA_LOOKUP").map(|v| v.to_ascii_lowercase()) {
+                None => false,
+                Some(v) if ["", "off", "false", "none", "0"].contains(&v.as_str()) => false,
+                Some(v) if v == "openlibrary" => true,
+                Some(v) => {
+                    anyhow::bail!("METADATA_LOOKUP must be \"openlibrary\" or \"off\", not {v:?}")
+                }
+            },
+            openlibrary_url: var("OPENLIBRARY_URL")
+                .unwrap_or_else(|| "https://openlibrary.org".into())
+                .trim_end_matches('/')
+                .to_string(),
+            openlibrary_covers_url: var("OPENLIBRARY_COVERS_URL")
+                .unwrap_or_else(|| "https://covers.openlibrary.org".into())
+                .trim_end_matches('/')
+                .to_string(),
+            lookup_delay: std::time::Duration::from_millis(1000),
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
             cors_origins: var("CORS_ORIGINS")
@@ -286,6 +312,10 @@ impl Config {
             opds_enabled: false,
             kosync_enabled: false,
             pair_formats: true,
+            metadata_lookup: false,
+            openlibrary_url: "https://openlibrary.org".into(),
+            openlibrary_covers_url: "https://covers.openlibrary.org".into(),
+            lookup_delay: std::time::Duration::ZERO,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),

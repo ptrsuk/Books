@@ -43,6 +43,7 @@ All settings are environment variables and all are optional.
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |
 | `KOSYNC_ENABLED` | `false` | Serve KOReader's progress sync protocol under `/kosync`, so e-readers running KOReader keep their place with a Books account, and with the Books apps for books this library holds. See "KOReader progress sync" in [api.md](api.md). |
+| `METADATA_LOOKUP` | off | `openlibrary` fills in missing descriptions and covers from Open Library. This sends titles and authors to openlibrary.org; see [Online metadata lookup](#online-metadata-lookup). |
 | `PAIR_FORMATS` | `true` | After each scan, join an ebook and its audiobook that sit in different folders under slightly different titles into one title. See [Library layout](#library-layout). |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
@@ -94,6 +95,37 @@ as a fallback.
   misses can be joined the same way. `PAIR_FORMATS=false` turns this off.
 - A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
   no embedded cover.
+
+### Online metadata lookup
+
+Off by default: out of the box the server talks to nobody. With
+`METADATA_LOOKUP=openlibrary`, books that have no description or no cover
+after a scan are looked up at [Open Library](https://openlibrary.org), a free
+catalogue run by the Internet Archive.
+
+- What is sent: the main title and first author of each such book, one
+  request at a time and at most about one book a second, from the server's
+  own address. No account names, no reading activity, nothing about books
+  that are already complete.
+- A result is taken only when its main title is the same and it shares an
+  author, compared as for matching ebooks with audiobooks above. A book
+  without an author is never looked up, and a book Open Library does not
+  know is tried again after 30 days.
+- Only blanks are filled. Descriptions and covers in the files or in
+  metadata files beside them always win, titles, authors and series are
+  never changed, and titles you corrected by hand are left alone (the admin
+  API can still look one up on request, see "Looking a work up online" in
+  [api.md](api.md)).
+- Covers are stored in the config folder with the others, so they need no
+  network afterwards; if that folder is lost and the database restored from
+  a backup, they are fetched again. Series are not filled in: Open Library
+  rarely records them.
+- `OPENLIBRARY_URL` and `OPENLIBRARY_COVERS_URL` point the lookup at a
+  mirror (defaults `https://openlibrary.org` and
+  `https://covers.openlibrary.org`).
+
+This was built and tested against a stand-in for Open Library, following
+its published API; it has not yet been run against the live service.
 
 ### Metadata files beside a book
 

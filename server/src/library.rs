@@ -780,6 +780,39 @@ async fn patch_work(
     Ok(Json(load_work(&state, &id).await?))
 }
 
+#[derive(Serialize)]
+struct LookupOut {
+    #[serde(flatten)]
+    outcome: crate::enrich::Outcome,
+    work: WorkOut,
+}
+
+/// Look one work up in the online catalogue now (administrators), also if
+/// it was tried before or was corrected by hand. Only blanks are filled.
+async fn look_up_work(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<LookupOut>> {
+    if !state.config.metadata_lookup {
+        return Err(ApiError::bad_request(
+            "metadata lookup is off; set METADATA_LOOKUP=openlibrary",
+        ));
+    }
+    load_work(&state, &id).await?;
+    let outcome = crate::enrich::look_up(&state, &id).await.map_err(|e| {
+        tracing::warn!("metadata lookup failed: {e:#}");
+        ApiError::Unavailable("the online catalogue could not be reached".into())
+    })?;
+    if outcome.description || outcome.cover {
+        crate::enrich::announce(&state).await?;
+    }
+    Ok(Json(LookupOut {
+        outcome,
+        work: load_work(&state, &id).await?,
+    }))
+}
+
 #[derive(Deserialize)]
 struct MoveIn {
     /// The work to join; `null` gives the edition a work of its own.
@@ -912,6 +945,7 @@ pub fn routes() -> Router<AppState> {
             axum::routing::put(move_edition).delete(unpin_edition),
         )
         .route("/works/{id}/cover", get(work_cover))
+        .route("/works/{id}/lookup", axum::routing::post(look_up_work))
         .route("/editions/{id}", get(get_edition))
         .route("/editions/{id}/cover", get(edition_cover))
         .route("/editions/{id}/file", get(edition_file))

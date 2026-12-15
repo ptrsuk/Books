@@ -1,20 +1,24 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { EditionKind, Work } from "../api/types";
+import type { BookStatus, EditionKind, Work } from "../api/types";
 import { useKept } from "../offline";
 import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
-import { useAllProgress, useCollections } from "../sync";
+import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
 import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
 import { ShelfBar } from "./Shelves";
+import { STATUS_LABEL, standingOf } from "./standing";
 import { openEdition, WorkSheet } from "./WorkSheet";
 
 type Filter = "all" | "read" | "audio" | "kept";
 type Sort = "title" | "author" | "added" | "recent";
 
-const view = persistentStore<{ filter: Filter; sort: Sort }>("books.library.view", {
+/** A reading list to show, or everything. */
+type List = BookStatus | "any";
+
+const view = persistentStore<{ filter: Filter; sort: Sort; list?: List }>("books.library.view", {
   filter: "all",
   sort: "title",
 });
@@ -38,7 +42,8 @@ const lastName = (work: Work) => (work.authors[0] ?? "￿").split(" ").pop()!.to
 export function Library({ openWorkId }: { openWorkId: string | null }) {
   const library = useLibrary();
   const progress = useAllProgress();
-  const { filter, sort } = useStore(view);
+  const { filter, sort, list: readingList = "any" } = useStore(view);
+  const states = useBookStates();
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.trim().toLowerCase());
 
@@ -51,6 +56,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
     const list = library.works.filter((work) => {
       if (onShelf && !onShelf.has(work.id)) return false;
       if (!matches(work, filter, kept)) return false;
+      if (readingList !== "any" && standingOf(work, progress, states).status !== readingList) return false;
       if (!search) return true;
       return [work.title, work.series ?? "", ...work.authors].some((text) =>
         text.toLowerCase().includes(search),
@@ -65,7 +71,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         a.sort_title.localeCompare(b.sort_title),
     };
     return list.sort(by[sort]);
-  }, [library.works, filter, sort, search, progress, kept, shelf]);
+  }, [library.works, filter, sort, search, progress, kept, shelf, readingList, states]);
 
   // What is under way, most recent first.
   const continuing = useMemo(() => {
@@ -74,8 +80,12 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       .sort((a, b) => b.updated_at - a.updated_at)
       .map((row) => ({ row, found: findEdition(library.works, row.edition_id) }))
       .filter((entry) => entry.found !== null)
+      // Not the books given up, or finished in another edition or by hand.
+      .filter((entry) => standingOf(entry.found!.work, progress, states).status === "reading")
+      // One card for a book, for the edition last used.
+      .filter((entry, index, all) => all.findIndex((other) => other.found!.work.id === entry.found!.work.id) === index)
       .slice(0, 12);
-  }, [progress, library.works]);
+  }, [progress, library.works, states]);
 
   // "/" goes to the search box, as it does on most sites.
   const searchBox = useRef<HTMLInputElement>(null);
@@ -162,6 +172,19 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           <span className="count">
             {shown.length} {shown.length === 1 ? "title" : "titles"}
           </span>
+          <select
+            className="select"
+            aria-label="Reading list"
+            value={readingList}
+            onChange={(e) => view.set((v) => ({ ...v, list: e.target.value as List }))}
+          >
+            <option value="any">Any list</option>
+            {(Object.keys(STATUS_LABEL) as BookStatus[]).map((status) => (
+              <option key={status} value={status}>
+                {STATUS_LABEL[status]}
+              </option>
+            ))}
+          </select>
           <select
             className="select"
             aria-label="Sort by"

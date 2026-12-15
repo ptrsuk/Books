@@ -1,5 +1,5 @@
 import { ApiError, type Api } from "../api/client";
-import type { Annotation, Collection, LocatorJson, ProgressRow, PushResult, SessionRow } from "../api/types";
+import type { Annotation, BookState, Collection, LocatorJson, ProgressRow, PushResult, SessionRow } from "../api/types";
 import { Store } from "../store";
 import { decide } from "./merge";
 
@@ -19,6 +19,9 @@ interface Saved {
   /** The user's shelves by id, deleted ones included. */
   collections: Record<string, Collection>;
   collectionQueue: Record<string, Collection>;
+  /** What the user says of each book (shelf, rating), by work. */
+  states: Record<string, BookState>;
+  stateQueue: Record<string, BookState>;
   /** Reading and listening sessions not yet accepted by the server, by id. */
   sessionQueue: Record<string, SessionRow>;
   /** The last sequence number pulled. */
@@ -34,6 +37,8 @@ const EMPTY: Saved = {
   collections: {},
   collectionQueue: {},
   sessionQueue: {},
+  states: {},
+  stateQueue: {},
   seq: 0,
   libraryVersion: 0,
 };
@@ -50,6 +55,7 @@ export class SyncEngine {
   readonly progress: Store<Record<string, ProgressRow>>;
   readonly annotations: Store<Record<string, Annotation>>;
   readonly collections: Store<Record<string, Collection>>;
+  readonly states: Store<Record<string, BookState>>;
   readonly status = new Store<SyncStatus>("idle");
   readonly libraryVersion: Store<number>;
 
@@ -72,6 +78,7 @@ export class SyncEngine {
     this.progress = new Store(this.saved.progress);
     this.annotations = new Store(this.saved.annotations);
     this.collections = new Store(this.saved.collections);
+    this.states = new Store(this.saved.states);
     this.libraryVersion = new Store(this.saved.libraryVersion);
   }
 
@@ -114,13 +121,15 @@ export class SyncEngine {
     const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
     const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
     const sessions = Object.values(this.saved.sessionQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length + shelves.length + sessions.length === 0) return;
+    const states = Object.values(this.saved.stateQueue).slice(0, PUSH_LIMIT);
+    if (rows.length + notes.length + shelves.length + sessions.length + states.length === 0) return;
     window.clearTimeout(this.pushTimer);
-    this.api.push(rows, notes, shelves, sessions, true).then(
+    this.api.push(rows, notes, shelves, sessions, states, true).then(
       (response) => {
         this.settle(rows, response.progress, notes, response.annotations ?? []);
         this.settleCollections(shelves, response.collections ?? []);
         this.settleSessions(sessions);
+        this.settleStates(states, response.states);
       },
       () => {},
     );
@@ -185,6 +194,19 @@ export class SyncEngine {
   }
 
   /**
+   * Says where a book stands (want to read, finished by hand, given up) or
+   * rates it. The whole row is sent each time, so pass every field.
+   */
+  saveState(state: Omit<BookState, "updated_at">) {
+    const previous = this.saved.states[state.work_id];
+    const row: BookState = { ...state, updated_at: Math.max(Date.now(), (previous?.updated_at ?? 0) + 1) };
+    this.saved.states = { ...this.saved.states, [row.work_id]: row };
+    this.saved.stateQueue = { ...this.saved.stateQueue, [row.work_id]: row };
+    this.commit();
+    this.schedulePush();
+  }
+
+  /**
    * Queues a reading or listening session. The same session is saved again
    * as it grows; only its newest state is sent.
    */
@@ -228,13 +250,15 @@ export class SyncEngine {
     const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
     const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
     const sessions = Object.values(this.saved.sessionQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length + shelves.length + sessions.length === 0) return;
+    const states = Object.values(this.saved.stateQueue).slice(0, PUSH_LIMIT);
+    if (rows.length + notes.length + shelves.length + sessions.length + states.length === 0) return;
     this.status.set("syncing");
     try {
-      const response = await this.api.push(rows, notes, shelves, sessions);
+      const response = await this.api.push(rows, notes, shelves, sessions, states);
       this.settle(rows, response.progress, notes, response.annotations ?? []);
       this.settleCollections(shelves, response.collections ?? []);
       this.settleSessions(sessions);
+      this.settleStates(states, response.states);
       this.status.set("idle");
     } catch (error) {
       this.failed(error);
@@ -311,6 +335,23 @@ export class SyncEngine {
     this.commit();
   }
 
+  /** A server older than book states answers nothing for them; they wait in the queue for a newer one. */
+  private settleStates(sent: BookState[], results: PushResult<BookState>[] | undefined) {
+    if (sent.length === 0 || !results) return;
+    const queue = { ...this.saved.stateQueue };
+    const states = { ...this.saved.states };
+    for (const result of results) {
+      const pushed = sent.find((row) => row.work_id === result.id);
+      if (pushed && queue[result.id]?.updated_at === pushed.updated_at) delete queue[result.id];
+      if (result.status !== "stale" || !result.current) continue;
+      const local = states[result.id];
+      if (!local || result.current.updated_at >= local.updated_at) states[result.id] = result.current;
+    }
+    this.saved.stateQueue = queue;
+    this.saved.states = states;
+    this.commit();
+  }
+
   pull(): Promise<void> {
     this.pulling ??= this.doPull().finally(() => {
       this.pulling = null;
@@ -346,6 +387,12 @@ export class SyncEngine {
           if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") collections[row.id] = row;
         }
         this.saved.collections = collections;
+        const states = { ...this.saved.states };
+        for (const row of page.states ?? []) {
+          const local = states[row.work_id];
+          if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") states[row.work_id] = row;
+        }
+        this.saved.states = states;
         this.saved.seq = Math.max(this.saved.seq, page.seq);
         this.saved.libraryVersion = page.library_version;
         this.commit();
@@ -372,6 +419,7 @@ export class SyncEngine {
     this.progress.set(this.saved.progress);
     this.annotations.set(this.saved.annotations);
     this.collections.set(this.saved.collections);
+    this.states.set(this.saved.states);
     this.libraryVersion.set(this.saved.libraryVersion);
     try {
       localStorage.setItem(this.storageKey, JSON.stringify(this.saved));
@@ -434,7 +482,8 @@ function load(key: string): Saved {
       const saved = JSON.parse(raw) as Partial<Saved>;
       // Data saved before annotations were kept here: pull again from the
       // start so highlights made earlier on other devices arrive.
-      if (!saved.annotations || !saved.collections) saved.seq = 0;
+      // The same for what was said about books before this browser kept that.
+      if (!saved.annotations || !saved.collections || !saved.states) saved.seq = 0;
       return { ...EMPTY, ...saved };
     }
   } catch {

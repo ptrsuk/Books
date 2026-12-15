@@ -145,6 +145,18 @@ export interface Collection {
   device_id?: string | null;
 }
 
+export type BookStatus = "want" | "reading" | "finished" | "dropped";
+
+/** What a person says about a book as a whole; one per work. */
+export interface BookState {
+  work_id: string;
+  status: BookStatus | null;
+  /** 0.5 to 5 in half stars. */
+  rating: number | null;
+  finished_at?: number | null;
+  updated_at: number;
+}
+
 /** One unbroken stretch of reading or listening on one device. */
 export interface SessionRow {
   /** A UUID made up by the device. */
@@ -201,12 +213,15 @@ export interface PushResponse {
   collections?: PushResult<Collection>[];
   /** Missing from servers older than reading stats. */
   sessions?: PushResult<SessionRow>[];
+  /** Missing from servers older than book states. */
+  states?: PushResult<BookState>[];
 }
 
 export interface PullResponse {
   progress: ProgressRow[];
   annotations?: Annotation[];
   collections?: Collection[];
+  states?: BookState[];
   seq: number;
   has_more: boolean;
   library_version: number;

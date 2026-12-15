@@ -209,5 +209,23 @@ pub fn build_app(state: AppState) -> Router {
         }
         outer
     };
-    app.layer(TraceLayer::new_for_http())
+    app.layer(SetResponseHeaderLayer::if_not_present(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    ))
+    // Addresses of covers and audio may carry a token (`?access_token=`), so
+    // they must never be passed on to other sites, nor written to the log.
+    .layer(SetResponseHeaderLayer::if_not_present(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    ))
+    .layer(
+        TraceLayer::new_for_http().make_span_with(|request: &Request| {
+            tracing::debug_span!(
+                "request",
+                method = %request.method(),
+                path = %request.uri().path(),
+            )
+        }),
+    )
 }

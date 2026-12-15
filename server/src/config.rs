@@ -42,6 +42,9 @@ pub struct Config {
     /// Accept uploads into the first library folder. `UPLOADS_ENABLED`,
     /// default false; the folder must be writable.
     pub uploads_enabled: bool,
+    /// Largest file an upload may be, in bytes. `UPLOAD_MAX_MB`, default
+    /// 8192 (8 GB); 0 means no limit.
+    pub upload_max_bytes: Option<u64>,
     /// Serve the Audiobookshelf-compatible progress API under `/abs`.
     /// `ABS_COMPAT`, off by default.
     pub abs_compat: bool,
@@ -227,6 +230,13 @@ impl Config {
                 None => 7,
             },
             uploads_enabled: bool_var("UPLOADS_ENABLED", false)?,
+            upload_max_bytes: match var("UPLOAD_MAX_MB") {
+                Some(v) => {
+                    let mb: u64 = v.parse().context("UPLOAD_MAX_MB must be a number")?;
+                    (mb > 0).then(|| mb.saturating_mul(1_048_576))
+                }
+                None => Some(8192 * 1_048_576),
+            },
             abs_compat: bool_var("ABS_COMPAT", false)?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
@@ -258,6 +268,7 @@ impl Config {
             watch_library: false,
             backup_keep: 0,
             uploads_enabled: false,
+            upload_max_bytes: Some(8192 * 1_048_576),
             abs_compat: false,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.

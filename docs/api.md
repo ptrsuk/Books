@@ -18,7 +18,8 @@ Where a browser cannot set that header (the requests made by `<img>`,
 requests may carry the token as an `access_token` query parameter instead:
 `/api/editions/{id}/tracks/0?access_token=bks_...`. Requests that change
 anything always need the header. Prefer the header wherever it can be set,
-since URLs end up in logs and browser history.
+since URLs end up in logs and browser history. The server itself keeps the
+query out of its own log and sends `Referrer-Policy: no-referrer`.
 
 **Other origins.** A page served from somewhere other than the server may call
 the API only if its origin is listed in the server's `CORS_ORIGINS` setting.
@@ -334,6 +335,8 @@ scan starts shortly after.
 - `409` if the file exists; add `&overwrite=true` to replace it.
 - `400` for paths that are absolute, contain `..` or hidden names, or have
   another file type. `403` if uploads are off or the library is read-only.
+- `413` (`too_large`) if the file is bigger than the server's `UPLOAD_MAX_MB`
+  (8 GB unless changed).
 
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",

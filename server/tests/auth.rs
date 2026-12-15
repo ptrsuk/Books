@@ -378,3 +378,33 @@ async fn base_path_prefixes_every_route() {
     let root = server.call(Method::GET, "/api/health", None, None).await;
     assert_eq!(root.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn responses_tell_browsers_not_to_guess_types_or_leak_addresses() {
+    let server = TestServer::new().await;
+    for path in ["/api/health", "/api/me", "/admin/", "/nowhere"] {
+        let reply = server.call(Method::GET, path, None, None).await;
+        assert_eq!(reply.headers["x-content-type-options"], "nosniff", "{path}");
+        assert_eq!(reply.headers["referrer-policy"], "no-referrer", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn device_names_are_kept_short_and_printable() {
+    let server = TestServer::new().await;
+    server.setup_admin().await;
+    let long = format!("Phone\u{7}\n{}", "x".repeat(500));
+    let token = server.login("admin", "correct horse", &long).await;
+    let devices = server.get("/api/devices", &token).await.json();
+    let name = devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["current"] == true)
+        .unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(name.chars().count(), 100);
+    assert!(name.starts_with("Phonexxx"));
+}

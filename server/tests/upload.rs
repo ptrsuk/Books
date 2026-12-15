@@ -141,3 +141,42 @@ async fn uploads_cannot_escape_the_library_or_bring_odd_files() {
         .await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn uploads_over_the_limit_are_refused_and_leave_nothing_behind() {
+    let server = TestServer::with_config(|c| {
+        c.uploads_enabled = true;
+        c.upload_max_bytes = Some(1000);
+    })
+    .await;
+    let admin = server.setup_admin().await;
+    let reply = server
+        .send(upload(&admin, "Big/big.epub", vec![0u8; 5000]))
+        .await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(reply.json()["error"]["code"], "too_large");
+    let left: Vec<_> = fs::read_dir(server.library().join("Big"))
+        .map(|entries| entries.flatten().collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+
+    let small = server
+        .send(upload(&admin, "Big/small.epub", vec![1u8; 900]))
+        .await;
+    assert_eq!(small.status, StatusCode::CREATED);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_in_the_library_cannot_lead_an_upload_outside() {
+    let server = TestServer::with_config(|c| c.uploads_enabled = true).await;
+    let admin = server.setup_admin().await;
+    let outside = server.dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, server.library().join("Shortcut")).unwrap();
+    let reply = server
+        .send(upload(&admin, "Shortcut/book.epub", b"data".to_vec()))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}

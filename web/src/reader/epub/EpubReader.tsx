@@ -26,6 +26,7 @@ import {
 } from "../annotations";
 import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { installFontsInFrame } from "../fonts";
+import { readingActivity } from "../../stats";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
@@ -146,6 +147,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const turn = useCallback((direction: 1 | -1) => {
     const nav = navigator.current;
     if (!nav) return;
+    readingActivity();
     if (direction > 0) nav.goForward(false, () => {});
     else nav.goBackward(false, () => {});
     setChrome(false);
@@ -259,6 +261,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       },
       positionChanged: (next) => {
         if (!alive) return;
+        readingActivity();
         setLocator(next);
         // Arriving somewhere another device sent us is not news to send back.
         if (!opened || adopting.current) return;
@@ -274,10 +277,13 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       // Readium watches which heading is on screen, which is what tells
       // sections apart when a whole book is a single file.
       timelineItemChanged: (item) => alive && setSection(item?.references[0] ?? null),
-      tap: (event) => pageTap(event),
-      click: (event) => pageTap(event),
+      tap: (event) => (readingActivity(), pageTap(event)),
+      click: (event) => (readingActivity(), pageTap(event)),
       miscPointer: () => setChrome((shown) => !shown),
-      scroll: () => setChrome(false),
+      scroll: () => {
+        readingActivity();
+        setChrome(false);
+      },
       handleLocator: (target) => {
         // Links that leave the book open in a new tab.
         if (/^(https?:|mailto:|tel:)/i.test(target.href)) window.open(target.href, "_blank", "noopener");

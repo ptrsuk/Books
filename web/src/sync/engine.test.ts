@@ -276,4 +276,25 @@ describe("SyncEngine", () => {
     expect(engine.collections.get().c?.work_ids).toEqual(["mine"]);
     expect(engine.collections.get().d?.name).toBe("Favourites");
   });
+
+  it("sends a session's newest state once, also to a server that knows nothing of sessions", async () => {
+    const api = fakeApi();
+    const engine = new SyncEngine(api, "device", "test.sessions");
+    const row = {
+      id: "s1",
+      edition_id: "book",
+      kind: "read" as const,
+      started_at: 1,
+      duration_ms: 60_000,
+      day: "2026-12-15",
+      updated_at: 10,
+      deleted: false,
+    };
+    engine.saveSession(row);
+    engine.saveSession({ ...row, duration_ms: 120_000, updated_at: 20 });
+    await engine.push();
+    expect(api.push.mock.calls[0]![3]).toEqual([{ ...row, duration_ms: 120_000, updated_at: 20 }]);
+    await engine.push();
+    expect(api.push).toHaveBeenCalledTimes(1);
+  });
 });

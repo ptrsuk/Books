@@ -3,6 +3,7 @@ import { cachedWorks, findEdition, formatClock } from "../library/data";
 import { getOffline } from "../offline";
 import { getApi } from "../session";
 import { persistentStore, Store, useStore } from "../store";
+import { listeningChanged } from "../stats";
 import { getSync } from "../sync";
 import { dismissToastsWithKey, showToast } from "../ui/toasts";
 
@@ -350,6 +351,7 @@ export function stopPlayer() {
   if (state.get().edition) save(true);
   stopRemote?.();
   stopRemote = null;
+  listeningChanged(null);
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
@@ -415,12 +417,14 @@ audio.addEventListener("timeupdate", () => {
 
 audio.addEventListener("play", () => {
   patch({ playing: true });
+  listeningChanged(state.get().edition?.id ?? null);
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
 });
 audio.addEventListener("pause", () => {
   // Moving to the next file pauses for a moment; that is not the user pausing.
   if (audio.ended) return;
   patch({ playing: false, buffering: false });
+  listeningChanged(null);
   save(true);
   void getSync().push();
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
@@ -438,6 +442,7 @@ audio.addEventListener("ended", () => {
     return;
   }
   patch({ playing: false, positionMs: current.durationMs });
+  listeningChanged(null);
   save(true, true);
   void getSync().push();
 });
@@ -500,4 +505,10 @@ function updateMediaSession() {
 
 window.addEventListener("pagehide", () => {
   if (state.get().edition) save(true);
+  if (state.get().playing) {
+    // Hand over the time listened so far; playing may go on in the background.
+    listeningChanged(null);
+    listeningChanged(state.get().edition?.id ?? null);
+    getSync().leave();
+  }
 });

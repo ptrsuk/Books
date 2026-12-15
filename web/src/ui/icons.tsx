@@ -51,6 +51,12 @@ export const TextIcon = (p: P) => (
     <path d="m14 18 3-7.5h.8l3 7.5M15.1 15.6h4.6" />
   </Icon>
 );
+/** Bars: the reading stats button. */
+export const ChartIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 20v-7M12 20V5M19 20v-10" />
+  </Icon>
+);
 /** Sliders: the settings button. */
 export const GearIcon = (p: P) => (
   <Icon {...p}>

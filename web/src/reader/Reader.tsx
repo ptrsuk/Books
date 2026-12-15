@@ -6,6 +6,7 @@ import { cachedWorks, findEdition } from "../library/data";
 import { getOffline } from "../offline";
 import { goBack } from "../router";
 import { getApi } from "../session";
+import { useReadingSession } from "../stats";
 import { getSync } from "../sync";
 import { openEpub, type OpenBook } from "./epub/book";
 import { EpubReader } from "./epub/EpubReader";
@@ -111,12 +112,26 @@ export default function Reader({ editionId }: { editionId: string }) {
       </div>
     );
   }
-  return loaded.kind === "epub" ? (
-    <EpubReader work={loaded.work} edition={loaded.edition} book={loaded.book}
-      start={loaded.start}
-      startAt={loaded.startAt}
-    />
-  ) : (
-    <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} data={loaded.data} />
+  return (
+    <>
+      <ReadingClock editionId={editionId} />
+      {loaded.kind === "epub" ? (
+        <EpubReader
+          work={loaded.work}
+          edition={loaded.edition}
+          book={loaded.book}
+          start={loaded.start}
+          startAt={loaded.startAt}
+        />
+      ) : (
+        <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} data={loaded.data} />
+      )}
+    </>
   );
+}
+
+/** Counts the time the open book is being read, for the reading stats. */
+function ReadingClock({ editionId }: { editionId: string }) {
+  useReadingSession(editionId);
+  return null;
 }

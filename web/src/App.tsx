@@ -7,6 +7,7 @@ import { stopPlayer } from "./player/player";
 import { useRoute } from "./router";
 import { useSession } from "./session";
 import { Settings } from "./settings/Settings";
+import { Stats } from "./stats/Stats";
 import { getSync, stopSync } from "./sync";
 import { Toasts } from "./ui/toasts";
 
@@ -55,6 +56,8 @@ export function App() {
         </Suspense>
       ) : route.name === "settings" ? (
         <Settings />
+      ) : route.name === "stats" ? (
+        <Stats />
       ) : (
         <Library openWorkId={route.name === "work" ? route.workId : null} />
       )}

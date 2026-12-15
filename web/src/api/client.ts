@@ -7,6 +7,9 @@ import type {
   ProgressRow,
   PullResponse,
   PushResponse,
+  ReadingStats,
+  SessionRow,
+  WorkStats,
   ScanStatus,
   ServerInfo,
   User,
@@ -158,8 +161,13 @@ export class Api {
     progress: ProgressRow[],
     annotations: Annotation[] = [],
     collections: Collection[] = [],
+    sessions: SessionRow[] = [],
     keepalive = false,
-  ) => this.request<PushResponse>("POST", "/sync/push", { progress, annotations, collections }, { keepalive });
+  ) =>
+    this.request<PushResponse>("POST", "/sync/push", { progress, annotations, collections, sessions }, { keepalive });
+  stats = (from: string, today: string) =>
+    this.request<ReadingStats>("GET", `/stats?from=${from}&to=${today}&today=${today}`);
+  workStats = (workId: string) => this.request<WorkStats>("GET", `/works/${workId}/stats`);
   pull = (since: number) => this.request<PullResponse>("GET", `/sync/pull?since=${since}`);
 
   coverUrl(work: Work, thumb = true): string | null {

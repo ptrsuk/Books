@@ -6,7 +6,8 @@ its audiobook. This page says how that map is made, what it looks like, how
 well it works, and which approaches were looked at.
 
 Status: the server side is complete and has been run end to end on a real
-recording. The apps do not offer the switch yet.
+recording. The web reader uses the maps to switch between reading and
+listening.
 
 ## Setting it up
 

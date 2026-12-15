@@ -3,10 +3,11 @@ import type { EditionKind, Work } from "../api/types";
 import { useKept } from "../offline";
 import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
-import { useAllProgress } from "../sync";
+import { useAllProgress, useCollections } from "../sync";
 import { BookIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
+import { ShelfBar } from "./Shelves";
 import { openEdition, WorkSheet } from "./WorkSheet";
 
 type Filter = "all" | "read" | "audio" | "kept";
@@ -41,8 +42,13 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
   const search = useDeferredValue(query.trim().toLowerCase());
 
   const kept = useKept();
+  const collections = useCollections();
+  const [shelfId, setShelfId] = useState<string | null>(null);
+  const shelf = collections.find((collection) => collection.id === shelfId) ?? null;
   const shown = useMemo(() => {
+    const onShelf = shelf ? new Set(shelf.work_ids) : null;
     const list = library.works.filter((work) => {
+      if (onShelf && !onShelf.has(work.id)) return false;
       if (!matches(work, filter, kept)) return false;
       if (!search) return true;
       return [work.title, work.series ?? "", ...work.authors].some((text) =>
@@ -58,7 +64,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         a.sort_title.localeCompare(b.sort_title),
     };
     return list.sort(by[sort]);
-  }, [library.works, filter, sort, search, progress, kept]);
+  }, [library.works, filter, sort, search, progress, kept, shelf]);
 
   // What is under way, most recent first.
   const continuing = useMemo(() => {
@@ -121,6 +127,8 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </section>
         )}
 
+        <ShelfBar selected={shelf} onSelect={setShelfId} />
+
         <div className="toolbar">
           <div className="segmented" role="group" aria-label="Show">
             {FILTERS.map((option) => (
@@ -163,11 +171,19 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </div>
         ) : shown.length === 0 ? (
           <div className="empty">
-            <h2>{library.works.length === 0 ? "Your library is empty" : "Nothing matches"}</h2>
+            <h2>
+              {library.works.length === 0
+                ? "Your library is empty"
+                : shelf && shelf.work_ids.length === 0
+                  ? "This collection is empty"
+                  : "Nothing matches"}
+            </h2>
             <p>
               {library.works.length === 0
                 ? "Add EPUB, PDF or audiobook files to the server's library folder and they will appear here."
-                : "Try a different search or filter."}
+                : shelf && shelf.work_ids.length === 0
+                  ? "Open a title and add it to this collection from its page."
+                  : "Try a different search or filter."}
             </p>
           </div>
         ) : (

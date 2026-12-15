@@ -7,6 +7,7 @@ import { BookIcon, CheckIcon, CloseIcon, DownloadIcon, HeadphonesIcon } from "..
 import { showToast } from "../ui/toasts";
 import { Cover } from "./Cover";
 import { formatDuration, formatSize, kindLabel } from "./data";
+import { WorkShelves } from "./Shelves";
 
 export function openEdition(edition: Edition) {
   navigate({ name: edition.kind === "audio" ? "listen" : "read", editionId: edition.id });
@@ -152,6 +153,7 @@ export function WorkSheet({ work }: { work: Work }) {
             </div>
           </div>
         </div>
+        <WorkShelves work={work} />
         {work.description && <p className="description">{stripTags(work.description)}</p>}
       </div>
     </div>

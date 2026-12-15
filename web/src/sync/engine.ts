@@ -1,5 +1,5 @@
 import { ApiError, type Api } from "../api/client";
-import type { Annotation, LocatorJson, ProgressRow, PushResult } from "../api/types";
+import type { Annotation, Collection, LocatorJson, ProgressRow, PushResult } from "../api/types";
 import { Store } from "../store";
 import { decide } from "./merge";
 
@@ -16,6 +16,9 @@ interface Saved {
   annotations: Record<string, Annotation>;
   /** Annotation changes not yet accepted by the server, by id. */
   annotationQueue: Record<string, Annotation>;
+  /** The user's shelves by id, deleted ones included. */
+  collections: Record<string, Collection>;
+  collectionQueue: Record<string, Collection>;
   /** The last sequence number pulled. */
   seq: number;
   libraryVersion: number;
@@ -26,6 +29,8 @@ const EMPTY: Saved = {
   queue: {},
   annotations: {},
   annotationQueue: {},
+  collections: {},
+  collectionQueue: {},
   seq: 0,
   libraryVersion: 0,
 };
@@ -41,6 +46,7 @@ const PUSH_LIMIT = 2000;
 export class SyncEngine {
   readonly progress: Store<Record<string, ProgressRow>>;
   readonly annotations: Store<Record<string, Annotation>>;
+  readonly collections: Store<Record<string, Collection>>;
   readonly status = new Store<SyncStatus>("idle");
   readonly libraryVersion: Store<number>;
 
@@ -62,6 +68,7 @@ export class SyncEngine {
     this.saved = load(storageKey);
     this.progress = new Store(this.saved.progress);
     this.annotations = new Store(this.saved.annotations);
+    this.collections = new Store(this.saved.collections);
     this.libraryVersion = new Store(this.saved.libraryVersion);
   }
 
@@ -100,10 +107,14 @@ export class SyncEngine {
   private onLeave = () => {
     const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
     const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length === 0) return;
+    const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
+    if (rows.length + notes.length + shelves.length === 0) return;
     window.clearTimeout(this.pushTimer);
-    this.api.push(rows, notes, true).then(
-      (response) => this.settle(rows, response.progress, notes, response.annotations ?? []),
+    this.api.push(rows, notes, shelves, true).then(
+      (response) => {
+        this.settle(rows, response.progress, notes, response.annotations ?? []);
+        this.settleCollections(shelves, response.collections ?? []);
+      },
       () => {},
     );
   };
@@ -149,6 +160,23 @@ export class SyncEngine {
     this.schedulePush();
   }
 
+  /**
+   * Creates or changes a shelf, and queues it. The whole shelf is sent each
+   * time, members included. Pass `deleted: true` to remove it everywhere.
+   */
+  saveCollection(collection: Omit<Collection, "updated_at" | "device_id" | "server_updated_at">) {
+    const previous = this.saved.collections[collection.id];
+    const row: Collection = {
+      ...collection,
+      updated_at: Math.max(Date.now(), (previous?.updated_at ?? 0) + 1),
+      device_id: this.deviceId,
+    };
+    this.saved.collections = { ...this.saved.collections, [row.id]: row };
+    this.saved.collectionQueue = { ...this.saved.collectionQueue, [row.id]: row };
+    this.commit();
+    this.schedulePush();
+  }
+
   /** Calls `listener` when another device moves this edition's position. */
   onRemote(editionId: string, listener: RemoteListener): () => void {
     let set = this.remoteListeners.get(editionId);
@@ -181,11 +209,13 @@ export class SyncEngine {
     window.clearTimeout(this.pushTimer);
     const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
     const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length === 0) return;
+    const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
+    if (rows.length + notes.length + shelves.length === 0) return;
     this.status.set("syncing");
     try {
-      const response = await this.api.push(rows, notes);
+      const response = await this.api.push(rows, notes, shelves);
       this.settle(rows, response.progress, notes, response.annotations ?? []);
+      this.settleCollections(shelves, response.collections ?? []);
       this.status.set("idle");
     } catch (error) {
       this.failed(error);
@@ -234,6 +264,21 @@ export class SyncEngine {
     for (const row of remote) this.announce(row);
   }
 
+  private settleCollections(sent: Collection[], results: PushResult<Collection>[]) {
+    const queue = { ...this.saved.collectionQueue };
+    const collections = { ...this.saved.collections };
+    for (const result of results) {
+      const pushed = sent.find((row) => row.id === result.id);
+      if (pushed && queue[result.id]?.updated_at === pushed.updated_at) delete queue[result.id];
+      if (result.status !== "stale" || !result.current) continue;
+      const local = collections[result.id];
+      if (!local || result.current.updated_at >= local.updated_at) collections[result.id] = result.current;
+    }
+    this.saved.collectionQueue = queue;
+    this.saved.collections = collections;
+    this.commit();
+  }
+
   pull(): Promise<void> {
     this.pulling ??= this.doPull().finally(() => {
       this.pulling = null;
@@ -263,6 +308,12 @@ export class SyncEngine {
           }
         }
         this.saved.annotations = annotations;
+        const collections = { ...this.saved.collections };
+        for (const row of page.collections ?? []) {
+          const local = collections[row.id];
+          if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") collections[row.id] = row;
+        }
+        this.saved.collections = collections;
         this.saved.seq = Math.max(this.saved.seq, page.seq);
         this.saved.libraryVersion = page.library_version;
         this.commit();
@@ -288,6 +339,7 @@ export class SyncEngine {
   private commit() {
     this.progress.set(this.saved.progress);
     this.annotations.set(this.saved.annotations);
+    this.collections.set(this.saved.collections);
     this.libraryVersion.set(this.saved.libraryVersion);
     try {
       localStorage.setItem(this.storageKey, JSON.stringify(this.saved));
@@ -350,7 +402,7 @@ function load(key: string): Saved {
       const saved = JSON.parse(raw) as Partial<Saved>;
       // Data saved before annotations were kept here: pull again from the
       // start so highlights made earlier on other devices arrive.
-      if (!saved.annotations) saved.seq = 0;
+      if (!saved.annotations || !saved.collections) saved.seq = 0;
       return { ...EMPTY, ...saved };
     }
   } catch {

@@ -261,7 +261,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
                     self.editing = row
                 }
-                let pageTurns = DirectionalNavigationAdapter(animatedTransition: true)
+                let pageTurns = DirectionalNavigationAdapter(animatedTransition: settings.animatePageTurns)
                 pageTurns.bind(to: made)
                 self.pageTurns = pageTurns
                 epub = made
@@ -595,44 +595,53 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     // MARK: Typography
 
     private func preferences() -> EPUBPreferences {
-        let theme: ReadiumNavigator.Theme
-        switch settings.theme {
-        case .auto: theme = systemIsDark ? .dark : .light
-        case .light: theme = .light
-        case .sepia: theme = .sepia
-        case .dark: theme = .dark
+        // The base theme styles links and selections; the two colours set the page and the ink.
+        let own = !settings.publisherStyles
+        let columns: ColumnCount
+        switch settings.columns {
+        case .auto: columns = .auto
+        case .one: columns = .one
+        case .two: columns = .two
         }
         return EPUBPreferences(
+            backgroundColor: settings.theme.colors.flatMap { ReadiumNavigator.Color(hex: $0.page) },
+            columnCount: settings.scroll ? nil : columns,
             fontFamily: settings.fontFamily.map { FontFamily(rawValue: $0) },
             fontSize: settings.fontSize,
-            lineHeight: settings.publisherStyles ? nil : settings.lineHeight,
+            fontWeight: settings.fontWeight == 1.0 ? nil : settings.fontWeight,
+            hyphens: own ? settings.hyphenate : nil,
+            letterSpacing: own && settings.letterSpacing > 0 ? settings.letterSpacing : nil,
+            lineHeight: own ? settings.lineHeight : nil,
             pageMargins: settings.pageMargins,
+            paragraphSpacing: own && settings.paragraphSpacing > 0 ? settings.paragraphSpacing : nil,
             publisherStyles: settings.publisherStyles,
             scroll: settings.scroll,
-            textAlign: settings.publisherStyles ? nil : (settings.justify ? .justify : .start),
-            theme: theme
+            textAlign: own ? (settings.justify ? .justify : .start) : nil,
+            textColor: settings.theme.colors.flatMap { ReadiumNavigator.Color(hex: $0.ink) },
+            theme: pageIsDark ? .dark : .light,
+            wordSpacing: own && settings.wordSpacing > 0 ? settings.wordSpacing : nil
         )
     }
 
     private func applySettings() {
         userTouchedControls = true
+        pageTurns?.animatedTransition = settings.animatePageTurns
         epub?.submitPreferences(preferences())
     }
 
     /// The page colour, so the area around the page matches it.
     var pageBackground: UIColor {
         if isPDF { return .secondarySystemBackground }
-        switch settings.theme {
-        case .auto: return systemIsDark ? .black : .white
-        case .light: return .white
-        case .sepia: return UIColor(red: 0.98, green: 0.957, blue: 0.91, alpha: 1)
-        case .dark: return .black
+        guard let hex = settings.theme.colors?.page, let value = UInt32(hex.dropFirst(), radix: 16) else {
+            return systemIsDark ? .black : .white
         }
+        return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
     }
 
     var pageIsDark: Bool {
         if isPDF { return systemIsDark }
-        return settings.theme == .dark || (settings.theme == .auto && systemIsDark)
+        return settings.theme.isDark || (settings.theme == .auto && systemIsDark)
     }
 
     // MARK: Saving the place

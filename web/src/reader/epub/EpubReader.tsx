@@ -10,7 +10,10 @@ import { Locator } from "@readium/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getSync, useAnnotations } from "../../sync";
-import { BookmarkIcon } from "../../ui/icons";
+import { alignmentFor, toAudio, type Alignment } from "../../align";
+import { listenFrom } from "../../player/player";
+import { navigate } from "../../router";
+import { BookmarkIcon, HeadphonesIcon } from "../../ui/icons";
 import { dismissToastsWithKey, showToast } from "../../ui/toasts";
 import {
   changeAnnotation,
@@ -22,6 +25,7 @@ import {
   type Color,
 } from "../annotations";
 import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { installFontsInFrame } from "../fonts";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
@@ -81,6 +85,27 @@ export function EpubReader({ work, edition, book, start }: Props) {
   const marking = useRef(false);
   marking.current = selected !== null || active !== undefined;
   const chapterTitleRef = useRef("");
+  /** The map to this book's audiobook, when one has been made. */
+  const [alignment, setAlignment] = useState<Alignment | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setAlignment(null);
+    void alignmentFor(edition.id).then((found) => alive && setAlignment(found));
+    return () => {
+      alive = false;
+    };
+  }, [edition.id]);
+  const listenFromHere = () => {
+    const here = navigator.current?.currentLocator;
+    if (!alignment || !here) return;
+    const at = toAudio(alignment.map, splitFragment(here.href)[0], here.locations.progression ?? 0);
+    if (at === null) {
+      showToast({ title: "No audio for this part", detail: "This part of the book is not in the audiobook." });
+      return;
+    }
+    void listenFrom(alignment.audioEditionId, at);
+    navigate({ name: "listen", editionId: alignment.audioEditionId });
+  };
   /** The timer of a tap on the page that has not been acted on yet. */
   const pendingTap = useRef(0);
 
@@ -166,6 +191,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
 
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
+        void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         frame.addEventListener("keydown", onKey);
         for (const other of frames.current) if (other.closed) frames.current.delete(other);
         frames.current.add(frame);
@@ -267,6 +293,9 @@ export function EpubReader({ work, edition, book, start }: Props) {
   // ---------------------------------------------------------- preferences
   useEffect(() => {
     if (!ready) return;
+    for (const frame of frames.current) {
+      if (!frame.closed) void installFontsInFrame(frame.document, readium.fontFamily);
+    }
     void navigator.current?.submitPreferences(new EpubPreferences(readium));
   }, [readium, ready]);
 
@@ -446,6 +475,11 @@ export function EpubReader({ work, edition, book, start }: Props) {
         onSettings={() => setPanel("settings")}
         onSearch={fixedLayout ? undefined : () => setPanel("search")}
       >
+        {alignment && (
+          <button className="icon-button" aria-label="Listen from here" title="Listen from here" onClick={listenFromHere}>
+            <HeadphonesIcon />
+          </button>
+        )}
         <button
           className="icon-button"
           aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}

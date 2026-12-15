@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../api/client";
-import type { Annotation, ProgressRow, PullResponse, PushResponse } from "../api/types";
+import type { Annotation, Collection, ProgressRow, PullResponse, PushResponse } from "../api/types";
 import { SyncEngine } from "./engine";
 
 const ME = "device-me";
@@ -9,7 +9,8 @@ const OTHER = "device-other";
 function fakeApi(overrides: Partial<Record<"push" | "pull", unknown>> = {}) {
   return {
     token: "t",
-    push: vi.fn(async (rows: ProgressRow[], notes: Annotation[] = []): Promise<PushResponse> => ({
+    push: vi.fn(async (rows: ProgressRow[], notes: Annotation[] = [], shelves: Collection[] = []): Promise<PushResponse> => ({
+      collections: shelves.map((row) => ({ id: row.id, status: "applied", current: row })),
       seq: 1,
       progress: rows.map((row) => ({ id: row.edition_id, status: "applied", current: row })),
       annotations: notes.map((row) => ({ id: row.id, status: "applied", current: row })),
@@ -238,5 +239,41 @@ describe("SyncEngine", () => {
     const engine = new SyncEngine(api, ME, "k");
     await engine.pull();
     expect(api.pull.mock.calls[0]![0]).toBe(0);
+  });
+
+  const shelf = (id: string, work_ids: string[] = []) => ({ id, name: "To read", work_ids, created_at: 1000, deleted: false });
+
+  it("queues a collection and sends the whole of it each time it changes", async () => {
+    const api = fakeApi();
+    const engine = new SyncEngine(api, ME, "k");
+    engine.saveCollection(shelf("c"));
+    engine.saveCollection({ ...engine.collections.get().c!, work_ids: ["w1", "w2"] });
+    await engine.push();
+    const sent = api.push.mock.calls[0]![2] as Collection[];
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.work_ids).toEqual(["w1", "w2"]);
+    await engine.push();
+    expect(api.push).toHaveBeenCalledTimes(1);
+    expect(new SyncEngine(fakeApi(), ME, "k").collections.get().c?.name).toBe("To read");
+  });
+
+  it("merges pulled collections, keeping a newer local edit", async () => {
+    const api = fakeApi({ push: vi.fn(async () => Promise.reject(new TypeError("offline"))) });
+    const engine = new SyncEngine(api, ME, "k");
+    engine.saveCollection(shelf("c", ["mine"]));
+    const mine = engine.collections.get().c!;
+    api.pull.mockResolvedValueOnce({
+      progress: [],
+      collections: [
+        { ...mine, work_ids: ["theirs"], updated_at: mine.updated_at - 5000, device_id: OTHER },
+        { ...mine, id: "d", name: "Favourites", device_id: OTHER },
+      ],
+      seq: 3,
+      has_more: false,
+      library_version: 1,
+    });
+    await engine.pull();
+    expect(engine.collections.get().c?.work_ids).toEqual(["mine"]);
+    expect(engine.collections.get().d?.name).toBe("Favourites");
   });
 });

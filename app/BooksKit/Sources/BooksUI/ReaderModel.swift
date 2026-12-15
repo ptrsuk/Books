@@ -109,7 +109,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     CSSFontFace(file: italicFile, style: .italic, weight: .variable(200...900)),
                 ]
             ).eraseToAnyHTMLFontFamilyDeclaration(),
+        ] + atkinson
+    }
+
+    private static var atkinson: [AnyHTMLFontFamilyDeclaration] {
+        let faces: [(String, CSSFontStyle, CSSStandardFontWeight)] = [
+            ("Atkinson-Regular", .normal, .normal), ("Atkinson-Italic", .italic, .normal),
+            ("Atkinson-Bold", .normal, .bold), ("Atkinson-BoldItalic", .italic, .bold),
         ]
+        let found: [CSSFontFace] = faces.compactMap { name, style, weight in
+            guard let url = Bundle.module.url(forResource: name, withExtension: "woff2", subdirectory: "Fonts"),
+                  let file = FileURL(url: url) else { return nil }
+            return CSSFontFace(file: file, style: style, weight: .standard(weight))
+        }
+        guard found.count == faces.count else { return [] }
+        return [CSSFontFamilyDeclaration(fontFamily: FontFamily(rawValue: "Atkinson Hyperlegible"), fontFaces: found)
+            .eraseToAnyHTMLFontFamilyDeclaration()]
     }
 
     /// A PDF has fixed pages: no typefaces to choose and no highlights yet.

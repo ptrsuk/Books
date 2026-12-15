@@ -8,6 +8,5 @@ bundling and redistribution with software.
 | Font | Copyright | Where it comes from |
 | --- | --- | --- |
 | Literata | The Literata Project Authors | `BooksKit/Sources/BooksUI/Fonts`, the variable fonts as shipped with the Readium Swift toolkit's sample app |
+| Atkinson Hyperlegible | Braille Institute of America, Inc. | `BooksKit/Sources/BooksUI/Fonts`, the Latin files from the npm package `@fontsource/atkinson-hyperlegible` 5.3.1, the version the web reader locks |
 | OpenDyslexic | Abbie Gonzalez | Inside the Readium Swift toolkit |
-
-Atkinson Hyperlegible, which the web reader also offers, is not bundled yet.

@@ -270,6 +270,7 @@ dependencies = [
  "futures-util",
  "hex",
  "http-body-util",
+ "httpdate",
  "image",
  "ipnet",
  "lofty",

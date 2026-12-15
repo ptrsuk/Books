@@ -257,6 +257,23 @@ async fn covers_files_and_ranges_are_served() {
         .await;
     assert_eq!(changed.status, StatusCode::OK);
     assert_eq!(changed.bytes, audio_bytes);
+    // Browsers may send the date they were given instead of the tag.
+    let dated = part.headers[header::LAST_MODIFIED]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let resumed = server
+        .send(with(header::IF_RANGE, &dated, Some("bytes=100-")))
+        .await;
+    assert_eq!(resumed.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(resumed.bytes, &audio_bytes[100..]);
+    for stale in ["Mon, 01 Jan 2001 00:00:00 GMT", "last week", "W/\"x\""] {
+        let whole = server
+            .send(with(header::IF_RANGE, stale, Some("bytes=100-")))
+            .await;
+        assert_eq!(whole.status, StatusCode::OK, "{stale}");
+        assert_eq!(whole.bytes, audio_bytes, "{stale}");
+    }
     let same = server.send(with(header::IF_NONE_MATCH, &tag, None)).await;
     assert_eq!(same.status, StatusCode::NOT_MODIFIED);
     assert!(same.bytes.is_empty());

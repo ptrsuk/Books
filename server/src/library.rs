@@ -395,9 +395,28 @@ pub(crate) async fn serve_file(path: &FsPath, mime: &str, request: Request) -> A
             .get(header::IF_RANGE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        if let Some(if_range) = if_range.filter(|v| v.starts_with('"') || v.starts_with("W/")) {
+        // The file service underneath does not know this header, so it is
+        // settled here: the range stands only if the client's copy is this
+        // file. A date counts when it is the file's own, to the second.
+        if let Some(if_range) = if_range {
             parts.headers.remove(header::IF_RANGE);
-            if if_range != *tag {
+            let same = if if_range.starts_with('"') || if_range.starts_with("W/") {
+                if_range == *tag
+            } else {
+                let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                match (httpdate::parse_http_date(&if_range), changed) {
+                    (Ok(theirs), Some(ours)) => {
+                        let seconds = |t: std::time::SystemTime| {
+                            t.duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .ok()
+                        };
+                        seconds(theirs).is_some() && seconds(theirs) == seconds(ours)
+                    }
+                    _ => false,
+                }
+            };
+            if !same {
                 parts.headers.remove(header::RANGE);
             }
         }

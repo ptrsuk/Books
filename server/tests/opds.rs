@@ -244,3 +244,37 @@ async fn a_changed_password_stops_the_old_one_at_once() {
     let new = fetch(&server, "/opds", Some(&basic("admin", "battery staple"))).await;
     assert_eq!(new.status, StatusCode::OK);
 }
+
+/// A catalogue client sends its password with every request and the server
+/// remembers a good one for a few minutes. A password reset from the
+/// command line happens in another process, which cannot clear that
+/// memory, so the memory has to notice by itself.
+#[tokio::test]
+async fn a_remembered_password_dies_with_a_reset_from_outside() {
+    let server = TestServer::with_config(|c| c.opds_enabled = true).await;
+    server.setup_admin().await;
+    let old = basic("admin", "correct horse");
+    assert_eq!(
+        fetch(&server, "/opds", Some(&old)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        fetch(&server, "/opds", Some(&old)).await.status,
+        StatusCode::OK
+    );
+
+    assert!(
+        books_server::auth::reset_password(&server.state.db, "admin", "a new password")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        fetch(&server, "/opds", Some(&old)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let new = basic("admin", "a new password");
+    assert_eq!(
+        fetch(&server, "/opds", Some(&new)).await.status,
+        StatusCode::OK
+    );
+}

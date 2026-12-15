@@ -1,9 +1,11 @@
 name: Server
 
 on:
+  # Releases call this workflow from release.yml, so a tag is tested and
+  # built exactly like a merge.
+  workflow_call:
   push:
     branches: [main]
-    tags: ["v*"]
     paths:
       - "server/**"
       - "shared/**"
@@ -78,6 +80,7 @@ jobs:
             type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
             type=ref,event=pr
       - name: Log in to the registry
         if: github.event_name != 'pull_request'

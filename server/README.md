@@ -37,6 +37,14 @@ cargo test
 Tests build their own library from the small files in `tests/fixtures`.
 The PDF test runs only when `PDFIUM_LIB_PATH` is set, as it is in CI.
 
+`tests/stress.rs` feeds the scanner damaged books and the API requests
+nobody meant to send, made from a seed. A failure names its seed and round;
+run it again with `STRESS_SEED`, and dig longer with `STRESS_ROUNDS`:
+
+```sh
+STRESS_ROUNDS=20000 STRESS_SEED=7 cargo test --test stress
+```
+
 ## Layout
 
 | Path | What |

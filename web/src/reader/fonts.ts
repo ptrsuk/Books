@@ -103,6 +103,19 @@ function blobFor(file: string): Promise<string> {
  * allow fonts from blob and data addresses, so the files are fetched here
  * and handed over as blobs. Does nothing for a stack of system fonts.
  */
+/**
+ * A long word in a big heading is hyphenated where the language allows,
+ * instead of being cut wherever the line ends ("Adventur / es").
+ */
+export function tidyHeadings(doc: Document) {
+  if (!doc.head || doc.head.querySelector("style[data-books-headings]")) return;
+  const style = doc.createElement("style");
+  style.setAttribute("data-books-headings", "");
+  style.textContent =
+    "h1,h2,h3,h4,h5,h6,hgroup p{-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:6 3 3;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3}";
+  doc.head.append(style);
+}
+
 export async function installFontsInFrame(doc: Document, stack: string | null | undefined): Promise<void> {
   const family = bundledFamily(stack);
   if (!family || !doc.head || doc.head.querySelector(`style[${MARK}="${family}"]`)) return;

@@ -25,7 +25,7 @@ import {
   type Color,
 } from "../annotations";
 import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
-import { installFontsInFrame } from "../fonts";
+import { installFontsInFrame, tidyHeadings } from "../fonts";
 import { readingActivity } from "../../stats";
 import { closeHelp, helpKey } from "../../ui/shortcuts";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
@@ -252,6 +252,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
+        tidyHeadings(frame.document);
         frame.addEventListener("keydown", onKey);
         for (const other of frames.current) if (other.closed) frames.current.delete(other);
         frames.current.add(frame);

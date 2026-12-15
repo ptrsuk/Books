@@ -4,6 +4,11 @@
   color-scheme: light dark;
 }
 
+/* A double tap presses twice; it does not zoom the page (pinching still does). */
+html {
+  touch-action: manipulation;
+}
+
 /* Light tokens. A screen can pin its own theme with data-theme, as the
    reader does to match the page colour. */
 :root,
@@ -1194,4 +1199,14 @@ a {
   stroke: var(--accent);
   stroke-width: 1.6;
   stroke-linejoin: round;
+}
+
+/* iOS Safari zooms the page in on any field whose text is under 16px, and
+   leaves it zoomed. On touch screens every field is at least that. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em) !important;
+  }
 }

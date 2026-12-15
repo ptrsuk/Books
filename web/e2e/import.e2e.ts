@@ -120,8 +120,8 @@ test("an administrator corrects a book's details, joins it to another book and s
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  // The split-off book starts with the details of the one it left, so it is given its own again.
-  const splitOff = page.getByRole("button", { name: /^A Long Walk.*\bBook$/ });
+  // The split-off book is named from its own file again, so the correction is made once more.
+  const splitOff = page.locator(".work", { hasText: `Uploaded Book ${info.project.name}` });
   await expect(splitOff).toHaveCount(1);
   await splitOff.click();
   await sheet.getByRole("button", { name: "Edit details" }).click();

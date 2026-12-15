@@ -393,3 +393,32 @@ input[type="range"]::-moz-range-thumb {
     padding-inline: 12px;
   }
 }
+
+/* A switch with a line of explanation, in a panel. */
+.toggle-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.toggle-row input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.toggle-row span {
+  display: grid;
+  gap: 3px;
+  font-weight: 600;
+}
+.toggle-row small {
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+}

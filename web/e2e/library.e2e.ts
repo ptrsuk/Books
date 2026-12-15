@@ -80,4 +80,18 @@ test.describe("with a made-up list", () => {
     await expect(titles).toHaveCount(1);
     await expect(titles.first()).toContainText("Volume 1987");
   });
+
+  test("Home says so when the server cannot be reached, and stops saying so when it can", async ({ page, context }) => {
+    await signIn(page);
+    await expect(page.locator(".work").first()).toBeVisible();
+    await expect(page.locator(".offline-note")).toHaveCount(0);
+    await context.route("**/api/**", (route) => route.abort("internetdisconnected"));
+    await page.reload();
+    // The library as last seen is still there, with the note above it.
+    await expect(page.locator(".work").first()).toBeVisible();
+    await expect(page.locator(".offline-note")).toContainText("Offline");
+    await context.unroute("**/api/**");
+    await page.locator(".offline-note").getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator(".offline-note")).toHaveCount(0);
+  });
 });

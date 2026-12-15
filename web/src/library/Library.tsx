@@ -1,3 +1,4 @@
+import { getSync } from "../sync";
 import { inOrder, nextInSeries, numberLabel, openSeries, seriesIn } from "./series";
 import { droppedFiles, ImportSheet } from "./Import";
 import type { Picked } from "./import";
@@ -188,6 +189,10 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
     };
   }, [admin]);
 
+  // No answer from the server: say so, since the page otherwise looks the same.
+  const syncStatus = useStore(getSync().status);
+  const offline = syncStatus === "offline" || (library.error !== null && library.works.length > 0);
+
   const openWork = openWorkId ? library.works.find((work) => work.id === openWorkId) : undefined;
   const loadingFirst = library.loading && library.works.length === 0;
 
@@ -220,6 +225,24 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       </header>
 
       <main className="page">
+        {offline && (
+          <div className="offline-note" role="status">
+            <span>
+              <b>Offline.</b> The server cannot be reached, so this is the library as last seen. Downloaded books still open, and your
+              place is saved and sent when the server is back.
+            </span>
+            <button
+              className="button small"
+              onClick={() => {
+                void refreshLibrary();
+                void getSync().sync();
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
         {continuing.length > 0 && !search && (
           <section aria-label="Continue" className="home-continue">
             {(() => {

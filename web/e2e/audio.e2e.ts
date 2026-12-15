@@ -41,3 +41,18 @@ test("moves between chapters", async ({ page }) => {
   }
   await expect(chapter).not.toHaveText(first);
 });
+
+test("skip silence hurries through a long pause and still plays the sound", async ({ page }) => {
+  await signIn(page);
+  await openTitle(page, "Quiet Hours", "Listen");
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /speed$/ }).click();
+  const panel = page.getByRole("dialog", { name: "Playback speed" });
+  await panel.getByLabel(/Skip silence/).check();
+  await page.keyboard.press("Escape");
+  const clock = page.locator(".times span").first();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  // Three seconds of tone, then 24 of silence: at the ordinary speed the clock
+  // would read about 0:12 after twelve seconds. Hurried, it is past the pause's end.
+  await expect.poll(async () => seconds(await clock.textContent()), { timeout: 14_000 }).toBeGreaterThan(24);
+});

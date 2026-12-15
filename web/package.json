@@ -12,6 +12,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/literata": "^5.3.1",
+    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/opendyslexic": "^5.3.1",
     "@readium/navigator": "^2.11.1",
     "@readium/shared": "^2.6.0",
     "fflate": "^0.8.4",

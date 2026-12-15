@@ -280,11 +280,15 @@ async fn list_works(
     .fetch_all(&state.db)
     .await?;
 
-    // The library is small enough to load every present edition in one go
-    // rather than querying per work.
+    // One query for the editions of just the works on this page.
+    let ids = serde_json::to_string(&rows.iter().map(|w| w.id.as_str()).collect::<Vec<_>>())
+        .unwrap_or_else(|_| "[]".into());
     let editions: Vec<EditionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {EDITION_COLUMNS} FROM edition WHERE missing_since IS NULL ORDER BY added_at, id"
+        "SELECT {EDITION_COLUMNS} FROM edition
+         WHERE missing_since IS NULL AND work_id IN (SELECT value FROM json_each(?))
+         ORDER BY added_at, id"
     )))
+    .bind(ids)
     .fetch_all(&state.db)
     .await?;
     let mut by_work: HashMap<String, Vec<EditionOut>> = HashMap::new();

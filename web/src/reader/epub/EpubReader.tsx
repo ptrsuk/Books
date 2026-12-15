@@ -32,6 +32,7 @@ import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
 import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
+import { fractionFor, progressionFor } from "./place";
 import { searchBook, type Hit } from "./search";
 
 interface Props {
@@ -39,6 +40,8 @@ interface Props {
   edition: Edition;
   book: OpenBook;
   start: ProgressRow | undefined;
+  /** A place given as a fraction of a chapter's text, to open at exactly (see place.ts). */
+  startAt?: { href: string; progression: number };
 }
 
 /** Where to open: the saved locator if this book has that chapter, else the saved percentage. */
@@ -52,7 +55,7 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   return undefined;
 }
 
-export function EpubReader({ work, edition, book, start }: Props) {
+export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
   const stage = useRef<HTMLDivElement>(null);
@@ -96,10 +99,31 @@ export function EpubReader({ work, edition, book, start }: Props) {
       alive = false;
     };
   }, [edition.id]);
+  /** The laid-out length of the chapter on screen and of one page of it (see place.ts). */
+  const chapterOnScreen = (): { total: number; view: number; paged: boolean } | null => {
+    const stage = container.current?.getBoundingClientRect();
+    const frame = [...frames.current].find((each) => {
+      try {
+        const box = each.frameElement?.getBoundingClientRect();
+        return !each.closed && box && stage && box.width > 0 && box.left < stage.right && box.right > stage.left;
+      } catch {
+        return false;
+      }
+    });
+    const page = frame?.document.scrollingElement ?? frame?.document.documentElement;
+    if (!frame || !page) return null;
+    return readiumRef.current.scroll
+      ? { total: page.scrollHeight, view: frame.innerHeight, paged: false }
+      : { total: page.scrollWidth, view: frame.innerWidth, paged: true };
+  };
   const listenFromHere = () => {
     const here = navigator.current?.currentLocator;
     if (!alignment || !here) return;
-    const at = toAudio(alignment.map, splitFragment(here.href)[0], here.locations.progression ?? 0);
+    const shown = chapterOnScreen();
+    const progression = here.locations.progression ?? 0;
+    // The top of the page on screen, as a fraction of the chapter's text.
+    const fraction = shown ? fractionFor(progression, shown.total, shown.view) : progression;
+    const at = toAudio(alignment.map, splitFragment(here.href)[0], fraction);
     if (at === null) {
       showToast({ title: "No audio for this part", detail: "This part of the book is not in the audiobook." });
       return;
@@ -270,6 +294,20 @@ export function EpubReader({ work, edition, book, start }: Props) {
     nav.load().then(
       () => {
         if (!alive) return;
+        if (startAt) {
+          // Now the chapter is laid out, its pages can be counted.
+          const shown = chapterOnScreen();
+          const target = shown && book.publication.readingOrder.findWithHref(startAt.href);
+          if (shown && target) {
+            const progression = progressionFor(startAt.progression, shown.total, shown.view, shown.paged);
+            const place = Locator.deserialize({
+              href: startAt.href,
+              type: target.type ?? "application/xhtml+xml",
+              locations: { progression },
+            });
+            if (place && progression > 0) nav.go(place, false, () => {});
+          }
+        }
         opened = true;
         setReady(true);
       },

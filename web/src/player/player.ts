@@ -1,3 +1,4 @@
+import { audible, SilenceSkipper, supported as silenceSupported } from "./silence";
 import type { AudioLocator, Chapter, Edition, ProgressRow, Work } from "../api/types";
 import { cachedWorks, findEdition, formatClock } from "../library/data";
 import { getOffline } from "../offline";
@@ -51,6 +52,7 @@ export const playerPrefs = persistentStore("books.player", {
   volume: 1,
   back: 15,
   forward: 30,
+  skipSilence: false,
 });
 
 const state = new Store<PlayerState>(IDLE);
@@ -60,6 +62,16 @@ export const usePlayerPrefs = () => useStore(playerPrefs);
 
 const audio = new Audio();
 audio.preload = "auto";
+
+const skipper = new SilenceSkipper(audio, () => playerPrefs.get().rate);
+/** Whether silence can be skipped for what is playing here. */
+export const canSkipSilence = () => silenceSupported() && audible(audio.currentSrc || audio.src);
+/** Turns skip silence on or off. Returns false when it could not be turned on. */
+export function setSkipSilence(on: boolean): boolean {
+  const done = on ? skipper.start() : (skipper.stop(), true);
+  playerPrefs.set((prefs) => ({ ...prefs, skipSilence: on && done }));
+  return done;
+}
 
 let trackStarts: number[] = [];
 let trackIndex = -1;
@@ -416,6 +428,9 @@ audio.addEventListener("timeupdate", () => {
 });
 
 audio.addEventListener("play", () => {
+  // Pressing play is the gesture browsers want before sound may be listened to.
+  if (playerPrefs.get().skipSilence && !skipper.on) skipper.start();
+  skipper.wake();
   patch({ playing: true });
   listeningChanged(state.get().edition?.id ?? null);
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";

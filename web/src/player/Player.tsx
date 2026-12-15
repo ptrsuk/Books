@@ -26,6 +26,8 @@ import {
   previousChapter,
   seek,
   setRate,
+  canSkipSilence,
+  setSkipSilence,
   setSleepTimer,
   setVolume,
   skip,
@@ -78,6 +80,8 @@ export default function Player({ editionId }: { editionId: string }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // Escape closes a panel wherever the keyboard is in it.
+      if (event.key === "Escape") return setPanel(null);
       if ((event.target as HTMLElement).closest("input, select, textarea")) return;
       if (event.key === " ") {
         // On a button, Space presses that button.
@@ -274,6 +278,24 @@ export default function Player({ editionId }: { editionId: string }) {
               </button>
             ))}
           </div>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={prefs.skipSilence ?? false}
+              disabled={!canSkipSilence()}
+              onChange={(event) => {
+                if (!setSkipSilence(event.target.checked)) showToast({ title: "Silence cannot be skipped here", detail: "This browser does not let the page listen to this audiobook." });
+              }}
+            />
+            <span>
+              Skip silence
+              <small>
+                {canSkipSilence()
+                  ? "Pauses in the reading are passed at speed. On some phones this stops playback when the screen locks."
+                  : "Not available for an audiobook played from another address than this page's."}
+              </small>
+            </span>
+          </label>
         </Panel>
       )}
       {panel === "sleep" && (

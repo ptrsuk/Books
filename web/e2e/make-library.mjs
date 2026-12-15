@@ -1,5 +1,5 @@
 // Builds the small library the browser tests read: an EPUB, a PDF, an
-// audiobook in one file with chapters and one in separate tracks. Everything
+// audiobook in one file with chapters, one in separate tracks and one that is mostly silence. Everything
 // is made here, so the tests need nothing from the internet.
 //
 //   node e2e/make-library.mjs <folder>
@@ -121,5 +121,13 @@ for (let part = 1; part <= 3; part += 1) {
     join(walk, `0${part} - Part ${part}.mp3`),
   );
 }
+
+// Three seconds of a tone, twenty-four of nothing, three more of the tone: for the skip-silence test.
+ffmpeg(
+  "-f", "lavfi", "-i", "aevalsrc='if(lt(t,3)+gt(t,27),0.3*sin(2*PI*300*t),0)':d=30:s=44100",
+  "-c:a", "libmp3lame", "-b:a", "32k", "-ac", "1",
+  "-metadata", "title=Quiet Hours", "-metadata", "artist=Mo Pause", "-metadata", "album=Quiet Hours",
+  join(folder("Mo Pause", "Quiet Hours"), "Quiet Hours.mp3"),
+);
 
 console.log(`Test library written to ${root}`);

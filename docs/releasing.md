@@ -16,6 +16,9 @@ match the version written in the code.
    - in `CHANGELOG.md`, rename "Unreleased" to `## X.Y.Z (YYYY-MM-DD)`, tidy
      it into what a person updating needs to know, and start a new empty
      "Unreleased" above it.
+     For 0.1.0 the section is already drafted as `## 0.1.0 (not yet
+     released)`: bring it up to date, put the date in its heading, and take
+     out anything under "Not yet tried" that has since been tried.
 3. Check it: `scripts/check-version.sh X.Y.Z`. Preview the notes with
    `scripts/release-notes.sh X.Y.Z`.
 4. Merge the branch to `main` and wait for its checks.

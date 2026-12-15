@@ -42,6 +42,7 @@ All settings are environment variables and all are optional.
 | `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |
+| `KOSYNC_ENABLED` | `false` | Serve KOReader's progress sync protocol under `/kosync`, so e-readers running KOReader keep their place with a Books account, and with the Books apps for books this library holds. See "KOReader progress sync" in [api.md](api.md). |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
 | `WEB_DIR` | set in the image | Folder holding the built web reader, served at the server's address. Unset, the server is API only. |

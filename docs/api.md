@@ -54,7 +54,7 @@ Public. Call this first to check a server URL the user typed.
   "name": "books-server", "version": "0.1.0", "api_version": 1,
   "needs_setup": false,
   "auth": { "password": true, "trusted_header": false, "oidc": null },
-  "uploads": false, "abs_compat": false, "opds": false
+  "uploads": false, "abs_compat": false, "opds": false, "kosync": false
 }
 ```
 
@@ -603,6 +603,65 @@ an app is `<server>/opds`.
 Wrong passwords count toward the same limit as sign-in. A password that was
 just checked is remembered for five minutes so that browsing is fast;
 changing the password forgets it at once.
+
+## KOReader progress sync (optional)
+
+With `KOSYNC_ENABLED=true` (`"kosync": true` in `/api/info`) the server
+speaks the protocol of KOReader's progress sync server under `/kosync`. In
+KOReader: Tools, Progress sync, Custom sync server, and enter
+`<address of this server>/kosync`; then Login with a Books user name and
+password. Accounts are made in Books: registering from the e-reader is
+refused.
+
+KOReader sends the MD5 of the password, not the password, in the
+`x-auth-key` header (with the name in `x-auth-user`). The server keeps a
+salted hash of that MD5 next to the normal password hash. It is written when
+a password is set while the feature is on, and otherwise the next time the
+account signs in anywhere with its password; so after turning the feature
+on, sign in to Books once before KOReader's first login. An account that
+only signs in through single sign-on has no password and cannot use this.
+
+| Request | What it does |
+| --- | --- |
+| `GET /kosync/users/auth` | Checks the two headers; `{"authorized": "OK"}` |
+| `PUT /kosync/syncs/progress` | Stores `{document, progress, percentage, device, device_id}`; answers `{document, timestamp}` |
+| `GET /kosync/syncs/progress/{document}` | The latest of those for the book, or `{}` |
+| `POST /kosync/users/create` | Refused: 402, code 2005 |
+| `GET /kosync/healthcheck` | `{"state": "OK"}`, no sign-in |
+
+Errors are `{"code", "message"}` with KOReader's codes: 2001 not signed in
+(401), 2003 a field is missing (403), 2004 no usable `document` (403).
+`timestamp` is in seconds.
+
+What KOReader sends is kept as sent, per account and book, so KOReader
+devices sync with each other for any book, whether this library holds it or
+not.
+
+For an EPUB or PDF this library does hold, the place is also carried over to
+the position the Books apps sync, in both directions:
+
+- KOReader names a book by an MD5 of samples of its file ("Binary" document
+  matching, its default). The scan works out the same name for every EPUB
+  and PDF, so this only works when the e-reader holds the same file byte for
+  byte, for example one downloaded through the OPDS catalogue. "Filename"
+  matching is not supported.
+- A place KOReader sends becomes a normal progress row written by a device
+  called "KOReader" (`platform` `koreader`), merged by the usual rule. For
+  an EPUB, KOReader's path into the markup
+  (`/body/DocFragment[12]/body/div/p[3]/text().0`: twelfth item of the
+  reading order, third paragraph) becomes `href`, `progression`, `position`
+  and `totalProgression`, counting visible characters. For a PDF it is the
+  page number.
+- When a Books app has moved on since KOReader last sent anything, the
+  answer to KOReader is that position instead, from a device called
+  "Books": for an EPUB a path to the word nearest `progression` in the item
+  named by `href`, for a PDF the page.
+
+The conversion was checked against KOReader's own engine and sync client
+(release 2025.10) on three sample books: places agree to within the same
+page or two. Books with unusual markup may land less exactly, and a path
+that cannot be followed falls back to the start of its chapter or to the
+fraction of the book.
 
 ## Audiobookshelf-compatible progress API (optional)
 

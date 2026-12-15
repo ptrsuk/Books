@@ -8,7 +8,9 @@ pub mod backup;
 pub mod config;
 pub mod covers;
 pub mod db;
+pub mod epubnav;
 pub mod error;
+pub mod kosync;
 pub mod library;
 pub mod notes;
 pub mod oidc;
@@ -179,6 +181,9 @@ pub fn build_app(state: AppState) -> Router {
     }
     if state.config.opds_enabled {
         app = app.nest("/opds", opds::routes());
+    }
+    if state.config.kosync_enabled {
+        app = app.nest("/kosync", kosync::routes());
     }
     if let Some(web_dir) = &state.config.web_dir {
         // Built assets have content hashes in their names, so only the page

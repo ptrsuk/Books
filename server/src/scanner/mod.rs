@@ -545,7 +545,9 @@ async fn apply(
             duration_ms = excluded.duration_ms, narrators = excluded.narrators,
             publisher = excluded.publisher, published = excluded.published,
             identifier = excluded.identifier, has_cover = excluded.has_cover,
-            updated_at = excluded.updated_at, missing_since = NULL",
+            updated_at = excluded.updated_at, missing_since = NULL,
+            kosync_digest = CASE WHEN edition.file_hash = excluded.file_hash
+                                 THEN edition.kosync_digest END",
     )
     .bind(&edition_id)
     .bind(&work_id)
@@ -750,6 +752,9 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
     }
 
     tidy(state).await?;
+    if state.config.kosync_enabled {
+        crate::kosync::fill_digests(state).await?;
+    }
     if summary.changed() {
         let version = db::bump_library_version(&state.db).await?;
         let _ = state.events.send(Event::Library { version });

@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, NetworkError } from "../api/client";
 import { getApi, getSession } from "../session";
 import { CloseIcon } from "../ui/icons";
 import { useDialogFocus } from "../ui/dialog";
-import { ACCEPT, planUploads, type Picked } from "./import";
+import { ACCEPT, planUploads, type Picked, type Plan } from "./import";
 import { refreshLibrary } from "./data";
 import { droppedFiles } from "./dropped";
 
 type Line = { name: string; path: string; size: number; sent: number; state: "waiting" | "sending" | "done" | "there" | "failed"; why?: string };
+
+type Upload = Plan<File>["uploads"][number];
+
+/** Keeps the screen on until the returned function is called. Only offered on HTTPS, and not everywhere. */
+async function keepAwake(): Promise<() => void> {
+  try {
+    const lock = await (navigator as { wakeLock?: { request(kind: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock?.request("screen");
+    return () => void lock?.release().catch(() => {});
+  } catch {
+    return () => {};
+  }
+}
 
 const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1e6).toFixed(1)} MB`);
 
@@ -19,6 +31,7 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
   const [audiobook, setAudiobook] = useState("");
   const [lines, setLines] = useState<Line[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unsent, setUnsent] = useState<Upload[]>([]);
   const [over, setOver] = useState(false);
   const stop = useRef<AbortController | null>(null);
   const admin = getSession()?.user.is_admin ?? false;
@@ -48,16 +61,23 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
     setPicked((now) => [...now, ...more]);
   };
 
-  const send = async () => {
-    const todo: Line[] = plan.uploads.map((each) => ({ name: each.name, path: each.path, size: each.file.size, sent: 0, state: "waiting" }));
+  const send = async (uploads: Upload[] = plan.uploads) => {
+    const todo: Line[] = uploads.map((each) => ({ name: each.name, path: each.path, size: each.file.size, sent: 0, state: "waiting" }));
     setLines(todo);
     setBusy(true);
+    setUnsent([]);
     const control = new AbortController();
     stop.current = control;
     const change = (index: number, patch: Partial<Line>) =>
       setLines((now) => now && now.map((line, at) => (at === index ? { ...line, ...patch } : line)));
-    for (const [index, each] of plan.uploads.entries()) {
-      if (control.signal.aborted) break;
+    // A phone that dims and locks stops the upload: ask it to stay awake, where the browser can.
+    const awake = await keepAwake();
+    const left: Upload[] = [];
+    for (const [index, each] of uploads.entries()) {
+      if (control.signal.aborted) {
+        left.push(each);
+        continue;
+      }
       change(index, { state: "sending" });
       try {
         await getApi().upload(each.path, each.file, (sent) => change(index, { sent }), control.signal);
@@ -65,12 +85,28 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
           change(index, { state: "failed", why: "Stopped" });
-          break;
+          left.push(each);
+          continue;
         }
         if (error instanceof ApiError && error.status === 409) change(index, { state: "there" });
-        else change(index, { state: "failed", why: error instanceof Error ? error.message : "It could not be sent." });
+        else {
+          left.push(each);
+          change(index, {
+            state: "failed",
+            why:
+              error instanceof NetworkError
+                ? document.hidden
+                  ? "It stopped when this page went into the background."
+                  : "The connection was lost."
+                : error instanceof Error
+                  ? error.message
+                  : "It could not be sent.",
+          });
+        }
       }
     }
+    awake();
+    setUnsent(left);
     setBusy(false);
     setPicked([]);
     // The server reads new files a moment after they land.
@@ -200,7 +236,9 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
           </ul>
         )}
         <p className="import-note" role="status">
-          {lines && !busy
+          {busy
+            ? "Keep this page open and on screen until it finishes: a phone stops sending when the page is put away or the screen locks."
+            : lines
             ? done > 0
               ? `${done} ${done === 1 ? "file" : "files"} added. ${done === 1 ? "It appears" : "They appear"} in the library once the server has read ${done === 1 ? "it" : "them"}, usually within a minute.`
               : "Nothing new was added."
@@ -213,9 +251,16 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
               Stop
             </button>
           ) : lines ? (
-            <button className="button primary" onClick={onClose}>
-              Done
-            </button>
+            <>
+              {unsent.length > 0 && (
+                <button className="button" onClick={() => void send(unsent)}>
+                  {`Try the ${unsent.length} not sent again`}
+                </button>
+              )}
+              <button className="button primary" onClick={onClose}>
+                Done
+              </button>
+            </>
           ) : (
             <button className="button primary" disabled={plan.uploads.length === 0} onClick={() => void send()}>
               {plan.uploads.length > 0 ? `Add ${plan.uploads.length} ${plan.uploads.length === 1 ? "file" : "files"}` : "Add to the library"}

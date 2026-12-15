@@ -175,6 +175,29 @@ To try a build the way it is deployed, run the server with
   fetched on first use (`lazy` in `src/App.tsx` and `src/library/`); the
   service worker keeps them all, so they open offline.
 
+- **On a real phone, on a home network.** Things a laptop test never meets
+  (`src/offline/space.ts`, `e2e/device.e2e.ts`):
+  - Plain HTTP on anything but localhost has no service worker, so no
+    installed app and no opening with the server out of reach; downloads
+    (IndexedDB) still work while the page is open. Settings and a note after
+    the first download say so and point to HTTPS.
+  - Safari deletes a site's storage after seven days without a visit unless
+    it is on the Home Screen or Dock; Settings warns. A kept book whose file
+    has gone is dropped from the list and opens from the server.
+  - Every request gives up after 20 seconds (10 at sign-in, longer for the
+    library list). A download that goes 30 seconds without a byte, or is cut
+    off, carries on from where it stopped with a `Range` request, up to four
+    times, and only if the file is unchanged (`If-Range`).
+  - A download is checked against the browser's storage estimate before it
+    starts, and "full" is said in words. A file is held in memory once while
+    it is saved, so a single file bigger than the phone's free memory cannot
+    be downloaded (it still plays from the server).
+  - The player looks up the next file 45 seconds before the current one
+    ends, so the change is immediate: a locked phone stops a page that goes
+    quiet. Lock-screen controls and artwork come from the Media Session API.
+  - Uploading asks for a screen wake lock (HTTPS only), says to keep the
+    page open, and offers what was not sent again.
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole

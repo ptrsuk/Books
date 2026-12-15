@@ -131,16 +131,26 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
     trackIndex = index;
     pendingSeekMs = offsetMs;
     const request = ++sourceToken;
-    void trackSource(edition.id, index).then((source) => {
-      // A later track change, or another book, has overtaken this one.
-      if (request !== sourceToken) return releaseSource(source);
+    const use = (source: string) => {
       releaseSource(currentSource);
       currentSource = source;
       audio.src = source;
       audio.playbackRate = playerPrefs.get().rate;
       audio.load();
       if (play) start();
-    });
+    };
+    // The next file was looked up while this one was ending, so the change
+    // happens at once: a locked phone gives a page that has gone quiet only
+    // a moment before it stops it.
+    const ready = takeReadied(edition.id, index);
+    if (ready) use(ready);
+    else {
+      void trackSource(edition.id, index).then((source) => {
+        // A later track change, or another book, has overtaken this one.
+        if (request !== sourceToken) return releaseSource(source);
+        use(source);
+      });
+    }
     return;
   } else if (audio.readyState >= 1) {
     audio.currentTime = offsetMs / 1000;
@@ -164,6 +174,41 @@ async function trackSource(editionId: string, index: number): Promise<string> {
     // Storage unreadable: play from the server.
   }
   return getApi().mediaUrl(`/editions/${editionId}/tracks/${index}`);
+}
+
+/** The file after the one playing, found ahead of its turn. */
+let readied: { editionId: string; index: number; source: string } | null = null;
+let readying = -1;
+/** How long before a file ends the next one is looked up. */
+const READY_AHEAD_S = 45;
+
+function readyNext() {
+  const edition = state.get().edition;
+  const next = trackIndex + 1;
+  if (!edition || next >= trackStarts.length || readying === next || readied?.index === next) return;
+  readying = next;
+  const editionId = edition.id;
+  void trackSource(editionId, next).then((source) => {
+    if (readying !== next || state.get().edition?.id !== editionId) return releaseSource(source);
+    dropReadied();
+    readied = { editionId, index: next, source };
+  });
+}
+
+function takeReadied(editionId: string, index: number): string | null {
+  const found = readied;
+  readying = -1;
+  if (found?.editionId === editionId && found.index === index) {
+    readied = null;
+    return found.source;
+  }
+  dropReadied();
+  return null;
+}
+
+function dropReadied() {
+  if (readied) releaseSource(readied.source);
+  readied = null;
 }
 
 function releaseSource(source: string) {
@@ -369,6 +414,8 @@ export function stopPlayer() {
   audio.load();
   trackIndex = -1;
   pendingSeekMs = null;
+  readying = -1;
+  dropReadied();
   if (state.get().edition) dismissToastsWithKey(`remote-${state.get().edition!.id}`);
   state.set(IDLE);
   if ("mediaSession" in navigator) {
@@ -417,6 +464,7 @@ audio.addEventListener("timeupdate", () => {
   const positionMs = (trackStarts[trackIndex] ?? 0) + audio.currentTime * 1000;
   patch({ positionMs });
   if (current.playing) save();
+  if (Number.isFinite(audio.duration) && audio.duration - audio.currentTime < READY_AHEAD_S) readyNext();
   const sleep = current.sleep;
   if (sleep && current.playing) {
     const due = sleep.kind === "time" ? Date.now() >= sleep.endsAt : positionMs >= sleep.endMs - 250;
@@ -468,7 +516,10 @@ audio.addEventListener("error", () => {
     playing: false,
     buffering: false,
     status: "error",
-    error: "This audio could not be played. The file may be in a format this browser does not support.",
+    error:
+      audio.error?.code === MediaError.MEDIA_ERR_NETWORK || !navigator.onLine
+        ? "The connection to the server was lost while playing. Your place is saved; try again when the server is in reach."
+        : "This audio could not be played. The file may be in a format this browser does not support.",
   });
 });
 
@@ -497,7 +548,9 @@ function updateMediaSession() {
     title: current.work.title,
     artist: current.work.authors.join(", "),
     album: current.work.series ?? undefined,
-    artwork: cover ? [{ src: cover, type: "image/jpeg" }] : [],
+    // No type: covers are JPEG or PNG, and a wrong one makes some lock screens show nothing.
+    // The same picture is offered at each size a lock screen or car asks for.
+    artwork: cover ? ["96x96", "256x256", "512x512"].map((sizes) => ({ src: cover, sizes })) : [],
   });
   const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
     ["play", play],

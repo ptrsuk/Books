@@ -178,6 +178,7 @@ public final class AppModel {
                 for try await snapshot in db.snapshots() {
                     guard let self else { return }
                     self.snapshot = snapshot
+                    self.openWhenDownloaded()
                     self.onContinuingChanged?(self.continuing)
                     if let url = self.waitingLink, !snapshot.works.isEmpty {
                         self.waitingLink = nil
@@ -571,12 +572,14 @@ public final class AppModel {
         Task {
             guard let downloads, let detail = await detail(for: edition) else {
                 alertMessage = "Can't reach the server to download this."
+                if isOpening(edition) { opening = nil }
                 return
             }
             do {
                 try await downloads.start(detail)
             } catch {
                 alertMessage = error.localizedDescription
+                if isOpening(edition) { opening = nil }
             }
         }
     }
@@ -602,11 +605,32 @@ public final class AppModel {
 
     public func openBook(_ work: Work, _ edition: Edition) {
         guard let file = downloads?.localFile(editionID: edition.id) else {
-            startDownload(edition)
+            // A book is read from its own copy on this device, so fetch it
+            // first and open it the moment it has arrived.
+            guard edition.isUsable else { alertMessage = Self.unusable; return }
+            opening = (work, edition)
+            if download(edition)?.isActive != true { startDownload(edition) }
             return
         }
+        opening = nil
         reading = Reading(work: work, edition: edition, file: file)
         checkAlignment(for: edition)
+    }
+
+    /// The book asked for before it was on this device; it opens once fetched.
+    public private(set) var opening: (work: Work, edition: Edition)?
+
+    public func isOpening(_ edition: Edition) -> Bool { opening?.edition.id == edition.id }
+
+    private func openWhenDownloaded() {
+        guard let waiting = opening else { return }
+        let state = snapshot.downloads[waiting.edition.id]
+        if state?.isComplete == true, downloads?.localFile(editionID: waiting.edition.id) != nil {
+            opening = nil
+            if reading == nil { openBook(waiting.work, waiting.edition) }
+        } else if state?.hasFailed == true {
+            opening = nil
+        }
     }
 
     // MARK: Devices

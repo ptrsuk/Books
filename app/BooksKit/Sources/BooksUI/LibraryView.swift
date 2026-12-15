@@ -2,6 +2,14 @@ import BooksCore
 import SwiftUI
 
 struct LibraryView: View {
+    private static var searchPlacement: SearchFieldPlacement {
+        #if os(iOS)
+        .navigationBarDrawer(displayMode: .always)
+        #else
+        .automatic
+        #endif
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
     @Environment(\.openWindow) private var openWindow
@@ -99,7 +107,9 @@ struct LibraryView: View {
                 WorkDetailView(workID: id).environment(model)
             }
         }
-        .searchable(text: $search, prompt: "Title, author, series or narrator")
+        // Always on show: on a phone a search field that hides until the list
+        // is pulled down is easy never to find.
+        .searchable(text: $search, placement: Self.searchPlacement, prompt: "Title, author, series or narrator")
         .refreshable { await model.refreshNow() }
         .alert("New collection", isPresented: $creating) {
             TextField("Name", text: $newName)

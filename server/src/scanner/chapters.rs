@@ -163,8 +163,10 @@ fn quicktime_chapters(moov: &[u8], file: &mut File) -> Option<Chapters> {
         .iter()
         .filter_map(|t| descend(t, &[b"tref", b"chap"]))
         .flat_map(|chap| {
-            chap.chunks_exact(4)
-                .map(|c| u32::from_be_bytes(c.try_into().unwrap()))
+            chap.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_be_bytes(*c))
         })
         .collect();
     let trak = traks
@@ -262,13 +264,14 @@ fn quicktime_chapters(moov: &[u8], file: &mut File) -> Option<Chapters> {
 
 fn utf16(bytes: &[u8], big_endian: bool) -> String {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| {
-            let pair = [c[0], c[1]];
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
             if big_endian {
-                u16::from_be_bytes(pair)
+                u16::from_be_bytes(*pair)
             } else {
-                u16::from_le_bytes(pair)
+                u16::from_le_bytes(*pair)
             }
         })
         .collect();

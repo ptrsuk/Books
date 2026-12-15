@@ -124,6 +124,14 @@ enum SelfTest {
                 ReaderDebug.setControls(false)
                 await pause(2.5)
                 shot("05b-reader-sepia-large")
+                ReaderDebug.change { $0.theme = .green; $0.columns = .two; $0.fontSize = 1.0; $0.paragraphSpacing = 0.8; $0.fontWeight = 1.3; $0.pageMargins = 1.0 }
+                await pause(2.5)
+                shot("05b2-reader-green-two-columns")
+                ReaderDebug.change { $0.theme = .gray; $0.columns = .one }
+                await pause(2.5)
+                shot("05b3-reader-grey")
+                ReaderDebug.change { $0.theme = .sepia; $0.columns = .auto; $0.fontSize = 1.4; $0.paragraphSpacing = 0; $0.fontWeight = 1; $0.pageMargins = 1.6 }
+                await pause(1.5)
 
                 // Go somewhere, close, reopen: it must come back to the same place.
                 ReaderDebug.go(fraction: 0.62)

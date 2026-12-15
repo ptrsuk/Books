@@ -466,10 +466,29 @@ private struct ReaderSettingsView: View {
                     Text("Presets")
                 }
                 Section {
-                    Picker("Theme", selection: $reader.settings.theme) {
-                        ForEach(ReaderSettings.Theme.allCases, id: \.self) { Text($0.label).tag($0) }
+                    HStack(spacing: 0) {
+                        ForEach(ReaderSettings.Theme.allCases, id: \.self) { theme in
+                            let selected = reader.settings.theme == theme
+                            Button { reader.settings.theme = theme } label: {
+                                VStack(spacing: 5) {
+                                    ZStack {
+                                        Circle().fill(swatch(theme))
+                                        Text("Aa").font(.system(.footnote, design: .serif).weight(.semibold))
+                                            .foregroundStyle(ink(theme))
+                                    }
+                                    .frame(width: 40, height: 40)
+                                    .overlay { Circle().strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: selected ? 3 : 1) }
+                                    Text(theme.label).font(.caption2)
+                                        .foregroundStyle(selected ? .primary : .secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(theme.label) page")
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
-                    .pickerStyle(.segmented)
+                    .padding(.vertical, 4)
                     .listRowSeparator(.hidden)
 
                     HStack {
@@ -496,15 +515,26 @@ private struct ReaderSettingsView: View {
                 Section {
                     slider("Margins", "rectangle.portrait.inset.filled", \.pageMargins, ReaderSettings.pageMarginsRange)
                     Toggle("Scroll instead of pages", isOn: $reader.settings.scroll)
+                    if !reader.settings.scroll {
+                        Picker("Columns", selection: $reader.settings.columns) {
+                            ForEach(ReaderSettings.Columns.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        Toggle("Slide between pages", isOn: $reader.settings.animatePageTurns)
+                    }
+                    slider("Boldness", "bold", \.fontWeight, ReaderSettings.fontWeightRange)
                 }
                 Section {
                     Toggle("Use the book's own layout", isOn: $reader.settings.publisherStyles)
                     if !reader.settings.publisherStyles {
                         slider("Line spacing", "text.line.spacing", \.lineHeight, ReaderSettings.lineHeightRange)
+                        slider("Paragraph gaps", "text.append", \.paragraphSpacing, ReaderSettings.paragraphSpacingRange)
+                        slider("Word spacing", "arrow.left.and.right.text.vertical", \.wordSpacing, ReaderSettings.wordSpacingRange, step: 0.05)
+                        slider("Letter spacing", "character.textbox", \.letterSpacing, ReaderSettings.letterSpacingRange, step: 0.02)
                         Toggle("Justify text", isOn: $reader.settings.justify)
+                        Toggle("Hyphenate", isOn: $reader.settings.hyphenate)
                     }
                 } footer: {
-                    Text("Turn this off to set line spacing and alignment yourself.")
+                    Text("Turn this off to set spacing, alignment and hyphenation yourself.")
                 }
                 Section {
                     Button("Save these as my preset") {
@@ -525,16 +555,34 @@ private struct ReaderSettingsView: View {
         reader.settings[keyPath: key] = min(max(next, range.lowerBound), range.upperBound)
     }
 
+    private func swatch(_ theme: ReaderSettings.Theme) -> AnyShapeStyle {
+        guard let hex = theme.colors?.page else {
+            return AnyShapeStyle(LinearGradient(colors: [.white, .white, .black, .black], startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        return AnyShapeStyle(Color(hex: hex))
+    }
+
+    private func ink(_ theme: ReaderSettings.Theme) -> Color {
+        theme.colors.map { Color(hex: $0.ink) } ?? .gray
+    }
+
     private func slider(_ title: String, _ icon: String, _ key: WritableKeyPath<ReaderSettings, Double>,
-                        _ range: ClosedRange<Double>) -> some View {
+                        _ range: ClosedRange<Double>, step: Double = 0.1) -> some View {
         LabeledContent {
             Slider(value: Binding(get: { reader.settings[keyPath: key] },
-                                  set: { reader.settings[keyPath: key] = ($0 * 10).rounded() / 10 }),
-                   in: range, step: 0.1)
+                                  set: { reader.settings[keyPath: key] = ($0 * 100).rounded() / 100 }),
+                   in: range, step: step)
                 .frame(maxWidth: 220)
         } label: {
             Label(title, systemImage: icon)
         }
+    }
+}
+private extension Color {
+    /// A colour from "#RRGGBB".
+    init(hex: String) {
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
     }
 }
 #endif

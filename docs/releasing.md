@@ -1,0 +1,61 @@
+# Making a release
+
+A release is a `vX.Y.Z` tag. Pushing the tag runs the tests, builds the
+server and aligner images for amd64 and arm64, publishes them to the GitHub
+Container Registry under that version, and creates the GitHub release with
+its notes. Nothing is published if the tests fail or if the tag does not
+match the version written in the code.
+
+## Steps
+
+1. Choose the version. While it starts with `0`, raise the middle number for
+   anything people must act on when updating, and the last number otherwise.
+2. On a branch:
+   - set `version` in `server/Cargo.toml` and run `cargo check` in `server/`
+     so `Cargo.lock` follows;
+   - in `CHANGELOG.md`, rename "Unreleased" to `## X.Y.Z (YYYY-MM-DD)`, tidy
+     it into what a person updating needs to know, and start a new empty
+     "Unreleased" above it.
+3. Check it: `scripts/check-version.sh X.Y.Z`. Preview the notes with
+   `scripts/release-notes.sh X.Y.Z`.
+4. Merge the branch to `main` and wait for its checks.
+5. Tag that commit and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "Books X.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+6. Watch the "Release" workflow. When it finishes, the release is on the
+   repository's Releases page with a `docker-compose.yml` and an Unraid
+   template pinned to the version.
+
+A tag with a suffix, such as `v0.3.0-rc.1`, is published as a pre-release:
+its images get only their exact version tag, and `latest` does not move.
+
+## Image tags
+
+| Tag | Moves when |
+| --- | --- |
+| `edge` | every merge to `main` |
+| `X.Y.Z` | never |
+| `X.Y` | a newer `X.Y.*` is released |
+| `X` | a newer `X.*` is released (from 1.0 on) |
+| `latest` | any full release |
+
+## If a release goes wrong
+
+- **The workflow failed before publishing** (tests, or the version check):
+  fix it on `main`, delete the tag (`git push origin :vX.Y.Z`,
+  `git tag -d vX.Y.Z`) and tag again.
+- **A bad release is out**: do not move or reuse its tag, because people may
+  already have pulled it. Release a fixed `X.Y.Z+1` and say so in the bad
+  release's notes.
+
+## While the repository is private
+
+The images are private too, and the release page is visible only to people
+with access. Making the project public means: choosing a licence and adding
+`LICENSE`, switching the repository to public, and setting each package
+(`books-server`, `books-aligner`) to public on its settings page.

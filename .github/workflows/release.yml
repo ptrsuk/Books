@@ -1,0 +1,69 @@
+name: Release
+
+# Pushing a tag such as v1.2.3 tests the code, publishes the images under
+# that version and creates the GitHub release. See docs/releasing.md.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Version check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in the code and the changelog
+        run: scripts/check-version.sh "${GITHUB_REF_NAME#v}"
+
+  server:
+    name: Server
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/server.yml
+
+  tools:
+    name: Tools
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/tools.yml
+
+  release:
+    name: GitHub release
+    needs: [server, tools]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Notes and files pinned to this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          IMAGE_OWNER="$GITHUB_REPOSITORY_OWNER" scripts/release-notes.sh "$version" > dist/notes.md
+          sed "s|\(books-[a-z]*\):edge|\1:$version|" docker-compose.yml > dist/docker-compose.yml
+          sed "s|\(books-[a-z]*\):edge|\1:$version|" deploy/unraid/books-server.xml > dist/books-server.xml
+          # Fail loudly if the files stop naming the images the way this expects.
+          grep -q "books-server:$version" dist/docker-compose.yml
+          grep -q "books-server:$version" dist/books-server.xml
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Books ${GITHUB_REF_NAME#v}" \
+            --notes-file dist/notes.md \
+            --verify-tag $prerelease \
+            dist/docker-compose.yml dist/books-server.xml

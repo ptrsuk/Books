@@ -156,3 +156,282 @@
 .grid-more {
   height: 1px;
 }
+
+/* Adding books from this device. */
+.import-sheet {
+  width: min(620px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.import-sheet h2 {
+  font: 700 24px/1.15 var(--font-display);
+}
+.import-drop {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  text-align: center;
+  padding: 26px 18px;
+  border: 2px dashed var(--line);
+  border-radius: 20px;
+  color: var(--text-2);
+}
+.import-drop[data-over="true"] {
+  border-color: var(--accent);
+  background: var(--fill);
+}
+.import-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+.import-pick label {
+  cursor: pointer;
+}
+.import-pick label:focus-within {
+  outline: 2.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+.import-name {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.import-name input {
+  font: inherit;
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.import-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+}
+.import-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.import-list li span:first-child {
+  overflow-wrap: anywhere;
+}
+.import-list small {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.import-list li[data-state="failed"] small {
+  color: var(--danger);
+}
+.import-list .meter {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill-strong);
+  overflow: hidden;
+}
+.import-list .meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.import-note {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+  display: grid;
+  gap: 8px;
+}
+.import-note:empty {
+  display: none;
+}
+.import-note code {
+  font-size: 13px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--text);
+}
+.import-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+/* Shown over the library while files are dragged across it. */
+.library-drop {
+  position: fixed;
+  inset: 12px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--accent);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  font: 700 22px var(--font-display);
+  pointer-events: none;
+}
+
+/* An administrator's form for a book's details. */
+.edit-details,
+.edit-details form,
+.edit-details section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.edit-details {
+  gap: 26px;
+}
+.edit-details h2 {
+  font: 700 24px/1.15 var(--font-display);
+}
+.edit-details h3 {
+  font: 700 17px/1.2 var(--font-display);
+}
+.edit-details label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.edit-details input:not([type="file"]),
+.edit-details textarea {
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  width: 100%;
+  resize: vertical;
+}
+.edit-details .pair {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+.edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.edit-actions .grow {
+  flex: 1;
+}
+.edit-problem {
+  color: var(--danger);
+  font-size: 14px;
+}
+.edit-problem:empty {
+  display: none;
+}
+.edit-hint {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.edit-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.edit-rows li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.edit-rows li > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.edit-rows small {
+  color: var(--text-2);
+}
+.sheet .edit-open {
+  justify-self: start;
+}
+
+/* Series: cards of stacked covers, and the heading over one series' books. */
+.series-stack {
+  position: relative;
+  display: block;
+  aspect-ratio: 2 / 3;
+  margin: 0 14% 0 0;
+}
+.series-stack .cover {
+  position: absolute;
+  inset: 0;
+}
+.series-stack .cover:nth-child(2) {
+  transform: translateX(9%) scale(0.94);
+  z-index: -1;
+  filter: brightness(0.92);
+}
+.series-stack .cover:nth-child(3) {
+  transform: translateX(17%) scale(0.88);
+  z-index: -2;
+  filter: brightness(0.84);
+}
+.series-card {
+  isolation: isolate;
+}
+.series-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.series-head .section-title {
+  margin: 0;
+}
+.work-head .series button {
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.edit-file {
+  cursor: pointer;
+}
+.edit-file:focus-within {
+  outline: 2.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+/* Five choices do not fit a phone's width: the row slides sideways there. */
+.toolbar .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.toolbar .segmented::-webkit-scrollbar {
+  display: none;
+}
+.toolbar .segmented button {
+  flex: none;
+}
+/* A label that works as a button keeps a button's colour. */
+.edit-details label.button {
+  color: var(--text);
+  display: inline-flex;
+}

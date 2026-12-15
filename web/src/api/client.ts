@@ -129,6 +129,39 @@ export class Api {
     return (await response.json()) as T;
   }
 
+  /**
+   * Adds a file to the library folder (administrators, where the server
+   * allows it). Sent with XMLHttpRequest, the only way to hear how far an
+   * upload has got.
+   */
+  upload(path: string, file: Blob, onProgress?: (sent: number) => void, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", this.url(`/library/upload?path=${encodeURIComponent(path)}`));
+      for (const [name, value] of Object.entries(this.authHeaders)) request.setRequestHeader(name, value);
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.upload.onprogress = (event) => onProgress?.(event.loaded);
+      request.onload = () => {
+        if (request.status >= 200 && request.status < 300) return resolve();
+        let code = "http_error";
+        let message = `The server answered ${request.status}.`;
+        try {
+          const data = JSON.parse(request.responseText);
+          if (data?.error?.code) code = data.error.code;
+          if (data?.error?.message) message = data.error.message;
+        } catch {
+          // Not our JSON: probably a proxy's error page.
+        }
+        if (request.status === 401 && code === "unauthorized") this.onUnauthorized?.();
+        reject(new ApiError(request.status, code, message));
+      };
+      request.onerror = () => reject(new NetworkError(this.url("/library/upload")));
+      request.onabort = () => reject(new DOMException("Stopped", "AbortError"));
+      signal?.addEventListener("abort", () => request.abort(), { once: true });
+      request.send(file);
+    });
+  }
+
   info = (signal?: AbortSignal) => this.request<ServerInfo>("GET", "/info", undefined, { signal });
   setup = (username: string, password: string) =>
     this.request<User>("POST", "/setup", { username, password });
@@ -154,6 +187,35 @@ export class Api {
 
   works = () => this.request<WorkList>("GET", "/works");
   work = (id: string) => this.request<Work>("GET", `/works/${id}`);
+  /** Administrators: change a work's details (only the fields given), or unlock it. */
+  editWork = (id: string, changes: Record<string, unknown>) => this.request<Work>("PATCH", `/works/${id}`, changes);
+  /** Administrators: fold other works into this one, as editions of the same book. */
+  mergeWorks = (id: string, others: string[]) => this.request<Work>("POST", `/works/${id}/merge`, { work_ids: others });
+  /** Administrators: give a work a cover (the picture itself is the body), or go back to the file's own. */
+  async setCover(id: string, picture: Blob | null): Promise<void> {
+    const response = await fetch(this.url(`/works/${id}/cover`), {
+      method: picture ? "PUT" : "DELETE",
+      headers: { ...this.authHeaders, ...(picture ? { "Content-Type": picture.type || "application/octet-stream" } : {}) },
+      body: picture ?? undefined,
+    }).catch(() => {
+      throw new NetworkError(this.url(`/works/${id}/cover`));
+    });
+    if (!response.ok) {
+      let message = `The server answered ${response.status}.`;
+      let code = "http_error";
+      try {
+        const data = await response.json();
+        if (data?.error?.code) code = data.error.code;
+        if (data?.error?.message) message = data.error.message;
+      } catch {
+        // Not our JSON.
+      }
+      throw new ApiError(response.status, code, message);
+    }
+  }
+  /** Administrators: attach an edition to another work, or to a new one of its own (`null`). */
+  moveEdition = (editionId: string, workId: string | null) =>
+    this.request<Work>("PUT", `/editions/${editionId}/work`, { work_id: workId });
   edition = (id: string) => this.request<Edition>("GET", `/editions/${id}`);
   scanStatus = () => this.request<ScanStatus>("GET", "/library/scan");
   startScan = () => this.request<void>("POST", "/library/scan");
@@ -179,7 +241,8 @@ export class Api {
 
   coverUrl(work: Work, thumb = true): string | null {
     if (!work.cover_edition_id) return null;
-    return this.mediaUrl(`/works/${work.id}/cover${thumb ? "?size=thumb" : ""}`);
+    const query = [thumb ? "size=thumb" : "", work.cover_version != null ? `v=${work.cover_version}` : ""].filter(Boolean).join("&");
+    return this.mediaUrl(`/works/${work.id}/cover${query ? `?${query}` : ""}`);
   }
 
   /** Downloads a whole file, reporting progress as a fraction when known. */

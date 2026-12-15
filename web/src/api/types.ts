@@ -14,6 +14,8 @@ export interface ServerInfo {
   version: string;
   api_version: number;
   needs_setup: boolean;
+  /** Whether an administrator may add files to the library through the API. */
+  uploads?: boolean;
   auth: {
     password: boolean;
     trusted_header: boolean;
@@ -82,6 +84,10 @@ export interface Work {
   description: string | null;
   language: string | null;
   cover_edition_id: string | null;
+  /** Changes whenever the cover's picture does; goes in the cover's address. */
+  cover_version?: number | null;
+  /** An administrator edited the details, so scans leave them alone. */
+  locked?: boolean;
   created_at: number;
   updated_at: number;
   editions: Edition[];

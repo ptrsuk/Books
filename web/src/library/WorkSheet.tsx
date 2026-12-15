@@ -1,9 +1,11 @@
+import { openSeries } from "./series";
+import { EditDetails } from "./EditDetails";
 import { useDialogFocus } from "../ui/dialog";
 import { useEffect, useState } from "react";
 import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { navigate } from "../router";
-import { getApi } from "../session";
+import { getApi, getSession } from "../session";
 import { formatTime } from "../stats";
 import { getSync, useAllProgress } from "../sync";
 import { BookIcon, CheckIcon, CloseIcon, DownloadIcon, HeadphonesIcon } from "../ui/icons";
@@ -38,6 +40,8 @@ export function WorkSheet({ work }: { work: Work }) {
   const downloading = useDownloading();
   const sheet = useDialogFocus<HTMLDivElement>();
   const close = () => navigate({ name: "library" }, { replace: true });
+  const admin = getSession()?.user.is_admin ?? false;
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -67,12 +71,24 @@ export function WorkSheet({ work }: { work: Work }) {
         <button className="icon-button close" aria-label="Close" onClick={close}>
           <CloseIcon />
         </button>
+        {editing ? (
+          <EditDetails work={work} onDone={() => setEditing(false)} />
+        ) : (
+          <>
         <div className="work-head">
           <Cover work={work} large />
           <div>
             {work.series && (
               <p className="series">
-                {work.series}
+                <button
+                  title="Show this series"
+                  onClick={() => {
+                    openSeries.set(work.series);
+                    close();
+                  }}
+                >
+                  {work.series}
+                </button>
                 {work.series_index != null ? ` · Book ${work.series_index}` : ""}
               </p>
             )}
@@ -158,6 +174,13 @@ export function WorkSheet({ work }: { work: Work }) {
         <WorkShelves work={work} />
         <TimeSpent workId={work.id} />
         {work.description && <p className="description">{stripTags(work.description)}</p>}
+        {admin && (
+          <button className="button small edit-open" onClick={() => setEditing(true)}>
+            Edit details
+          </button>
+        )}
+          </>
+        )}
       </div>
     </div>
   );

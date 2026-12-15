@@ -20,6 +20,11 @@ Nothing has been released yet. The first release will contain:
   bookmarks, collections and handwritten ink, with a WebSocket nudge.
 - Reading stats: time read and listened by day and by book, and reading
   streaks, from sessions the apps sync.
+- Home shelves (continue, recently added, finished, want to read) and a
+  synced per-person state for each book: want, reading, finished, dropped,
+  with an optional rating.
+- Full-text search of the library by title, author, series, narrator and
+  description.
 - Read and listen in step: alignment maps, a job queue for the optional
   aligner container, and an API to jump between text and audio.
 - An ebook and its audiobook are shown as one title even when they sit in

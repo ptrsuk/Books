@@ -813,6 +813,37 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
             .execute(&mut *tx)
             .await?;
         }
+        // What people said about the work that goes away moves to the one
+        // that stays, unless they have already said something about that.
+        let movers: Vec<(String,)> = sqlx::query_as(
+            "SELECT user_id FROM book_state WHERE work_id = ?1
+             AND user_id NOT IN (SELECT user_id FROM book_state WHERE work_id = ?2)",
+        )
+        .bind(gone)
+        .bind(keep)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (user_id,) in movers {
+            sqlx::query(
+                "UPDATE book_state SET work_id = ?1, server_updated_at = ?2
+                 WHERE work_id = ?3 AND user_id = ?4",
+            )
+            .bind(keep)
+            .bind(now)
+            .bind(gone)
+            .bind(&user_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
+                 VALUES (?, 'state', ?, 'upsert', NULL, ?)",
+            )
+            .bind(&user_id)
+            .bind(keep)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
         sqlx::query("DELETE FROM work WHERE id = ?")
             .bind(gone)
             .execute(&mut *tx)

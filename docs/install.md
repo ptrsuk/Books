@@ -31,7 +31,8 @@ audiobooks, and about 200 MB of disk for the image. The server uses roughly
 1. Copy [`docker-compose.yml`](../docker-compose.yml) to the machine.
 2. Change the two paths under `volumes`:
    - the left side of `/library` to the folder that holds your books
-     (it can stay read-only);
+     (add `:ro` after `/library` if the server should never write there;
+     adding books from the apps then stops working);
    - the left side of `/config` to an empty folder for the server's own data.
 3. Set `PUID` and `PGID` to the user that should own the files in that data
    folder (`id -u` and `id -g` show yours).
@@ -74,7 +75,8 @@ project is public:
    **books-server** from the **Template** list.
 3. Check the two paths:
    - **Library**: the share with your books, for example
-     `/mnt/user/media/books`. Read-only is right unless you turn uploads on.
+     `/mnt/user/media/books`. Read/write lets you add books from the apps;
+     pick read-only if the server should never write there.
    - **Appdata**: leave it at `/mnt/user/appdata/books-server`.
 4. Optionally fill in **Admin user** and **Admin password** to create your
    account straight away. **Apply**.

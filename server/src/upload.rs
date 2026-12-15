@@ -1,6 +1,7 @@
 //! Adding books through the API instead of copying them onto the share.
-//! Off unless `UPLOADS_ENABLED` is set, because it needs the library folder
-//! to be writable.
+//! On unless `UPLOADS_ENABLED=false`. It needs the library folder to be
+//! writable; when the folder is mounted read-only an upload is refused with
+//! a message that says so.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -27,6 +28,9 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "epub", "pdf", "m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav", "jpg", "jpeg",
     "png", "webp", "json", "opf", "txt",
 ];
+
+const READ_ONLY: &str = "the server cannot write to the library folder: it is mounted \
+     read-only, or its owner is not the user the server runs as";
 
 #[derive(Deserialize)]
 struct UploadQuery {
@@ -113,7 +117,7 @@ async fn upload(
 ) -> ApiResult<(StatusCode, Json<UploadOut>)> {
     if !state.config.uploads_enabled {
         return Err(ApiError::Forbidden(
-            "uploads are turned off on this server (set UPLOADS_ENABLED=true)".into(),
+            "uploads are turned off on this server (UPLOADS_ENABLED=false)".into(),
         ));
     }
     let relative = safe_relative_path(&q.path).map_err(ApiError::bad_request)?;
@@ -145,7 +149,7 @@ async fn upload(
         if e.kind() == std::io::ErrorKind::PermissionDenied
             || e.kind() == std::io::ErrorKind::ReadOnlyFilesystem
         {
-            ApiError::Forbidden("the library folder is read-only".into())
+            ApiError::Forbidden(READ_ONLY.into())
         } else {
             io("creating folder")(e)
         }
@@ -171,7 +175,7 @@ async fn upload(
         if e.kind() == std::io::ErrorKind::PermissionDenied
             || e.kind() == std::io::ErrorKind::ReadOnlyFilesystem
         {
-            ApiError::Forbidden("the library folder is read-only".into())
+            ApiError::Forbidden(READ_ONLY.into())
         } else {
             io("creating file")(e)
         }

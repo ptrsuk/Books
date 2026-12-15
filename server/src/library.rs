@@ -35,6 +35,9 @@ pub struct WorkOut {
     pub language: Option<String>,
     /// The edition whose cover represents the work, if any has one.
     pub cover_edition_id: Option<String>,
+    /// Changes when the picture behind the cover does. Add it to the
+    /// cover's address (`?v=`) so a kept copy is not shown after a change.
+    pub cover_version: i64,
     /// True once someone edited the details by hand; scans then leave them alone.
     pub locked: bool,
     pub created_at: i64,
@@ -109,6 +112,7 @@ struct WorkRow {
     description: Option<String>,
     language: Option<String>,
     cover_edition_id: Option<String>,
+    cover_version: i64,
     locked: bool,
     created_at: i64,
     updated_at: i64,
@@ -185,6 +189,7 @@ fn work_out(r: WorkRow, editions: Vec<EditionOut>) -> WorkOut {
         description: r.description,
         language: r.language,
         cover_edition_id: r.cover_edition_id,
+        cover_version: r.cover_version,
         locked: r.locked,
         created_at: r.created_at,
         updated_at: r.updated_at,
@@ -291,7 +296,7 @@ async fn list_works(
 
     let rows: Vec<WorkRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT w.id, w.title, w.sort_title, w.authors, w.series, w.series_index, w.description,
-                w.language, w.cover_edition_id, w.locked, w.created_at, w.updated_at
+                w.language, w.cover_edition_id, w.cover_version, w.locked, w.created_at, w.updated_at
          FROM work w WHERE {filter} ORDER BY {order} LIMIT ?5 OFFSET ?6"
     )))
     .bind(&q.kind)
@@ -888,7 +893,7 @@ async fn delete_alignment(
 // ------------------------------------------------------------- manual edits
 
 const WORK_COLUMNS: &str = "id, title, sort_title, authors, series, series_index, description, \
-     language, cover_edition_id, locked, created_at, updated_at";
+     language, cover_edition_id, cover_version, locked, created_at, updated_at";
 
 async fn load_work(state: &AppState, id: &str) -> ApiResult<WorkOut> {
     let row: WorkRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -1160,6 +1165,173 @@ async fn unpin_edition(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// ------------------------------------------------------------------ covers
+
+/// The largest picture accepted as a cover.
+const MAX_COVER_BYTES: usize = 20 * 1024 * 1024;
+
+/// The edition that carries a work's cover: the one `scanner::tidy` picks
+/// once it has a cover (a book before an audiobook, the oldest first).
+const COVER_CARRIER: &str = "SELECT id FROM edition WHERE work_id = ? AND missing_since IS NULL
+     ORDER BY CASE kind WHEN 'epub' THEN 0 WHEN 'pdf' THEN 1 ELSE 2 END, added_at, id LIMIT 1";
+
+/// Give a work a cover of your choosing (administrators). The body is the
+/// picture itself: JPEG, PNG, WebP or GIF. It stays through rescans.
+async fn put_work_cover(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<WorkOut>> {
+    load_work(&state, &id).await?;
+    if body.is_empty() {
+        return Err(ApiError::bad_request("the request body must be a picture"));
+    }
+    let rendered = tokio::task::spawn_blocking(move || covers::render_bytes(&body))
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))?
+        .map_err(|_| {
+            ApiError::bad_request(
+                "that is not a picture the server can read (JPEG, PNG, WebP or GIF)",
+            )
+        })?;
+    let (edition_id,): (String,) = sqlx::query_as(COVER_CARRIER)
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let covers_dir = state.config.covers_dir();
+    let carrier = edition_id.clone();
+    tokio::task::spawn_blocking(move || covers::store(&covers_dir, &carrier, &rendered))
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))?
+        .map_err(ApiError::Internal)?;
+    let now = crate::now_ms();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "UPDATE edition SET has_cover = 1, cover_custom = 1, cover_from_lookup = 0, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(now)
+    .bind(&edition_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE work SET cover_edition_id = ?, cover_version = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(&edition_id)
+    .bind(now)
+    .bind(now)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    library_changed(&state).await?;
+    Ok(Json(load_work(&state, &id).await?))
+}
+
+/// Go back to the cover the files carry (administrators). The chosen
+/// picture is dropped and the files are read again by a scan that starts
+/// straight away; `cover_version` changes again when that scan has put the
+/// file's own cover back.
+async fn delete_work_cover(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<WorkOut>> {
+    load_work(&state, &id).await?;
+    let now = crate::now_ms();
+    let chosen: Vec<(String,)> =
+        sqlx::query_as("SELECT id FROM edition WHERE work_id = ? AND cover_custom = 1")
+            .bind(&id)
+            .fetch_all(&state.db)
+            .await?;
+    if chosen.is_empty() {
+        return Ok(Json(load_work(&state, &id).await?));
+    }
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    // A changed modification time is what makes a scan read a file again.
+    sqlx::query(
+        "UPDATE edition SET cover_custom = 0, has_cover = 0, mtime = 0, updated_at = ?
+         WHERE work_id = ? AND cover_custom = 1",
+    )
+    .bind(now)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE work SET cover_version = ?, updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(now)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for (edition_id,) in chosen {
+        covers::remove(&state.config.covers_dir(), &edition_id);
+    }
+    crate::scanner::tidy(&state).await?;
+    library_changed(&state).await?;
+    state.scan_trigger.notify_one();
+    Ok(Json(load_work(&state, &id).await?))
+}
+
+// ------------------------------------------------------------------ merging
+
+#[derive(Deserialize)]
+struct MergeIn {
+    /// The works to fold into the one in the address.
+    work_ids: Vec<String>,
+}
+
+/// Join duplicates (administrators): every edition of the listed works
+/// moves to this one and stays there through rescans. This work's details
+/// stand and the others' fill its gaps; collections, shelves and ratings
+/// follow. To undo, split an edition out again with
+/// `PUT /api/editions/{id}/work`.
+async fn merge_works(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+    Json(body): Json<MergeIn>,
+) -> ApiResult<Json<WorkOut>> {
+    load_work(&state, &id).await?;
+    let mut others: Vec<String> = Vec::new();
+    for other in body.work_ids {
+        if other != id && !others.contains(&other) {
+            others.push(other);
+        }
+    }
+    if others.is_empty() {
+        return Err(ApiError::bad_request(
+            "work_ids must name at least one other work",
+        ));
+    }
+    let now = crate::now_ms();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    for other in &others {
+        let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM work WHERE id = ?")
+            .bind(other)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if exists.is_none() {
+            return Err(ApiError::bad_request(format!("unknown work {other}")));
+        }
+    }
+    for other in &others {
+        crate::scanner::absorb(&mut tx, &id, other, now, true).await?;
+    }
+    sqlx::query("UPDATE work SET cover_version = ?, updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(now)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    crate::scanner::tidy(&state).await?;
+    library_changed(&state).await?;
+    Ok(Json(load_work(&state, &id).await?))
+}
+
 // --------------------------------------------------------- series, authors
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -1201,17 +1373,57 @@ async fn list_authors(
     Ok(Json(rows))
 }
 
+#[derive(Serialize)]
+struct SeriesOut {
+    name: String,
+    /// The books in reading order: by number, then those without a number
+    /// by title.
+    works: Vec<WorkOut>,
+}
+
+/// One series with its books in order.
+async fn get_series(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(name): Path<String>,
+) -> ApiResult<Json<SeriesOut>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.id, w.series FROM work w
+         WHERE w.series = ? COLLATE NOCASE AND {PRESENT}
+         ORDER BY w.series_index IS NULL, w.series_index, w.sort_title, w.id"
+    )))
+    .bind(name.trim())
+    .fetch_all(&state.db)
+    .await?;
+    let Some((_, name)) = rows.first().cloned() else {
+        return Err(ApiError::NotFound);
+    };
+    let ids: Vec<String> = rows.into_iter().map(|r| r.0).collect();
+    Ok(Json(SeriesOut {
+        name,
+        works: works_by_ids(&state, &ids).await?,
+    }))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/works", get(list_works))
         .route("/works/{id}", get(get_work).patch(patch_work))
         .route("/series", get(list_series))
+        .route("/series/{name}", get(get_series))
+        .route("/works/{id}/merge", axum::routing::post(merge_works))
         .route("/authors", get(list_authors))
         .route(
             "/editions/{id}/work",
             axum::routing::put(move_edition).delete(unpin_edition),
         )
-        .route("/works/{id}/cover", get(work_cover))
+        .route(
+            "/works/{id}/cover",
+            get(work_cover)
+                .put(put_work_cover)
+                .delete(delete_work_cover)
+                .layer(DefaultBodyLimit::max(MAX_COVER_BYTES)),
+        )
         .route("/works/{id}/lookup", axum::routing::post(look_up_work))
         .route("/editions/{id}", get(get_edition))
         .route("/editions/{id}/cover", get(edition_cover))

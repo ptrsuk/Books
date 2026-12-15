@@ -544,23 +544,26 @@ async fn apply(
         }
     };
 
-    let has_cover = match &p.cover {
-        Some(cover) => {
-            let stored = covers::store(&state.config.covers_dir(), &edition_id, cover);
-            if let Err(e) = &stored {
-                tracing::warn!("cover of {path}: {e:#}");
-            }
-            stored.is_ok()
-        }
-        None => false,
-    };
-    // A file with no cover of its own keeps one that a lookup found for it.
-    let looked_up = !has_cover
-        && sqlx::query_as::<_, (bool,)>("SELECT cover_from_lookup FROM edition WHERE id = ?")
+    // A cover someone chose by hand stays, whatever the file holds.
+    let kept: Option<(bool, bool)> =
+        sqlx::query_as("SELECT cover_from_lookup, cover_custom FROM edition WHERE id = ?")
             .bind(&edition_id)
             .fetch_optional(&mut *tx)
-            .await?
-            .is_some_and(|(kept,)| kept);
+            .await?;
+    let custom = kept.is_some_and(|(_, custom)| custom);
+    let has_cover = custom
+        || match &p.cover {
+            Some(cover) => {
+                let stored = covers::store(&state.config.covers_dir(), &edition_id, cover);
+                if let Err(e) = &stored {
+                    tracing::warn!("cover of {path}: {e:#}");
+                }
+                stored.is_ok()
+            }
+            None => false,
+        };
+    // A file with no cover of its own keeps one that a lookup found for it.
+    let looked_up = !has_cover && kept.is_some_and(|(looked_up, _)| looked_up);
     if !has_cover && !looked_up {
         covers::remove(&state.config.covers_dir(), &edition_id);
     }
@@ -613,6 +616,16 @@ async fn apply(
     .bind(looked_up)
     .bind(p.problem)
     .bind(p.meta.pages)
+    .execute(&mut *tx)
+    .await?;
+    // The picture may have changed with the file, so apps should ask again;
+    // not when someone chose the work's cover, which no file changes.
+    sqlx::query(
+        "UPDATE work SET cover_version = ? WHERE id = ? AND NOT EXISTS
+            (SELECT 1 FROM edition e WHERE e.work_id = work.id AND e.cover_custom = 1)",
+    )
+    .bind(now)
+    .bind(&work_id)
     .execute(&mut *tx)
     .await?;
 
@@ -755,102 +768,121 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
     let now = now_ms();
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     for (keep, gone) in &pairs {
-        sqlx::query("UPDATE edition SET work_id = ?, updated_at = ? WHERE work_id = ?")
-            .bind(keep)
-            .bind(now)
-            .bind(gone)
-            .execute(&mut *tx)
-            .await?;
-        // The ebook's details stand; the audiobook's fill any gaps.
-        sqlx::query(
-            "UPDATE work SET
-                series = COALESCE(series, (SELECT series FROM work WHERE id = ?1)),
-                series_index = COALESCE(series_index, (SELECT series_index FROM work WHERE id = ?1)),
-                description = COALESCE(description, (SELECT description FROM work WHERE id = ?1)),
-                language = COALESCE(language, (SELECT language FROM work WHERE id = ?1)),
-                updated_at = ?2
-             WHERE id = ?3",
-        )
-        .bind(gone)
-        .bind(now)
-        .bind(keep)
-        .execute(&mut *tx)
-        .await?;
-        // Collections that held the audiobook now hold the joined work.
-        let holding: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT id, user_id, work_ids FROM collection WHERE deleted = 0 AND instr(work_ids, ?) > 0",
-        )
-        .bind(gone)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (collection_id, user_id, work_ids) in holding {
-            let ids: Vec<String> = serde_json::from_str(&work_ids).unwrap_or_default();
-            let mut joined: Vec<String> = Vec::with_capacity(ids.len());
-            for id in ids {
-                let id = if id == *gone { keep.clone() } else { id };
-                if !joined.contains(&id) {
-                    joined.push(id);
-                }
-            }
-            sqlx::query(
-                "UPDATE collection SET work_ids = ?, updated_at = MAX(updated_at, ?),
-                                       server_updated_at = ?, device_id = NULL
-                 WHERE id = ?",
-            )
-            .bind(serde_json::to_string(&joined).unwrap_or_else(|_| "[]".into()))
-            .bind(now)
-            .bind(now)
-            .bind(&collection_id)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
-                 VALUES (?, 'collection', ?, 'upsert', NULL, ?)",
-            )
-            .bind(&user_id)
-            .bind(&collection_id)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-        }
-        // What people said about the work that goes away moves to the one
-        // that stays, unless they have already said something about that.
-        let movers: Vec<(String,)> = sqlx::query_as(
-            "SELECT user_id FROM book_state WHERE work_id = ?1
-             AND user_id NOT IN (SELECT user_id FROM book_state WHERE work_id = ?2)",
-        )
-        .bind(gone)
-        .bind(keep)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (user_id,) in movers {
-            sqlx::query(
-                "UPDATE book_state SET work_id = ?1, server_updated_at = ?2
-                 WHERE work_id = ?3 AND user_id = ?4",
-            )
-            .bind(keep)
-            .bind(now)
-            .bind(gone)
-            .bind(&user_id)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
-                 VALUES (?, 'state', ?, 'upsert', NULL, ?)",
-            )
-            .bind(&user_id)
-            .bind(keep)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-        }
-        sqlx::query("DELETE FROM work WHERE id = ?")
-            .bind(gone)
-            .execute(&mut *tx)
-            .await?;
+        absorb(&mut tx, keep, gone, now, false).await?;
     }
     tx.commit().await?;
     Ok(pairs.len())
+}
+
+/// Fold the work `gone` into the work `keep`: its editions move over, its
+/// details fill any gaps, and what people said about it (collections,
+/// shelves, ratings) follows unless they have already said something about
+/// `keep`. With `pin`, the editions stay there through later scans.
+pub(crate) async fn absorb(
+    tx: &mut sqlx::SqliteConnection,
+    keep: &str,
+    gone: &str,
+    now: i64,
+    pin: bool,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE edition SET work_id = ?, updated_at = ?, work_locked = MAX(work_locked, ?)
+         WHERE work_id = ?",
+    )
+    .bind(keep)
+    .bind(now)
+    .bind(pin)
+    .bind(gone)
+    .execute(&mut *tx)
+    .await?;
+    // The ebook's details stand; the audiobook's fill any gaps.
+    sqlx::query(
+        "UPDATE work SET
+            series = COALESCE(series, (SELECT series FROM work WHERE id = ?1)),
+            series_index = COALESCE(series_index, (SELECT series_index FROM work WHERE id = ?1)),
+            description = COALESCE(description, (SELECT description FROM work WHERE id = ?1)),
+            language = COALESCE(language, (SELECT language FROM work WHERE id = ?1)),
+            updated_at = ?2
+         WHERE id = ?3",
+    )
+    .bind(gone)
+    .bind(now)
+    .bind(keep)
+    .execute(&mut *tx)
+    .await?;
+    // Collections that held the audiobook now hold the joined work.
+    let holding: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, user_id, work_ids FROM collection WHERE deleted = 0 AND instr(work_ids, ?) > 0",
+    )
+    .bind(gone)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (collection_id, user_id, work_ids) in holding {
+        let ids: Vec<String> = serde_json::from_str(&work_ids).unwrap_or_default();
+        let mut joined: Vec<String> = Vec::with_capacity(ids.len());
+        for id in ids {
+            let id = if id == gone { keep.to_string() } else { id };
+            if !joined.contains(&id) {
+                joined.push(id);
+            }
+        }
+        sqlx::query(
+            "UPDATE collection SET work_ids = ?, updated_at = MAX(updated_at, ?),
+                                   server_updated_at = ?, device_id = NULL
+             WHERE id = ?",
+        )
+        .bind(serde_json::to_string(&joined).unwrap_or_else(|_| "[]".into()))
+        .bind(now)
+        .bind(now)
+        .bind(&collection_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
+             VALUES (?, 'collection', ?, 'upsert', NULL, ?)",
+        )
+        .bind(&user_id)
+        .bind(&collection_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    // What people said about the work that goes away moves to the one
+    // that stays, unless they have already said something about that.
+    let movers: Vec<(String,)> = sqlx::query_as(
+        "SELECT user_id FROM book_state WHERE work_id = ?1
+         AND user_id NOT IN (SELECT user_id FROM book_state WHERE work_id = ?2)",
+    )
+    .bind(gone)
+    .bind(keep)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (user_id,) in movers {
+        sqlx::query(
+            "UPDATE book_state SET work_id = ?1, server_updated_at = ?2
+             WHERE work_id = ?3 AND user_id = ?4",
+        )
+        .bind(keep)
+        .bind(now)
+        .bind(gone)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO change_log (user_id, entity, entity_id, op, device_id, created_at)
+             VALUES (?, 'state', ?, 'upsert', NULL, ?)",
+        )
+        .bind(&user_id)
+        .bind(keep)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("DELETE FROM work WHERE id = ?")
+        .bind(gone)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
 }
 
 /// After a scan: drop works left without editions and pick each work's cover.

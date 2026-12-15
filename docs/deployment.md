@@ -38,7 +38,7 @@ All settings are environment variables and all are optional.
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | off | Single sign-on through an OpenID Connect provider (see below). |
 | `SCAN_INTERVAL_HOURS` | `24` | Hours between full scans. `0` turns periodic scans off. |
 | `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
-| `UPLOADS_ENABLED` | `false` | Let administrators add books through the API and the admin page. The library must then be mounted writable (drop `:ro`). Files go into the first library folder. |
+| `UPLOADS_ENABLED` | `true` | Let administrators add books through the apps, the API and the admin page. Files go into the first library folder, which must be writable by the user the server runs as (`PUID`/`PGID`); when it is mounted read-only an upload is refused with a message that says so, and nothing else is affected. |
 | `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |

@@ -120,6 +120,27 @@ pub fn standing(
     }
 }
 
+/// The one rule for "next in series".
+///
+/// `books` are one series in reading order, each with where it stands for
+/// the person and since when. The next book is the first one after the last
+/// finished book that they have not started: untouched, or wanted. Dropped
+/// books are passed over. If a later book is already being read there is
+/// nothing to offer, because that book is on "continue". Returns the
+/// book's place in `books` and when the book before it was finished.
+pub fn next_in_series(books: &[Standing]) -> Option<(usize, i64)> {
+    let last = books.iter().rposition(|b| b.status == Some("finished"))?;
+    let finished_at = books[last].at;
+    for (offset, book) in books[last + 1..].iter().enumerate() {
+        match book.status {
+            None | Some("want") => return Some((last + 1 + offset, finished_at)),
+            Some("dropped") => continue,
+            _ => return None,
+        }
+    }
+    None
+}
+
 #[derive(Serialize)]
 pub struct ShelfItem {
     pub work: WorkOut,
@@ -217,7 +238,75 @@ impl Person {
     }
 }
 
-const SHELVES: [&str; 5] = ["continue", "recently_added", "finished", "want", "dropped"];
+const SHELVES: [&str; 6] = [
+    "continue",
+    "next_in_series",
+    "recently_added",
+    "finished",
+    "want",
+    "dropped",
+];
+
+/// The next book of every series the person has finished a book of, the
+/// most recently finished series first.
+async fn series_shelf(
+    state: &AppState,
+    person: &Person,
+    limit: i64,
+    offset: i64,
+) -> ApiResult<Shelf> {
+    let finished: Vec<String> = person
+        .standing_at("finished")
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    if finished.is_empty() {
+        return Ok(Shelf {
+            items: Vec::new(),
+            total: 0,
+        });
+    }
+    // Every book of the series those finished books belong to, in order.
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT w.id, LOWER(w.series) FROM work w
+         WHERE w.series IS NOT NULL
+           AND EXISTS (SELECT 1 FROM edition e
+                       WHERE e.work_id = w.id AND e.missing_since IS NULL)
+           AND LOWER(w.series) IN (
+               SELECT LOWER(f.series) FROM work f
+               WHERE f.series IS NOT NULL
+                 AND f.id IN (SELECT value FROM json_each(?)))
+         ORDER BY LOWER(w.series), w.series_index IS NULL, w.series_index, w.sort_title, w.id",
+    )
+    .bind(serde_json::to_string(&finished).unwrap_or_else(|_| "[]".into()))
+    .fetch_all(&state.db)
+    .await?;
+    let mut next: Vec<(String, i64)> = Vec::new();
+    for series in rows.chunk_by(|a, b| a.1 == b.1) {
+        let standings: Vec<Standing> = series.iter().map(|(id, _)| person.standing(id)).collect();
+        if let Some((place, at)) = next_in_series(&standings) {
+            next.push((series[place].0.clone(), at));
+        }
+    }
+    next.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total = next.len() as i64;
+    let page: Vec<(String, i64)> = next
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect();
+    let at: HashMap<String, i64> = page.iter().cloned().collect();
+    let ids: Vec<String> = page.into_iter().map(|p| p.0).collect();
+    let items = works_by_ids(state, &ids)
+        .await?
+        .into_iter()
+        .map(|w| {
+            let at = at.get(&w.id).copied();
+            person.item(w, at)
+        })
+        .collect();
+    Ok(Shelf { items, total })
+}
 
 async fn shelf(
     state: &AppState,
@@ -226,6 +315,9 @@ async fn shelf(
     limit: i64,
     offset: i64,
 ) -> ApiResult<Shelf> {
+    if name == "next_in_series" {
+        return series_shelf(state, person, limit, offset).await;
+    }
     if name == "recently_added" {
         const PRESENT: &str =
             "EXISTS (SELECT 1 FROM edition e WHERE e.work_id = w.id AND e.missing_since IS NULL)";
@@ -296,6 +388,9 @@ struct HomeOut {
     /// Books being read or listened to, the most recently touched first.
     #[serde(rename = "continue")]
     continue_: Shelf,
+    /// The next book of each series a book was finished in. For these,
+    /// `at` is when the book before was finished.
+    next_in_series: Shelf,
     recently_added: Shelf,
     finished: Shelf,
     want: Shelf,
@@ -312,6 +407,7 @@ async fn home(
     let person = Person::load(&state, &user).await?;
     Ok(Json(HomeOut {
         continue_: shelf(&state, &person, "continue", limit, 0).await?,
+        next_in_series: shelf(&state, &person, "next_in_series", limit, 0).await?,
         recently_added: shelf(&state, &person, "recently_added", limit, 0).await?,
         finished: shelf(&state, &person, "finished", limit, 0).await?,
         want: shelf(&state, &person, "want", limit, 0).await?,
@@ -432,5 +528,42 @@ mod tests {
             99
         );
         assert_eq!(standing(None, &[at(1.0, true, 77)]).at, 77);
+    }
+
+    #[test]
+    fn the_next_book_follows_the_last_finished_one() {
+        let book = |status: Option<&'static str>, at: i64| Standing { status, at };
+        let done = Some("finished");
+        // Nothing finished: nothing to offer.
+        assert_eq!(
+            next_in_series(&[book(None, 0), book(Some("want"), 5)]),
+            None
+        );
+        // The book after the one finished, with the time it was finished.
+        assert_eq!(
+            next_in_series(&[book(done, 10), book(None, 0), book(None, 0)]),
+            Some((1, 10))
+        );
+        // Read out of order: carry on after the furthest finished book.
+        assert_eq!(
+            next_in_series(&[book(None, 0), book(done, 10), book(done, 20), book(None, 0)]),
+            Some((3, 20))
+        );
+        // A wanted book is still to be read; a dropped one is passed over.
+        assert_eq!(
+            next_in_series(&[
+                book(done, 10),
+                book(Some("dropped"), 11),
+                book(Some("want"), 3)
+            ]),
+            Some((2, 10))
+        );
+        // Already reading the next one: it is on "continue" instead.
+        assert_eq!(
+            next_in_series(&[book(done, 10), book(Some("reading"), 12), book(None, 0)]),
+            None
+        );
+        // The whole series is read.
+        assert_eq!(next_in_series(&[book(done, 10), book(done, 20)]), None);
     }
 }

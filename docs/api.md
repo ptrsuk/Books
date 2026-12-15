@@ -194,7 +194,7 @@ answers stays the same. If it changes between pages, start again.
     "authors": ["J.R.R. Tolkien"],
     "series": "Middle-earth", "series_index": 1.0,
     "description": "...", "language": "en",
-    "cover_edition_id": "0193...", "locked": false,
+    "cover_edition_id": "0193...", "cover_version": 1765763000000, "locked": false,
     "created_at": 1765763000000, "updated_at": 1765763000000,
     "editions": [{
       "id": "0193...", "work_id": "0193...", "kind": "audio",
@@ -293,6 +293,20 @@ The series and authors that have books on disk, alphabetically:
 `[{"name": "Discworld", "works": 41}]`. Pass a `name` back as `series=` or
 `author=` on `GET /api/works`.
 
+### `GET /api/series/{name}`
+
+One series with its books in reading order: by `series_index`, then the
+books without a number by title. The name is matched without regard to
+case; encode it as a path segment. `404` when no book on disk is in it.
+
+```json
+{ "name": "Discworld", "works": [ { ... }, { ... } ] }
+```
+
+Each entry of `works` is the same object as in `GET /api/works`. An app
+that already holds the whole library can build the same list itself with
+that ordering.
+
 ### Correcting metadata (administrators)
 
 `PATCH /api/works/{id}` changes only the fields in the body: `title`,
@@ -310,6 +324,16 @@ its ebook's. `{"work_id": null}` splits it out into a new work of its own.
 Returns the work the edition now belongs to. The edition stays where it was
 put through later scans; `DELETE /api/editions/{id}/work` lets the scanner
 group it again.
+
+`POST /api/works/{id}/merge` with `{"work_ids": ["<work>", ...]}` joins
+duplicates: every edition of the listed works moves to the work in the
+address and stays there through later scans, and the listed works are gone
+(`404` from then on). The work in the address keeps its own details; the
+others fill in what it lacks (series, description, language). Each person's
+shelf, rating and collections follow, unless they already had a shelf or
+rating for the work that stays. Returns that work. `400` when `work_ids` is
+empty, names only the work itself, or names a work that does not exist. To
+undo, split an edition out again with `PUT /api/editions/{id}/work`.
 
 ### Looking a work up online (administrators)
 
@@ -333,7 +357,24 @@ reached.
 `GET /api/works/{id}/cover` and `GET /api/editions/{id}/cover`. Always JPEG.
 Add `?size=thumb` for a version at most 400 px on its long side; the full
 version is at most 1600 px. `404` if there is no cover. Responses are
-cacheable and support `If-Modified-Since`.
+cacheable for a day and support `If-Modified-Since` and `ETag`.
+
+A work's `cover_version` changes whenever the picture behind its cover
+does. Add it to the address (`/api/works/{id}/cover?v=<cover_version>`) or
+key your own cache on it, so that a kept copy is not shown after a change.
+
+`PUT /api/works/{id}/cover` (administrators) gives a work a cover of your
+choosing. The request body is the picture itself, not a form: JPEG, PNG,
+WebP or GIF, at most 20 MB. `200` with the work; `400` when the body is not
+a picture the server can read. The picture stays through every later scan.
+It is kept as the cover of the work's book edition (`cover_edition_id`), so
+`GET /api/editions/{id}/cover` shows it too.
+
+`DELETE /api/works/{id}/cover` (administrators) goes back to the cover the
+files carry. `200` with the work. The chosen picture is dropped at once and
+a scan starts; when it has read the files again their own cover is back and
+`cover_version` and the library version change once more. Until then the
+work may have no cover, or the cover of its other edition.
 
 ### Files
 - `GET /api/editions/{id}/file`: the EPUB or PDF, or a single-file audiobook.
@@ -449,8 +490,9 @@ For workers:
 
 ### `POST /api/library/upload?path={relative path}`
 
-Administrators only, and only when the server runs with
-`UPLOADS_ENABLED=true` (`"uploads": true` in `/api/info`). The request body
+Administrators only. On by default; `"uploads": false` in `/api/info` means
+the server runs with `UPLOADS_ENABLED=false`. When the library folder is
+mounted read-only the answer is `403` with a message that says so. The request body
 is the file itself; `path` says where it goes below the library folder, for
 example `Jane Austen/Emma/Emma.epub`. `201` with `{"path", "size"}`, and a
 scan starts shortly after.
@@ -847,6 +889,7 @@ The first `limit` (default 12) of each shelf in one answer:
 ```json
 {
   "continue":       { "items": [ ... ], "total": 3 },
+  "next_in_series": { "items": [ ... ], "total": 2 },
   "recently_added": { "items": [ ... ], "total": 412 },
   "finished":       { "items": [ ... ], "total": 57 },
   "want":           { "items": [ ... ], "total": 9 },
@@ -877,14 +920,27 @@ Each item:
 - `continue` is ordered by when the book was last read or listened to,
   `finished` by when it was finished, `want` by when it was added to the
   list, `recently_added` by when the library got it. `at` is that time.
+- `next_in_series` holds the next book of every series the person has
+  finished a book of, the most recently finished series first; `at` is
+  when the book before it was finished. The rule is below.
 - `status` is where the book stands (`want`, `reading`, `finished`,
   `dropped` or `null`), `rating` the person's rating if any.
 
 #### `GET /api/shelves/{name}?limit={n}&offset={n}`
 
-One whole shelf, a page at a time: `continue`, `recently_added`,
-`finished`, `want` or `dropped`. Answers `{"items": [ ... ], "total": n}`
+One whole shelf, a page at a time: `continue`, `next_in_series`,
+`recently_added`, `finished`, `want` or `dropped`. Answers `{"items": [ ... ], "total": n}`
 with the same items (`limit` up to 200).
+
+#### Which book is next in a series
+
+One rule, so that the apps can apply it offline. Take a series' books in
+reading order (`series_index`, then the books without a number by title;
+series names compared without regard to case) and where each stands for the
+person (the rule below). Find the last book that is finished. The next book
+is the first one after it that is untouched or wanted. A dropped book is
+passed over. If a book being read comes first, there is no next book: it is
+on `continue` already. A series with no finished book offers nothing.
 
 #### Which shelf a book is on
 

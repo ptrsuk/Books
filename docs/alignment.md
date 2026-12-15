@@ -34,7 +34,7 @@ python3 tools/align/align.py --epub book.epub --transcript 01.json 02.json \
     --durations-ms 3541000,3620000 --out map.json
 ```
 
-The tool needs only Python 3.9 or newer. It refuses to store a map when less
+The tool needs only Python 3.11 or newer. It refuses to store a map when less
 than half the book was matched, which is what the wrong book looks like.
 
 ### How the matching works

@@ -38,10 +38,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-      - name: Install ffprobe and PDFium
+      - name: Install PDFium
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
           mkdir -p "$RUNNER_TEMP/pdfium"
           curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-linux-x64.tgz" \
             | tar -xz -C "$RUNNER_TEMP/pdfium"

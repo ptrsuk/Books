@@ -1,6 +1,7 @@
 //! Library scanner: walks the library folders, reads metadata and covers,
 //! and keeps the `work` / `edition` index in step with what is on disk.
 
+pub mod chapters;
 pub mod extract;
 pub mod naming;
 

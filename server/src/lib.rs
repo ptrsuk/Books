@@ -21,11 +21,23 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use axum::{routing::get, Json, Router};
+use axum::{
+    extract::Request,
+    http::{header, HeaderValue, Method},
+    middleware::{self, Next},
+    response::{IntoResponse, Redirect},
+    routing::get,
+    Json, Router,
+};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, Notify};
-use tower_http::trace::TraceLayer;
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    services::{ServeDir, ServeFile},
+    set_header::SetResponseHeaderLayer,
+    trace::TraceLayer,
+};
 
 use crate::config::Config;
 
@@ -101,24 +113,92 @@ async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "status": "ok" }))
 }
 
-/// The full HTTP application. Everything lives under `/api`, below the
-/// optional `BASE_URL` path prefix.
+/// Lets pages on the origins named in `CORS_ORIGINS` call the API. Sign-in
+/// is by bearer token, never by cookie, so no credentials are allowed.
+fn cors_layer(origins: &[String]) -> CorsLayer {
+    let allow = if origins.iter().any(|o| o == "*") {
+        AllowOrigin::any()
+    } else {
+        AllowOrigin::list(origins.iter().filter_map(|o| HeaderValue::from_str(o).ok()))
+    };
+    CorsLayer::new()
+        .allow_origin(allow)
+        .allow_methods([
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::RANGE,
+            header::IF_MODIFIED_SINCE,
+        ])
+        .expose_headers([
+            header::CONTENT_LENGTH,
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::LAST_MODIFIED,
+        ])
+        .max_age(std::time::Duration::from_secs(86_400))
+}
+
+/// The full HTTP application. The API lives under `/api` and, when `WEB_DIR`
+/// is set, the web reader is served beside it; both sit below the optional
+/// `BASE_URL` path prefix.
 pub fn build_app(state: AppState) -> Router {
-    let api = Router::new()
+    let mut api = Router::new()
         .route("/health", get(health))
         .merge(auth::routes())
         .merge(library::routes())
         .merge(sync::routes())
         .merge(upload::routes());
+    if !state.config.cors_origins.is_empty() {
+        api = api.layer(cors_layer(&state.config.cors_origins));
+    }
 
     let mut app = Router::new().nest("/api", api).merge(admin::routes());
     if state.config.abs_compat {
         app = app.nest("/abs", abs::routes());
     }
-    let app = if state.config.base_path.is_empty() {
+    if let Some(web_dir) = &state.config.web_dir {
+        // Built assets have content hashes in their names, so only the page
+        // itself must be revalidated; that is what makes an upgrade show up.
+        let page = SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        );
+        let index = ServeFile::new(web_dir.join("index.html"));
+        app = app
+            .route_service("/", tower::ServiceBuilder::new().layer(page).service(index))
+            .fallback_service(ServeDir::new(web_dir).append_index_html_on_directories(false));
+    }
+    let app = app.with_state(state.clone());
+
+    let base_path = state.config.base_path.clone();
+    let app = if base_path.is_empty() {
         app
     } else {
-        Router::new().nest(&state.config.base_path, app)
+        // Mounted as a service so that every route, the web reader's files
+        // included, sees its path without the prefix.
+        let mut outer = Router::new().nest_service(&base_path, app);
+        if state.config.web_dir.is_some() {
+            // The page's files are linked relative to it, so `/books` must
+            // become `/books/` before the browser resolves them.
+            outer = outer.layer(middleware::from_fn(move |request: Request, next: Next| {
+                let base_path = base_path.clone();
+                async move {
+                    if request.uri().path() == base_path {
+                        Redirect::permanent(&format!("{base_path}/")).into_response()
+                    } else {
+                        next.run(request).await
+                    }
+                }
+            }));
+        }
+        outer
     };
-    app.layer(TraceLayer::new_for_http()).with_state(state)
+    app.layer(TraceLayer::new_for_http())
 }

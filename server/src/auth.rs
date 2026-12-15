@@ -16,7 +16,7 @@ use argon2::{
 };
 use axum::{
     extract::{ConnectInfo, FromRequestParts, Path, State},
-    http::{header, request::Parts, HeaderMap, StatusCode},
+    http::{header, request::Parts, HeaderMap, Method, StatusCode},
     routing::{delete, get, post, put},
     Json, Router,
 };
@@ -154,9 +154,28 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
-        let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
-        authenticate_token(state, token).await
+        if let Some(token) = bearer_token(&parts.headers) {
+            return authenticate_token(state, token).await;
+        }
+        // Browsers cannot set headers on the requests made by <audio>, <img>
+        // or a WebSocket, so reads may carry the token in the query instead.
+        if matches!(parts.method, Method::GET | Method::HEAD) {
+            if let Some(token) = query_token(parts.uri.query()) {
+                return authenticate_token(state, &token).await;
+            }
+        }
+        Err(ApiError::Unauthorized)
     }
+}
+
+/// The `access_token` query parameter, if there is one.
+fn query_token(query: Option<&str>) -> Option<String> {
+    query?
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| *key == "access_token")
+        .map(|(_, value)| value.to_string())
+        .filter(|value| !value.is_empty())
 }
 
 /// Like [`AuthUser`], but only for administrators.

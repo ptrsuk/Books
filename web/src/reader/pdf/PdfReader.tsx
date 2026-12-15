@@ -1,0 +1,432 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { Edition, ProgressRow, Work } from "../../api/types";
+import { getApi } from "../../session";
+import { getSync } from "../../sync";
+import { dismissToastsWithKey, showToast } from "../../ui/toasts";
+import { Contents, ReaderTop, themeProps } from "../Chrome";
+import { resolveTheme, useReaderPrefs } from "../prefs";
+import { SettingsPanel } from "../SettingsPanel";
+import { useDark } from "../useSystemDark";
+import { pageFromLocator, pdfLocator } from "./locator";
+
+interface Props {
+  work: Work;
+  edition: Edition;
+  start: ProgressRow | undefined;
+}
+
+interface Size {
+  width: number;
+  height: number;
+}
+
+/** CSS pixels per PDF point at 100%. */
+const POINT = 96 / 72;
+/** Pages kept drawn at once; the rest are blank boxes of the right size. */
+const MAX_DRAWN = 8;
+
+export function PdfReader({ work, edition, start }: Props) {
+  const prefs = useReaderPrefs();
+  const theme = resolveTheme(prefs.theme, useDark());
+  const scroller = useRef<HTMLDivElement>(null);
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [pdfjs, setPdfjs] = useState<typeof import("pdfjs-dist") | null>(null);
+  const [sizes, setSizes] = useState<Size[]>([]);
+  const [width, setWidth] = useState(0);
+  const [page, setPage] = useState(1);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [chrome, setChrome] = useState(true);
+  const [panel, setPanel] = useState<"contents" | "settings" | null>(null);
+  const [outline, setOutline] = useState<{ title: string; level: number; page: number }[]>([]);
+  const pageRef = useRef(page);
+
+  // ----------------------------------------------------------------- load
+  useEffect(() => {
+    let alive = true;
+    let task: ReturnType<typeof import("pdfjs-dist").getDocument> | null = null;
+    (async () => {
+      try {
+        const lib = await import("pdfjs-dist");
+        lib.GlobalWorkerOptions.workerSrc = new URL(
+          "pdfjs-dist/build/pdf.worker.min.mjs",
+          import.meta.url,
+        ).toString();
+        const api = getApi();
+        // The server answers range requests, so pages show before the whole
+        // file has arrived.
+        task = lib.getDocument({
+          url: api.url(`/editions/${edition.id}/file`),
+          httpHeaders: api.authHeaders,
+          rangeChunkSize: 262_144,
+        });
+        const document = await task.promise;
+        if (!alive) return;
+        const first = await document.getPage(1);
+        const view = first.getViewport({ scale: 1 });
+        if (!alive) return;
+        // Assume every page is the size of the first until each is measured.
+        setSizes(Array.from({ length: document.numPages }, () => ({ width: view.width, height: view.height })));
+        const saved = pageFromLocator(start, document.numPages) ?? 1;
+        pageRef.current = Math.min(saved, document.numPages);
+        setPage(pageRef.current);
+        setPdfjs(lib);
+        setPdf(document);
+      } catch (error) {
+        console.error(error);
+        if (alive) setFailure("This PDF could not be opened.");
+      }
+    })();
+    return () => {
+      alive = false;
+      void task?.destroy();
+    };
+    // `start` is only where to open; a later change must not reload the file.
+  }, [edition.id]);
+
+  // The server's outline is the same one every app shows.
+  useEffect(() => {
+    const entries = (edition.chapters ?? [])
+      .map((chapter) => ({
+        title: chapter.title ?? "Untitled",
+        level: chapter.level,
+        page: Number(/page=(\d+)/.exec(chapter.href ?? "")?.[1] ?? 0),
+      }))
+      .filter((entry) => entry.page > 0);
+    setOutline(entries);
+  }, [edition]);
+
+  // ------------------------------------------------------------- geometry
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    setWidth(element.clientWidth);
+    return () => observer.disconnect();
+  }, [pdf]);
+
+  const scale = useMemo(() => {
+    const first = sizes[0];
+    if (!first || !width) return POINT;
+    if (prefs.pdfZoom === "fit") return Math.min(2.5, Math.max(0.2, (Math.min(width, 1200) - 24) / first.width));
+    return prefs.pdfZoom * POINT;
+  }, [sizes, width, prefs.pdfZoom]);
+
+  const total = pdf?.numPages ?? 0;
+
+  const scrollToPage = useCallback((target: number) => {
+    const element = scroller.current?.querySelector<HTMLElement>(`[data-page="${target}"]`);
+    element?.scrollIntoView({ block: "start" });
+  }, []);
+
+  // Open at the saved page, and stay on the same page when the zoom changes.
+  useEffect(() => {
+    if (pdf && width) scrollToPage(pageRef.current);
+  }, [pdf, scale, width > 0, scrollToPage]);
+
+  // ---------------------------------------------------------- which page
+  const save = useRef<number | undefined>(undefined);
+  const moved = useRef(false);
+  const onScroll = useCallback(() => {
+    const element = scroller.current;
+    if (!element || !total) return;
+    const line = element.getBoundingClientRect().top + element.clientHeight * 0.35;
+    let current = 1;
+    for (const node of element.querySelectorAll<HTMLElement>("[data-page]")) {
+      if (node.getBoundingClientRect().top <= line) current = Number(node.dataset.page);
+      else break;
+    }
+    if (current === pageRef.current) return;
+    pageRef.current = current;
+    setPage(current);
+    if (!moved.current) return;
+    window.clearTimeout(save.current);
+    save.current = window.setTimeout(() => {
+      const finished = current === total;
+      getSync().setProgress(edition.id, pdfLocator(current, total), finished ? 1 : (current - 1) / total, finished);
+    }, 700);
+  }, [edition.id, total]);
+
+  // Only scrolling the user did counts as moving; opening at a page does not.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const mark = () => {
+      moved.current = true;
+    };
+    for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) {
+      element.addEventListener(type, mark, { passive: true });
+    }
+    return () => {
+      for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) element.removeEventListener(type, mark);
+      window.clearTimeout(save.current);
+      void getSync().push();
+    };
+  }, [pdf]);
+
+  const jump = useCallback(
+    (target: number) => {
+      const clamped = Math.min(Math.max(1, Math.round(target)), Math.max(1, total));
+      moved.current = true;
+      scrollToPage(clamped);
+    },
+    [scrollToPage, total],
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") return setPanel(null);
+      if ((event.target as HTMLElement).closest("input, select, textarea, [role=dialog]")) return;
+      if (event.key === "ArrowRight") jump(pageRef.current + 1);
+      else if (event.key === "ArrowLeft") jump(pageRef.current - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [jump]);
+
+  // ------------------------------------------------- another device moved
+  useEffect(() => {
+    const key = `remote-${edition.id}`;
+    const stop = getSync().onRemote(edition.id, (row) => {
+      const target = pageFromLocator(row, total);
+      if (!target || row.finished || target === pageRef.current) return;
+      showToast(
+        {
+          title: `Jump to page ${target}?`,
+          detail: "You read further on another device.",
+          action: { label: "Jump", run: () => scrollToPage(target) },
+          dismissLabel: "Stay here",
+        },
+        { key },
+      );
+    });
+    return () => {
+      stop();
+      dismissToastsWithKey(key);
+    };
+  }, [edition.id, total, scrollToPage]);
+
+  // -------------------------------------------------------------- drawing
+  const measured = useCallback((index: number, size: Size) => {
+    setSizes((all) => {
+      const known = all[index];
+      if (!known || (Math.abs(known.width - size.width) < 0.5 && Math.abs(known.height - size.height) < 0.5)) return all;
+      const next = [...all];
+      next[index] = size;
+      return next;
+    });
+  }, []);
+
+  const outlineIndex = useMemo(() => {
+    let best = -1;
+    outline.forEach((entry, index) => {
+      if (entry.page <= page) best = index;
+    });
+    return best;
+  }, [outline, page]);
+
+  if (failure) {
+    return (
+      <div className="centered">
+        <div className="stack">
+          <h2>{failure}</h2>
+        </div>
+      </div>
+    );
+  }
+
+  const darkPages = prefs.pdfDarkPages && theme.dark;
+
+  return (
+    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages}>
+      <ReaderTop
+        title={work.title}
+        visible={chrome}
+        onContents={outline.length > 0 ? () => setPanel("contents") : null}
+        onSettings={() => setPanel("settings")}
+      >
+        {total > 0 && (
+          <label className="page-jump">
+            <span className="visually-hidden">Page</span>
+            <input
+              key={page}
+              inputMode="numeric"
+              defaultValue={page}
+              aria-label="Go to page"
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  jump(Number(event.currentTarget.value) || page);
+                  event.currentTarget.blur();
+                }
+              }}
+              onBlur={(event) => {
+                event.currentTarget.value = String(pageRef.current);
+              }}
+            />
+            of {total}
+          </label>
+        )}
+      </ReaderTop>
+
+      <div className="reader-stage" style={{ padding: 0 }}>
+        <div
+          className="pdf-scroll"
+          ref={scroller}
+          onScroll={onScroll}
+          onClick={(event) => {
+            if (window.getSelection()?.toString()) return;
+            if ((event.target as HTMLElement).closest("a")) return;
+            setChrome((shown) => !shown);
+          }}
+          tabIndex={0}
+          aria-label={`${work.title}, pages`}
+        >
+          {!pdf || !pdfjs ? (
+            <div className="reader-loading">
+              <div className="spinner" role="progressbar" aria-label="Opening the PDF" />
+            </div>
+          ) : (
+            <Pages pdf={pdf} pdfjs={pdfjs} sizes={sizes} scale={scale} root={scroller} onMeasured={measured} />
+          )}
+        </div>
+      </div>
+      <footer className="reader-foot" hidden />
+
+      {panel === "contents" && (
+        <Contents
+          entries={outline.map((entry, index) => ({
+            title: entry.title,
+            level: entry.level,
+            current: index === outlineIndex,
+            key: `${index}-${entry.page}`,
+          }))}
+          onClose={() => setPanel(null)}
+          onPick={(index) => {
+            jump(outline[index]!.page);
+            setPanel(null);
+          }}
+        />
+      )}
+      {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} />}
+    </div>
+  );
+}
+
+interface PagesProps {
+  pdf: PDFDocumentProxy;
+  pdfjs: typeof import("pdfjs-dist");
+  sizes: Size[];
+  scale: number;
+  root: React.RefObject<HTMLDivElement | null>;
+  onMeasured: (index: number, size: Size) => void;
+}
+
+/** Every page as a box of the right size; the ones near the screen are drawn. */
+function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured }: PagesProps) {
+  const [near, setNear] = useState<number[]>([]);
+  const boxes = useRef(new Map<number, HTMLDivElement>());
+
+  useEffect(() => {
+    const visible = new Set<number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const number = Number((entry.target as HTMLElement).dataset.page);
+          if (entry.isIntersecting) visible.add(number);
+          else visible.delete(number);
+        }
+        setNear([...visible].sort((a, b) => a - b).slice(0, MAX_DRAWN));
+      },
+      { root: root.current, rootMargin: "120% 0px" },
+    );
+    for (const box of boxes.current.values()) observer.observe(box);
+    return () => observer.disconnect();
+  }, [root, sizes.length]);
+
+  return (
+    <>
+      {sizes.map((size, index) => {
+        const number = index + 1;
+        return (
+          <div
+            key={number}
+            className="pdf-page"
+            data-page={number}
+            ref={(element) => {
+              if (element) boxes.current.set(number, element);
+              else boxes.current.delete(number);
+            }}
+            style={{ width: Math.floor(size.width * scale), height: Math.floor(size.height * scale) }}
+          >
+            {near.includes(number) && (
+              <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+interface CanvasProps {
+  pdf: PDFDocumentProxy;
+  pdfjs: typeof import("pdfjs-dist");
+  number: number;
+  scale: number;
+  onMeasured: (index: number, size: Size) => void;
+}
+
+function PageCanvas({ pdf, pdfjs, number, scale, onMeasured }: CanvasProps) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let task: RenderTask | null = null;
+    let layer: InstanceType<typeof pdfjs.TextLayer> | null = null;
+    (async () => {
+      try {
+        const page = await pdf.getPage(number);
+        if (!alive || !canvas.current || !text.current) return;
+        const base = page.getViewport({ scale: 1 });
+        onMeasured(number - 1, { width: base.width, height: base.height });
+        const viewport = page.getViewport({ scale });
+        // Sharp on high-density screens, without asking for absurd canvases.
+        const density = Math.min(window.devicePixelRatio || 1, 3, Math.sqrt(16_000_000 / (viewport.width * viewport.height)));
+        const target = canvas.current;
+        target.width = Math.floor(viewport.width * density);
+        target.height = Math.floor(viewport.height * density);
+        task = page.render({
+          canvas: target,
+          viewport,
+          transform: density === 1 ? undefined : [density, 0, 0, density, 0, 0],
+        });
+        await task.promise;
+        if (!alive || !text.current) return;
+        text.current.replaceChildren();
+        text.current.style.setProperty("--total-scale-factor", String(scale));
+        layer = new pdfjs.TextLayer({
+          textContentSource: page.streamTextContent(),
+          container: text.current,
+          viewport,
+        });
+        await layer.render();
+      } catch (error) {
+        if ((error as Error)?.name !== "RenderingCancelledException" && alive) console.warn(error);
+      }
+    })();
+    return () => {
+      alive = false;
+      task?.cancel();
+      layer?.cancel();
+    };
+  }, [pdf, pdfjs, number, scale, onMeasured]);
+
+  return (
+    <>
+      <canvas ref={canvas} role="img" aria-label={`Page ${number}`} />
+      <div className="textLayer" ref={text} />
+    </>
+  );
+}

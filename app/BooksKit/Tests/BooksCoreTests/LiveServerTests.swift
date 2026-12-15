@@ -265,6 +265,36 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @Test func aDrawingOnAPDFPageReachesTheOtherDevice() async throws {
+        let phone = try await TestDevice(name: "test-ink-phone")
+        let pad = try await TestDevice(name: "test-ink-pad")
+        let edition = try #require(try await pad.api.works().works.compactMap { $0.edition(.pdf) }.first)
+        let page = Int.random(in: 100...100_000) // a page of its own, so reruns start clean
+        let drawing = Data((0..<5000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+
+        try pad.db.saveLocalInk(editionID: edition.id, page: page, data: drawing)
+        await pad.sync.syncNow()
+        #expect(try pad.db.dirtyInk().isEmpty)
+
+        await phone.sync.syncNow()
+        #expect(try phone.db.ink(editionID: edition.id, page: page) == drawing)
+        #expect(try phone.db.inkNeedingFetch().isEmpty)
+
+        // A newer drawing replaces it; erasing the page clears it everywhere.
+        let second = Data(drawing.reversed())
+        try phone.db.saveLocalInk(editionID: edition.id, page: page, data: second)
+        await phone.sync.syncNow()
+        await pad.sync.syncNow()
+        #expect(try pad.db.ink(editionID: edition.id, page: page) == second)
+
+        try pad.db.saveLocalInk(editionID: edition.id, page: page, data: nil)
+        await pad.sync.syncNow()
+        await phone.sync.syncNow()
+        #expect(try phone.db.ink(editionID: edition.id, page: page) == nil)
+        await phone.signOut()
+        await pad.signOut()
+    }
+
     @Test func aRevokedTokenIsReportedAsSignedOut() async throws {
         let device = try await TestDevice(name: "test-revoked")
         try await device.api.logout()

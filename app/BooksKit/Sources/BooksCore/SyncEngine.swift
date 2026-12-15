@@ -66,8 +66,10 @@ public actor SyncEngine {
             let waiting = try db.dirtyProgress(limit: 500)
             let notes = try db.dirtyAnnotations(limit: 500)
             let shelves = try db.dirtyCollections(limit: 500)
-            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty { return }
-            let response = try await api.push(progress: waiting, annotations: notes, collections: shelves)
+            // Drawings can be large, so only a few travel per request.
+            let drawings = try db.dirtyInk(limit: 8)
+            if waiting.isEmpty, notes.isEmpty, shelves.isEmpty, drawings.isEmpty { return }
+            let response = try await api.push(progress: waiting, annotations: notes, collections: shelves, ink: drawings)
             let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
             for result in response.progress {
                 guard let row = sent[result.id] else { continue }
@@ -91,7 +93,11 @@ public actor SyncEngine {
             for row in shelves {
                 try db.settlePushedCollection(sent: row, current: shelfVerdicts[row.id]?.current)
             }
-            if waiting.count < 500, notes.count < 500, shelves.count < 500 { return }
+            let inkVerdicts = Dictionary((response.ink ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for upload in drawings {
+                try db.settlePushedInk(sent: upload.row, current: inkVerdicts[upload.row.key]?.current)
+            }
+            if waiting.count < 500, notes.count < 500, shelves.count < 500, drawings.count < 8 { return }
         }
     }
 
@@ -100,14 +106,27 @@ public actor SyncEngine {
             let since = try db.int(.syncSeq)
             let page = try await api.pull(since: since)
             let applied = try db.applyPulled(progress: page.progress, annotations: page.annotations,
-                                             collections: page.collections ?? [], seq: page.seq)
+                                             collections: page.collections ?? [], ink: page.ink ?? [], seq: page.seq)
             for row in applied where row.deviceID != deviceID {
                 emit.yield(.remoteProgress(row))
             }
             if try db.int(.libraryVersion) != page.libraryVersion {
                 emit.yield(.libraryChanged)
             }
-            if !page.hasMore { return }
+            if !page.hasMore { break }
+        }
+        try await fetchInk()
+    }
+
+    /// Downloads drawings the server said have changed.
+    private func fetchInk() async throws {
+        for row in try db.inkNeedingFetch() {
+            do {
+                try db.storeFetchedInk(row, data: try await api.ink(editionID: row.editionID, page: row.page))
+            } catch let error as APIError where !error.isOffline && !error.isUnauthorized {
+                // Gone or unreadable on the server: stop asking.
+                try db.storeFetchedInk(row, data: nil)
+            }
         }
     }
 

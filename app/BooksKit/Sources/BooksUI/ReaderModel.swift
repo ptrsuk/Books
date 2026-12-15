@@ -88,6 +88,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     var navigator: (any UIViewController & VisualNavigator)? { epub ?? pdf }
     /// A PDF has fixed pages: no typefaces to choose and no highlights yet.
     var isPDF: Bool { pdf != nil }
+    /// Drawing on PDF pages; nil for EPUBs.
+    @ObservationIgnored private(set) var ink: InkController?
+    /// While on, touches on a PDF page draw instead of turning pages.
+    var isDrawing = false {
+        didSet {
+            ink?.isDrawing = isDrawing
+            if isDrawing {
+                userTouchedControls = true
+                showControls = true
+            }
+        }
+    }
+    @ObservationIgnored private var inkTask: Task<Void, Never>?
+    @ObservationIgnored private let saveInk: (Int, Data?) -> Void
     private(set) var host: ReaderHostController?
     /// Bookmarks, highlights and notes of this book, oldest first.
     private(set) var annotations: [AnnotationRow] = []
@@ -132,7 +146,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// - Parameter saveAnnotation: stores a bookmark, highlight or note and queues it for sync.
     init(editionID: String, file: URL, db: AppDatabase? = nil,
          save: @escaping (JSON, Double, Bool) -> Void,
-         saveAnnotation: @escaping (AnnotationRow) -> AnnotationRow? = { _ in nil }) {
+         saveAnnotation: @escaping (AnnotationRow) -> AnnotationRow? = { _ in nil },
+         saveInk: @escaping (Int, Data?) -> Void = { _, _ in }) {
+        self.saveInk = saveInk
         self.editionID = editionID
         self.file = file
         self.db = db
@@ -143,6 +159,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     deinit {
         annotationTask?.cancel()
         searchTask?.cancel()
+        inkTask?.cancel()
+    }
+
+    // The PDF view is about to load its document: the moment to add the ink layer.
+    func navigator(_ navigator: PDFNavigatorViewController, setupPDFView view: PDFDocumentView) {
+        let ink = self.ink ?? InkController(save: saveInk)
+        self.ink = ink
+        ink.attach(to: view)
+        ink.isDrawing = isDrawing
+        guard inkTask == nil, let db else { return }
+        let editionID = editionID
+        inkTask = Task { [weak self] in
+            do {
+                for try await drawings in db.inkStream(editionID: editionID) {
+                    self?.ink?.show(drawings)
+                }
+            } catch {}
+        }
     }
 
     // MARK: Opening
@@ -505,6 +539,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Writes the current place now (the reader is closing).
     func saveNow() {
+        ink?.flushAll()
         pendingSave?.cancel()
         pendingSave = nil
         guard let latest, let text = try? latest.jsonString(), let json = JSON(text: text) else { return }
@@ -541,6 +576,9 @@ public enum ReaderDebug {
         c.addHighlight(at: c.searchHits[index].locator, color: HighlightColor.named(color), note: note)
     }
     public static func toggleBookmark() { current?.toggleBookmark() }
+    public static func drawTestStroke(page: Int) -> Bool { current?.ink?.drawTestStroke(page: page) ?? false }
+    public static var pagesWithInk: Int { current?.ink?.pagesWithInk ?? -1 }
+    public static func setDrawing(_ on: Bool) { current?.isDrawing = on }
     public static func editFirstHighlight() { current?.editing = current?.highlights.first }
     public static func clearSearch() { current?.clearSearch() }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }

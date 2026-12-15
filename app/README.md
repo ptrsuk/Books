@@ -56,3 +56,20 @@ BOOKS_TEST_SERVER=http://localhost:8080 BOOKS_TEST_USER=me BOOKS_TEST_PASSWORD=.
   is closed. An audiobook downloads track by track.
 - **Positions** are Readium locators for books and milliseconds from the
   start of the whole audiobook for audio, as in `docs/api.md`.
+
+## CarPlay
+
+`Books/CarPlay.swift` gives the car's screen a list of audiobooks in progress,
+a list of all audiobooks and the system's Now Playing screen. iOS only starts
+it for apps signed with the CarPlay audio entitlement, which Apple grants per
+developer account:
+
+1. Request "CarPlay Audio App" at <https://developer.apple.com/contact/carplay/>.
+2. Once granted, add `com.apple.developer.carplay-audio: true` under the
+   `Books` target's `entitlements.properties` in `project.yml` and run
+   `xcodegen generate`.
+
+Until then the app builds and runs as before and the car never sees it. With
+the entitlement, the iOS Simulator's I/O > External Displays > CarPlay window
+shows the screen without a car.
+

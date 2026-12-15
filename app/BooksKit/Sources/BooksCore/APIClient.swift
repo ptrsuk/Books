@@ -190,6 +190,24 @@ public final class APIClient: Sendable {
         try decode(Edition.self, await send("GET", "/editions/\(id)"))
     }
 
+    /// The read/listen maps that involve an edition.
+    public func alignments(editionID: String) async throws -> [AlignmentSummary] {
+        try decode([AlignmentSummary].self, await send("GET", "/editions/\(editionID)/alignments"))
+    }
+
+    /// Where a moment of the audiobook is in the book.
+    public func bookPlace(ebook: String, audio: String, audioMs: Int64) async throws -> JumpAnswer {
+        try decode(JumpAnswer.self, await send("GET", "/alignments/\(ebook)/\(audio)/position",
+                                               query: [URLQueryItem(name: "audio_ms", value: String(audioMs))]))
+    }
+
+    /// When a place in the book is spoken in the audiobook.
+    public func audioPlace(ebook: String, audio: String, href: String, progression: Double) async throws -> JumpAnswer {
+        try decode(JumpAnswer.self, await send("GET", "/alignments/\(ebook)/\(audio)/position",
+                                               query: [URLQueryItem(name: "href", value: href),
+                                                       URLQueryItem(name: "progression", value: String(progression))]))
+    }
+
     public func cover(workID: String, thumb: Bool) async throws -> Data {
         try await send("GET", "/works/\(workID)/cover", query: thumb ? [URLQueryItem(name: "size", value: "thumb")] : [])
     }

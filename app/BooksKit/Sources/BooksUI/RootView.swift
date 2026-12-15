@@ -5,11 +5,15 @@ import SwiftUI
 public struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @State private var window: AppModel.WindowState?
+    /// A work to show when this window was opened for one.
+    private let opening: String?
 
-    public init() {}
+    public init(opening: String? = nil) {
+        self.opening = opening
+    }
 
     public var body: some View {
-        @Bindable var model = model
         Group {
             switch model.phase {
             case .starting:
@@ -17,20 +21,36 @@ public struct RootView: View {
             case .signedOut:
                 ConnectView()
             case .signedIn:
-                MainView()
+                if let window { MainView().environment(window) } else { ProgressView() }
             case .broken(let message):
                 ContentUnavailableView("Something went wrong", systemImage: "exclamationmark.triangle", description: Text(message))
             }
         }
-        .task { model.bootstrap() }
+        .task {
+            if window == nil {
+                let made = model.makeWindow()
+                if let opening { made.libraryPath = [opening] }
+                window = made
+            }
+            model.bootstrap()
+        }
+        .onDisappear { if let window { model.release(window) } }
+        .onOpenURL { url in
+            if let window { model.focus(window) }
+            model.open(url: url)
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: model.refresh()
+            case .active:
+                if let window { model.focus(window) }
+                model.refresh()
             case .background: model.flush()
             default: break
             }
         }
-        .alert("Books", isPresented: Binding(get: { model.alertMessage != nil }, set: { if !$0 { model.alertMessage = nil } })) {
+        // One message, shown by the window it concerns.
+        .alert("Books", isPresented: Binding(get: { model.alertMessage != nil && (window == nil || model.window === window) },
+                                             set: { if !$0 { model.alertMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.alertMessage ?? "")
@@ -40,32 +60,33 @@ public struct RootView: View {
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var window = window
         tabs
-            .sheet(isPresented: $model.showPlayer) {
-                PlayerView().environment(model)
+            .sheet(isPresented: $window.showPlayer) {
+                PlayerView().environment(model).environment(window)
             }
             #if os(iOS)
-            .fullScreenCover(item: $model.reading) { reading in
-                ReaderScreen(reading: reading).environment(model)
+            .fullScreenCover(item: $window.reading) { reading in
+                ReaderScreen(reading: reading).environment(model).environment(window)
             }
             #else
-            .sheet(item: $model.reading) { _ in
+            .sheet(item: $window.reading) { _ in
                 ContentUnavailableView("Reading on the Mac is coming", systemImage: "book",
                                        description: Text("For now, books open on iPhone and iPad."))
                     .frame(minWidth: 400, minHeight: 300)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { model.reading = nil } } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { window.reading = nil } } }
             }
             #endif
     }
 
     @ViewBuilder private var tabs: some View {
-        @Bindable var model = model
-        let tabView = TabView(selection: $model.tab) {
+        @Bindable var window = window
+        let tabView = TabView(selection: $window.tab) {
             Tab("Library", systemImage: "books.vertical", value: AppModel.TabID.library) {
-                NavigationStack(path: $model.libraryPath) { LibraryView() }
+                NavigationStack(path: $window.libraryPath) { LibraryView() }
             }
             Tab("Downloads", systemImage: "arrow.down.circle", value: AppModel.TabID.downloads) {
                 NavigationStack { DownloadsView() }
@@ -78,7 +99,7 @@ struct MainView: View {
         // A tab bar on iPhone; on iPad and the Mac the same tabs become a sidebar.
         let styled = tabView.tabViewStyle(.sidebarAdaptable).tabBarMinimizeBehavior(.onScrollDown)
         if model.player.book != nil {
-            styled.tabViewBottomAccessory { MiniPlayer().environment(model) }
+            styled.tabViewBottomAccessory { MiniPlayer().environment(model).environment(window) }
         } else {
             styled
         }

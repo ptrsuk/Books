@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Query, State},
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
     routing::post,
     Json, Router,
 };
@@ -96,11 +96,19 @@ impl Drop for PartialFile {
     }
 }
 
+fn too_large(limit: u64) -> ApiError {
+    ApiError::TooLarge(format!(
+        "the file is larger than this server accepts ({} MB, UPLOAD_MAX_MB)",
+        limit / 1_048_576
+    ))
+}
+
 /// Upload one file: the request body is the file itself.
 async fn upload(
     State(state): State<AppState>,
     _admin: AdminUser,
     Query(q): Query<UploadQuery>,
+    headers: HeaderMap,
     body: Body,
 ) -> ApiResult<(StatusCode, Json<UploadOut>)> {
     if !state.config.uploads_enabled {
@@ -109,6 +117,10 @@ async fn upload(
         ));
     }
     let relative = safe_relative_path(&q.path).map_err(ApiError::bad_request)?;
+    let declared_length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
     let root = state
         .config
         .library_dirs
@@ -121,6 +133,11 @@ async fn upload(
         ));
     }
     let dir = dest.parent().unwrap_or(root);
+    if let Some(limit) = state.config.upload_max_bytes {
+        if declared_length.is_some_and(|length| length > limit) {
+            return Err(too_large(limit));
+        }
+    }
     let io = |what: &'static str| {
         move |e: std::io::Error| ApiError::Internal(anyhow::anyhow!("{what}: {e}"))
     };
@@ -133,6 +150,18 @@ async fn upload(
             io("creating folder")(e)
         }
     })?;
+    // A link inside the library must not carry the file out of it.
+    let real_root = tokio::fs::canonicalize(root)
+        .await
+        .map_err(io("finding the library folder"))?;
+    let real_dir = tokio::fs::canonicalize(dir)
+        .await
+        .map_err(io("finding the folder"))?;
+    if !real_dir.starts_with(&real_root) {
+        return Err(ApiError::bad_request(
+            "that folder is a link to somewhere outside the library",
+        ));
+    }
 
     // Write under a hidden name the scanner ignores, then move into place,
     // so a half-finished upload is never indexed.
@@ -152,6 +181,13 @@ async fn upload(
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| ApiError::bad_request("the upload was interrupted"))?;
         size += chunk.len() as u64;
+        if state
+            .config
+            .upload_max_bytes
+            .is_some_and(|limit| size > limit)
+        {
+            return Err(too_large(state.config.upload_max_bytes.unwrap_or(0)));
+        }
         file.write_all(&chunk).await.map_err(io("writing file"))?;
     }
     file.flush().await.map_err(io("writing file"))?;
@@ -179,7 +215,8 @@ async fn upload(
 pub fn routes() -> Router<AppState> {
     Router::new().route(
         "/library/upload",
-        // Audiobooks run to gigabytes; the disk is the only limit.
+        // Audiobooks run to gigabytes, so the limit is UPLOAD_MAX_MB, checked
+        // while the file streams to disk, not axum's small default.
         post(upload).layer(DefaultBodyLimit::disable()),
     )
 }

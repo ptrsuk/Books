@@ -4,13 +4,15 @@ import SwiftUI
 /// The strip above the tab bar while something is loaded in the player.
 struct MiniPlayer: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
 
     var body: some View {
         let player = model.player
         HStack(spacing: 10) {
             if let book = player.book {
                 Button {
-                    model.showPlayer = true
+                    model.focus(window)
+                    window.showPlayer = true
                 } label: {
                     HStack(spacing: 10) {
                         CoverView(work: book.work).frame(width: 30, height: 30)
@@ -47,6 +49,7 @@ struct MiniPlayer: View {
 /// controls, speed, sleep timer and the chapter list.
 struct PlayerView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing: Double?
     @State private var showChapters = false
@@ -107,6 +110,13 @@ struct PlayerView: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "chevron.down") }
                             .accessibilityLabel("Close player")
+                    }
+                    if model.counterpart(of: book.edition) != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { model.focus(window); model.switchToReading() } label: { Image(systemName: "book") }
+                                .disabled(model.isSwitching)
+                                .accessibilityLabel("Read from here")
+                        }
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Button { addBookmark(player) } label: {

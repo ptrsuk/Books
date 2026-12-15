@@ -19,11 +19,19 @@ targets:
     platform: iOS
     sources:
       - Books
+      - Shared
     dependencies:
       - package: BooksKit
         product: BooksUI
       - package: BooksKit
         product: BooksCore
+      - target: BooksWidgets
+    entitlements:
+      path: Books/Books.entitlements
+      properties:
+        # The folder the app shares with its widgets.
+        com.apple.security.application-groups:
+          - group.$(BUNDLE_ID:default=com.example.books)
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -40,6 +48,13 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Several windows on iPad and the Mac, and a scene for the car's screen.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -51,11 +66,44 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+        BooksAppGroup: group.$(BUNDLE_ID:default=com.example.books)
+        # Links from the widgets and from Shortcuts: books://open/<edition id>.
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [books]
         NSLocalNetworkUsageDescription: Books connects to your own server on your network.
         # The server is self-hosted and often plain HTTP on a home network or
         # a private Tailscale address, so the app cannot require HTTPS.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+  BooksWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - BooksWidgets
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID:default=com.example.books).widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: YES
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+    entitlements:
+      path: BooksWidgets/BooksWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(BUNDLE_ID:default=com.example.books)
+    info:
+      path: BooksWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Books
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BooksAppGroup: group.$(BUNDLE_ID:default=com.example.books)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:
   Books:
     build:

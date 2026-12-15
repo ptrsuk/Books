@@ -18,7 +18,8 @@ Where a browser cannot set that header (the requests made by `<img>`,
 requests may carry the token as an `access_token` query parameter instead:
 `/api/editions/{id}/tracks/0?access_token=bks_...`. Requests that change
 anything always need the header. Prefer the header wherever it can be set,
-since URLs end up in logs and browser history.
+since URLs end up in logs and browser history. The server itself keeps the
+query out of its own log and sends `Referrer-Policy: no-referrer`.
 
 **Other origins.** A page served from somewhere other than the server may call
 the API only if its origin is listed in the server's `CORS_ORIGINS` setting.
@@ -52,13 +53,15 @@ Public. Call this first to check a server URL the user typed.
 {
   "name": "books-server", "version": "0.1.0", "api_version": 1,
   "needs_setup": false,
-  "auth": { "password": true, "trusted_header": false },
+  "auth": { "password": true, "trusted_header": false, "oidc": null },
   "uploads": false
 }
 ```
 
 `needs_setup` is true until the first account exists. `trusted_header` means a
-sign-in without a password may succeed (see below).
+sign-in without a password may succeed (see below). `oidc` is `null`, or
+`{"name": "Example ID"}` when single sign-on is offered (see "Single sign-on"
+below); show a "Sign in with Example ID" button then.
 
 ### `POST /api/setup`
 Public, first run only: creates the administrator. Body
@@ -84,6 +87,41 @@ If `auth.trusted_header` is true, send the request **without** `username` and
 user, this returns a token the same way. On `401`, fall back to asking for a
 password.
 
+### Single sign-on (OpenID Connect)
+
+Offered when `auth.oidc` in `/api/info` is not null. The server talks to the
+provider itself; a client only opens a browser, gets a one-time code back and
+swaps it for the same kind of device token as a password sign-in.
+
+1. Make a random `code_verifier` (43 to 128 characters) and its
+   `code_challenge`: the SHA-256 of the verifier, base64url without padding
+   (the S256 rule of RFC 7636). Make a random `state` too.
+2. Open in a browser (on iOS and macOS, `ASWebAuthenticationSession` with the
+   callback scheme `books`):
+
+   `GET /api/auth/oidc/start?return_to=books://oidc&state={state}&code_challenge={challenge}`
+
+   `return_to` is where the browser ends up. It may be `books://...` (the
+   apps), a path on the server such as `/` (its own pages; the path as the
+   browser sees it, including any `BASE_URL` path), or an address the
+   administrator listed in `OIDC_REDIRECTS`. `code_challenge` is required
+   unless `return_to` is a path on the server. Anything else is `400`.
+3. The person signs in at the provider and the browser arrives at
+   `return_to` with `?code=...&state=...`, or with
+   `?error=...&error_description=...&state=...` when it did not work. Check
+   that `state` is yours. `error_description` is a sentence that can be shown
+   as it is. `error` is one of `provider_refused` (cancelled or denied at the
+   provider), `account_not_found`, `account_not_linked`, `account_mismatch`,
+   `account_not_created`, `no_user_name` or `sign_in_failed`.
+4. `POST /api/auth/oidc/token` with
+   `{"code", "code_verifier", "device_name"?, "platform"?}`. The answer is the
+   same as for `POST /api/auth/login`. The code works once and for two
+   minutes; `400` if it is wrong, used or late.
+
+`GET /api/auth/oidc/callback` is where the provider sends the browser between
+steps 2 and 3; clients never call it. All three addresses are `404` when
+single sign-on is off.
+
 ### `POST /api/auth/logout`
 Revokes the current token. `204`.
 
@@ -101,6 +139,12 @@ signing one out (`204`).
 ### `GET /api/users`, `POST /api/users`, `DELETE /api/users/{id}`
 Administrators only. `POST` body:
 `{"username", "password", "display_name"?, "is_admin"?}`.
+
+### `GET /api/backup`
+Administrators only. Downloads a consistent copy of the server's database as
+it is at that moment (SQLite, `application/vnd.sqlite3`). It contains every
+account, so it is for the server's owner, not for the reading apps. Restoring
+is done on the server: see "Backups" in [deployment.md](deployment.md).
 
 ## Library
 
@@ -297,6 +341,8 @@ scan starts shortly after.
 - `409` if the file exists; add `&overwrite=true` to replace it.
 - `400` for paths that are absolute, contain `..` or hidden names, or have
   another file type. `403` if uploads are off or the library is read-only.
+- `413` (`too_large`) if the file is bigger than the server's `UPLOAD_MAX_MB`
+  (8 GB unless changed).
 
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",

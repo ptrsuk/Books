@@ -106,6 +106,7 @@ struct WorkDetailView: View {
 /// open and download it.
 struct EditionCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
     let work: Work
     let edition: Edition
 
@@ -151,6 +152,7 @@ struct EditionCard: View {
         switch edition.kind {
         case .audio:
             Button {
+                model.focus(window)
                 model.listen(work, edition)
             } label: {
                 Label(started ? "Continue listening" : "Listen", systemImage: "play.fill").frame(maxWidth: .infinity)
@@ -159,6 +161,7 @@ struct EditionCard: View {
             .controlSize(.large)
         default:
             Button {
+                model.focus(window)
                 model.openBook(work, edition)
             } label: {
                 Label(started ? "Continue reading" : "Read", systemImage: "book.fill").frame(maxWidth: .infinity)

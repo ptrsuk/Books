@@ -5,8 +5,24 @@ use books_server::{auth, backup, build_app, config::Config, db, scanner, AppStat
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
-        return healthcheck().await;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("healthcheck") => return healthcheck().await,
+        Some("backup") => return backup_now(args.get(1)).await,
+        Some("restore") => return restore(args.get(1)).await,
+        Some("reset-password") => return reset_password(args.get(1)).await,
+        Some(other) => {
+            eprintln!(
+                "unknown command {other:?}\n\n\
+                 books-server                 run the server\n\
+                 books-server backup [FILE]   write a copy of the database (the server may be running)\n\
+                 books-server restore FILE    replace the database with a backup (stop the server first)\n\
+                 books-server reset-password USER   set a new password for an account\n\
+                 books-server healthcheck     exit 0 if the server on this machine answers"
+            );
+            std::process::exit(2);
+        }
     }
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -23,6 +39,18 @@ async fn main() -> anyhow::Result<()> {
         config_dir = %config.config_dir.display(),
         "starting books-server"
     );
+    if let (Some(oidc), Some(public_url)) = (&config.oidc, &config.public_url) {
+        tracing::info!(
+            issuer = %oidc.issuer,
+            redirect_uri = %books_server::oidc::callback_url(public_url),
+            "OIDC sign-in is on; register this redirect URI with the provider"
+        );
+        if !oidc.issuer.to_ascii_lowercase().starts_with("https://") {
+            tracing::warn!(
+                "OIDC_ISSUER is not https: sign-ins can be read or forged on the network"
+            );
+        }
+    }
     let pool = db::open(&config.db_path()).await?;
     let state = AppState::new(config, pool);
     auth::ensure_env_admin(&state).await?;
@@ -96,4 +124,92 @@ async fn healthcheck() -> anyhow::Result<()> {
     tokio::time::timeout(std::time::Duration::from_secs(5), check)
         .await
         .context("health check timed out")?
+}
+
+/// `books-server backup [FILE]`: a consistent copy of the database. Safe
+/// while the server runs.
+async fn backup_now(dest: Option<&String>) -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    let live = config.db_path();
+    anyhow::ensure!(live.exists(), "there is no database at {}", live.display());
+    let dest = match dest {
+        Some(path) => std::path::PathBuf::from(path),
+        None => config
+            .backups_dir()
+            .join(format!("manual-{}.db", books_server::now_ms())),
+    };
+    anyhow::ensure!(
+        !dest.exists(),
+        "{} already exists; choose another name",
+        dest.display()
+    );
+    let pool = db::open_existing(&live).await?;
+    backup::snapshot(&pool, &dest).await?;
+    pool.close().await;
+    println!("Backup written to {}", dest.display());
+    Ok(())
+}
+
+/// `books-server restore FILE`: put a backup in place of the database.
+async fn restore(source: Option<&String>) -> anyhow::Result<()> {
+    let Some(source) = source else {
+        anyhow::bail!("say which backup to restore: books-server restore FILE");
+    };
+    let config = Config::from_env()?;
+    if tokio::net::TcpStream::connect(("127.0.0.1", config.port))
+        .await
+        .is_ok()
+    {
+        anyhow::bail!(
+            "something is answering on port {}: stop the server before restoring",
+            config.port
+        );
+    }
+    let done = backup::restore(&config, std::path::Path::new(source)).await?;
+    println!(
+        "Restored {source}: {} users, {} titles, {} reading positions, {} highlights and notes.",
+        done.users, done.works, done.progress, done.annotations
+    );
+    if let Some(previous) = done.previous {
+        println!("The database it replaced is kept at {}", previous.display());
+    }
+    println!("Start the server again now.");
+    Ok(())
+}
+
+/// `books-server reset-password USER`: for when nobody can sign in to change
+/// it. The new password comes from `NEW_PASSWORD` or is asked for. The
+/// server may be running; the user's devices are signed out.
+async fn reset_password(username: Option<&String>) -> anyhow::Result<()> {
+    let Some(username) = username else {
+        anyhow::bail!("say whose password to reset: books-server reset-password USER");
+    };
+    let config = Config::from_env()?;
+    let live = config.db_path();
+    anyhow::ensure!(live.exists(), "there is no database at {}", live.display());
+    let password = match std::env::var("NEW_PASSWORD") {
+        Ok(password) if !password.is_empty() => password,
+        _ => {
+            eprint!("New password for {username} (it will be shown as you type): ");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            line.trim_end_matches(['\r', '\n']).to_string()
+        }
+    };
+    let pool = db::open_existing(&live).await?;
+    let found = auth::reset_password(&pool, username, &password).await;
+    let names: Vec<(String,)> = sqlx::query_as("SELECT username FROM user ORDER BY username")
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+    pool.close().await;
+    if !found? {
+        let names: Vec<String> = names.into_iter().map(|(name,)| name).collect();
+        anyhow::bail!(
+            "there is no account named {username:?}. Accounts: {}",
+            names.join(", ")
+        );
+    }
+    println!("Password changed for {username}. Their devices have been signed out.");
+    Ok(())
 }

@@ -35,6 +35,7 @@
         <button>Sign in</button>
       </form>
       <button id="proxy-login" class="plain" hidden>Sign in without a password</button>
+      <button id="oidc-login" class="plain" hidden>Sign in with single sign-on</button>
     </section>
 
     <div id="app" hidden>
@@ -81,6 +82,14 @@
           <label class="check"><input name="is_admin" type="checkbox"> Administrator</label>
           <button>Add user</button>
         </form>
+      </section>
+
+      <section id="backup-section" hidden>
+        <h2>Backup</h2>
+        <p class="muted">Accounts, reading positions, highlights, notes and collections are in one
+          database. The server keeps a copy of it from each of the last few days; this downloads one
+          made right now. Keep it somewhere private: it holds every account.</p>
+        <p><button id="backup-download">Download a backup</button></p>
       </section>
 
       <section>

@@ -82,6 +82,31 @@ pub fn match_key(title: &str, authors: &[String]) -> String {
     format!("{}|{}", normalise(&sort_title(title)), author)
 }
 
+/// Whether two differently described files that sit alone together in one
+/// folder are the same book: one title begins the other ("Moby-Dick" and
+/// "Moby Dick, or The Whale"), and the authors do not disagree.
+pub fn same_book(title_a: &str, authors_a: &[String], title_b: &str, authors_b: &[String]) -> bool {
+    let (a, b) = (
+        normalise(&sort_title(title_a)),
+        normalise(&sort_title(title_b)),
+    );
+    let (short, long) = if a.chars().count() <= b.chars().count() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    if short.chars().count() < 4 || !long.starts_with(short.as_str()) {
+        return false;
+    }
+    match (authors_a.first(), authors_b.first()) {
+        (Some(x), Some(y)) => {
+            let (x, y) = (normalise(x), normalise(y));
+            x == y || x.contains(&y) || y.contains(&x)
+        }
+        _ => true,
+    }
+}
+
 /// Compare strings so that "Track 2" sorts before "Track 10".
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -264,6 +289,27 @@ mod tests {
             match_key("Emma", &[]),
             match_key("Emma", &["Jane Austen".into()])
         );
+    }
+
+    #[test]
+    fn same_book_in_one_folder() {
+        let melville = vec!["Herman Melville".to_string()];
+        assert!(same_book(
+            "Moby-Dick",
+            &melville,
+            "Moby Dick, or The Whale",
+            &melville
+        ));
+        assert!(same_book("The Hobbit", &[], "Hobbit", &melville));
+        // A short shared beginning is not enough.
+        assert!(!same_book("It", &melville, "Italian Journeys", &melville));
+        assert!(!same_book("Emma", &melville, "Persuasion", &melville));
+        assert!(!same_book(
+            "Moby-Dick",
+            &melville,
+            "Moby-Dick",
+            &["Someone Else".to_string()]
+        ));
     }
 
     #[test]

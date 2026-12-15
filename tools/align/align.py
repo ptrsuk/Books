@@ -397,6 +397,118 @@ def book_place(map_: dict, ms: int) -> tuple[int, int] | None:
     return (points[at][0], points[at][1]) if at >= 0 else None
 
 
+# ------------------------------------------------------- media overlays
+
+
+class _TextWithIds(_Text):
+    """Like _Text, and remembers where each element with an id begins."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids: dict[str, int] = {}
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        for name, value in attrs:
+            if name == "id" and value and value not in self.ids:
+                self.ids[value] = len(self.parts)
+
+    def offset_of(self, element_id: str) -> int | None:
+        """Where the element starts in text(), in characters."""
+        index = self.ids.get(element_id)
+        if index is None:
+            return None
+        before = "".join(self.parts[:index])
+        before = re.sub(r"[ \t\r\f\v]*\n\s*", "\n", before)
+        before = re.sub(r"[ \t\r\f\v]+", " ", before)
+        return len(before.lstrip())
+
+
+def _clock(value: str) -> int:
+    """A SMIL clock value ("0:01:02.5", "62.5s", "1500ms", "62.5") in ms."""
+    value = value.strip()
+    if value.endswith("ms"):
+        return round(float(value[:-2]))
+    if value.endswith("min"):
+        return round(float(value[:-3]) * 60_000)
+    if value.endswith("h"):
+        return round(float(value[:-1]) * 3_600_000)
+    if value.endswith("s"):
+        return round(float(value[:-1]) * 1000)
+    seconds = 0.0
+    for part in value.split(":"):
+        seconds = seconds * 60 + float(part)
+    return round(seconds * 1000)
+
+
+def read_media_overlays(source, durations_ms: dict[str, int] | None = None):
+    """Timings an EPUB already carries (EPUB 3 Media Overlays, as made by
+    Storyteller and by publishers of read-aloud books), as a map.
+
+    Returns `(map, audio)`, where `audio` lists the narration files inside
+    the EPUB in the order they are heard. With more than one, times are
+    counted through all of them, so `durations_ms` must give each file's
+    length (by its path in the archive) except the last.
+    """
+    resources = read_epub(source)
+    index_of = {urllib.parse.unquote(r.href): i for i, r in enumerate(resources)}
+    smil = "{http://www.w3.org/ns/SMIL}"
+    found: list[tuple[int, int, str, int]] = []  # resource, char, audio file, ms
+    with zipfile.ZipFile(source) as archive:
+        texts: dict[str, _TextWithIds] = {}
+        for name in archive.namelist():
+            if not name.lower().endswith(".smil"):
+                continue
+            folder = posixpath.dirname(name)
+            for par in ET.fromstring(archive.read(name)).iter(f"{smil}par"):
+                text, audio = par.find(f"{smil}text"), par.find(f"{smil}audio")
+                if text is None or audio is None or "#" not in text.get("src", ""):
+                    continue
+                file, _, fragment = text.attrib["src"].partition("#")
+                path = posixpath.normpath(posixpath.join(folder, urllib.parse.unquote(file)))
+                if path not in index_of:
+                    continue
+                if path not in texts:
+                    parser = _TextWithIds()
+                    parser.feed(archive.read(path).decode("utf-8", errors="replace"))
+                    texts[path] = parser
+                char = texts[path].offset_of(fragment)
+                if char is None:
+                    continue
+                clip = posixpath.normpath(
+                    posixpath.join(folder, urllib.parse.unquote(audio.get("src", "")))
+                )
+                found.append((index_of[path], char, clip, _clock(audio.get("clipBegin", "0"))))
+    found.sort()
+    audio_files: list[str] = []
+    for _, _, clip, _ in found:
+        if clip not in audio_files:
+            audio_files.append(clip)
+    starts, offset = {}, 0
+    for position, clip in enumerate(audio_files):
+        starts[clip] = offset
+        if position < len(audio_files) - 1:
+            if not durations_ms or clip not in durations_ms:
+                raise ValueError(f"the narration is in several files; the length of {clip} is needed")
+            offset += durations_ms[clip]
+    points: list[list[int]] = []
+    for resource, char, clip, ms in found:
+        time_ms = starts[clip] + ms
+        # Keep the map rising in both book order and time, as readers expect.
+        if points and (time_ms <= points[-1][2] or [resource, char] == points[-1][:2]):
+            continue
+        points.append([resource, char, time_ms])
+    return (
+        {
+            "version": 1,
+            "resources": [{"href": r.href, "chars": len(r.text)} for r in resources],
+            "points": points,
+            "stats": {"points": len(points), "source": "media-overlays"},
+        },
+        audio_files,
+    )
+
+
 # --------------------------------------------------------------------- CLI
 
 

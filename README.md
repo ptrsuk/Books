@@ -1,44 +1,62 @@
 # Books
 
-A self-hosted reader for ebooks and audiobooks: one small server that owns
-your library, and apps that download books, work fully offline and keep your
-place in sync between devices.
+A self-hosted reader for ebooks and audiobooks. One small server owns your
+library; the apps download books, work fully offline and keep your place,
+highlights and notes in step between devices.
 
-- **Server** (`server/`): Rust, one binary in one Docker image. Scans a
-  library folder for EPUB, PDF and audiobooks (M4B, MP3, M4A, FLAC, Opus),
-  extracts metadata and covers, serves downloads and audio streams, and syncs
-  reading and listening position, highlights, notes and bookmarks.
-- **Web reader** (`web/`): served by the server at its own address. Library,
-  EPUB reader with typography controls, PDF viewer and audiobook player, in
-  any modern browser.
-- **Apps**: a SwiftUI app for iPhone, iPad and Mac (in progress).
+- **Read and listen**: EPUB and PDF, and audiobooks in M4B, MP3, M4A, FLAC
+  and Opus, with chapters.
+- **Offline first**: download a book and it works with no connection. What
+  you do offline syncs when you are back.
+- **Everything syncs**: reading and listening position, highlights, notes,
+  bookmarks, collections and handwritten notes on PDF pages.
+- **One title, several forms**: an ebook and its audiobook are shown as one
+  title, and can be lined up so you can stop reading and carry on listening
+  at the same sentence.
+- **Yours**: no accounts with anyone else, no telemetry, nothing fetched
+  from the internet. Your files stay where they are and are never changed.
+
+## What is here
+
+| | |
+| --- | --- |
+| **Server** ([`server/`](server/)) | Rust, one binary in one Docker image. Scans the library, extracts metadata and covers, serves downloads and audio, does accounts and sync. Has a small admin page. |
+| **Web reader** ([`web/`](web/)) | Served by the server at its own address. Library, EPUB reader with typography controls, PDF viewer and audiobook player in any modern browser; downloaded books work offline. |
+| **Apple app** ([`app/`](app/)) | SwiftUI for iPhone, iPad and Mac. In progress. |
+| **Aligner** ([`tools/align/`](tools/align/)) | Optional container that listens to audiobooks to line them up with their ebooks. |
 
 Nothing depends on a particular network or host. The server does its own
-sign-in and runs anywhere Docker does: on a home LAN, behind Tailscale, or
-behind a reverse proxy on the internet.
+sign-in and runs anywhere Docker does: on a home network, on Tailscale, or
+behind a reverse proxy on the internet. Unraid, single sign-on and
+Audiobookshelf-compatible progress sync are supported and optional.
 
 ## Quick start
 
 ```sh
-# 1. Point the two volume paths in docker-compose.yml at your library and
-#    at a folder for the server's data, then:
+# Put your two folders in docker-compose.yml (your books, and an empty
+# folder for the server's data), then:
 docker compose up -d
 ```
 
-Then open `http://<your-server>:8080` in a browser, or point an app at it, and
-sign in. On a fresh server the web reader offers to create the administrator
-itself. The admin page for users, devices and scans is at `/admin/`.
+Open `http://<your-server>:8080`, create the administrator, and your library
+appears as the first scan runs. The same address is what you enter in the
+apps. The admin page for users, devices, scans and backups is at `/admin/`.
+
+**[The install guide](docs/install.md)** has the full steps for Docker
+Compose and Unraid, HTTPS with Tailscale or a reverse proxy, updating, and
+what to check when something is wrong.
 
 ## Documentation
 
-- [Deployment](docs/deployment.md): settings, HTTPS with Tailscale or Caddy, Unraid, backups.
-- [HTTP API](docs/api.md): everything the apps use.
+- [Install guide](docs/install.md): from nothing to reading.
+- [Deployment reference](docs/deployment.md): every setting, library layout, sign-in options, backups and restoring, large libraries.
+- [Security](docs/security.md): how a library is kept private, and the known limits.
+- [HTTP API](docs/api.md): everything the apps use; enough to write another client.
 - [Reading and listening in step](docs/alignment.md): how an ebook is lined up with its audiobook.
-- [Web reader](web/README.md): development and how it works.
-- [Server development](server/README.md): building, testing, layout.
+- Development: [server](server/README.md), [web reader](web/README.md).
 
 ## Status
 
-Early development. The server covers library scanning, file serving,
-accounts and sync, and the web reader covers reading, listening and position
-sync; the apps are being built.
+In active development and not yet released. The server and the web reader
+are usable day to day; the Apple app is being built. Expect changes. A
+licence has not been chosen yet.

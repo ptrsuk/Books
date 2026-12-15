@@ -10,8 +10,10 @@ struct BooksApp: App {
     @State private var model = SharedModel.instance
 
     var body: some Scene {
-        WindowGroup {
-            RootView()
+        // One window to begin with; more can be opened beside it (iPad, Mac),
+        // each on its own book. A window opened for a work starts on its page.
+        WindowGroup(for: String.self) { $workID in
+            RootView(opening: workID)
                 .environment(model)
                 #if DEBUG
                 .task { if SelfTest.isActive { await SelfTest.run(model) } }
@@ -27,7 +29,9 @@ enum SharedModel {
         #if DEBUG
         if SelfTest.isActive { return SelfTest.makeModel() }
         #endif
-        return AppModel()
+        let model = AppModel()
+        ContinuePublisher.attach(to: model)
+        return model
     }()
 }
 

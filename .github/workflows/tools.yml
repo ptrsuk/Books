@@ -1,9 +1,10 @@
 name: Tools
 
 on:
+  # Releases call this workflow from release.yml.
+  workflow_call:
   push:
     branches: [main]
-    tags: ["v*"]
     paths: ["tools/**", ".github/workflows/tools.yml"]
   pull_request:
     paths: ["tools/**", ".github/workflows/tools.yml"]
@@ -22,6 +23,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest -v test_align
         working-directory: tools/align
+      # The sample library script needs the network, so only check it loads.
+      - run: python tools/demo-library/make.py --help
 
   aligner-image:
     name: Aligner image
@@ -42,6 +45,8 @@ jobs:
           tags: |
             type=edge,branch=main
             type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
             type=ref,event=pr
       - name: Log in to the registry
         if: github.event_name != 'pull_request'

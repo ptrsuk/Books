@@ -174,8 +174,10 @@ fn query_token(query: Option<&str>) -> Option<String> {
         .split('&')
         .filter_map(|pair| pair.split_once('='))
         .find(|(key, _)| *key == "access_token")
+        // Tokens are plain letters and digits, so one that needs decoding
+        // is not a token; it is simply not found.
         .map(|(_, value)| value.to_string())
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty() && value.len() <= 128)
 }
 
 /// Like [`AuthUser`], but only for administrators.
@@ -311,6 +313,38 @@ pub async fn create_user(
     }
 }
 
+/// Give a user a new password and sign out all their devices. For the
+/// `reset-password` command, when nobody can sign in to do it the usual way.
+/// Returns false if there is no such user.
+pub async fn reset_password(
+    db: &sqlx::SqlitePool,
+    username: &str,
+    password: &str,
+) -> anyhow::Result<bool> {
+    check_new_password(password).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let hash = hash_password_async(password.to_string()).await?;
+    let mut tx = db.begin().await?;
+    let user: Option<(String,)> = sqlx::query_as("SELECT id FROM user WHERE username = ?")
+        .bind(username.trim())
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((user_id,)) = user else {
+        return Ok(false);
+    };
+    sqlx::query("UPDATE user SET password_hash = ? WHERE id = ?")
+        .bind(hash)
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE device SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+        .bind(now_ms())
+        .bind(&user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// Create the administrator from `ADMIN_USER` / `ADMIN_PASSWORD` on first run.
 pub async fn ensure_env_admin(state: &AppState) -> anyhow::Result<()> {
     let (Some(user), Some(password)) = (&state.config.admin_user, &state.config.admin_password)
@@ -346,6 +380,14 @@ struct InfoOut {
 struct AuthMethods {
     password: bool,
     trusted_header: bool,
+    /// Present when sign-in through an OpenID Connect provider is on.
+    oidc: Option<OidcMethod>,
+}
+
+#[derive(Serialize)]
+struct OidcMethod {
+    /// What to call it on the sign-in button.
+    name: String,
 }
 
 /// Public: what a client needs to know before signing in.
@@ -358,6 +400,9 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
         auth: AuthMethods {
             password: true,
             trusted_header: state.config.trusted_proxy_header.is_some(),
+            oidc: state.config.oidc.as_ref().map(|oidc| OidcMethod {
+                name: oidc.name.clone(),
+            }),
         },
         uploads: state.config.uploads_enabled,
         abs_compat: state.config.abs_compat,
@@ -376,13 +421,9 @@ async fn setup(
     State(state): State<AppState>,
     Json(body): Json<SetupIn>,
 ) -> ApiResult<(StatusCode, Json<UserOut>)> {
-    // The count check and the insert are not one transaction; the unique
-    // admin is still guaranteed in practice because setup is a one-off and a
-    // second concurrent caller would need a different user name to succeed.
+    let done = || ApiError::Conflict("setup has already been completed".into());
     if user_count(&state).await? > 0 {
-        return Err(ApiError::Conflict(
-            "setup has already been completed".into(),
-        ));
+        return Err(done());
     }
     let user = create_user(
         &state,
@@ -392,6 +433,18 @@ async fn setup(
         true,
     )
     .await?;
+    // Two setups at the same moment could both get this far. Only the
+    // earlier account stands, so a race cannot make a second administrator.
+    let (first,): (String,) = sqlx::query_as("SELECT id FROM user ORDER BY created_at, id LIMIT 1")
+        .fetch_one(&state.db)
+        .await?;
+    if first != user.id {
+        sqlx::query("DELETE FROM user WHERE id = ?")
+            .bind(&user.id)
+            .execute(&state.db)
+            .await?;
+        return Err(done());
+    }
     Ok((StatusCode::CREATED, Json(user)))
 }
 
@@ -405,10 +458,10 @@ struct LoginIn {
 }
 
 #[derive(Serialize)]
-struct LoginOut {
-    token: String,
-    device_id: String,
-    user: UserOut,
+pub(crate) struct LoginOut {
+    pub(crate) token: String,
+    pub(crate) device_id: String,
+    pub(crate) user: UserOut,
 }
 
 async fn find_user(
@@ -500,10 +553,20 @@ pub(crate) async fn issue_device(
     let (token, token_hash) = new_token();
     let device_id = new_id();
     let now = now_ms();
+    // Shown in device lists, so keep both short and printable.
+    let tidy = |text: &str, max: usize| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(max)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
     let device_name = name
-        .map(str::trim)
+        .map(|n| tidy(n, 100))
         .filter(|n| !n.is_empty())
-        .unwrap_or("Unnamed device");
+        .unwrap_or_else(|| "Unnamed device".into());
+    let platform = platform.map(|p| tidy(p, 32)).filter(|p| !p.is_empty());
     sqlx::query(
         "INSERT INTO device (id, user_id, name, platform, token_hash, created_at, last_seen_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -693,7 +756,8 @@ async fn add_user(
     _admin: AdminUser,
     Json(body): Json<NewUserIn>,
 ) -> ApiResult<(StatusCode, Json<UserOut>)> {
-    if body.password.is_none() && state.config.trusted_proxy_header.is_none() {
+    let other_sign_in = state.config.trusted_proxy_header.is_some() || state.config.oidc.is_some();
+    if body.password.is_none() && !other_sign_in {
         return Err(ApiError::bad_request("password is required"));
     }
     let user = create_user(

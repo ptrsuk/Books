@@ -1,4 +1,7 @@
-# Deployment
+# Deployment reference
+
+Installing for the first time? Start with the [install guide](install.md).
+This page is the reference: every setting and how each part behaves.
 
 The server is one Docker image. It needs two folders:
 
@@ -24,7 +27,7 @@ All settings are environment variables and all are optional.
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP port. The server speaks plain HTTP; put TLS in front. |
 | `BIND_ADDRESS` | `0.0.0.0` | Address to listen on. |
-| `BASE_URL` | none | Public URL when served on a sub-path, for example `https://example.org/books`. Only the path part is used. |
+| `BASE_URL` | none | The address people use, for example `https://books.example.org` or `https://example.org/books`. Needed when the server is on a sub-path (the path part) and for single sign-on (the whole address). |
 | `LIBRARY_DIRS` | `/library` | Library folders, comma separated. |
 | `CONFIG_DIR` | `/config` | Data folder. |
 | `PUID`, `PGID` | `1000` | Docker only: user and group that own files in `/config`. |
@@ -32,9 +35,11 @@ All settings are environment variables and all are optional.
 | `TRUSTED_PROXY_HEADER` | off | Header in which a proxy names the signed-in user (see below). |
 | `TRUSTED_PROXIES` | none | Required with the header: IPs or CIDR ranges allowed to set it. |
 | `TRUSTED_PROXY_AUTO_CREATE` | `false` | Create accounts for unknown users named by the header. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | off | Single sign-on through an OpenID Connect provider (see below). |
 | `SCAN_INTERVAL_HOURS` | `24` | Hours between full scans. `0` turns periodic scans off. |
 | `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
 | `UPLOADS_ENABLED` | `false` | Let administrators add books through the API and the admin page. The library must then be mounted writable (drop `:ro`). Files go into the first library folder. |
+| `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers. |
@@ -71,7 +76,9 @@ as a fallback.
   sub-folders are folded into their parent. Audio files sitting loose in the
   library root or directly in an author folder are one audiobook each.
 - An ebook and an audiobook with the same title and author are shown as one
-  title with two editions.
+  title with two editions. So are an ebook and an audiobook that sit
+  alone together in one folder when one title begins the other ("Moby-Dick"
+  and "Moby Dick, or The Whale") and their authors agree.
 - A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
   no embedded cover.
 
@@ -99,6 +106,18 @@ The server always does its own sign-in, whatever network it is on. Apps sign
 in once with a user name and password and receive a device token, which can be
 revoked from any other device.
 
+### A forgotten password
+
+Anyone signed in can change their own password on the admin page. When
+nobody can sign in to do that, set a new one from the machine itself:
+
+```sh
+docker compose exec books books-server reset-password NAME
+```
+
+It asks for the new password (or takes it from the `NEW_PASSWORD` variable),
+signs out all of that person's devices, and works while the server runs.
+
 ### Optional: let a proxy vouch for the user
 
 If a proxy you control already knows who the user is, it can replace the
@@ -115,6 +134,52 @@ sign-in; every later request still carries a device token. Make sure the
 server cannot be reached except through the proxy, and that the proxy strips
 the header from incoming requests (Tailscale Serve does).
 
+### Optional: single sign-on (OpenID Connect)
+
+If you run an identity provider such as Authentik, Keycloak, Authelia,
+Pocket ID or Zitadel, people can sign in to Books through it. Passwords keep
+working beside it, and devices still get their own revocable tokens.
+
+1. Set `BASE_URL` to the address people use for Books, for example
+   `https://books.example.org`.
+2. In the provider, add an application (an "OAuth2/OpenID client") with the
+   redirect URI `<BASE_URL>/api/auth/oidc/callback`. The server prints the
+   exact address in its log at start-up. Choose the authorization code flow;
+   a confidential client with a secret is usual, a public client with PKCE
+   works too.
+3. Give the server the issuer address and the client's details:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OIDC_ISSUER` | off | The provider's issuer URL: the address under which `/.well-known/openid-configuration` is found. Setting it turns single sign-on on. |
+| `OIDC_CLIENT_ID` | | Required. |
+| `OIDC_CLIENT_SECRET` | none | Leave out for a public client. |
+| `OIDC_NAME` | `Single sign-on` | What the button says: "Sign in with ...". |
+| `OIDC_SCOPES` | `openid profile email` | Scopes to ask for. Add `groups` if your provider needs it for the groups claim. |
+| `OIDC_USERNAME_CLAIM` | `preferred_username` | The claim used as the Books user name, for example `email`. |
+| `OIDC_LINK_BY_USERNAME` | `true` | On someone's first single sign-on, use the existing Books account with the same user name. |
+| `OIDC_AUTO_CREATE` | `false` | Create a Books account for anyone the provider lets in. Off, an administrator adds each account first (no password needed). |
+| `OIDC_ADMIN_GROUP` | none | If set, members of this group are administrators and nobody else is; checked at every sign-in. |
+| `OIDC_GROUPS_CLAIM` | `groups` | The claim that lists groups. |
+| `OIDC_REDIRECTS` | none | Only for a web reader hosted at another address: where a finished sign-in may be sent, comma separated prefixes (`https://reader.example.org/`). |
+
+Things to know:
+
+- After the first sign-in an account is tied to the person's identity at the
+  provider (the `sub` claim), so renaming them there changes nothing in Books.
+- `OIDC_LINK_BY_USERNAME` trusts the provider's user names. If people can
+  pick their own user name at your provider, turn it off or they could claim
+  an existing Books account that has not used single sign-on yet.
+- With `OIDC_AUTO_CREATE` on a new server, the first person to sign in
+  becomes the administrator (unless `OIDC_ADMIN_GROUP` says otherwise).
+- The server must be able to reach the provider over HTTPS. The Docker image
+  carries the usual public certificate authorities. For a provider with a
+  certificate from your own authority, mount the authority's certificate and
+  point `SSL_CERT_FILE` at it.
+- The apps come back from the browser on the address `books://oidc`; nothing
+  needs registering with the provider for that, because the provider only
+  ever redirects to the server.
+
 ## HTTPS
 
 ### Tailscale
@@ -125,7 +190,8 @@ runs the server behind Tailscale Serve: private to your tailnet, a real
 
 ### Caddy or another reverse proxy
 
-[`deploy/Caddyfile.example`](../deploy/Caddyfile.example) shows Caddy. Any
+[`deploy/Caddyfile.example`](../deploy/Caddyfile.example) shows Caddy and
+[`deploy/nginx.conf.example`](../deploy/nginx.conf.example) nginx. Any
 proxy works; it must pass `Range` headers and WebSocket upgrades (all common
 proxies do by default). If you expose the server to the internet, add the
 proxy's address to `TRUSTED_PROXIES` so that sign-in rate limiting sees real
@@ -141,7 +207,8 @@ for plain HTTP, and background downloads are most reliable over HTTPS.
 [`deploy/unraid/books-server.xml`](../deploy/unraid/books-server.xml) is a
 template for the same image. Copy it to
 `/boot/config/plugins/dockerMan/templates-user/` on the Unraid flash drive, then
-choose it under Docker > Add Container > Template.
+choose it under Docker > Add Container > Template. The
+[install guide](install.md#unraid) has the steps.
 
 ## Without Docker
 
@@ -183,7 +250,59 @@ open); the other figures do not depend on file size.
 
 ## Backups
 
-Everything worth keeping is in `/config`. The server also writes a consistent
-snapshot of its database to `/config/backups` once a day and keeps the newest
-seven. To restore, stop the server and copy a snapshot over `/config/books.db`
-(delete `books.db-wal` and `books.db-shm` if present).
+There are two things to keep safe:
+
+- **Your books.** The library folder is yours and the server only reads it;
+  back it up however you back up other files.
+- **`/config/books.db`.** Accounts, devices, reading positions, highlights,
+  notes, ink and collections. This is the part that cannot be rebuilt. The
+  rest of `/config` (covers) is recreated by a scan.
+
+### What the server does by itself
+
+Once a day it writes a consistent copy of the database to
+`/config/backups/books-NNNNNN.db` (the number is the day, so newer files sort
+last) and keeps the newest seven; `BACKUP_KEEP` changes how many. These
+protect against a damaged database or a mistake, but they sit on the same
+disk: include `/config` in your normal backups as well. Copying a snapshot
+from `backups` is always safe. Copying the live `books.db` while the server
+runs is not, unless `books.db-wal` is copied in the same instant.
+
+### A backup right now
+
+- On the admin page, under "Backup", press "Download a backup"
+  (`GET /api/backup` for scripts, administrators only).
+- Or on the server: `docker compose exec books books-server backup`, which
+  writes `/config/backups/manual-<time>.db`. Give a path to write elsewhere:
+  `books-server backup /config/before-upgrade.db`. The server may be running.
+
+A backup holds every account's password hash and reading history. Keep it as
+private as the server.
+
+### Restoring
+
+1. Stop the server: `docker compose stop books`.
+2. Restore the file (it must be somewhere the container can see, such as
+   `/config`):
+
+   ```sh
+   docker compose run --rm books books-server restore /config/backups/books-020437.db
+   ```
+
+3. Start it again: `docker compose start books`.
+
+The command checks that the file is an undamaged Books database from this
+version of the server or an older one, and refuses otherwise without touching
+anything. The database it replaces is kept as
+`/config/backups/before-restore-<time>.db`, so a restore of the wrong file
+can be undone the same way. A backup from an older version is brought up to
+date when the server starts.
+
+After a restore, sync change numbers skip ahead by a million so that apps
+never miss changes made from then on. Devices keep working if they were signed in when the backup
+was made. Apps that had synced newer positions or notes than the backup holds
+will send what they still have queued, but changes they had already synced
+and that are missing from the backup are not sent again.
+
+Moving to another machine is the same thing: install the server there, put
+the backup in its `/config`, and restore it.

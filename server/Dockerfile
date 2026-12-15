@@ -63,6 +63,8 @@ FROM debian:trixie-slim
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
 COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE
 COPY --from=build /books-server /usr/local/bin/books-server
+# Certificate authorities, for single sign-on: the server calls the provider.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=web /src/web/dist /usr/share/books/web
 COPY server/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 

@@ -11,6 +11,11 @@ pub struct Config {
     pub port: u16,
     /// Address to bind. `BIND_ADDRESS`, default `0.0.0.0`.
     pub bind: IpAddr,
+    /// `BASE_URL` when it is a whole URL (`https://books.example.org`),
+    /// without a trailing slash. Needed for OIDC sign-in.
+    pub public_url: Option<String>,
+    /// Sign-in through an OpenID Connect provider. On when `OIDC_ISSUER` is set.
+    pub oidc: Option<OidcConfig>,
     /// Path prefix taken from `BASE_URL` (for example `/books`), or empty.
     pub base_path: String,
     /// Library folders. `LIBRARY_DIRS`, comma separated, default `/library`.
@@ -37,6 +42,9 @@ pub struct Config {
     /// Accept uploads into the first library folder. `UPLOADS_ENABLED`,
     /// default false; the folder must be writable.
     pub uploads_enabled: bool,
+    /// Largest file an upload may be, in bytes. `UPLOAD_MAX_MB`, default
+    /// 8192 (8 GB); 0 means no limit.
+    pub upload_max_bytes: Option<u64>,
     /// Serve the Audiobookshelf-compatible progress API under `/abs`.
     /// `ABS_COMPAT`, off by default.
     pub abs_compat: bool,
@@ -48,6 +56,82 @@ pub struct Config {
     /// Other origins whose pages may call the API, for a web reader hosted
     /// somewhere else. `CORS_ORIGINS`, comma separated, or `*` for any.
     pub cors_origins: Vec<String>,
+}
+
+/// Settings for sign-in through an OpenID Connect provider.
+#[derive(Debug, Clone)]
+pub struct OidcConfig {
+    /// The provider's issuer URL. `OIDC_ISSUER`.
+    pub issuer: String,
+    /// `OIDC_CLIENT_ID`.
+    pub client_id: String,
+    /// `OIDC_CLIENT_SECRET`; leave unset for a public client (PKCE only).
+    pub client_secret: Option<String>,
+    /// `OIDC_SCOPES`, default `openid profile email`.
+    pub scopes: String,
+    /// What the sign-in button says. `OIDC_NAME`, default `Single sign-on`.
+    pub name: String,
+    /// The claim holding the Books user name. `OIDC_USERNAME_CLAIM`,
+    /// default `preferred_username`.
+    pub username_claim: String,
+    /// Create accounts for people the provider lets in. `OIDC_AUTO_CREATE`,
+    /// default false.
+    pub auto_create: bool,
+    /// On someone's first OIDC sign-in, use the existing account with the
+    /// same user name. `OIDC_LINK_BY_USERNAME`, default true.
+    pub link_by_username: bool,
+    /// Members of this group are administrators and nobody else is.
+    /// `OIDC_ADMIN_GROUP`, optional.
+    pub admin_group: Option<String>,
+    /// The claim listing groups. `OIDC_GROUPS_CLAIM`, default `groups`.
+    pub groups_claim: String,
+    /// Extra addresses a finished sign-in may be handed to, as prefixes.
+    /// `OIDC_REDIRECTS`, comma separated.
+    pub redirects: Vec<String>,
+}
+
+/// `BASE_URL` as a whole URL, if it is one.
+pub fn public_url_of(base_url: &str) -> Option<String> {
+    let lower = base_url.to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://"))
+        .then(|| base_url.trim_end_matches('/').to_string())
+}
+
+fn oidc_from_env(public_url: Option<&str>) -> anyhow::Result<Option<OidcConfig>> {
+    let Some(issuer) = var("OIDC_ISSUER") else {
+        return Ok(None);
+    };
+    let lower = issuer.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        bail!("OIDC_ISSUER must be a URL, got {issuer:?}");
+    }
+    let Some(client_id) = var("OIDC_CLIENT_ID") else {
+        bail!("OIDC_ISSUER is set but OIDC_CLIENT_ID is not");
+    };
+    if public_url.is_none() {
+        bail!(
+            "OIDC sign-in needs BASE_URL set to the full address people use, \
+             for example https://books.example.org"
+        );
+    }
+    Ok(Some(OidcConfig {
+        issuer,
+        client_id,
+        client_secret: var("OIDC_CLIENT_SECRET"),
+        scopes: var("OIDC_SCOPES").unwrap_or_else(|| "openid profile email".into()),
+        name: var("OIDC_NAME").unwrap_or_else(|| "Single sign-on".into()),
+        username_claim: var("OIDC_USERNAME_CLAIM").unwrap_or_else(|| "preferred_username".into()),
+        auto_create: bool_var("OIDC_AUTO_CREATE", false)?,
+        link_by_username: bool_var("OIDC_LINK_BY_USERNAME", true)?,
+        admin_group: var("OIDC_ADMIN_GROUP"),
+        groups_claim: var("OIDC_GROUPS_CLAIM").unwrap_or_else(|| "groups".into()),
+        redirects: var("OIDC_REDIRECTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty())
+            .collect(),
+    }))
 }
 
 fn var(name: &str) -> Option<String> {
@@ -109,7 +193,11 @@ impl Config {
                  Name the proxy addresses allowed to set the header, otherwise anyone could fake it."
             );
         }
+        let public_url = public_url_of(&var("BASE_URL").unwrap_or_default());
+        let oidc = oidc_from_env(public_url.as_deref())?;
         Ok(Self {
+            public_url,
+            oidc,
             port: match var("PORT") {
                 Some(p) => p.parse().context("PORT must be a number")?,
                 None => 8080,
@@ -142,6 +230,13 @@ impl Config {
                 None => 7,
             },
             uploads_enabled: bool_var("UPLOADS_ENABLED", false)?,
+            upload_max_bytes: match var("UPLOAD_MAX_MB") {
+                Some(v) => {
+                    let mb: u64 = v.parse().context("UPLOAD_MAX_MB must be a number")?;
+                    (mb > 0).then(|| mb.saturating_mul(1_048_576))
+                }
+                None => Some(8192 * 1_048_576),
+            },
             abs_compat: bool_var("ABS_COMPAT", false)?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
@@ -162,6 +257,8 @@ impl Config {
             base_path: String::new(),
             library_dirs: vec![library],
             config_dir,
+            public_url: None,
+            oidc: None,
             admin_user: None,
             admin_password: None,
             trusted_proxy_header: None,
@@ -171,6 +268,7 @@ impl Config {
             watch_library: false,
             backup_keep: 0,
             uploads_enabled: false,
+            upload_max_bytes: Some(8192 * 1_048_576),
             abs_compat: false,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
@@ -214,6 +312,16 @@ mod tests {
         assert_eq!(base_path_of("https://example.org/books/"), "/books");
         assert_eq!(base_path_of("/books"), "/books");
         assert_eq!(base_path_of("books"), "/books");
+    }
+
+    #[test]
+    fn public_url() {
+        assert_eq!(public_url_of(""), None);
+        assert_eq!(public_url_of("/books"), None);
+        assert_eq!(
+            public_url_of("https://example.org/books/").as_deref(),
+            Some("https://example.org/books")
+        );
     }
 
     #[test]

@@ -145,6 +145,48 @@ export interface Collection {
   device_id?: string | null;
 }
 
+/** One unbroken stretch of reading or listening on one device. */
+export interface SessionRow {
+  /** A UUID made up by the device. */
+  id: string;
+  edition_id: string | null;
+  kind: "read" | "listen";
+  started_at: number;
+  /** Time by the clock on the wall, pauses left out. */
+  duration_ms: number;
+  /** The date on the device when the session began: 2026-12-15. */
+  day: string;
+  updated_at: number;
+  deleted: boolean;
+}
+
+export interface DayTime {
+  day: string;
+  read_ms: number;
+  listen_ms: number;
+}
+
+/** `GET /api/stats`. */
+export interface ReadingStats {
+  from: string;
+  to: string;
+  total: { read_ms: number; listen_ms: number; sessions: number; days: number };
+  days: DayTime[];
+  books: { work_id: string | null; title: string | null; read_ms: number; listen_ms: number; last_at: number }[];
+  streak: { current: number; longest: number; last_day: string | null };
+}
+
+/** `GET /api/works/{id}/stats`. */
+export interface WorkStats {
+  work_id: string;
+  read_ms: number;
+  listen_ms: number;
+  sessions: number;
+  first_at: number | null;
+  last_at: number | null;
+  days: DayTime[];
+}
+
 export interface PushResult<Row = ProgressRow> {
   id: string;
   status: "applied" | "stale" | "rejected";
@@ -157,6 +199,8 @@ export interface PushResponse {
   progress: PushResult[];
   annotations?: PushResult<Annotation>[];
   collections?: PushResult<Collection>[];
+  /** Missing from servers older than reading stats. */
+  sessions?: PushResult<SessionRow>[];
 }
 
 export interface PullResponse {

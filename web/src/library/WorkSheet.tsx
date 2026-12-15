@@ -1,7 +1,9 @@
-import { useEffect, useRef } from "react";
-import type { Edition, Work } from "../api/types";
+import { useEffect, useRef, useState } from "react";
+import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { navigate } from "../router";
+import { getApi } from "../session";
+import { formatTime } from "../stats";
 import { getSync, useAllProgress } from "../sync";
 import { BookIcon, CheckIcon, CloseIcon, DownloadIcon, HeadphonesIcon } from "../ui/icons";
 import { showToast } from "../ui/toasts";
@@ -154,10 +156,35 @@ export function WorkSheet({ work }: { work: Work }) {
           </div>
         </div>
         <WorkShelves work={work} />
+        <TimeSpent workId={work.id} />
         {work.description && <p className="description">{stripTags(work.description)}</p>}
       </div>
     </div>
   );
+}
+
+/** How long the user has spent on this book, once they have spent any. */
+function TimeSpent({ workId }: { workId: string }) {
+  const [stats, setStats] = useState<WorkStats | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setStats(null);
+    getApi()
+      .workStats(workId)
+      .then(
+        (found) => alive && setStats(found),
+        () => {},
+      );
+    return () => {
+      alive = false;
+    };
+  }, [workId]);
+  if (!stats || stats.read_ms + stats.listen_ms < 60_000) return null;
+  const parts = [
+    stats.read_ms >= 60_000 && `read for ${formatTime(stats.read_ms)}`,
+    stats.listen_ms >= 60_000 && `listened for ${formatTime(stats.listen_ms)}`,
+  ].filter(Boolean);
+  return <p className="time-spent">You have {parts.join(" and ")}.</p>;
 }
 
 /** Book descriptions often arrive as HTML; show their text only. */

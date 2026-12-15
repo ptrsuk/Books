@@ -831,6 +831,11 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.time-spent {
+  color: var(--text-2);
+  font-size: 14px;
+  margin: 12px 0 0;
+}
 .description {
   margin-top: 22px;
   color: var(--text-2);

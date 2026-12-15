@@ -1,5 +1,5 @@
 import { ApiError, type Api } from "../api/client";
-import type { Annotation, Collection, LocatorJson, ProgressRow, PushResult } from "../api/types";
+import type { Annotation, Collection, LocatorJson, ProgressRow, PushResult, SessionRow } from "../api/types";
 import { Store } from "../store";
 import { decide } from "./merge";
 
@@ -19,6 +19,8 @@ interface Saved {
   /** The user's shelves by id, deleted ones included. */
   collections: Record<string, Collection>;
   collectionQueue: Record<string, Collection>;
+  /** Reading and listening sessions not yet accepted by the server, by id. */
+  sessionQueue: Record<string, SessionRow>;
   /** The last sequence number pulled. */
   seq: number;
   libraryVersion: number;
@@ -31,6 +33,7 @@ const EMPTY: Saved = {
   annotationQueue: {},
   collections: {},
   collectionQueue: {},
+  sessionQueue: {},
   seq: 0,
   libraryVersion: 0,
 };
@@ -104,16 +107,20 @@ export class SyncEngine {
   };
 
   /** The tab is going away: send what is queued without waiting for an answer. */
+  leave = () => this.onLeave();
+
   private onLeave = () => {
     const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
     const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
     const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length + shelves.length === 0) return;
+    const sessions = Object.values(this.saved.sessionQueue).slice(0, PUSH_LIMIT);
+    if (rows.length + notes.length + shelves.length + sessions.length === 0) return;
     window.clearTimeout(this.pushTimer);
-    this.api.push(rows, notes, shelves, true).then(
+    this.api.push(rows, notes, shelves, sessions, true).then(
       (response) => {
         this.settle(rows, response.progress, notes, response.annotations ?? []);
         this.settleCollections(shelves, response.collections ?? []);
+        this.settleSessions(sessions);
       },
       () => {},
     );
@@ -177,6 +184,16 @@ export class SyncEngine {
     this.schedulePush();
   }
 
+  /**
+   * Queues a reading or listening session. The same session is saved again
+   * as it grows; only its newest state is sent.
+   */
+  saveSession(row: SessionRow) {
+    this.saved.sessionQueue = { ...this.saved.sessionQueue, [row.id]: row };
+    this.commit();
+    this.schedulePush();
+  }
+
   /** Calls `listener` when another device moves this edition's position. */
   onRemote(editionId: string, listener: RemoteListener): () => void {
     let set = this.remoteListeners.get(editionId);
@@ -210,12 +227,14 @@ export class SyncEngine {
     const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
     const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
     const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length + shelves.length === 0) return;
+    const sessions = Object.values(this.saved.sessionQueue).slice(0, PUSH_LIMIT);
+    if (rows.length + notes.length + shelves.length + sessions.length === 0) return;
     this.status.set("syncing");
     try {
-      const response = await this.api.push(rows, notes, shelves);
+      const response = await this.api.push(rows, notes, shelves, sessions);
       this.settle(rows, response.progress, notes, response.annotations ?? []);
       this.settleCollections(shelves, response.collections ?? []);
+      this.settleSessions(sessions);
       this.status.set("idle");
     } catch (error) {
       this.failed(error);
@@ -276,6 +295,19 @@ export class SyncEngine {
     }
     this.saved.collectionQueue = queue;
     this.saved.collections = collections;
+    this.commit();
+  }
+
+  /**
+   * The server has answered a push that carried these sessions. Whatever it
+   * made of them (a server older than reading stats makes nothing of them),
+   * sending the same state again would change nothing.
+   */
+  private settleSessions(sent: SessionRow[]) {
+    if (sent.length === 0) return;
+    const queue = { ...this.saved.sessionQueue };
+    for (const row of sent) if (queue[row.id]?.updated_at === row.updated_at) delete queue[row.id];
+    this.saved.sessionQueue = queue;
     this.commit();
   }
 

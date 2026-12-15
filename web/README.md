@@ -116,6 +116,14 @@ To try a build the way it is deployed, run the server with
   `position` lookup. Where one form has no counterpart, such as front matter
   or credits, it says so and stays put.
 
+- **Reading stats.** Time is counted as sessions (`src/stats/clock.ts`, the
+  rules in `docs/api.md` under "Session"): while a book is open, on show and
+  touched within the last three minutes, and while an audiobook plays. A
+  session is queued with everything else that syncs, about once a minute
+  and when it ends, so time read offline arrives later. The stats screen
+  (`src/stats/Stats.tsx`) asks the server for the figures, so it needs the
+  server; a server older than reading stats simply ignores the sessions.
+
 ## Not here yet
 
 A downloaded book is not refreshed if its file changes on the

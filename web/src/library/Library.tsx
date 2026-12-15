@@ -4,7 +4,7 @@ import { useKept } from "../offline";
 import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress, useCollections } from "../sync";
-import { BookIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
+import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, SearchIcon } from "../ui/icons";
 import { Cover } from "./Cover";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
 import { ShelfBar } from "./Shelves";
@@ -93,6 +93,9 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
+        <button className="icon-button" aria-label="Reading stats" onClick={() => navigate({ name: "stats" })}>
+          <ChartIcon />
+        </button>
         <button className="icon-button" aria-label="Settings" onClick={() => navigate({ name: "settings" })}>
           <GearIcon />
         </button>

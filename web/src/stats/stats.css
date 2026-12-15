@@ -1,0 +1,181 @@
+/* Reading stats. Two series, each with its own fixed colour: reading blue,
+   listening orange, in light and dark steps chosen for each background. */
+.stats {
+  --series-read: #257de0;
+  --series-listen: #f47230;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .stats {
+    --series-read: #338ced;
+    --series-listen: #e76624;
+  }
+}
+:root[data-theme="dark"] .stats {
+  --series-read: #338ced;
+  --series-listen: #e76624;
+}
+.stats > .segmented {
+  align-self: flex-start;
+}
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.stat-tile {
+  padding: 14px 16px;
+}
+.stat-label,
+.stat-detail {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.stat-value {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin-top: 2px;
+}
+.stat-total {
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.stat-chart {
+  padding: 4px 16px 14px;
+}
+.stat-legend,
+.stat-tip span {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.stat-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.stat-tip span {
+  gap: 6px;
+  color: var(--text);
+}
+.stat-chart i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.stat-chart .read {
+  background: var(--series-read);
+}
+.stat-chart .listen {
+  background: var(--series-listen);
+}
+.stat-plot {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  height: 180px;
+  margin-top: 12px;
+}
+.stat-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  font-size: 11px;
+  color: var(--text-3);
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+.stat-bars {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  background: linear-gradient(color-mix(in srgb, var(--text) 8%, transparent) 0 0) 0 50% / 100% 1px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--text) 8%, transparent) 0 0) 0 0 / 100% 1px no-repeat;
+}
+.stat-bar {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  /* The gap between a day's two parts shows the surface through. */
+  gap: 2px;
+  padding: 0 1px;
+}
+.stat-bar > div {
+  width: 100%;
+  max-width: 22px;
+  min-height: 2px;
+}
+.stat-bar > div:first-child {
+  border-radius: 4px 4px 0 0;
+}
+.stat-bar[data-hover] {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.stat-tip {
+  position: absolute;
+  top: -6px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+.stat-tip[data-side="start"] {
+  transform: translateX(-12px);
+}
+.stat-tip[data-side="end"] {
+  transform: translateX(calc(-100% + 12px));
+}
+.stat-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-left: 60px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.stat-chart details {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.stat-chart summary {
+  cursor: pointer;
+}
+.stat-chart table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.stat-chart th,
+.stat-chart td {
+  text-align: left;
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+}
+.stats button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.stats button.link:hover {
+  color: var(--accent);
+}

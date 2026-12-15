@@ -23,8 +23,9 @@ services:
       # ADMIN_PASSWORD: "change-me-please"
       # Optional: the public URL when behind a reverse proxy on a sub-path.
       # BASE_URL: "https://example.org/books"
-      # Optional: allow uploads from the admin page. Also remove ":ro" below.
-      # UPLOADS_ENABLED: "true"
+      # Administrators can add books from the apps and the admin page. To
+      # turn that off, set this and add ":ro" to the library volume below.
+      # UPLOADS_ENABLED: "false"
       # ABS_COMPAT: "true"
       # Optional: an OPDS catalogue at /opds for e-readers such as KOReader.
       # OPDS_ENABLED: "true"
@@ -34,8 +35,9 @@ services:
       # Sends titles and authors of such books to openlibrary.org.
       # METADATA_LOOKUP: "openlibrary"
     volumes:
-      # Your ebooks and audiobooks. Read-only is enough.
-      - /path/to/your/library:/library:ro
+      # Your ebooks and audiobooks. Add ":ro" if the server should never
+      # write here; uploads then answer that the folder is read-only.
+      - /path/to/your/library:/library
       # Database, covers and nightly database snapshots. Back this up.
       - /path/to/appdata/books:/config
 

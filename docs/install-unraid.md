@@ -70,7 +70,7 @@ and save it as `config/plugins/dockerMan/templates-user/my-books-server.xml`.
 
    | Field | What to enter |
    | --- | --- |
-   | **Library** | The folder with your ebooks and audiobooks, for example `/mnt/user/media/books`. Read-only is right. If ebooks and audiobooks live in different shares, give their common parent (or see "more than one folder" below). |
+   | **Library** | The folder with your ebooks and audiobooks, for example `/mnt/user/media/books`. Read/write lets you add books from the apps; choose read-only if the server should never write there. If ebooks and audiobooks live in different shares, give their common parent (or see "more than one folder" below). |
    | **Appdata** | Leave `/mnt/user/appdata/books-server`. |
    | **Port** | Leave 8080 unless something else on the server uses it. |
    | **Admin user**, **Admin password** | Optional. Fill both in to have your account made for you; the password needs at least 8 characters. Otherwise the first page you open asks you to make it. |

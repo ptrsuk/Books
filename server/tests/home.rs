@@ -376,3 +376,61 @@ async fn test_sessions_can_be_taken_back_in_bulk() {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn the_next_book_of_a_series_is_offered() {
+    let f = fixture().await;
+    for (work, index) in [(&f.pair, 1), (&f.third, 2), (&f.folder, 3)] {
+        let reply = f
+            .server
+            .call(
+                Method::PATCH,
+                &format!("/api/works/{}", id(work)),
+                Some(&f.token),
+                Some(json!({ "series": "Trilogy", "series_index": index })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    }
+    // Nothing read yet: nothing to offer.
+    assert!(titles(&home(&f).await["next_in_series"]).is_empty());
+
+    // The first book is finished: the second is next.
+    push(
+        &f,
+        json!({ "progress": [position(&edition(&f.pair, "epub"), 1.0, true, 5_000)] }),
+    )
+    .await;
+    let next = home(&f).await["next_in_series"].clone();
+    assert_eq!(titles(&next), ["A Third Book"]);
+    assert_eq!(next["total"], 1);
+    assert_eq!(next["items"][0]["at"], 5_000);
+    assert_eq!(next["items"][0]["status"], Value::Null);
+
+    // The second is dropped: the third is next.
+    push(
+        &f,
+        json!({ "states": [{ "work_id": id(&f.third), "status": "dropped", "updated_at": 6_000 }] }),
+    )
+    .await;
+    let shelf = f
+        .server
+        .get("/api/shelves/next_in_series", &f.token)
+        .await
+        .json();
+    assert_eq!(titles(&shelf), ["Folder Audiobook"]);
+
+    // The third is begun: it is on "continue", and nothing is "next".
+    push(
+        &f,
+        json!({ "progress": [{
+            "edition_id": edition(&f.folder, "audio"),
+            "locator": { "type": "audio", "position_ms": 1000, "track": 0, "track_position_ms": 1000 },
+            "percent": 0.1, "finished": false, "updated_at": 7_000,
+        }] }),
+    )
+    .await;
+    let all = home(&f).await;
+    assert!(titles(&all["next_in_series"]).is_empty());
+    assert_eq!(titles(&all["continue"]), ["Folder Audiobook"]);
+}

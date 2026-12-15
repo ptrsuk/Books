@@ -50,8 +50,14 @@ Mac that you build and install yourself.
   matched by content or by file name.
 - Optional lookup of missing descriptions and covers at Open Library (off
   by default; it sends titles and authors to openlibrary.org).
-- Optional uploads and an optional Audiobookshelf-compatible progress API,
-  both off by default.
+- Administrators can add books from the apps and the admin page (uploads
+  are on by default; `UPLOADS_ENABLED=false` or a read-only library mount
+  turns them off).
+- Administrators can correct a book's details, choose its cover, and join
+  duplicates into one title; all of it survives rescans.
+- Series: each series' books in reading order, and a "next in series"
+  shelf on Home.
+- An optional Audiobookshelf-compatible progress API, off by default.
 - An admin page for first-run setup, accounts, devices, scans and files with
   problems.
 - Daily database snapshots, with backup and restore commands.

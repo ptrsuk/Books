@@ -248,7 +248,7 @@ impl Config {
                 Some(v) => v.parse().context("BACKUP_KEEP must be a number")?,
                 None => 7,
             },
-            uploads_enabled: bool_var("UPLOADS_ENABLED", false)?,
+            uploads_enabled: bool_var("UPLOADS_ENABLED", true)?,
             upload_max_bytes: match var("UPLOAD_MAX_MB") {
                 Some(v) => {
                     let mb: u64 = v.parse().context("UPLOAD_MAX_MB must be a number")?;

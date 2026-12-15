@@ -67,7 +67,8 @@ server. If that log is shared with anyone, turn off query logging for
 
 - Books are served by id; a client never names a path. The paths come from
   the library scan.
-- Uploads are off unless `UPLOADS_ENABLED=true`, and administrators only.
+- Uploads are for administrators only, and can be turned off with
+  `UPLOADS_ENABLED=false` (or by mounting the library read-only).
   The destination must be a relative path without `..`, hidden names or
   control characters, at most 8 folders deep, with an allowed file type. It
   is checked again after resolving links, so a link inside the library

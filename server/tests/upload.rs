@@ -18,7 +18,7 @@ fn upload(token: &str, path: &str, bytes: Vec<u8>) -> Request<Body> {
 }
 
 #[tokio::test]
-async fn uploads_are_off_by_default() {
+async fn uploads_can_be_turned_off() {
     let server = TestServer::new().await;
     let admin = server.setup_admin().await;
     let info = server

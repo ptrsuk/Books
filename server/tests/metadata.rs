@@ -323,3 +323,242 @@ async fn series_and_authors_can_be_listed_and_filtered() {
         "author filter is exact; use q to search"
     );
 }
+
+fn picture(red: u8) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(60, 90, image::Rgb([red, 20, 20]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+async fn put_bytes(server: &TestServer, path: &str, token: &str, bytes: Vec<u8>) -> common::Reply {
+    server
+        .send(
+            axum::http::Request::builder()
+                .method(Method::PUT)
+                .uri(path)
+                .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(axum::body::Body::from(bytes))
+                .unwrap(),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_chosen_cover_stays_until_it_is_taken_back() {
+    let server = TestServer::new().await;
+    let admin = server.setup_admin().await;
+    fill_library(&server.library());
+    server.scan().await;
+    let list = server.get("/api/works", &admin).await.json();
+    let book = work(&list, "The Test Audiobook").clone();
+    let id = book["id"].as_str().unwrap();
+    let path = format!("/api/works/{id}/cover");
+    let from_file = server.get(&path, &admin).await.bytes;
+
+    // Not a picture, or not an administrator: refused.
+    let junk = put_bytes(&server, &path, &admin, b"not a picture".to_vec()).await;
+    assert_eq!(junk.status, StatusCode::BAD_REQUEST);
+    let created = server
+        .post(
+            "/api/users",
+            Some(&admin),
+            json!({ "username": "reader", "password": "reader password" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    let reader = server.login("reader", "reader password", "phone").await;
+    let refused = put_bytes(&server, &path, &reader, picture(200)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(server.get(&path, &admin).await.bytes, from_file);
+
+    let set = put_bytes(&server, &path, &admin, picture(200)).await;
+    assert_eq!(set.status, StatusCode::OK, "{:?}", set.json());
+    let after = set.json();
+    assert!(after["cover_version"].as_i64().unwrap() > book["cover_version"].as_i64().unwrap());
+    // The book's edition carries it, so both addresses show the new picture.
+    let carrier = after["cover_edition_id"].as_str().unwrap();
+    let epub = after["editions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "epub")
+        .unwrap();
+    assert_eq!(epub["id"], carrier);
+    let chosen = server.get(&path, &admin).await;
+    assert_eq!(chosen.headers["content-type"], "image/jpeg");
+    assert_ne!(chosen.bytes, from_file);
+    assert_eq!(
+        server
+            .get(&format!("/api/editions/{carrier}/cover"), &admin)
+            .await
+            .bytes,
+        chosen.bytes
+    );
+    let thumb = server.get(&format!("{path}?size=thumb"), &admin).await;
+    assert_eq!(thumb.status, StatusCode::OK);
+
+    // A forced rescan reads the file's own cover again and leaves ours.
+    force_scan(&server).await;
+    assert_eq!(server.get(&path, &admin).await.bytes, chosen.bytes);
+    let kept = server.get(&format!("/api/works/{id}"), &admin).await.json();
+    assert_eq!(kept["cover_version"], after["cover_version"]);
+
+    // Taking it back: the file's cover returns with the next scan.
+    let back = server.call(Method::DELETE, &path, Some(&admin), None).await;
+    assert_eq!(back.status, StatusCode::OK, "{:?}", back.json());
+    server.scan().await;
+    assert_eq!(server.get(&path, &admin).await.bytes, from_file);
+    let restored = server.get(&format!("/api/works/{id}"), &admin).await.json();
+    assert!(restored["cover_version"].as_i64().unwrap() > after["cover_version"].as_i64().unwrap());
+    assert_eq!(restored["cover_edition_id"], carrier);
+}
+
+#[tokio::test]
+async fn duplicates_can_be_joined_and_stay_joined() {
+    let server = TestServer::new().await;
+    let admin = server.setup_admin().await;
+    fill_library(&server.library());
+    write_epub(
+        &server
+            .library()
+            .join("Ann Author/Emma (2nd copy)/emma.epub"),
+        "Emma, a Novel",
+        "Ann Author",
+    );
+    write_epub(
+        &server.library().join("Ann Author/Emma/emma.epub"),
+        "Emma",
+        "Ann Author",
+    );
+    server.scan().await;
+    let list = server.get("/api/works", &admin).await.json();
+    let keep = work(&list, "Emma")["id"].as_str().unwrap().to_string();
+    let copy = work(&list, "Emma, a Novel")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = titles(&list).len();
+
+    // Someone shelved and rated the copy, and put it in a collection.
+    let pushed = server
+        .post(
+            "/api/sync/push",
+            Some(&admin),
+            json!({
+                "states": [{ "work_id": copy, "status": "want", "rating": 4.5, "updated_at": 1000 }],
+                "collections": [{
+                    "id": "00000000-0000-4000-a000-000000000001", "name": "Austen",
+                    "work_ids": [copy], "created_at": 1000, "updated_at": 1000,
+                }],
+            }),
+        )
+        .await;
+    assert_eq!(pushed.status, StatusCode::OK, "{:?}", pushed.json());
+
+    let merge = format!("/api/works/{keep}/merge");
+    for bad in [
+        json!({ "work_ids": [] }),
+        json!({ "work_ids": [keep] }),
+        json!({ "work_ids": ["nope"] }),
+    ] {
+        let reply = server.post(&merge, Some(&admin), bad).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    }
+    let joined = server
+        .post(&merge, Some(&admin), json!({ "work_ids": [copy] }))
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{:?}", joined.json());
+    let joined = joined.json();
+    assert_eq!(joined["title"], "Emma");
+    assert_eq!(joined["editions"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        server
+            .get(&format!("/api/works/{copy}"), &admin)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // The shelf, the rating and the collection followed.
+    let pulled = server.get("/api/sync/pull?since=0", &admin).await.json();
+    let state = &pulled["states"].as_array().unwrap()[0];
+    assert_eq!(state["work_id"], keep.as_str());
+    assert_eq!(state["status"], "want");
+    assert_eq!(state["rating"], 4.5);
+    assert_eq!(pulled["collections"][0]["work_ids"], json!([keep]));
+
+    // A forced rescan does not pull them apart again.
+    force_scan(&server).await;
+    let list = server.get("/api/works", &admin).await.json();
+    assert_eq!(titles(&list).len(), before - 1);
+    assert_eq!(work(&list, "Emma")["editions"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_series_lists_its_books_in_order() {
+    let server = TestServer::new().await;
+    let admin = server.setup_admin().await;
+    for title in ["Gamma", "Alpha", "Beta", "Delta"] {
+        write_epub(
+            &server
+                .library()
+                .join(format!("Ann Author/{title}/book.epub")),
+            title,
+            "Ann Author",
+        );
+    }
+    server.scan().await;
+    let list = server.get("/api/works", &admin).await.json();
+    let set = |title: &str, body: Value| {
+        let path = format!("/api/works/{}", work(&list, title)["id"].as_str().unwrap());
+        let server = &server;
+        let admin = &admin;
+        async move {
+            let reply = server
+                .call(Method::PATCH, &path, Some(admin), Some(body))
+                .await;
+            assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        }
+    };
+    set(
+        "Gamma",
+        json!({ "series": "The Greek Letters", "series_index": 3 }),
+    )
+    .await;
+    set(
+        "Alpha",
+        json!({ "series": "The Greek Letters", "series_index": 1 }),
+    )
+    .await;
+    set(
+        "Beta",
+        json!({ "series": "the greek letters", "series_index": 1.5 }),
+    )
+    .await;
+    set(
+        "Delta",
+        json!({ "series": "The Greek Letters", "series_index": null }),
+    )
+    .await;
+
+    let series = server
+        .get("/api/series/the%20GREEK%20letters", &admin)
+        .await;
+    assert_eq!(series.status, StatusCode::OK);
+    let series = series.json();
+    let order: Vec<&str> = series["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["Alpha", "Beta", "Gamma", "Delta"]);
+    assert_eq!(series["works"][0]["editions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        server.get("/api/series/No%20Such", &admin).await.status,
+        StatusCode::NOT_FOUND
+    );
+}

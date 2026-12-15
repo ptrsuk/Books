@@ -765,3 +765,85 @@ async fn readiness_says_what_is_wrong() {
     let health = server.call(Method::GET, "/api/health", None, None).await;
     assert_eq!(health.status, StatusCode::OK);
 }
+
+/// Lists and pages are compressed for a client that asks; books, tracks and
+/// covers go out exactly as they are on disk, ranges included.
+#[tokio::test]
+async fn text_is_compressed_and_files_are_not() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    fill_library(&server.library());
+    server.scan().await;
+    let asking = |path: String, range: Option<&'static str>| {
+        let mut builder = Request::builder()
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ACCEPT_ENCODING, "gzip, br");
+        if let Some(range) = range {
+            builder = builder.header(header::RANGE, range);
+        }
+        builder.body(Body::empty()).unwrap()
+    };
+
+    let plain = server.get("/api/works", &token).await;
+    assert!(!plain.headers.contains_key(header::CONTENT_ENCODING));
+    assert!(plain.bytes.len() > 1024, "the list is long enough to test");
+    let packed = server.send(asking("/api/works".into(), None)).await;
+    assert_eq!(packed.status, StatusCode::OK);
+    assert_eq!(packed.headers[header::CONTENT_ENCODING], "br");
+    assert_eq!(packed.headers[header::CONTENT_TYPE], "application/json");
+    assert!(packed.headers[header::VARY]
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase()
+        .contains("accept-encoding"));
+    assert!(packed.bytes.len() < plain.bytes.len() / 2);
+    assert_eq!(packed.headers[header::ETAG], plain.headers[header::ETAG]);
+    // The tag still answers "nothing changed".
+    let again = server
+        .send(
+            Request::builder()
+                .uri("/api/works")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .header(header::IF_NONE_MATCH, &plain.headers[header::ETAG])
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+
+    // A short answer is not worth it.
+    let info = server.send(asking("/api/info".into(), None)).await;
+    assert!(!info.headers.contains_key(header::CONTENT_ENCODING));
+
+    let list = plain.json();
+    let both = work(&list, "The Test Audiobook");
+    let epub = edition(both, "epub")["id"].as_str().unwrap().to_string();
+    let audio = edition(both, "audio")["id"].as_str().unwrap().to_string();
+    let on_disk = server
+        .get(&format!("/api/editions/{epub}/file"), &token)
+        .await;
+    let file = server
+        .send(asking(format!("/api/editions/{epub}/file"), None))
+        .await;
+    assert!(!file.headers.contains_key(header::CONTENT_ENCODING));
+    assert_eq!(
+        file.headers[header::CONTENT_LENGTH],
+        on_disk.bytes.len().to_string().as_str()
+    );
+    assert_eq!(file.bytes, on_disk.bytes);
+    let part = server
+        .send(asking(
+            format!("/api/editions/{audio}/tracks/0"),
+            Some("bytes=100-199"),
+        ))
+        .await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert!(!part.headers.contains_key(header::CONTENT_ENCODING));
+    assert_eq!(part.bytes.len(), 100);
+    let cover = server
+        .send(asking(format!("/api/editions/{epub}/cover"), None))
+        .await;
+    assert!(!cover.headers.contains_key(header::CONTENT_ENCODING));
+}

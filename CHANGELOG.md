@@ -55,6 +55,9 @@ Mac that you build and install yourself.
 - An admin page for first-run setup, accounts, devices, scans and files with
   problems.
 - Daily database snapshots, with backup and restore commands.
+- Lists, pages and the web reader's own files are sent compressed (gzip or
+  Brotli) to clients that ask, about a quarter of the size; book, track and
+  cover files go out untouched.
 - A readiness check (`/api/ready`) behind the container's health status: an
   unmounted library or an unwritable data folder shows as unhealthy.
 - Docker image for amd64 and arm64, a Docker Compose file and Unraid

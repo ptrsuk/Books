@@ -334,7 +334,15 @@ pub fn build_app(state: AppState) -> Router {
         }
         outer
     };
-    app.layer(SetResponseHeaderLayer::if_not_present(
+    // Lists and pages shrink to about a quarter; a library of 25,000 titles
+    // is 26 MB of JSON as it stands. Not everyone has a proxy that does this.
+    app.layer(
+        tower_http::compression::CompressionLayer::new()
+            .gzip(true)
+            .br(true)
+            .compress_when(WorthCompressing),
+    )
+    .layer(SetResponseHeaderLayer::if_not_present(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     ))
@@ -355,9 +363,105 @@ pub fn build_app(state: AppState) -> Router {
     )
 }
 
+/// Whether an answer is text worth compressing. Books, tracks, covers and
+/// backups are left exactly as they are: they are compressed already, and
+/// their `Range`, `Content-Length` and `ETag` answers must describe the file
+/// on disk, which is what makes downloads resumable.
+#[derive(Clone, Copy)]
+struct WorthCompressing;
+
+impl tower_http::compression::Predicate for WorthCompressing {
+    fn should_compress<B>(&self, response: &axum::http::Response<B>) -> bool
+    where
+        B: axum::body::HttpBody,
+    {
+        // Under about a packet there is nothing to gain.
+        if response
+            .body()
+            .size_hint()
+            .upper()
+            .is_some_and(|n| n < 1024)
+        {
+            return false;
+        }
+        worth_compressing(response.status(), response.headers())
+    }
+}
+
+fn worth_compressing(status: axum::http::StatusCode, headers: &axum::http::HeaderMap) -> bool {
+    if status == axum::http::StatusCode::PARTIAL_CONTENT
+        || headers.contains_key(header::CONTENT_RANGE)
+    {
+        return false;
+    }
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    // Server-sent events must reach the client as they are written.
+    if kind == "text/event-stream" {
+        return false;
+    }
+    kind.starts_with("text/")
+        || kind.ends_with("+json")
+        || kind.ends_with("+xml")
+        || matches!(
+            kind.as_str(),
+            "application/json"
+                | "application/javascript"
+                | "application/xml"
+                | "application/manifest+json"
+                | "application/wasm"
+                | "image/svg+xml"
+        )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::stamp;
+    use super::{stamp, worth_compressing};
+    use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+
+    #[test]
+    fn only_text_is_compressed() {
+        let of = |kind: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+            headers
+        };
+        for kind in [
+            "application/json",
+            "text/html; charset=utf-8",
+            "text/javascript",
+            "text/css",
+            "application/atom+xml;profile=opds-catalog;kind=navigation",
+            "image/svg+xml",
+            "text/markdown; charset=utf-8",
+        ] {
+            assert!(worth_compressing(StatusCode::OK, &of(kind)), "{kind}");
+        }
+        for kind in [
+            "application/epub+zip",
+            "application/pdf",
+            "audio/mp4",
+            "audio/mpeg",
+            "image/jpeg",
+            "image/png",
+            "application/octet-stream",
+            "application/vnd.sqlite3",
+            "text/event-stream",
+        ] {
+            assert!(!worth_compressing(StatusCode::OK, &of(kind)), "{kind}");
+        }
+        assert!(!worth_compressing(
+            StatusCode::PARTIAL_CONTENT,
+            &of("application/json")
+        ));
+    }
 
     #[test]
     fn stamps_are_calendar_dates() {

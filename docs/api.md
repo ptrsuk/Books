@@ -172,6 +172,23 @@ Both support `Range` requests (`206` with `Content-Range`), `HEAD`, and
 `If-Modified-Since`, so they work for streaming, seeking and resumable
 background downloads. The token goes in the `Authorization` header as usual.
 
+### Alignment maps
+
+A map between the text of an ebook edition and the audio of an audiobook
+edition, used to switch between reading and listening at the same place.
+Maps are shared by all users and are produced by an alignment tool, not by
+the reader apps. The server stores them without interpreting them: `format`
+names the layout of `map`, so a reader can tell whether it understands it.
+
+- `GET /api/editions/{id}/alignments`: the maps that involve an edition,
+  without their contents:
+  `[{"ebook_edition_id", "audio_edition_id", "format", "size", "updated_at"}]`.
+- `GET /api/alignments/{ebook_edition_id}/{audio_edition_id}`: one map:
+  `{"ebook_edition_id", "audio_edition_id", "format", "updated_at", "map"}`.
+- `PUT` on the same path (administrators), body `{"format", "map"}` with
+  `map` any JSON up to 64 MB: store or replace. `204`.
+- `DELETE` on the same path (administrators). `204`.
+
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",
 "last_summary"}`. `POST` (administrators): start a scan now, `202`. Add
@@ -226,6 +243,40 @@ never collides:
 `deleted: true` and a new `updated_at`; deleted rows stay on the server so
 the deletion reaches every device.
 
+**Collection**, a user-made shelf, also with a client-made UUID. Membership
+is part of the record, so reordering or adding a title means pushing the
+whole collection again:
+
+```json
+{
+  "id": "9f1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11",
+  "name": "To read",
+  "work_ids": ["0193...", "0193..."],
+  "created_at": 1765763000000, "updated_at": 1765763000000,
+  "deleted": false
+}
+```
+
+`work_ids` is kept as sent, in order. Skip ids you cannot find in the
+library (the book may have been removed).
+
+**Ink**, a drawing over one page of a PDF, one per user per page:
+
+```json
+{
+  "edition_id": "0193...", "page": 12,
+  "format": "pencilkit",
+  "data": "<base64 of the drawing>",
+  "updated_at": 1765763000000,
+  "deleted": false
+}
+```
+
+`page` is 0-based. `format` defaults to `pencilkit`. A drawing may be up to
+8 MB. To erase a page, push `deleted: true` (no `data` needed). Ink rows
+**returned** by the server never include `data`; they carry `size` instead,
+and the drawing is fetched separately (see below), so pulls stay small.
+
 Rows returned by the server also carry `server_updated_at` and `device_id`
 (the device that wrote them).
 
@@ -244,17 +295,19 @@ which every implementation must pass.
 ### `POST /api/sync/push`
 
 ```json
-{ "progress": [ ... ], "annotations": [ ... ] }
+{ "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ] }
 ```
 
-At most 2000 rows per request. Each row is judged on its own; one bad row
+Every list is optional. At most 2000 rows and 48 MB per request. Each row is judged on its own; one bad row
 never fails the batch.
 
 ```json
 {
   "seq": 42,
   "progress":    [{ "id": "<edition_id>", "status": "applied", "current": { ... } }],
-  "annotations": [{ "id": "<annotation id>", "status": "rejected", "reason": "unknown_edition" }]
+  "annotations": [{ "id": "<annotation id>", "status": "rejected", "reason": "unknown_edition" }],
+  "collections": [{ "id": "<collection id>", "status": "applied", "current": { ... } }],
+  "ink":         [{ "id": "<edition_id>:<page>", "status": "applied", "current": { ... } }]
 }
 ```
 
@@ -267,7 +320,8 @@ never fails the batch.
 - `reason` (rejected only): `clock_too_far_ahead`, `invalid_timestamp`,
   `unknown_edition`, `percent_out_of_range`, `locator_not_an_object`,
   `locator_too_large`, `text_too_large`, `id_not_a_uuid`, `unknown_kind`,
-  `id_in_use`.
+  `id_in_use`, `name_invalid`, `too_many_works`, `page_out_of_range`,
+  `data_missing`, `data_not_base64`, `data_too_large`, `unknown_format`.
 - Pushing is idempotent: sending the same batch twice is harmless.
 
 ### `GET /api/sync/pull?since={seq}&limit={n}`
@@ -277,13 +331,20 @@ each row once in its latest state, including rows this device pushed.
 
 ```json
 {
-  "progress": [ ... ], "annotations": [ ... ],
+  "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ],
   "seq": 42, "has_more": false, "library_version": 12
 }
 ```
 
 Store `seq` and pass it as `since` next time. While `has_more` is true, pull
 again straight away. `limit` defaults to 500 (maximum 2000).
+
+### `GET /api/editions/{id}/ink/{page}`
+
+The signed-in user's drawing for one page, as the raw bytes that were pushed
+(`application/octet-stream`, with the format in an `X-Ink-Format` header).
+`404` if the page has no ink. Use the ink rows from a pull to know which
+pages to fetch and when one has changed.
 
 ### `GET /api/sync/ws` (WebSocket)
 

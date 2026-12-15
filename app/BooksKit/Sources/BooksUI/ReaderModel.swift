@@ -88,6 +88,30 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private(set) var pdf: PDFNavigatorViewController?
     /// Whichever page view is showing the book.
     var navigator: (any UIViewController & VisualNavigator)? { epub ?? pdf }
+    /// Typefaces that ship with the app, so they look the same as in the
+    /// web reader on every device. (OpenDyslexic comes with Readium.)
+    private static var fontsRegistered = false
+    private static var bundledFonts: [AnyHTMLFontFamilyDeclaration] {
+        guard let regular = Bundle.module.url(forResource: "Literata", withExtension: "ttf", subdirectory: "Fonts"),
+              let italic = Bundle.module.url(forResource: "Literata-Italic", withExtension: "ttf", subdirectory: "Fonts"),
+              let regularFile = FileURL(url: regular), let italicFile = FileURL(url: italic) else { return [] }
+        // Also known to the system, so the typeface menu can show its name in it.
+        if !fontsRegistered {
+            fontsRegistered = true
+            CTFontManagerRegisterFontsForURL(regular as CFURL, .process, nil)
+            CTFontManagerRegisterFontsForURL(italic as CFURL, .process, nil)
+        }
+        return [
+            CSSFontFamilyDeclaration(
+                fontFamily: FontFamily(rawValue: "Literata"),
+                fontFaces: [
+                    CSSFontFace(file: regularFile, style: .normal, weight: .variable(200...900)),
+                    CSSFontFace(file: italicFile, style: .italic, weight: .variable(200...900)),
+                ]
+            ).eraseToAnyHTMLFontFamilyDeclaration(),
+        ]
+    }
+
     /// A PDF has fixed pages: no typefaces to choose and no highlights yet.
     var isPDF: Bool { pdf != nil }
     /// The chapter file and how far through it the page on screen is.
@@ -296,7 +320,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         contentInset: [
                             .compact: (top: 34, bottom: 34),
                             .regular: (top: UIDevice.current.userInterfaceIdiom == .phone ? 80 : 62, bottom: 62),
-                        ]
+                        ],
+                        fontFamilyDeclarations: Self.bundledFonts
                     )
                 )
                 made.delegate = self

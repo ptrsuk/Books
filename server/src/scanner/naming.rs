@@ -118,6 +118,114 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// Drop edition noise that audiobook tags append to titles.
+pub fn clean_title(title: &str) -> String {
+    let mut t = title.trim().to_string();
+    for suffix in [
+        "(unabridged)",
+        "[unabridged]",
+        "- unabridged",
+        "(abridged)",
+        "[abridged]",
+    ] {
+        if t.to_lowercase().ends_with(suffix) {
+            t.truncate(t.len() - suffix.len());
+            t = t.trim_end().to_string();
+        }
+    }
+    if t.is_empty() {
+        title.trim().to_string()
+    } else {
+        t
+    }
+}
+
+/// "Pratchett, Terry" -> "Terry Pratchett". Only the unambiguous case of
+/// exactly one comma with short names either side is changed.
+pub fn normalise_person(name: &str) -> String {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let parts: Vec<&str> = name.split(',').map(str::trim).collect();
+    if let [last, first] = parts[..] {
+        let short = |s: &str| !s.is_empty() && s.split(' ').count() <= 3;
+        // "Tolkien, J.R.R." yes; "Smith, Jr." no.
+        let suffix = ["jr", "jr.", "sr", "sr.", "ii", "iii", "phd", "md"];
+        if short(last) && short(first) && !suffix.contains(&first.to_lowercase().as_str()) {
+            return format!("{first} {last}");
+        }
+    }
+    name
+}
+
+/// Reduce an HTML description to plain text with paragraph breaks.
+pub fn strip_html(text: &str) -> String {
+    if !text.contains('<') && !text.contains('&') {
+        return text.trim().to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            // A stray "<" that is not a tag.
+            out.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let tag = rest[open + 1..open + close].trim().to_ascii_lowercase();
+        let name = tag
+            .trim_start_matches('/')
+            .split([' ', '/'])
+            .next()
+            .unwrap_or("");
+        if matches!(
+            name,
+            "p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "tr"
+        ) {
+            out.push('\n');
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&#160;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&rsquo;", "\u{2019}")
+        .replace("&lsquo;", "\u{2018}")
+        .replace("&rdquo;", "\u{201d}")
+        .replace("&ldquo;", "\u{201c}")
+        .replace("&mdash;", "\u{2014}")
+        .replace("&ndash;", "\u{2013}")
+        .replace("&hellip;", "\u{2026}")
+        .replace("&amp;", "&");
+    let lines: Vec<String> = decoded
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    // Collapse runs of blank lines to one paragraph break.
+    let mut result = String::new();
+    let mut blank = true;
+    for line in lines {
+        if line.is_empty() {
+            if !blank {
+                result.push_str("\n\n");
+            }
+            blank = true;
+        } else {
+            if !blank {
+                result.push('\n');
+            }
+            result.push_str(&line);
+            blank = false;
+        }
+    }
+    result.trim().replace("\n\n\n", "\n\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +284,31 @@ mod tests {
                 "Track 10.mp3"
             ]
         );
+    }
+
+    #[test]
+    fn titles_people_and_descriptions() {
+        assert_eq!(clean_title("The Hobbit (Unabridged)"), "The Hobbit");
+        assert_eq!(clean_title("Emma [Unabridged] "), "Emma");
+        assert_eq!(clean_title("(Unabridged)"), "(Unabridged)");
+        assert_eq!(clean_title("Abridged Too Far"), "Abridged Too Far");
+
+        assert_eq!(normalise_person("Pratchett, Terry"), "Terry Pratchett");
+        assert_eq!(normalise_person("Tolkien,  J.R.R."), "J.R.R. Tolkien");
+        assert_eq!(normalise_person("Le Guin, Ursula K."), "Ursula K. Le Guin");
+        assert_eq!(
+            normalise_person("Martin Luther King, Jr."),
+            "Martin Luther King, Jr."
+        );
+        assert_eq!(normalise_person("A, B, C"), "A, B, C");
+        assert_eq!(normalise_person("Plain Name"), "Plain Name");
+
+        assert_eq!(strip_html("Plain text."), "Plain text.");
+        assert_eq!(
+            strip_html("<p>One &amp; <b>two</b>.</p>\n<p>Three&nbsp;&lt;3</p>"),
+            "One & two.\n\nThree <3"
+        );
+        assert_eq!(strip_html("a<br/>b<br>c"), "a\nb\nc");
+        assert_eq!(strip_html("5 < 6 always"), "5 < 6 always");
     }
 }

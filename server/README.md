@@ -37,6 +37,7 @@ The PDF test runs only when `PDFIUM_LIB_PATH` is set, as it is in CI.
 | `src/auth.rs` | Accounts, passwords (argon2), device tokens, trusted-header sign-in |
 | `src/scanner/` | Finding books on disk, reading metadata, keeping the index in step |
 | `src/scanner/chapters.rs` | Chapter markers from M4B and MP3 files, parsed natively |
+| `src/scanner/sidecar.rs` | `metadata.json`, `metadata.opf`, `desc.txt`, `reader.txt` beside a book |
 | `src/covers.rs` | Cover normalisation and thumbnails |
 | `src/library.rs` | Browsing, covers, downloads and range-request streaming |
 | `src/sync.rs` | Push/pull sync, the merge rule, WebSocket nudges |

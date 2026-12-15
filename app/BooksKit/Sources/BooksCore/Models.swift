@@ -314,14 +314,17 @@ public struct InkRow: Codable, Equatable, Sendable {
 public struct InkUpload: Encodable, Sendable {
     public var row: InkRow
     public var data: Data?
+    /// A transparent PNG of the whole page's drawing, for apps that cannot read the format.
+    public var preview: Data?
 
-    public init(row: InkRow, data: Data?) {
+    public init(row: InkRow, data: Data?, preview: Data? = nil) {
         self.row = row
         self.data = data
+        self.preview = preview
     }
 
     enum CodingKeys: String, CodingKey {
-        case page, format, data, deleted
+        case page, format, data, deleted, preview
         case editionID = "edition_id"
         case updatedAt = "updated_at"
     }
@@ -334,6 +337,7 @@ public struct InkUpload: Encodable, Sendable {
         try c.encode(row.updatedAt, forKey: .updatedAt)
         try c.encode(row.deleted, forKey: .deleted)
         if !row.deleted, let data { try c.encode(data.base64EncodedString(), forKey: .data) }
+        if !row.deleted, let preview, preview.count <= 2_000_000 { try c.encode(preview.base64EncodedString(), forKey: .preview) }
     }
 }
 

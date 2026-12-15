@@ -20,6 +20,27 @@ struct ConnectView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    VStack(spacing: 10) {
+                        Image(systemName: "books.vertical.fill")
+                            .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                            .foregroundStyle(.tint)
+                            .padding(18)
+                            .glassEffect(.regular, in: .circle)
+                            .accessibilityHidden(true)
+                        Text(server == nil ? "Welcome to Books" : "Nearly there")
+                            .font(.title2.weight(.semibold))
+                        Text(server == nil
+                             ? "Your own library of books and audiobooks, kept on your server and in step on every device."
+                             : "Sign in once. This device then remembers you and keeps your place, even offline.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .accessibilityElement(children: .combine)
+                }
+                .listRowBackground(SwiftUI.Color.clear)
                 if let server {
                     signInSection(server.url, server.info)
                 } else {
@@ -55,7 +76,7 @@ struct ConnectView: View {
         } header: {
             Text("Your server")
         } footer: {
-            Text("The address of your Books server, as you would type it in a browser.")
+            Text("The address of your Books server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
         }
         .onAppear { focus = .address }
     }

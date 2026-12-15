@@ -41,7 +41,12 @@ struct LibraryView: View {
     @AppStorage("library.filter") private var filter = Filter.all
     @AppStorage("library.sort") private var sort = Sort.title
 
-    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 16, alignment: .top)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Wider cells at the largest text sizes, so titles still fit under covers.
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 104, maximum: typeSize.isAccessibilitySize ? 240 : 170),
+                  spacing: 16, alignment: .top)]
+    }
 
     var body: some View {
         ScrollView {
@@ -319,7 +324,7 @@ struct LibraryView: View {
                             .frame(width: 104)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Continue \(item.work.title)")
+                        .accessibilityLabel("Continue \(item.edition.kind == .audio ? "listening to" : "reading") \(item.work.title), \(Int((item.progress.percent * 100).rounded())) percent through")
                     }
                 }
                 .padding(.horizontal)
@@ -358,7 +363,6 @@ struct WorkCell: View {
                 .overlay(alignment: .topTrailing) { badges }
             if let percent = started {
                 ProgressView(value: percent).tint(.accentColor)
-                    .accessibilityLabel("\(Int((percent * 100).rounded())) percent read")
             }
             Text(work.title)
                 .font(.footnote.weight(.semibold))
@@ -369,7 +373,21 @@ struct WorkCell: View {
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel)
+    }
+
+    /// One sentence for VoiceOver: what it is, how far along, and what is on this device.
+    private var spokenLabel: String {
+        var parts = [work.title, work.authorLine].filter { !$0.isEmpty }
+        if work.edition(.audio) != nil { parts.append(work.editions.count > 1 ? "book and audiobook" : "audiobook") }
+        if finished {
+            parts.append("finished")
+        } else if let percent = started {
+            parts.append("\(Int((percent * 100).rounded())) percent through")
+        }
+        if work.editions.contains(where: { model.snapshot.downloads[$0.id]?.isComplete == true }) { parts.append("downloaded") }
+        return parts.joined(separator: ", ")
     }
 
     /// How far the furthest-on edition is, if it is started and not finished.
@@ -440,7 +458,12 @@ struct SeriesView: View {
     @Environment(AppModel.self) private var model
     let name: String
 
-    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 16, alignment: .top)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Wider cells at the largest text sizes, so titles still fit under covers.
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 104, maximum: typeSize.isAccessibilitySize ? 240 : 170),
+                  spacing: 16, alignment: .top)]
+    }
 
     private var works: [Work] {
         model.snapshot.works.filter { $0.series == name }

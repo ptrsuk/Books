@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmSignOut = false
+    @State private var confirmRemoveDownloads = false
 
     var body: some View {
         Form {
@@ -23,8 +24,16 @@ struct SettingsView: View {
                         Text("Never")
                     }
                 }
-                if let error = model.syncError {
-                    Label(error, systemImage: "wifi.slash").foregroundStyle(.secondary)
+                if model.snapshot.waiting > 0 {
+                    LabeledContent("Waiting to send") {
+                        Text(model.snapshot.waiting == 1 ? "1 change" : "\(model.snapshot.waiting) changes")
+                    }
+                }
+                if model.isOffline {
+                    Label("This device is offline. Changes are kept here and sent when it is back.", systemImage: "wifi.slash")
+                        .foregroundStyle(.secondary)
+                } else if let error = model.syncError {
+                    Label(error, systemImage: "exclamationmark.icloud").foregroundStyle(.secondary)
                 }
                 Button("Sync now") { model.refresh() }
                     .disabled(model.isSyncing)
@@ -36,6 +45,9 @@ struct SettingsView: View {
             Section("Storage") {
                 LabeledContent("Downloads", value: model.downloadedBytes.byteText)
                 LabeledContent("Titles in library", value: "\(model.snapshot.works.count)")
+                if !model.snapshot.downloads.isEmpty {
+                    Button("Remove all downloads", role: .destructive) { confirmRemoveDownloads = true }
+                }
             }
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
@@ -50,7 +62,14 @@ struct SettingsView: View {
                 Task { await model.signOut() }
             }
         } message: {
-            Text("Downloaded books are removed from this device. Your library and your place in each book stay on the server.")
+            Text(model.snapshot.waiting > 0
+                 ? "\(model.snapshot.waiting == 1 ? "1 change has" : "\(model.snapshot.waiting) changes have") not reached the server yet and would be lost. Downloaded books are removed from this device."
+                 : "Downloaded books are removed from this device. Your library and your place in each book stay on the server.")
+        }
+        .confirmationDialog("Remove every download from this device?", isPresented: $confirmRemoveDownloads, titleVisibility: .visible) {
+            Button("Remove \(model.downloadedBytes.byteText)", role: .destructive) { model.removeAllDownloads() }
+        } message: {
+            Text("The books stay in your library and can be downloaded again. Your place, highlights and notes are kept.")
         }
     }
 }

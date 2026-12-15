@@ -1,6 +1,7 @@
 import AVFoundation
 import BooksCore
 import Foundation
+import Network
 import Observation
 import SwiftUI
 
@@ -29,6 +30,9 @@ public final class AppModel {
     public private(set) var snapshot = AppDatabase.Snapshot()
     public private(set) var isSyncing = false
     public private(set) var syncError: String?
+    /// The device has no connection at all (airplane mode, no Wi-Fi).
+    public private(set) var isOffline = false
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
     public private(set) var isRefreshingLibrary = false
     /// The newest position that arrived from another device, for whichever
     /// screen has that book open to offer a jump.
@@ -130,12 +134,37 @@ public final class AppModel {
         phase = .signedIn
         Task {
             await downloads.reconcile()
+            await downloads.retryInterrupted()
             await sync.startLive()
         }
         refresh()
+        watchNetwork()
+    }
+
+    /// When the connection comes back, send what is waiting and pick up
+    /// downloads that stopped, without the user having to ask.
+    private func watchNetwork() {
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let offline = path.status != .satisfied
+            Task { @MainActor in
+                guard let self, self.pathMonitor === monitor else { return }
+                let wasOffline = self.isOffline
+                self.isOffline = offline
+                if wasOffline, !offline {
+                    self.refresh()
+                    Task { await self.downloads?.retryInterrupted() }
+                }
+            }
+        }
+        monitor.start(queue: .global(qos: .utility))
+        pathMonitor = monitor
     }
 
     private func stop() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
         player.close()
         tasks.forEach { $0.cancel() }
         tasks = []
@@ -325,9 +354,9 @@ public final class AppModel {
     }
 
     /// Stores the drawing on one PDF page (nil wipes it) and sends it shortly after.
-    public func saveInk(editionID: String, page: Int, drawing: Data?) {
+    public func saveInk(editionID: String, page: Int, drawing: Data?, preview: Data? = nil) {
         guard let db else { return }
-        _ = try? db.saveLocalInk(editionID: editionID, page: page, data: drawing)
+        _ = try? db.saveLocalInk(editionID: editionID, page: page, data: drawing, preview: preview)
         schedulePush()
     }
 
@@ -428,6 +457,12 @@ public final class AppModel {
     public func removeDownload(_ edition: Edition) {
         if player.book?.edition.id == edition.id { player.pause() }
         Task { try? await downloads?.remove(editionID: edition.id) }
+    }
+
+    public func removeAllDownloads() {
+        player.pause()
+        let ids = Array(snapshot.downloads.keys)
+        Task { for id in ids { try? await downloads?.remove(editionID: id) } }
     }
 
     public var downloadedBytes: Int64 {

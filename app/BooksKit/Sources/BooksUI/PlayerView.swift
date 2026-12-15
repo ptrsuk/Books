@@ -181,14 +181,34 @@ struct PlayerView: View {
                 }
             }
             .accessibilityLabel("Position in chapter")
-            HStack {
-                Text(Int64(shown).clockText)
-                Spacer()
-                Text("\((player.durationMs - player.positionMs).durationText) left in book")
-                Spacer()
-                Text("-" + Int64(max(0, length - shown)).clockText)
+            .accessibilityValue("\(Int64(shown).clockText) of \(Int64(length).clockText), \((player.durationMs - player.positionMs).durationText) left in book")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: player.skip(seconds: AudioPlayer.skipForwardSeconds)
+                case .decrement: player.skip(seconds: -AudioPlayer.skipBackSeconds)
+                @unknown default: break
+                }
+            }
+            // At large text sizes the three figures do not fit on one line.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(Int64(shown).clockText)
+                    Spacer()
+                    Text("\((player.durationMs - player.positionMs).durationText) left in book")
+                    Spacer()
+                    Text("-" + Int64(max(0, length - shown)).clockText)
+                }
+                VStack(spacing: 2) {
+                    HStack {
+                        Text(Int64(shown).clockText)
+                        Spacer()
+                        Text("-" + Int64(max(0, length - shown)).clockText)
+                    }
+                    Text("\((player.durationMs - player.positionMs).durationText) left in book")
+                }
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            .accessibilityHidden(true)
         }
     }
 
@@ -206,7 +226,7 @@ struct PlayerView: View {
                         ProgressView().controlSize(.large)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 34))
+                            .font(.largeTitle)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }

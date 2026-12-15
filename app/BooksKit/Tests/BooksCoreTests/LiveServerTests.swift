@@ -295,6 +295,76 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    /// Two devices both change the same things with no connection, then
+    /// come back in either order: the later change wins on both, and nothing
+    /// is left waiting.
+    @Test func changesMadeOfflineOnTwoDevicesSettleTheSameWay() async throws {
+        let phone = try await TestDevice(name: "test-offline-phone")
+        let pad = try await TestDevice(name: "test-offline-pad")
+        let edition = try #require(try await pad.api.works().works.compactMap { $0.edition(.epub) }.first)
+        let base = Date()
+
+        // A highlight both devices know about.
+        var mark = AnnotationRow(editionID: edition.id, kind: AnnotationRow.highlight,
+                                 locator: .object(["href": .string("c1.xhtml")]), text: nil, color: "yellow",
+                                 createdAt: base.millis, updatedAt: base.millis)
+        mark = try phone.db.saveLocalAnnotation(mark, deviceID: phone.deviceID, now: base)
+        await phone.sync.syncNow()
+        await pad.sync.syncNow()
+        #expect(try pad.db.annotations(editionID: edition.id).contains { $0.id == mark.id })
+
+        // Offline: the phone recolours it and reads on; later, the pad deletes it and reads further.
+        var onPhone = mark
+        onPhone.color = "green"
+        try phone.db.saveLocalAnnotation(onPhone, deviceID: phone.deviceID, now: base.addingTimeInterval(10))
+        try phone.db.recordLocalProgress(editionID: edition.id, locator: .object(["n": .number(1)]), percent: 0.31,
+                                         finished: false, deviceID: phone.deviceID, now: base.addingTimeInterval(10))
+        var onPad = mark
+        onPad.deleted = true
+        try pad.db.saveLocalAnnotation(onPad, deviceID: pad.deviceID, now: base.addingTimeInterval(20))
+        try pad.db.recordLocalProgress(editionID: edition.id, locator: .object(["n": .number(2)]), percent: 0.47,
+                                       finished: false, deviceID: pad.deviceID, now: base.addingTimeInterval(20))
+        #expect(try pad.db.waitingCount() == 2)
+
+        // The later writer comes back first; the earlier one must not undo it.
+        await pad.sync.syncNow()
+        await phone.sync.syncNow()
+        await pad.sync.syncNow()
+
+        for device in [phone, pad] {
+            #expect(try device.db.waitingCount() == 0)
+            #expect(try device.db.annotations(editionID: edition.id).contains { $0.id == mark.id } == false)
+            #expect(try device.db.progress(editionID: edition.id)?.percent == 0.47)
+        }
+        await phone.signOut()
+        await pad.signOut()
+    }
+
+    /// A download cut off partway carries on from what it had.
+    @Test func anInterruptedDownloadIsPickedUpAgain() async throws {
+        let device = try await TestDevice(name: "test-resume")
+        let work = try #require(try await device.api.works().works.first { $0.edition(.audio) != nil })
+        let edition = try await device.api.edition(id: try #require(work.edition(.audio)).id)
+        try await device.downloads.start(edition)
+        // Stand in for a dropped connection: the transfers stop and are marked failed.
+        try await Task.sleep(nanoseconds: 30_000_000)
+        await device.downloads.interruptForTesting()
+        let before = try #require(try device.db.download(editionID: edition.id))
+        await device.downloads.retryInterrupted()
+        var summary = before
+        for _ in 0..<200 {
+            summary = try #require(try device.db.download(editionID: edition.id))
+            if summary.parts.allSatisfy({ $0.state == .done }) { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(summary.parts.allSatisfy { $0.state == .done })
+        for part in summary.parts {
+            #expect(device.downloads.localFile(editionID: edition.id, part: part.part) != nil)
+        }
+        try await device.downloads.remove(editionID: edition.id)
+        await device.signOut()
+    }
+
     @Test func aRevokedTokenIsReportedAsSignedOut() async throws {
         let device = try await TestDevice(name: "test-revoked")
         try await device.api.logout()

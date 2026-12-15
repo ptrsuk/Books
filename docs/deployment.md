@@ -274,20 +274,23 @@ time and how well it works: [alignment.md](alignment.md).
 
 Measured in December 2026 on a 4-core cloud machine with a made-up library
 of 25,000 titles (20,000 EPUBs, 4,000 multi-file audiobooks, 1,000 PDFs;
-`tools/synth-library/gen.py` makes one):
+`tools/synth-library/gen.py` makes one), with the OPDS catalogue and
+KOReader sync switched on:
 
 | | |
 | --- | --- |
-| First scan | 101 s (about 250 titles a second) |
+| First scan | 118 s (about 210 titles a second) |
 | Later scans with nothing changed | 1 s |
 | One page of the library (50 titles), any sort, search or filter | 0.02 to 0.07 s |
-| The whole library in one request | 1.2 s, 25 MB: apps should page |
+| The whole library in one request | 1.5 s, 25 MB: apps should page |
+| A page of the OPDS catalogue (50 titles), the author or series list, a search | 0.003 to 0.04 s |
+| KOReader sending or fetching a place, for a book in the library or not | under 0.01 s (the first one after the library changes: 0.35 s) |
 | Storing 20,000 reading positions | 5 s |
 | Storing 100,000 highlights | 30 s |
 | A new device pulling those 120,000 rows | 24 s |
 | A pull with nothing new, or one position update | under 0.01 s |
-| Memory | about 150 MB during the scan |
-| Database | 86 MB for the library, 177 MB with the positions and highlights |
+| Memory | about 170 MB after the scan, 270 MB after the requests above |
+| Database | 97 MB for the library; the positions and highlights above add about 90 MB |
 
 Real books are bigger than the made-up ones, so a first scan of real files
 is slower (covers are larger, and audio files on a hard disk take time to

@@ -89,7 +89,7 @@ is `http://<your Unraid address>:8080`.
    those instead.) Do this straight away: until an administrator exists,
    anyone who can reach the server can become it.
 2. The first scan starts by itself. It reads every book once, at very roughly
-   250 titles a second for small files on fast disks and slower for big
+   200 titles a second for small files on fast disks and slower for big
    audiobooks on hard disks. `http://<address>:8080/admin/` shows how far it
    has got and what it found.
 3. Books missing or filed oddly? See "Library layout" in

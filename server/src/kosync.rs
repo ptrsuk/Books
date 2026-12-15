@@ -12,6 +12,7 @@
 //! an EPUB by a path into its markup; see `epubnav` for the latter.
 
 use std::{
+    collections::HashMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -268,44 +269,75 @@ fn likely_names(path: &Path, kind: &str, title: &str, authors: &[String]) -> Vec
     names
 }
 
+/// File-name digests of every ebook, by the library version they were
+/// worked out for. `None` marks a name that more than one book could have.
+#[derive(Default)]
+pub struct NameIndex(std::sync::Mutex<Option<NameMap>>);
+
+type NameMap = (i64, std::sync::Arc<HashMap<String, Option<String>>>);
+
 /// KOReader's other way of naming a document ("Document matching method:
 /// Filename"): the MD5 of the file's name. Taken only when exactly one book
-/// in the library could be meant.
+/// in the library could be meant. Documents the library does not hold are
+/// the common case here, so the names are worked out once per state of the
+/// library and kept.
 async fn book_by_name(state: &AppState, document: &str) -> sqlx::Result<Option<Book>> {
     use md5::Digest;
     if document.len() != 32 || !document.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
-    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT e.id, e.kind, e.path, w.title, w.authors FROM edition e
-         JOIN work w ON w.id = e.work_id
-         WHERE e.kind IN ('epub', 'pdf') AND e.missing_since IS NULL",
-    )
-    .fetch_all(&state.db)
-    .await?;
-    let mut found: Option<Book> = None;
-    for (edition_id, kind, path, title, authors) in rows {
-        let authors: Vec<String> = serde_json::from_str(&authors).unwrap_or_default();
-        let path = PathBuf::from(path);
-        let hit = likely_names(&path, &kind, &title, &authors)
-            .iter()
-            .any(|name| {
-                hex::encode(md5::Md5::digest(name.as_bytes()).as_slice())
-                    .eq_ignore_ascii_case(document)
-            });
-        if hit {
-            if found.is_some() {
-                // Two books of one name: there is no telling which.
-                return Ok(None);
+    let version = crate::db::meta_get_i64(&state.db, "library_version").await?;
+    let kept = state
+        .kosync_names
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(at, _)| *at == version)
+        .map(|(_, names)| names.clone());
+    let names = match kept {
+        Some(names) => names,
+        None => {
+            let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+                "SELECT e.id, e.kind, e.path, w.title, w.authors FROM edition e
+                 JOIN work w ON w.id = e.work_id
+                 WHERE e.kind IN ('epub', 'pdf') AND e.missing_since IS NULL",
+            )
+            .fetch_all(&state.db)
+            .await?;
+            let mut names: HashMap<String, Option<String>> = HashMap::new();
+            for (edition_id, kind, path, title, authors) in rows {
+                let authors: Vec<String> = serde_json::from_str(&authors).unwrap_or_default();
+                for name in likely_names(Path::new(&path), &kind, &title, &authors) {
+                    let digest = hex::encode(md5::Md5::digest(name.as_bytes()).as_slice());
+                    names
+                        .entry(digest)
+                        .and_modify(|held| {
+                            if held.as_deref() != Some(edition_id.as_str()) {
+                                *held = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(edition_id.clone()));
+                }
             }
-            found = Some(Book {
-                edition_id,
-                kind,
-                path,
-            });
+            let names = std::sync::Arc::new(names);
+            *state.kosync_names.0.lock().unwrap() = Some((version, names.clone()));
+            names
         }
-    }
-    Ok(found)
+    };
+    let Some(Some(edition_id)) = names.get(&document.to_ascii_lowercase()) else {
+        return Ok(None);
+    };
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT kind, path FROM edition WHERE id = ? AND missing_since IS NULL")
+            .bind(edition_id)
+            .fetch_optional(&state.db)
+            .await?;
+    Ok(row.map(|(kind, path)| Book {
+        edition_id: edition_id.clone(),
+        kind,
+        path: path.into(),
+    }))
 }
 
 // ------------------------------------------------------------ place mapping

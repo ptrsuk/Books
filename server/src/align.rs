@@ -42,10 +42,16 @@ struct Job {
     started_at: Option<i64>,
     heartbeat_at: Option<i64>,
     finished_at: Option<i64>,
+    /// The book's title, for showing the job to a person.
+    title: Option<String>,
 }
 
+/// A job with its book's title.
+const JOB: &str = "SELECT *, (SELECT w.title FROM edition e JOIN work w ON w.id = e.work_id \
+     WHERE e.id = align_job.ebook_edition_id) AS title FROM align_job";
+
 async fn load_job(state: &AppState, id: &str) -> ApiResult<Job> {
-    sqlx::query_as("SELECT * FROM align_job WHERE id = ?")
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{JOB} WHERE id = ?")))
         .bind(id)
         .fetch_optional(&state.db)
         .await?
@@ -146,9 +152,11 @@ async fn create_jobs(
 }
 
 async fn list_jobs(State(state): State<AppState>, _admin: AdminUser) -> ApiResult<Json<Queued>> {
-    let jobs = sqlx::query_as("SELECT * FROM align_job ORDER BY created_at DESC, id LIMIT 500")
-        .fetch_all(&state.db)
-        .await?;
+    let jobs = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{JOB} ORDER BY created_at DESC, id LIMIT 500"
+    )))
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(Queued { jobs }))
 }
 

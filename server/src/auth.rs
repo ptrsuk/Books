@@ -187,6 +187,62 @@ pub struct PasswordUser {
     pub user_id: String,
     pub username: String,
     pub is_admin: bool,
+    /// What the account looked like when the password was checked.
+    stamp: String,
+}
+
+/// A fingerprint of an account's passwords and rights, or `None` if the
+/// account is gone. A remembered sign-in is good only while this is
+/// unchanged: passwords can also be reset from the command line, by another
+/// process, which cannot clear this one's memory.
+async fn account_stamp(state: &AppState, user_id: &str) -> sqlx::Result<Option<String>> {
+    let row: Option<(Option<String>, Option<String>, bool)> =
+        sqlx::query_as("SELECT password_hash, kosync_key_hash, is_admin FROM user WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await?;
+    Ok(row.map(|(password, key, admin)| {
+        hex::encode(Sha256::digest(
+            format!(
+                "{}\0{}\0{admin}",
+                password.unwrap_or_default(),
+                key.unwrap_or_default()
+            )
+            .as_bytes(),
+        ))
+    }))
+}
+
+/// The remembered sign-in under `key`, if the account is still as it was.
+async fn remembered(state: &AppState, key: &str) -> sqlx::Result<Option<PasswordUser>> {
+    let found = {
+        let mut memory = state.password_memory.lock().unwrap();
+        memory.retain(|_, (_, at)| at.elapsed() < PASSWORD_MEMORY);
+        memory.get(key).map(|(user, _)| user.clone())
+    };
+    let Some(user) = found else {
+        return Ok(None);
+    };
+    if account_stamp(state, &user.user_id).await?.as_deref() == Some(user.stamp.as_str()) {
+        return Ok(Some(user));
+    }
+    state.password_memory.lock().unwrap().remove(key);
+    Ok(None)
+}
+
+async fn remember(
+    state: &AppState,
+    key: String,
+    mut user: PasswordUser,
+) -> sqlx::Result<PasswordUser> {
+    user.stamp = account_stamp(state, &user.user_id)
+        .await?
+        .unwrap_or_default();
+    let mut memory = state.password_memory.lock().unwrap();
+    if memory.len() < 10_000 {
+        memory.insert(key, (user.clone(), Instant::now()));
+    }
+    Ok(user)
 }
 
 /// How long a checked user name and password are remembered. Checking one
@@ -205,24 +261,17 @@ pub(crate) async fn password_user(
     let key = hex::encode(Sha256::digest(
         format!("{}\0{}", username.trim().to_lowercase(), password).as_bytes(),
     ));
-    {
-        let mut memory = state.password_memory.lock().unwrap();
-        memory.retain(|_, (_, at)| at.elapsed() < PASSWORD_MEMORY);
-        if let Some((user, _)) = memory.get(&key) {
-            return Ok(user.clone());
-        }
+    if let Some(user) = remembered(state, &key).await? {
+        return Ok(user);
     }
     let found = password_sign_in(state, addr, username, password).await?;
     let user = PasswordUser {
         user_id: found.id,
         username: found.username,
         is_admin: found.is_admin,
+        stamp: String::new(),
     };
-    let mut memory = state.password_memory.lock().unwrap();
-    if memory.len() < 10_000 {
-        memory.insert(key, (user.clone(), Instant::now()));
-    }
-    Ok(user)
+    Ok(remember(state, key, user).await?)
 }
 
 /// The user named by an HTTP Basic `Authorization` header.
@@ -670,12 +719,8 @@ pub(crate) async fn kosync_user(
     let memory_key = hex::encode(Sha256::digest(
         format!("kosync\0{}\0{}", username.trim().to_lowercase(), key).as_bytes(),
     ));
-    {
-        let mut memory = state.password_memory.lock().unwrap();
-        memory.retain(|_, (_, at)| at.elapsed() < PASSWORD_MEMORY);
-        if let Some((user, _)) = memory.get(&memory_key) {
-            return Ok(user.clone());
-        }
+    if let Some(user) = remembered(state, &memory_key).await? {
+        return Ok(user);
     }
     check_rate_limit(state, addr.client)?;
     let row: Option<(String, String, bool, Option<String>)> = sqlx::query_as(
@@ -694,12 +739,9 @@ pub(crate) async fn kosync_user(
         user_id,
         username,
         is_admin,
+        stamp: String::new(),
     };
-    let mut memory = state.password_memory.lock().unwrap();
-    if memory.len() < 10_000 {
-        memory.insert(memory_key, (user.clone(), Instant::now()));
-    }
-    Ok(user)
+    Ok(remember(state, memory_key, user).await?)
 }
 
 /// Register a device for a user; returns its token and id.

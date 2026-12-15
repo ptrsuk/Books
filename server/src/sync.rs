@@ -1142,7 +1142,16 @@ async fn pull(
         .clamp(1, MAX_PULL_LIMIT);
     // Read the high-water mark first: anything committed after it is simply
     // picked up by the next pull.
-    let head = user_seq(&state.db, &user.user_id).await?;
+    //
+    // The whole answer is read on one connection: a pull is dozens of small
+    // reads, and taking a connection from the pool for each made pulls queue
+    // behind one another when many devices synced at once.
+    let mut conn = state.db.acquire().await?;
+    let (head,): (i64,) =
+        sqlx::query_as("SELECT COALESCE(MAX(seq), 0) FROM change_log WHERE user_id = ?")
+            .bind(&user.user_id)
+            .fetch_one(&mut *conn)
+            .await?;
     // One entry per changed row, at its latest sequence number.
     let changed: Vec<(String, String, i64)> = sqlx::query_as(
         "SELECT entity, entity_id, MAX(seq) AS last_seq FROM change_log
@@ -1153,7 +1162,7 @@ async fn pull(
     .bind(q.since)
     .bind(head)
     .bind(limit + 1)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *conn)
     .await?;
     let has_more = changed.len() as i64 > limit;
     let page = &changed[..changed.len().min(limit as usize)];
@@ -1172,7 +1181,7 @@ async fn pull(
                 )))
                 .bind(&user.user_id)
                 .bind(entity_id)
-                .fetch_optional(&state.db)
+                .fetch_optional(&mut *conn)
                 .await?;
                 progress.extend(row.map(progress_from_row));
             }
@@ -1181,7 +1190,7 @@ async fn pull(
                     sqlx::query_as("SELECT * FROM annotation WHERE id = ? AND user_id = ?")
                         .bind(entity_id)
                         .bind(&user.user_id)
-                        .fetch_optional(&state.db)
+                        .fetch_optional(&mut *conn)
                         .await?;
                 annotations.extend(row.map(AnnotationOut::from));
             }
@@ -1198,7 +1207,7 @@ async fn pull(
                 .bind(&user.user_id)
                 .bind(edition_id)
                 .bind(page)
-                .fetch_optional(&state.db)
+                .fetch_optional(&mut *conn)
                 .await?;
                 ink.extend(row);
             }
@@ -1207,7 +1216,7 @@ async fn pull(
                     sqlx::query_as("SELECT * FROM collection WHERE id = ? AND user_id = ?")
                         .bind(entity_id)
                         .bind(&user.user_id)
-                        .fetch_optional(&state.db)
+                        .fetch_optional(&mut *conn)
                         .await?;
                 collections.extend(row.map(CollectionOut::from));
             }
@@ -1217,7 +1226,7 @@ async fn pull(
                 )))
                 .bind(entity_id)
                 .bind(&user.user_id)
-                .fetch_optional(&state.db)
+                .fetch_optional(&mut *conn)
                 .await?;
                 sessions.extend(row);
             }
@@ -1227,7 +1236,7 @@ async fn pull(
                 )))
                 .bind(entity_id)
                 .bind(&user.user_id)
-                .fetch_optional(&state.db)
+                .fetch_optional(&mut *conn)
                 .await?;
                 states.extend(row.map(StateOut::from));
             }
@@ -1239,6 +1248,7 @@ async fn pull(
     } else {
         head.max(q.since)
     };
+    drop(conn);
     Ok(Json(PullOut {
         progress,
         annotations,

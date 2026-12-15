@@ -53,6 +53,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
 url = "2"
 lopdf = { version = "0.48.0", default-features = false }
+httpdate = "1"
 
 [dev-dependencies]
 http-body-util = "0.1"

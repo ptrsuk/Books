@@ -56,12 +56,13 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
 }
 
 /**
- * Firefox cannot give the computed style of a frame that is not being shown:
- * `getComputedStyle` answers null or throws. Readium's own code asks for it
- * while changing chapter and does not expect that, which stops it before it
- * reports the new position. Hand back a plain answer instead.
+ * Firefox will not answer some questions about a chapter frame that is not
+ * being shown at that moment: `getComputedStyle` gives null, and reading
+ * `innerWidth` throws. Readium asks both while changing chapter and does not
+ * expect either, which stops it before it reports the new position, so the
+ * place is never saved. Give plain answers instead.
  */
-function steadyComputedStyle(frame: Window) {
+function steadyFrame(frame: Window) {
   const real = frame.getComputedStyle.bind(frame);
   const plain = {
     // Readium asks how many columns a screen has; one is the safe answer.
@@ -77,6 +78,31 @@ function steadyComputedStyle(frame: Window) {
     };
   } catch {
     // A browser that will not let it be replaced does not need it.
+  }
+  for (const [name, side] of [
+    ["innerWidth", "clientWidth"],
+    ["innerHeight", "clientHeight"],
+  ] as const) {
+    try {
+      const own = Object.getOwnPropertyDescriptor(frame, name);
+      const read = own?.get;
+      if (!own || !read) continue;
+      Object.defineProperty(frame, name, {
+        configurable: true,
+        enumerable: own.enumerable,
+        set: own.set,
+        // The frame fills its element, so that is its size when it will not say.
+        get: () => {
+          try {
+            return read.call(frame) as number;
+          } catch {
+            return frame.frameElement?.[side] ?? 0;
+          }
+        },
+      });
+    } catch {
+      // As above.
+    }
   }
 }
 
@@ -241,7 +267,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
-        steadyComputedStyle(frame);
+        steadyFrame(frame);
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         frame.addEventListener("keydown", onKey);
         for (const other of frames.current) if (other.closed) frames.current.delete(other);

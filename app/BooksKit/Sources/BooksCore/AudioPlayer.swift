@@ -57,7 +57,7 @@ public final class AudioPlayer {
     @ObservationIgnored public var progressSink: ProgressSink?
 
     @ObservationIgnored private let player = AVPlayer()
-    @ObservationIgnored private var tracks: [Track] = []
+    @ObservationIgnored public private(set) var tracks: [Track] = []
     /// Start of each track on the book's timeline, plus the end of the last.
     @ObservationIgnored private var offsets: [Int64] = [0]
     @ObservationIgnored private var trackIndex = 0
@@ -75,6 +75,15 @@ public final class AudioPlayer {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        // A file that cannot be played at all (empty, or not audio) never starts
+        // and never "fails to finish": the item itself reports it.
+        observations.append(player.observe(\.currentItem?.status) { [weak self] player, _ in
+            guard player.currentItem?.status == .failed else { return }
+            Task { @MainActor in
+                guard let self, self.book != nil, self.errorMessage == nil else { return }
+                self.playbackFailed("This audiobook can't be played. The file on the server may be damaged or in a format this device can't play.")
+            }
+        })
         observations.append(player.observe(\.timeControlStatus) { [weak self] player, _ in
             let status = player.timeControlStatus
             Task { @MainActor in self?.statusChanged(status) }

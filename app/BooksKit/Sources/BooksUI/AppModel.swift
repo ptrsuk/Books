@@ -258,22 +258,45 @@ public final class AppModel {
     // MARK: Signing in and out
 
     /// Finds the server behind what the user typed.
+    ///
+    /// The HTTPS and plain HTTP forms are tried at the same time, each with a
+    /// short time limit: asking a plain HTTP server for HTTPS can hang until
+    /// the limit, and one after the other that looked like loading for ever.
     public func findServer(_ typed: String) async throws -> (URL, ServerInfo) {
         let candidates = APIClient.candidateURLs(for: typed)
         guard !candidates.isEmpty else { throw APIError.unreachable("That does not look like a server address.") }
-        var lastError: Error = APIError.unreachable("")
-        for url in candidates {
-            do {
-                let info = try await APIClient(baseURL: url, tokens: InMemoryTokenStore()).info()
-                guard info.apiVersion == 1 else {
-                    throw APIError.unexpected("This app needs a server with API version 1; this one has version \(info.apiVersion).")
+        let session = APIClient.makeSession(timeout: 8)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withThrowingTaskGroup(of: Result<(URL, ServerInfo), Error>.self) { group in
+            for url in candidates {
+                group.addTask {
+                    do {
+                        let info = try await APIClient(baseURL: url, tokens: InMemoryTokenStore(), session: session).info()
+                        guard info.apiVersion == 1 else {
+                            throw APIError.unexpected("This app needs a server with API version 1; this one has version \(info.apiVersion).")
+                        }
+                        return .success((url, info))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
-                return (url, info)
-            } catch {
-                lastError = error
             }
+            var failures: [Error] = []
+            for try await result in group {
+                switch result {
+                case .success(let found):
+                    group.cancelAll()
+                    return found
+                case .failure(let error):
+                    failures.append(error)
+                }
+            }
+            // A wrong version is more use to the reader than "can't reach".
+            if let wrongVersion = failures.first(where: { if case APIError.unexpected = $0 { return true } else { return false } }) {
+                throw wrongVersion
+            }
+            throw APIError.unreachable("Nothing answered at \(typed.trimmingCharacters(in: .whitespacesAndNewlines)). Check the address and port, that this device is on the same network as the server, and that Books is allowed under Settings, Privacy & Security, Local Network.")
         }
-        throw lastError
     }
 
     /// Signs in (pass nil for both to try the proxy sign-in) and opens the library.

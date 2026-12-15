@@ -1,7 +1,10 @@
 import { expect } from "@playwright/test";
 import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpers";
 
-test("a downloaded book opens with the network off", async ({ page, context }) => {
+// The server is made unreachable by refusing every request to it. Turning the
+// whole network off in the test browser also blocks WebKit from showing pages
+// it already holds in memory, which says nothing about a real device.
+test("a downloaded book opens when the server cannot be reached", async ({ page, context }) => {
   await signIn(page);
   // Open it once so the reader's own code is loaded before the network goes.
   await openTitle(page, "The River Book", "Read");
@@ -14,11 +17,11 @@ test("a downloaded book opens with the network off", async ({ page, context }) =
   await sheet.getByRole("button", { name: /Download to this device/ }).click();
   await expect(sheet.getByRole("button", { name: "Downloaded. Remove from this device" })).toBeVisible({ timeout: 30_000 });
 
-  await context.setOffline(true);
+  await context.route("**/api/**", (route) => route.abort("internetdisconnected"));
   await sheet.getByRole("button", { name: /^(Read|Continue)$/ }).click();
   await bookReady(page);
   await expect(page.frameLocator(".reader iframe >> visible=true").first().locator("p").first()).toBeVisible();
-  await context.setOffline(false);
+  await context.unroute("**/api/**");
 
   // Leave nothing behind for the next browser.
   await showBars(page);

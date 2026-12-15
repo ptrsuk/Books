@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { bookReady, expectInBook, letterHeight, goToChapter, openTitle, selectWords, showBars, signIn, test } from "./helpers";
+import { bookReady, expectInBook, letterHeight, rootStyle, goToChapter, openTitle, selectWords, showBars, signIn, test } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -29,11 +29,18 @@ test("typography settings change the page", async ({ page }) => {
   await goToChapter(page, /Chapter 2\./);
   const sizeOf = () => letterHeight(page);
   const before = await sizeOf();
+  const sizeBefore = await rootStyle(page, "--USER__fontSize");
   await showBars(page);
   await page.getByRole("button", { name: "Display settings" }).click();
   await page.getByRole("button", { name: "Larger text" }).click();
   await page.getByRole("button", { name: "Larger text" }).click();
-  await expect.poll(sizeOf).toBeGreaterThan(before);
+  // The setting reaches the book in every browser.
+  await expect.poll(() => rootStyle(page, "--USER__fontSize")).not.toBe(sizeBefore);
+  // On iPhone and iPad Readium sizes text by a rule only real iOS obeys, so
+  // the drawn size is checked everywhere else.
+  if (!/iPhone|iPad/.test(await page.evaluate(() => navigator.userAgent))) {
+    await expect.poll(sizeOf).toBeGreaterThan(before);
+  }
   await page.getByRole("button", { name: "Dark", exact: true }).click();
   await expect(page.locator(".reader")).toHaveAttribute("data-theme", "dark");
 });

@@ -174,3 +174,15 @@ export async function letterHeight(page: Page): Promise<number> {
   }
   return tallest;
 }
+
+/** A style property set on the root of the chapter frame on screen, such as one of Readium's settings. */
+export async function rootStyle(page: Page, name: string): Promise<string> {
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    const element = await frame.frameElement().catch(() => null);
+    if (!element || !(await element.isVisible().catch(() => false))) continue;
+    const value = await frame.evaluate((property) => document.documentElement.style.getPropertyValue(property), name).catch(() => "");
+    if (value) return value;
+  }
+  return "";
+}

@@ -7,7 +7,10 @@ audiobook, and opening a downloaded book with the network off.
 
 They run in Chromium, Firefox and WebKit (the engine behind Safari), and at
 phone and tablet sizes. WebKit on Linux is close to Safari but not the same,
-so a pass here does not replace a look on a real iPhone, iPad or Mac.
+so a pass here does not replace a look on a real iPhone, iPad or Mac. Two
+things in particular are not covered: text size on iPhone and iPad (Readium
+sizes it by a rule only real iOS obeys), and reading with the device itself
+offline (the test makes the server unreachable instead).
 
 ## Running them
 

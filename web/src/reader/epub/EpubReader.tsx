@@ -56,15 +56,25 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
 }
 
 /**
- * Firefox answers `getComputedStyle` with null for a frame that is not being
- * shown, which Readium's own code does not expect and which stops it part
- * way through moving between chapters. Hand back an empty style instead.
+ * Firefox cannot give the computed style of a frame that is not being shown:
+ * `getComputedStyle` answers null or throws. Readium's own code asks for it
+ * while changing chapter and does not expect that, which stops it before it
+ * reports the new position. Hand back a plain answer instead.
  */
 function steadyComputedStyle(frame: Window) {
   const real = frame.getComputedStyle.bind(frame);
-  const empty = { getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+  const plain = {
+    // Readium asks how many columns a screen has; one is the safe answer.
+    getPropertyValue: (name: string) => (name === "column-count" ? "1" : ""),
+  } as unknown as CSSStyleDeclaration;
   try {
-    frame.getComputedStyle = (element: Element, pseudo?: string | null) => real(element, pseudo) ?? empty;
+    frame.getComputedStyle = (element: Element, pseudo?: string | null) => {
+      try {
+        return real(element, pseudo) ?? plain;
+      } catch {
+        return plain;
+      }
+    };
   } catch {
     // A browser that will not let it be replaced does not need it.
   }

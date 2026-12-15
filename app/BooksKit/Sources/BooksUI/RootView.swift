@@ -85,6 +85,9 @@ struct MainView: View {
     @ViewBuilder private var tabs: some View {
         @Bindable var window = window
         let tabView = TabView(selection: $window.tab) {
+            Tab("Home", systemImage: "house", value: AppModel.TabID.home) {
+                NavigationStack(path: $window.homePath) { HomeView() }
+            }
             Tab("Library", systemImage: "books.vertical", value: AppModel.TabID.library) {
                 NavigationStack(path: $window.libraryPath) { LibraryView() }
             }

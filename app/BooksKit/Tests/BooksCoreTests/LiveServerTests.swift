@@ -381,6 +381,32 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @Test func searchFindsWordBeginningsInEveryField() throws {
+        func work(_ title: String, _ author: String, series: String? = nil, narrator: String? = nil, about: String? = nil) throws -> Work {
+            var edition: [String: Any] = ["id": "e-" + title, "work_id": title, "kind": "audio"]
+            if let narrator { edition["narrators"] = [narrator] }
+            var json: [String: Any] = ["id": title, "title": title, "authors": [author], "editions": [edition]]
+            json["series"] = series
+            json["description"] = about
+            return try JSONDecoder().decode(Work.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let works = [
+            try work("Moby-Dick", "Herman Melville", about: "A whale and a captain."),
+            try work("Germinal", "Émile Zola", series: "Les Rougon-Macquart"),
+            try work("The Whale Road", "A. Writer", narrator: "Dick Hill"),
+        ]
+        func titles(_ query: String) -> [String] { LibrarySearch.search(works, for: query).map(\.work.title) }
+        #expect(titles("mob dic") == ["Moby-Dick"])
+        #expect(titles("emile zola") == ["Germinal"])
+        #expect(titles("rougon") == ["Germinal"])
+        // Title beats description; a narrator is found too.
+        #expect(titles("whale") == ["The Whale Road", "Moby-Dick"])
+        #expect(titles("dick") == ["Moby-Dick", "The Whale Road"])
+        #expect(titles("oby") == [])
+        #expect(LibrarySearch.search(works, for: "captain").first?.matched == ["description"])
+        #expect(titles("  ").count == 3)
+    }
+
     @Test func theShelfRuleMatchesTheDocument() {
         func position(_ percent: Double, finished: Bool = false, at: Millis) -> ProgressRow {
             ProgressRow(editionID: "e", locator: .null, percent: percent, finished: finished, updatedAt: at)

@@ -1,0 +1,74 @@
+# Books web reader
+
+The browser client for the Books server: library, EPUB reader, PDF viewer and
+audiobook player, with reading and listening position synced to the server.
+TypeScript and React, built with Vite. EPUBs are rendered by the
+[Readium TS Toolkit](https://github.com/readium/ts-toolkit), the same engine
+family as the iPhone app, so a position saved on one opens at the same place
+on the other. PDFs are rendered by [PDF.js](https://mozilla.github.io/pdf.js/).
+
+The built app is a folder of static files. The server's Docker image includes
+it and serves it at the server's own address; nothing else needs to run.
+
+## Develop
+
+```sh
+npm ci
+npm run dev        # http://localhost:5173, API calls forwarded to a Books server
+```
+
+The dev server forwards `/api` to `http://localhost:8080`. Point it at another
+server with `BOOKS_SERVER=http://nas.local:8080 npm run dev`.
+
+```sh
+npm run typecheck
+npm test           # unit tests (Vitest)
+npm run build      # type check, then build into dist/
+```
+
+To try a build the way it is deployed, run the server with
+`WEB_DIR=../web/dist` (see [server/README.md](../server/README.md)).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/api/` | The HTTP client and the shapes of the server's JSON |
+| `src/session.ts` | The signed-in server, user and device token |
+| `src/sync/` | Offline-first position sync: queue, push, pull, WebSocket nudges, the merge rule |
+| `src/library/` | Library grid, search, the sheet for one title |
+| `src/reader/epub/` | Opening an EPUB in the browser and handing it to Readium |
+| `src/reader/pdf/` | The PDF viewer |
+| `src/reader/prefs.ts`, `SettingsPanel.tsx` | Themes and typography settings |
+| `src/player/` | The audiobook player, which keeps playing while you browse |
+| `src/settings/` | Account, devices, appearance, library scan |
+
+## How it works
+
+- **Signing in.** The app first asks the address it was loaded from whether a
+  Books server lives there, and only asks for an address if not. Sign-in
+  returns a device token, kept in the browser's local storage and sent as a
+  bearer token. On a fresh server the same screen creates the administrator.
+- **EPUB.** The file is downloaded once and unpacked in the page. The package
+  document becomes a Readium Web Publication Manifest, and each chapter is
+  given to Readium's navigator with its images, stylesheets and fonts already
+  swapped for blob URLs. Nothing needs a service worker, so it works over
+  plain HTTP on a home network. Positions follow Readium's rule (one per 1024
+  bytes of each chapter as stored in the archive) so they match the apps.
+- **PDF.** PDF.js fetches the file in ranges, so the first pages show before a
+  large file has arrived. Pages near the screen are drawn; the rest are blank
+  boxes of the right size.
+- **Audio.** One `<audio>` element plays the tracks in order from the server,
+  which supports range requests for seeking. `<audio>` and `<img>` cannot send
+  an `Authorization` header, so their URLs carry the token as `access_token`.
+- **Sync.** Every position change is saved in local storage and queued, then
+  pushed; changes from other devices are pulled when the WebSocket says so,
+  on returning to the tab and on coming back online. Conflicts are settled by
+  the rule in `shared/sync-vectors.json`, which `src/sync/merge.test.ts` runs.
+  If another device moves the book you have open, you are asked before the
+  page moves.
+
+## Not here yet
+
+Highlights, notes and bookmarks (the server already syncs them), search inside
+a book, and offline reading in the browser.

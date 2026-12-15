@@ -22,6 +22,7 @@ pdf = ["dep:pdfium-render"]
 [dependencies]
 anyhow = "1"
 argon2 = "0.6"
+base64 = "0.22"
 axum = { version = "0.8", features = ["ws", "macros"] }
 epub = "2.1"
 futures-util = "0.3"
@@ -31,6 +32,7 @@ ipnet = "2"
 lofty = "0.26"
 mime_guess = "2"
 notify = "9"
+roxmltree = "0.21"
 pdfium-render = { version = "0.9", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,7 +41,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.7", features = ["fs", "trace"] }
+tower-http = { version = "0.7", features = ["cors", "fs", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }

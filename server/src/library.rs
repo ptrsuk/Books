@@ -4,8 +4,8 @@ use std::{collections::HashMap, path::Path as FsPath};
 
 use axum::{
     body::Body,
-    extract::{Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{header, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -35,6 +35,8 @@ pub struct WorkOut {
     pub language: Option<String>,
     /// The edition whose cover represents the work, if any has one.
     pub cover_edition_id: Option<String>,
+    /// True once someone edited the details by hand; scans then leave them alone.
+    pub locked: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub editions: Vec<EditionOut>,
@@ -97,6 +99,7 @@ struct WorkRow {
     description: Option<String>,
     language: Option<String>,
     cover_edition_id: Option<String>,
+    locked: bool,
     created_at: i64,
     updated_at: i64,
 }
@@ -160,6 +163,7 @@ fn work_out(r: WorkRow, editions: Vec<EditionOut>) -> WorkOut {
         description: r.description,
         language: r.language,
         cover_edition_id: r.cover_edition_id,
+        locked: r.locked,
         created_at: r.created_at,
         updated_at: r.updated_at,
         editions,
@@ -196,6 +200,10 @@ struct ListQuery {
     q: Option<String>,
     /// Only works that have an edition of this kind.
     kind: Option<String>,
+    /// Only works in exactly this series.
+    series: Option<String>,
+    /// Only works by exactly this author.
+    author: Option<String>,
     /// `title` (default) or `added` (newest first).
     sort: Option<String>,
     limit: Option<i64>,
@@ -243,23 +251,30 @@ async fn list_works(
         "EXISTS (SELECT 1 FROM edition e WHERE e.work_id = w.id AND e.missing_since IS NULL
                           AND (?1 IS NULL OR e.kind = ?1))
                   AND (?2 IS NULL OR w.title LIKE ?2 ESCAPE '\\' OR w.authors LIKE ?2 ESCAPE '\\'
-                       OR w.series LIKE ?2 ESCAPE '\\')";
+                       OR w.series LIKE ?2 ESCAPE '\\')
+                  AND (?3 IS NULL OR w.series = ?3 COLLATE NOCASE)
+                  AND (?4 IS NULL OR EXISTS (SELECT 1 FROM json_each(w.authors) a
+                                             WHERE a.value = ?4 COLLATE NOCASE))";
 
     let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM work w WHERE {filter}"
     )))
     .bind(&q.kind)
     .bind(&pattern)
+    .bind(&q.series)
+    .bind(&q.author)
     .fetch_one(&state.db)
     .await?;
 
     let rows: Vec<WorkRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT w.id, w.title, w.sort_title, w.authors, w.series, w.series_index, w.description,
-                w.language, w.cover_edition_id, w.created_at, w.updated_at
-         FROM work w WHERE {filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"
+                w.language, w.cover_edition_id, w.locked, w.created_at, w.updated_at
+         FROM work w WHERE {filter} ORDER BY {order} LIMIT ?5 OFFSET ?6"
     )))
     .bind(&q.kind)
     .bind(&pattern)
+    .bind(&q.series)
+    .bind(&q.author)
     .bind(q.limit.map(|l| l.max(0)).unwrap_or(-1))
     .bind(q.offset.max(0))
     .fetch_all(&state.db)
@@ -295,26 +310,7 @@ async fn get_work(
     _user: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<WorkOut>> {
-    let row: WorkRow = sqlx::query_as(
-        "SELECT id, title, sort_title, authors, series, series_index, description, language,
-                cover_edition_id, created_at, updated_at FROM work WHERE id = ?",
-    )
-    .bind(&id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-    let rows: Vec<EditionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {EDITION_COLUMNS} FROM edition
-         WHERE work_id = ? AND missing_since IS NULL ORDER BY added_at, id"
-    )))
-    .bind(&id)
-    .fetch_all(&state.db)
-    .await?;
-    let mut editions = Vec::with_capacity(rows.len());
-    for r in rows {
-        editions.push(with_details(&state, r.into()).await?);
-    }
-    Ok(Json(work_out(row, editions)))
+    Ok(Json(load_work(&state, &id).await?))
 }
 
 async fn get_edition(
@@ -472,14 +468,458 @@ async fn scan_status(State(state): State<AppState>, _user: AuthUser) -> Json<Sca
     Json(state.scan_status.lock().unwrap().clone())
 }
 
+// ---------------------------------------------------------------------- ink
+
+/// One page's drawing, exactly as the client stored it. The list of pages
+/// that have ink comes from sync pull.
+async fn edition_ink(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((id, page)): Path<(String, i64)>,
+) -> ApiResult<Response> {
+    let (format, data): (String, Vec<u8>) = sqlx::query_as(
+        "SELECT format, data FROM ink
+         WHERE user_id = ? AND edition_id = ? AND page = ? AND deleted = 0",
+    )
+    .bind(&user.user_id)
+    .bind(&id)
+    .bind(page)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let format = HeaderValue::from_str(&format).unwrap_or(HeaderValue::from_static("unknown"));
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            ),
+            (HeaderName::from_static("x-ink-format"), format),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+// ---------------------------------------------------------------- alignment
+
+/// Largest alignment map accepted (a long book aligned sentence by sentence
+/// is a few megabytes of JSON).
+const MAX_ALIGNMENT_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Serialize, sqlx::FromRow)]
+struct AlignmentMeta {
+    ebook_edition_id: String,
+    audio_edition_id: String,
+    format: String,
+    size: i64,
+    updated_at: i64,
+}
+
+#[derive(Deserialize)]
+struct AlignmentIn {
+    /// Names the layout of `map`, so readers know whether they understand it.
+    format: String,
+    map: serde_json::Value,
+}
+
+/// Alignment maps that involve this edition, without the maps themselves.
+async fn edition_alignments(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<AlignmentMeta>>> {
+    let rows = sqlx::query_as(
+        "SELECT ebook_edition_id, audio_edition_id, format, LENGTH(map) AS size, updated_at
+         FROM alignment WHERE ebook_edition_id = ?1 OR audio_edition_id = ?1
+         ORDER BY updated_at DESC",
+    )
+    .bind(&id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn get_alignment(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Path((ebook, audio)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let (format, map, updated_at): (String, Vec<u8>, i64) = sqlx::query_as(
+        "SELECT format, map, updated_at FROM alignment
+         WHERE ebook_edition_id = ? AND audio_edition_id = ?",
+    )
+    .bind(&ebook)
+    .bind(&audio)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    // Assemble the reply by hand so a large stored map is not parsed and
+    // re-serialised on every download.
+    let mut body = Vec::with_capacity(map.len() + 256);
+    body.extend_from_slice(
+        serde_json::json!({
+            "ebook_edition_id": ebook,
+            "audio_edition_id": audio,
+            "format": format,
+            "updated_at": updated_at,
+        })
+        .to_string()
+        .trim_end_matches('}')
+        .as_bytes(),
+    );
+    body.extend_from_slice(b",\"map\":");
+    body.extend_from_slice(&map);
+    body.push(b'}');
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        body,
+    )
+        .into_response())
+}
+
+async fn edition_kind(state: &AppState, id: &str) -> ApiResult<String> {
+    let (kind,): (String,) = sqlx::query_as("SELECT kind FROM edition WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::bad_request(format!("unknown edition {id}")))?;
+    Ok(kind)
+}
+
+/// Store or replace the map for an ebook/audiobook pair (administrators).
+async fn put_alignment(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path((ebook, audio)): Path<(String, String)>,
+    Json(body): Json<AlignmentIn>,
+) -> ApiResult<StatusCode> {
+    if body.format.trim().is_empty() || body.format.len() > 64 {
+        return Err(ApiError::bad_request("format must be 1 to 64 characters"));
+    }
+    if edition_kind(&state, &ebook).await? == "audio" {
+        return Err(ApiError::bad_request(
+            "the first edition must be an EPUB or PDF",
+        ));
+    }
+    if edition_kind(&state, &audio).await? != "audio" {
+        return Err(ApiError::bad_request(
+            "the second edition must be an audiobook",
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO alignment (ebook_edition_id, audio_edition_id, format, map, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (ebook_edition_id, audio_edition_id) DO UPDATE SET
+            format = excluded.format, map = excluded.map, updated_at = excluded.updated_at",
+    )
+    .bind(&ebook)
+    .bind(&audio)
+    .bind(body.format.trim())
+    .bind(body.map.to_string().into_bytes())
+    .bind(crate::now_ms())
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_alignment(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path((ebook, audio)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let done =
+        sqlx::query("DELETE FROM alignment WHERE ebook_edition_id = ? AND audio_edition_id = ?")
+            .bind(&ebook)
+            .bind(&audio)
+            .execute(&state.db)
+            .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------- manual edits
+
+const WORK_COLUMNS: &str = "id, title, sort_title, authors, series, series_index, description, \
+     language, cover_edition_id, locked, created_at, updated_at";
+
+async fn load_work(state: &AppState, id: &str) -> ApiResult<WorkOut> {
+    let row: WorkRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {WORK_COLUMNS} FROM work WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let rows: Vec<EditionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {EDITION_COLUMNS} FROM edition
+         WHERE work_id = ? AND missing_since IS NULL ORDER BY added_at, id"
+    )))
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut editions = Vec::with_capacity(rows.len());
+    for r in rows {
+        editions.push(with_details(state, r.into()).await?);
+    }
+    Ok(work_out(row, editions))
+}
+
+async fn library_changed(state: &AppState) -> ApiResult<()> {
+    let version = db::bump_library_version(&state.db).await?;
+    let _ = state.events.send(crate::Event::Library { version });
+    Ok(())
+}
+
+fn text_field(value: &serde_json::Value, name: &str, nullable: bool) -> ApiResult<Option<String>> {
+    match value {
+        serde_json::Value::Null if nullable => Ok(None),
+        serde_json::Value::String(s) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
+        serde_json::Value::String(_) if nullable => Ok(None),
+        _ => Err(ApiError::bad_request(format!(
+            "{name} must be a non-empty string"
+        ))),
+    }
+}
+
+/// Correct a work's details (administrators). Only the fields present in
+/// the body change. Editing locks the work so scans keep the correction;
+/// send `{"locked": false}` to hand it back to the scanner.
+async fn patch_work(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+    Json(body): Json<serde_json::Map<String, serde_json::Value>>,
+) -> ApiResult<Json<WorkOut>> {
+    let current = load_work(&state, &id).await?;
+    let mut title = current.title;
+    let mut sort_title = current.sort_title;
+    let mut authors = current.authors;
+    let mut series = current.series;
+    let mut series_index = current.series_index;
+    let mut description = current.description;
+    let mut language = current.language;
+    let mut locked = true;
+    let mut sort_given = false;
+
+    for (key, value) in &body {
+        match key.as_str() {
+            "title" => {
+                title = text_field(value, "title", false)?.unwrap_or_default();
+            }
+            "sort_title" => {
+                sort_title = text_field(value, "sort_title", false)?
+                    .unwrap_or_default()
+                    .to_lowercase();
+                sort_given = true;
+            }
+            "authors" => {
+                authors = serde_json::from_value::<Vec<String>>(value.clone())
+                    .map_err(|_| ApiError::bad_request("authors must be a list of strings"))?
+                    .iter()
+                    .map(|a| a.trim().to_string())
+                    .filter(|a| !a.is_empty())
+                    .collect();
+            }
+            "series" => series = text_field(value, "series", true)?,
+            "series_index" => {
+                series_index =
+                    match value {
+                        serde_json::Value::Null => None,
+                        v => Some(v.as_f64().ok_or_else(|| {
+                            ApiError::bad_request("series_index must be a number")
+                        })?),
+                    }
+            }
+            "description" => description = text_field(value, "description", true)?,
+            "language" => language = text_field(value, "language", true)?,
+            "locked" => {
+                locked = value
+                    .as_bool()
+                    .ok_or_else(|| ApiError::bad_request("locked must be true or false"))?;
+            }
+            other => return Err(ApiError::bad_request(format!("unknown field {other}"))),
+        }
+    }
+    if body.contains_key("title") && !sort_given {
+        sort_title = crate::scanner::naming::sort_title(&title);
+    }
+    if series.is_none() {
+        series_index = None;
+    }
+    sqlx::query(
+        "UPDATE work SET title = ?, sort_title = ?, authors = ?, series = ?, series_index = ?,
+                         description = ?, language = ?, locked = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(&title)
+    .bind(&sort_title)
+    .bind(serde_json::to_string(&authors).unwrap_or_else(|_| "[]".into()))
+    .bind(&series)
+    .bind(series_index)
+    .bind(&description)
+    .bind(&language)
+    .bind(locked)
+    .bind(crate::now_ms())
+    .bind(&id)
+    .execute(&state.db)
+    .await?;
+    library_changed(&state).await?;
+    Ok(Json(load_work(&state, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct MoveIn {
+    /// The work to join; `null` gives the edition a work of its own.
+    work_id: Option<String>,
+}
+
+/// Fix grouping by hand (administrators): attach an edition to another work
+/// (for example an audiobook whose title differs from its ebook's), or split
+/// it out into a new work. The edition then stays where it was put.
+async fn move_edition(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+    Json(body): Json<MoveIn>,
+) -> ApiResult<Json<WorkOut>> {
+    let (old_work_id,): (String,) = sqlx::query_as("SELECT work_id FROM edition WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let now = crate::now_ms();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let target = match body.work_id {
+        Some(work_id) => {
+            let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM work WHERE id = ?")
+                .bind(&work_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if exists.is_none() {
+                return Err(ApiError::bad_request("unknown work"));
+            }
+            work_id
+        }
+        None => {
+            // A copy of the old work's details under a key no scan will match.
+            let new_id = crate::new_id();
+            sqlx::query(
+                "INSERT INTO work (id, title, sort_title, authors, series, series_index,
+                                   description, language, match_key, locked, created_at, updated_at)
+                 SELECT ?, title, sort_title, authors, series, series_index, description,
+                        language, ?, 1, ?, ? FROM work WHERE id = ?",
+            )
+            .bind(&new_id)
+            .bind(format!("manual|{new_id}"))
+            .bind(now)
+            .bind(now)
+            .bind(&old_work_id)
+            .execute(&mut *tx)
+            .await?;
+            new_id
+        }
+    };
+    sqlx::query("UPDATE edition SET work_id = ?, work_locked = 1, updated_at = ? WHERE id = ?")
+        .bind(&target)
+        .bind(now)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    crate::scanner::tidy(&state).await?;
+    library_changed(&state).await?;
+    Ok(Json(load_work(&state, &target).await?))
+}
+
+/// Let the scanner group this edition again on its next forced scan.
+async fn unpin_edition(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let done = sqlx::query("UPDATE edition SET work_locked = 0 WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --------------------------------------------------------- series, authors
+
+#[derive(Serialize, sqlx::FromRow)]
+struct NameCount {
+    name: String,
+    /// Works on disk with this series or author.
+    works: i64,
+}
+
+const PRESENT: &str =
+    "EXISTS (SELECT 1 FROM edition e WHERE e.work_id = w.id AND e.missing_since IS NULL)";
+
+async fn list_series(
+    State(state): State<AppState>,
+    _user: AuthUser,
+) -> ApiResult<Json<Vec<NameCount>>> {
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.series AS name, COUNT(*) AS works FROM work w
+         WHERE w.series IS NOT NULL AND {PRESENT}
+         GROUP BY w.series COLLATE NOCASE ORDER BY w.series COLLATE NOCASE"
+    )))
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn list_authors(
+    State(state): State<AppState>,
+    _user: AuthUser,
+) -> ApiResult<Json<Vec<NameCount>>> {
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.value AS name, COUNT(DISTINCT w.id) AS works
+         FROM work w, json_each(w.authors) a
+         WHERE {PRESENT}
+         GROUP BY a.value COLLATE NOCASE ORDER BY a.value COLLATE NOCASE"
+    )))
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/works", get(list_works))
-        .route("/works/{id}", get(get_work))
+        .route("/works/{id}", get(get_work).patch(patch_work))
+        .route("/series", get(list_series))
+        .route("/authors", get(list_authors))
+        .route(
+            "/editions/{id}/work",
+            axum::routing::put(move_edition).delete(unpin_edition),
+        )
         .route("/works/{id}/cover", get(work_cover))
         .route("/editions/{id}", get(get_edition))
         .route("/editions/{id}/cover", get(edition_cover))
         .route("/editions/{id}/file", get(edition_file))
         .route("/editions/{id}/tracks/{index}", get(edition_track))
+        .route("/editions/{id}/ink/{page}", get(edition_ink))
+        .route("/editions/{id}/alignments", get(edition_alignments))
+        .route(
+            "/alignments/{ebook_edition_id}/{audio_edition_id}",
+            get(get_alignment)
+                .put(put_alignment)
+                .delete(delete_alignment)
+                .layer(DefaultBodyLimit::max(MAX_ALIGNMENT_BYTES)),
+        )
         .route("/library/scan", get(scan_status).post(start_scan))
 }

@@ -13,6 +13,17 @@ are lowercase UUID strings.
 Authorization: Bearer bks_...
 ```
 
+Where a browser cannot set that header (the requests made by `<img>`,
+`<audio>` and `<video>` elements, and the WebSocket), `GET` and `HEAD`
+requests may carry the token as an `access_token` query parameter instead:
+`/api/editions/{id}/tracks/0?access_token=bks_...`. Requests that change
+anything always need the header. Prefer the header wherever it can be set,
+since URLs end up in logs and browser history.
+
+**Other origins.** A page served from somewhere other than the server may call
+the API only if its origin is listed in the server's `CORS_ORIGINS` setting.
+Cookies are never used.
+
 **Errors** have one shape, with a matching HTTP status:
 
 ```json
@@ -98,8 +109,9 @@ or an `audio` edition. Progress and annotations belong to an edition.
 ### `GET /api/works`
 Every work that has at least one edition on disk.
 
-Query: `q` (matches title, author or series), `kind` (`epub` | `pdf` |
-`audio`), `sort` (`title` default, or `added` for newest first), `limit`,
+Query: `q` (matches part of a title, author or series), `series` and
+`author` (exact names, as listed by the endpoints below), `kind` (`epub` |
+`pdf` | `audio`), `sort` (`title` default, or `added` for newest first), `limit`,
 `offset`. Without `limit`, everything is returned.
 
 ```json
@@ -111,7 +123,7 @@ Query: `q` (matches title, author or series), `kind` (`epub` | `pdf` |
     "authors": ["J.R.R. Tolkien"],
     "series": "Middle-earth", "series_index": 1.0,
     "description": "...", "language": "en",
-    "cover_edition_id": "0193...",
+    "cover_edition_id": "0193...", "locked": false,
     "created_at": 1765763000000, "updated_at": 1765763000000,
     "editions": [{
       "id": "0193...", "work_id": "0193...", "kind": "audio",
@@ -147,6 +159,30 @@ One work (with its editions) or one edition, with two extra fields per edition:
   book, with fragment, as in the table of contents. For PDF, `href` is
   `#page=N` (1-based). `level` is the nesting depth.
 
+### `GET /api/series`, `GET /api/authors`
+
+The series and authors that have books on disk, alphabetically:
+`[{"name": "Discworld", "works": 41}]`. Pass a `name` back as `series=` or
+`author=` on `GET /api/works`.
+
+### Correcting metadata (administrators)
+
+`PATCH /api/works/{id}` changes only the fields in the body: `title`,
+`sort_title`, `authors` (list), `series`, `series_index`, `description`,
+`language`. `series`, `series_index`, `description` and `language` accept
+`null` to clear them. Returns the work.
+
+An edited work is `locked`: scans no longer overwrite its details. Send
+`{"locked": false}` to hand it back to the scanner (the next forced scan
+restores the files' own metadata).
+
+`PUT /api/editions/{id}/work` with `{"work_id": "<work>"}` attaches an
+edition to another work, for example an audiobook whose title differs from
+its ebook's. `{"work_id": null}` splits it out into a new work of its own.
+Returns the work the edition now belongs to. The edition stays where it was
+put through later scans; `DELETE /api/editions/{id}/work` lets the scanner
+group it again.
+
 ### Covers
 `GET /api/works/{id}/cover` and `GET /api/editions/{id}/cover`. Always JPEG.
 Add `?size=thumb` for a version at most 400 px on its long side; the full
@@ -160,6 +196,23 @@ cacheable and support `If-Modified-Since`.
 Both support `Range` requests (`206` with `Content-Range`), `HEAD`, and
 `If-Modified-Since`, so they work for streaming, seeking and resumable
 background downloads. The token goes in the `Authorization` header as usual.
+
+### Alignment maps
+
+A map between the text of an ebook edition and the audio of an audiobook
+edition, used to switch between reading and listening at the same place.
+Maps are shared by all users and are produced by an alignment tool, not by
+the reader apps. The server stores them without interpreting them: `format`
+names the layout of `map`, so a reader can tell whether it understands it.
+
+- `GET /api/editions/{id}/alignments`: the maps that involve an edition,
+  without their contents:
+  `[{"ebook_edition_id", "audio_edition_id", "format", "size", "updated_at"}]`.
+- `GET /api/alignments/{ebook_edition_id}/{audio_edition_id}`: one map:
+  `{"ebook_edition_id", "audio_edition_id", "format", "updated_at", "map"}`.
+- `PUT` on the same path (administrators), body `{"format", "map"}` with
+  `map` any JSON up to 64 MB: store or replace. `204`.
+- `DELETE` on the same path (administrators). `204`.
 
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",
@@ -187,7 +240,11 @@ everything that changed since the last sequence number it saw.
 ```
 
 - `locator` is any JSON object, stored and returned untouched. For books, use
-  the Readium Locator. For audio, use
+  the Readium Locator, with `href` as the resource's path from the root of the
+  EPUB (`OEBPS/ch3.xhtml`) and, for reflowable EPUBs, positions counted the
+  Readium way (one per 1024 bytes of each resource as stored in the archive).
+  For a PDF, put the 1-based page in `locations.fragments` as `page=N` and in
+  `locations.position`. For audio, use
   `{"type": "audio", "position_ms": <offset in the whole audiobook>, "track": <index>, "track_position_ms": <offset in that track>}`.
 - `percent` is 0.0 to 1.0. `updated_at` is the **device's** clock when the
   user was at that position.
@@ -211,6 +268,40 @@ never collides:
 `deleted: true` and a new `updated_at`; deleted rows stay on the server so
 the deletion reaches every device.
 
+**Collection**, a user-made shelf, also with a client-made UUID. Membership
+is part of the record, so reordering or adding a title means pushing the
+whole collection again:
+
+```json
+{
+  "id": "9f1c2a3e-0b7d-4c1a-9a51-2f0d6f0c9b11",
+  "name": "To read",
+  "work_ids": ["0193...", "0193..."],
+  "created_at": 1765763000000, "updated_at": 1765763000000,
+  "deleted": false
+}
+```
+
+`work_ids` is kept as sent, in order. Skip ids you cannot find in the
+library (the book may have been removed).
+
+**Ink**, a drawing over one page of a PDF, one per user per page:
+
+```json
+{
+  "edition_id": "0193...", "page": 12,
+  "format": "pencilkit",
+  "data": "<base64 of the drawing>",
+  "updated_at": 1765763000000,
+  "deleted": false
+}
+```
+
+`page` is 0-based. `format` defaults to `pencilkit`. A drawing may be up to
+8 MB. To erase a page, push `deleted: true` (no `data` needed). Ink rows
+**returned** by the server never include `data`; they carry `size` instead,
+and the drawing is fetched separately (see below), so pulls stay small.
+
 Rows returned by the server also carry `server_updated_at` and `device_id`
 (the device that wrote them).
 
@@ -229,17 +320,19 @@ which every implementation must pass.
 ### `POST /api/sync/push`
 
 ```json
-{ "progress": [ ... ], "annotations": [ ... ] }
+{ "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ] }
 ```
 
-At most 2000 rows per request. Each row is judged on its own; one bad row
+Every list is optional. At most 2000 rows and 48 MB per request. Each row is judged on its own; one bad row
 never fails the batch.
 
 ```json
 {
   "seq": 42,
   "progress":    [{ "id": "<edition_id>", "status": "applied", "current": { ... } }],
-  "annotations": [{ "id": "<annotation id>", "status": "rejected", "reason": "unknown_edition" }]
+  "annotations": [{ "id": "<annotation id>", "status": "rejected", "reason": "unknown_edition" }],
+  "collections": [{ "id": "<collection id>", "status": "applied", "current": { ... } }],
+  "ink":         [{ "id": "<edition_id>:<page>", "status": "applied", "current": { ... } }]
 }
 ```
 
@@ -252,7 +345,8 @@ never fails the batch.
 - `reason` (rejected only): `clock_too_far_ahead`, `invalid_timestamp`,
   `unknown_edition`, `percent_out_of_range`, `locator_not_an_object`,
   `locator_too_large`, `text_too_large`, `id_not_a_uuid`, `unknown_kind`,
-  `id_in_use`.
+  `id_in_use`, `name_invalid`, `too_many_works`, `page_out_of_range`,
+  `data_missing`, `data_not_base64`, `data_too_large`, `unknown_format`.
 - Pushing is idempotent: sending the same batch twice is harmless.
 
 ### `GET /api/sync/pull?since={seq}&limit={n}`
@@ -262,13 +356,20 @@ each row once in its latest state, including rows this device pushed.
 
 ```json
 {
-  "progress": [ ... ], "annotations": [ ... ],
+  "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ],
   "seq": 42, "has_more": false, "library_version": 12
 }
 ```
 
 Store `seq` and pass it as `since` next time. While `has_more` is true, pull
 again straight away. `limit` defaults to 500 (maximum 2000).
+
+### `GET /api/editions/{id}/ink/{page}`
+
+The signed-in user's drawing for one page, as the raw bytes that were pushed
+(`application/octet-stream`, with the format in an `X-Ink-Format` header).
+`404` if the page has no ink. Use the ink rows from a pull to know which
+pages to fetch and when one has changed.
 
 ### `GET /api/sync/ws` (WebSocket)
 

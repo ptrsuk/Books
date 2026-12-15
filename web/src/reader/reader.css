@@ -1,0 +1,408 @@
+/* The reading screens: EPUB, PDF, their bars and drawers. */
+
+.reader {
+  position: fixed;
+  inset: 0;
+  background: var(--page);
+  color: var(--ink);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  transition: background 0.25s ease;
+}
+.reader-stage {
+  position: relative;
+  min-height: 0;
+  padding: calc(34px + var(--safe-top)) 0 4px;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+}
+.reader-container {
+  height: 100%;
+  position: relative;
+  /* Readium sets the width to fit its columns. */
+  max-width: 100%;
+  margin: 0 auto;
+}
+/* Readium creates one frame per chapter and leaves their size to the host. */
+.reader-container .readium-navigator-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  top: 0;
+  left: 0;
+}
+.reader-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--page);
+}
+.reader-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px max(22px, env(safe-area-inset-left)) calc(10px + var(--safe-bottom));
+  font-size: 12px;
+  color: color-mix(in srgb, var(--ink) 55%, transparent);
+  font-variant-numeric: tabular-nums;
+  min-height: 30px;
+}
+.reader-foot span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-bar {
+  position: absolute;
+  z-index: 10;
+  left: 50%;
+  width: min(820px, calc(100% - 20px));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 0 8px;
+  height: 56px;
+  color: var(--text);
+  transition:
+    transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 0.2s ease;
+  transform: translateX(-50%);
+}
+.reader-bar.top {
+  top: calc(10px + var(--safe-top));
+}
+.reader-bar.bottom {
+  bottom: calc(12px + var(--safe-bottom));
+  height: 64px;
+  border-radius: 26px;
+  padding: 0 12px;
+  gap: 12px;
+}
+.reader-bar[data-visible="false"] {
+  opacity: 0;
+  pointer-events: none;
+}
+.reader-bar.top[data-visible="false"] {
+  transform: translate(-50%, -24px);
+}
+.reader-bar.bottom[data-visible="false"] {
+  transform: translate(-50%, 24px);
+}
+.reader-bar h1 {
+  flex: 1;
+  min-width: 0;
+  font: 650 16px/1.2 var(--font-display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+.reader-bar .button.small {
+  font-size: 22px;
+  line-height: 1;
+  padding: 0 14px 3px;
+}
+.reader-progress {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.reader-progress p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  margin-top: -2px;
+}
+.reader-progress p span {
+  white-space: nowrap;
+}
+.reader-progress p span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-jump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.page-jump input {
+  width: 58px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--fill);
+  text-align: center;
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------ drawers */
+
+.drawer {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: min(380px, calc(100% - 20px));
+  border-radius: 28px;
+  padding: 22px 20px;
+  overflow: auto;
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  background: var(--glass-strong);
+  color: var(--text);
+  animation: slide 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+  overscroll-behavior: contain;
+}
+@keyframes slide {
+  from {
+    transform: translateX(30px);
+    opacity: 0;
+  }
+}
+.drawer h2 {
+  font: 700 20px/1.2 var(--font-display);
+}
+.drawer ol {
+  list-style: none;
+  margin: 0 -8px;
+  padding: 0;
+}
+.drawer ol button {
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  border-radius: 12px;
+  line-height: 1.3;
+}
+.drawer ol button:hover {
+  background: var(--fill);
+}
+.drawer ol button[aria-current="true"] {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.setting {
+  display: grid;
+  gap: 9px;
+}
+.setting h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 650 13px/1.2 var(--font);
+  color: var(--text-2);
+}
+.setting h3 span {
+  font-weight: 500;
+  color: var(--text-3);
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.setting h3 .reset {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.setting .segmented {
+  display: flex;
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 8px;
+}
+.swatch {
+  height: 54px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+.swatch.auto {
+  background: linear-gradient(115deg, #f7f4ec 50%, #1c1c1e 50%);
+  color: #fff;
+}
+.swatch.auto span {
+  mix-blend-mode: difference;
+}
+.swatch[aria-pressed="true"] {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.fonts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.fonts button {
+  height: 46px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+}
+.fonts button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--fill);
+  border-radius: 999px;
+  padding: 2px;
+}
+.stepper output {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 550;
+}
+.toggle input {
+  appearance: none;
+  width: 50px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  flex: none;
+  margin: 0;
+}
+.toggle input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s ease;
+}
+.toggle input:checked {
+  background: var(--accent);
+}
+.toggle input:checked::after {
+  transform: translateX(20px);
+}
+
+@media (max-width: 560px) {
+  .drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 78dvh;
+    border-radius: 28px 28px 0 0;
+    padding-bottom: calc(22px + var(--safe-bottom));
+    animation-name: rise;
+  }
+}
+
+/* ---------------------------------------------------------------- PDF */
+
+.pdf-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: calc(78px + var(--safe-top)) 12px 96px;
+  background: color-mix(in srgb, var(--page) 88%, var(--ink));
+  scroll-behavior: auto;
+}
+.pdf-page {
+  position: relative;
+  margin: 0 auto 14px;
+  background: #fff;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.22);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.reader[data-dark-pages="true"] .pdf-page canvas {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+.reader[data-dark-pages="true"] .pdf-page {
+  background: #1a1a1a;
+}
+/* The invisible, selectable text over each page: PDF.js positions the spans
+   and expects these rules (taken from its own viewer stylesheet). */
+.pdf-page .textLayer {
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pdf-page .textLayer > :not(.markedContent),
+.pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-page .textLayer .markedContent {
+  display: contents;
+}
+.pdf-page .textLayer ::selection {
+  background: rgba(0, 110, 255, 0.28);
+}
+.pdf-page .textLayer .endOfContent {
+  display: none;
+}

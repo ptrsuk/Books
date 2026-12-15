@@ -74,4 +74,60 @@ test.describe("with the server's answer changed", () => {
     await expect(page.getByRole("region", { name: "Library" })).toBeVisible();
     await expect(page.getByRole("region", { name: "E-readers and other apps" })).toHaveCount(0);
   });
+
+  test("files the server could not use are listed with the reason, and lead to their book", async ({ page, request }) => {
+    const admin = await (
+      await request.post("api/auth/login", { data: { username: "reader", password: "correct-horse", device_name: "test", platform: "web" } })
+    ).json();
+    const works = (await (await request.get("api/works", { headers: { authorization: `Bearer ${admin.token}` } })).json()).works as {
+      id: string;
+      title: string;
+      editions: { id: string }[];
+    }[];
+    const book = works.find((work) => work.title === "The River Book")!;
+    await page.route("**/api/library/problems", (route) =>
+      route.fulfill({
+        json: {
+          problems: [
+            { edition_id: book.editions[0]!.id, work_id: book.id, title: book.title, kind: "epub", path: "River/river.epub", problem: "the file is damaged" },
+          ],
+        },
+      }),
+    );
+    await signInAsAdministrator(page);
+    await expect(page.locator(".work").first()).toBeVisible();
+    await page.getByRole("button", { name: "Settings" }).click();
+    const library = page.getByRole("region", { name: "Library" });
+    await expect(library).toContainText("Cannot be used: the file is damaged");
+    await expect(library).toContainText("River/river.epub");
+    await expect(library).not.toContainText("No problems");
+    await library.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "The River Book" })).toBeVisible();
+  });
+
+  test("a long list of devices shows five until asked for the rest", async ({ page }) => {
+    await page.route("**/api/devices", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const answer = await route.fetch();
+      const real = (await answer.json()) as { id: string; current: boolean }[];
+      const mine = real.find((device) => device.current) ?? real[0]!;
+      const more = Array.from({ length: 8 }, (_, index) => ({
+        ...mine,
+        id: `made-up-${index}`,
+        name: `Old phone ${index + 1}`,
+        current: false,
+        last_seen_at: 1_700_000_000_000 - index,
+      }));
+      await route.fulfill({ json: [mine, ...more] });
+    });
+    await signIn(page);
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByText("And 4 more")).toBeVisible();
+    await expect(page.getByText("Old phone 8")).toHaveCount(0);
+    await page.getByRole("button", { name: "Show all" }).click();
+    await expect(page.getByText("Old phone 8")).toBeVisible();
+    await expect(page.getByText("9 devices")).toBeVisible();
+    await page.getByRole("button", { name: "Show fewer" }).click();
+    await expect(page.getByText("Old phone 8")).toHaveCount(0);
+  });
 });

@@ -156,6 +156,25 @@ To try a build the way it is deployed, run the server with
   offline. The server's `/api/home` and `/api/search` are not used: the
   whole library is already in the page.
 
+- **Highlights and notes.** `#/notes` (`src/notes/`) lists every highlight,
+  note and bookmark in every book, from the annotations the sync engine
+  already keeps, so it asks the server nothing and works offline. It is for
+  looking and finding: changes are made in the book. Picking a mark hands it
+  to the reader (`openAt` / `takeTarget`), which opens the book there.
+
+- **Ready-made styles.** The display panel's "Style" row has the same four
+  presets as the iPhone and iPad app (`PRESETS` in `src/reader/prefs.ts`,
+  figures from `app/BooksKit/Sources/BooksCore/ReaderSettings.swift`) and
+  "Mine", the reader's own saved style. A preset sets the text and leaves
+  the theme, pages or scroll and columns alone. As in the app, display
+  settings are kept on the device and are not synced.
+
+- **What loads when.** The first load is React, the library and the sync
+  engine. The readers, PDF.js, the player's screen, Settings, stats,
+  highlights, the import sheet and the details editor are separate files
+  fetched on first use (`lazy` in `src/App.tsx` and `src/library/`); the
+  service worker keeps them all, so they open offline.
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole

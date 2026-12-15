@@ -1,9 +1,9 @@
 import { getSync } from "../sync";
 import { inOrder, nextInSeries, numberLabel, openSeries, seriesIn } from "./series";
-import { droppedFiles, ImportSheet } from "./Import";
+import { droppedFiles } from "./dropped";
 import type { Picked } from "./import";
 import { useSession } from "../session";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { BookStatus, EditionKind, Work } from "../api/types";
 import { useKept } from "../offline";
 import { navigate } from "../router";
@@ -17,6 +17,9 @@ import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } fr
 import { ShelfBar } from "./Shelves";
 import { STATUS_LABEL, standingOf } from "./standing";
 import { openEdition, WorkSheet } from "./WorkSheet";
+
+// Only administrators add books, and only now and then.
+const ImportSheet = lazy(() => import("./Import").then((module) => ({ default: module.ImportSheet })));
 
 type Filter = "all" | "read" | "audio" | "kept" | "series";
 type Sort = "title" | "author" | "added" | "recent";
@@ -494,7 +497,11 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
 
       {openWork && <WorkSheet work={openWork} />}
       {dragging && !adding && <div className="library-drop">Drop to add to the library</div>}
-      {adding && <ImportSheet first={adding} onClose={() => setAdding(null)} />}
+      {adding && (
+        <Suspense fallback={null}>
+          <ImportSheet first={adding} onClose={() => setAdding(null)} />
+        </Suspense>
+      )}
     </>
   );
 }

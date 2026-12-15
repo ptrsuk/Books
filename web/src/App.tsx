@@ -1,21 +1,23 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, useEffect } from "react";
 import "./appearance";
 import { SignIn } from "./auth/SignIn";
 import { Library } from "./library/Library";
-import { Notes } from "./notes/Notes";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { stopPlayer } from "./player/player";
 import { useRoute } from "./router";
 import { useSession } from "./session";
-import { Settings } from "./settings/Settings";
-import { Stats } from "./stats/Stats";
 import { getSync, stopSync } from "./sync";
+import { Screen } from "./ui/Screen";
 import { ShortcutHelp } from "./ui/shortcuts";
 import { Toasts } from "./ui/toasts";
 
 // The readers are the heavy part (Readium, PDF.js), so they load on first use.
 const Reader = lazy(() => import("./reader/Reader"));
 const Player = lazy(() => import("./player/Player"));
+// So do the screens most visits never open.
+const Settings = lazy(() => import("./settings/Settings").then((module) => ({ default: module.Settings })));
+const Stats = lazy(() => import("./stats/Stats").then((module) => ({ default: module.Stats })));
+const Notes = lazy(() => import("./notes/Notes").then((module) => ({ default: module.Notes })));
 
 export function App() {
   const session = useSession();
@@ -39,29 +41,29 @@ export function App() {
     );
   }
 
-  const loading = (
-    <div className="centered">
-      <div className="spinner" role="progressbar" aria-label="Loading" />
-    </div>
-  );
-
   return (
     <>
       <div className="backdrop" />
       {route.name === "read" ? (
-        <Suspense fallback={loading}>
+        <Screen key={route.name}>
           <Reader key={route.editionId} editionId={route.editionId} />
-        </Suspense>
+        </Screen>
       ) : route.name === "listen" ? (
-        <Suspense fallback={loading}>
+        <Screen key={route.name}>
           <Player editionId={route.editionId} />
-        </Suspense>
+        </Screen>
       ) : route.name === "settings" ? (
-        <Settings />
+        <Screen key={route.name}>
+          <Settings />
+        </Screen>
       ) : route.name === "stats" ? (
-        <Stats />
+        <Screen key={route.name}>
+          <Stats />
+        </Screen>
       ) : route.name === "notes" ? (
-        <Notes />
+        <Screen key={route.name}>
+          <Notes />
+        </Screen>
       ) : (
         <Library openWorkId={route.name === "work" ? route.workId : null} />
       )}

@@ -83,3 +83,28 @@ test("finds a phrase in the book and goes to it", async ({ page }) => {
   await expect(page.locator(".search-panel")).toHaveCount(0);
   await expectInBook(page, "kingfisher's crooked post");
 });
+
+test("a ready-made style sets the text, and the reader's own can be saved", async ({ page }) => {
+  await goToChapter(page, /Chapter 2\./);
+  await showBars(page);
+  await page.getByRole("button", { name: "Display settings" }).click();
+  const styles = page.getByRole("region", { name: "Style" });
+  await expect(styles.getByRole("button", { name: "Book's own" })).toHaveAttribute("aria-pressed", "true");
+
+  await styles.getByRole("button", { name: "Comfortable" }).click();
+  await expect(styles.getByRole("button", { name: "Comfortable" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => rootStyle(page, "--USER__fontFamily")).toContain("Literata");
+  await expect.poll(() => rootStyle(page, "--USER__lineHeight")).toBe("1.6");
+
+  // Changing anything by hand leaves the style, and the result can be kept as "Mine".
+  await page.getByRole("button", { name: "Larger text" }).click();
+  await expect(styles.getByRole("button", { name: "Comfortable" })).toHaveAttribute("aria-pressed", "false");
+  await styles.getByRole("button", { name: "Save as Mine" }).click();
+  await expect(styles.getByRole("button", { name: "Mine", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+  await styles.getByRole("button", { name: "Book's own" }).click();
+  await expect.poll(() => rootStyle(page, "--USER__fontFamily")).not.toContain("Literata");
+  await styles.getByRole("button", { name: "Mine", exact: true }).click();
+  await expect.poll(() => rootStyle(page, "--USER__fontFamily")).toContain("Literata");
+  await styles.getByRole("button", { name: "Book's own" }).click();
+});

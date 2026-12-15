@@ -17,20 +17,23 @@ on:
       # The image carries the web reader.
       - "web/**"
       - ".github/workflows/server.yml"
+  # A change to the web reader alone does not run the server's tests on a
+  # pull request: the image is rebuilt with it once it is on main.
   pull_request:
     paths:
       - "server/**"
       - "shared/**"
-      # The image carries the web reader.
-      - "web/**"
       - ".github/workflows/server.yml"
 
 # The workflow name is part of the group because the release workflow calls
 # this one: there it reads "Release", so a rehearsal on main does not queue
 # behind, or get cancelled by, the ordinary build of main.
+#
+# A newer commit on the same branch replaces a build still under way, on
+# main too: only the newest `edge` image matters. A release is never cut off.
 concurrency:
   group: server-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.workflow == 'Server' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -68,8 +71,11 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  # Built on main and for releases only. A pull request that changes the
+  # Dockerfile should be tried with `docker build` before it is merged.
   image:
     name: Docker image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: test
     permissions:
@@ -91,19 +97,18 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
             type=ref,event=pr
       - name: Log in to the registry
-        if: github.event_name != 'pull_request' && !inputs.dry_run
+        if: ${{ !inputs.dry_run }}
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Pull requests only prove the image builds; main and tags publish it.
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: server/Dockerfile
-          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          push: ${{ github.event_name != 'pull_request' && !inputs.dry_run }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ !inputs.dry_run }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: PDFIUM_VERSION=${{ env.PDFIUM_VERSION }}

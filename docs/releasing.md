@@ -76,3 +76,15 @@ The images are private too, and the release page is visible only to people
 with access. Making the project public means: switching the repository to public
 and setting each package
 (`books-server`, `books-aligner`) to public on its settings page.
+
+## Checks and their cost
+
+The hosted checks run on pull requests: the server's tests for server
+changes, the web reader's for web changes, and both together (`e2e/`). Main
+builds and publishes the `edge` image. The Apple app's build and tests
+("App") are started by hand, because macOS runners use up a private
+repository's included minutes ten times as fast as Linux ones.
+
+`scripts/check.sh` runs the same Linux checks on your own machine. Use it
+before merging whenever the hosted checks cannot run, for example when the
+month's minutes are spent.

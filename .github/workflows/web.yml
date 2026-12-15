@@ -1,12 +1,9 @@
 name: Web
 
+# Runs on pull requests only: what reaches main has already passed here.
+
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - "shared/**"
-      - ".github/workflows/web.yml"
+  workflow_dispatch:
   pull_request:
     paths:
       - "web/**"
@@ -15,7 +12,7 @@ on:
 
 concurrency:
   group: web-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   test:

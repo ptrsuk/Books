@@ -1,26 +1,20 @@
 name: App
 
 # Builds the Apple app without signing it and runs its Swift package tests,
-# so a change to the app is checked somewhere other than its author's Mac.
+# so a change to the app can be checked somewhere other than its author's Mac.
 # Nothing here needs an Apple account, a certificate or a device.
+#
+# Started by hand only (Actions > App > Run workflow, or
+# `gh workflow run app.yml --ref <branch>`): on a private repository macOS
+# runners use up the included minutes ten times as fast as Linux ones, and
+# running this on every change emptied the month's allowance in an afternoon.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - "shared/**"
-      - ".github/workflows/app.yml"
-  pull_request:
-    paths:
-      - "app/**"
-      - "shared/**"
-      - ".github/workflows/app.yml"
   workflow_dispatch:
 
 concurrency:
   group: app-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

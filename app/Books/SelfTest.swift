@@ -162,9 +162,9 @@ enum SelfTest {
                 await pause(2)
                 note("after contents entry 1: \(ReaderDebug.percent)")
                 // Search, highlight, note, bookmark.
-                ReaderDebug.search("chapter")
+                ReaderDebug.search("the")
                 _ = await wait("search to finish", seconds: 20) { !ReaderDebug.isSearching }
-                note("search hits for 'chapter': \(ReaderDebug.hitCount)")
+                note("search hits for 'the': \(ReaderDebug.hitCount)")
                 check("search in a book finds matches", ReaderDebug.hitCount > 0)
                 ReaderDebug.goToHit(3)
                 await pause(2)

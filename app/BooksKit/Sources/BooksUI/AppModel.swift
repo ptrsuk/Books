@@ -347,7 +347,7 @@ public final class AppModel {
         isSyncing = false
     }
 
-    private func refreshLibrary() async {
+    func refreshLibrary() async {
         guard let api, let db, !isRefreshingLibrary else { return }
         isRefreshingLibrary = true
         defer { isRefreshingLibrary = false }
@@ -849,6 +849,11 @@ public final class AppModel {
         func added(_ work: Work) -> Millis { work.editions.compactMap(\.addedAt).max() ?? work.createdAt ?? 0 }
         return Array(snapshot.works.filter { shelf(of: $0) == nil || shelf(of: $0) == .want }
             .sorted { added($0) > added($1) }.prefix(20))
+    }
+
+    /// The next book of each series the user has finished a book of.
+    public var nextInSeries: [Work] {
+        SeriesOrder.next(in: snapshot.works) { shelf(of: $0) }
     }
 
     /// Books the user has said they want to read, the latest wish first.

@@ -13,6 +13,7 @@ struct HomeView: View {
         let continuing = model.continuing.filter { seen.insert($0.work.id).inserted }
         let recent = model.recentlyAdded
         let wanted = model.wanted
+        let upNext = model.nextInSeries
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
                 if let first = continuing.first {
@@ -42,6 +43,9 @@ struct HomeView: View {
                             .accessibilityLabel("Continue \(item.isAudio ? "listening to" : "reading") \(item.work.title), \(Int((item.progress.percent * 100).rounded())) percent through")
                         }
                     }
+                }
+                if !upNext.isEmpty {
+                    shelf("Next in series") { covers(upNext) }
                 }
                 if !wanted.isEmpty {
                     shelf("Want to read") { covers(wanted) }

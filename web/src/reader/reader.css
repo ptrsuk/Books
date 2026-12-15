@@ -561,6 +561,17 @@
 .pdf-mark[data-noted="true"] {
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
 }
+/* The search result that was picked. */
+.pdf-found {
+  position: absolute;
+  margin: -2px;
+  padding: 2px;
+  box-sizing: content-box;
+  border-radius: 4px;
+  outline: 2px solid var(--accent, #0a84ff);
+  background: color-mix(in srgb, var(--accent, #0a84ff) 18%, transparent);
+  pointer-events: none;
+}
 .reader[data-dark-pages="true"] .pdf-mark {
   mix-blend-mode: screen;
   opacity: 0.35;

@@ -1,0 +1,232 @@
+import Foundation
+
+public enum APIError: Error, LocalizedError, Equatable {
+    /// The server answered with its error shape.
+    case server(status: Int, code: String, message: String)
+    /// The server could not be reached.
+    case unreachable(String)
+    /// The answer was not what docs/api.md describes.
+    case unexpected(String)
+    case notSignedIn
+
+    public var errorDescription: String? {
+        switch self {
+        case .server(_, _, let message): return message.prefix(1).uppercased() + message.dropFirst()
+        case .unreachable(let why): return "Can't reach the server. \(why)"
+        case .unexpected(let what): return "The server sent something unexpected. \(what)"
+        case .notSignedIn: return "You are signed out."
+        }
+    }
+
+    /// The token is no longer valid: the user has to sign in again.
+    public var isUnauthorized: Bool {
+        if case .server(401, let code, _) = self { return code == "unauthorized" }
+        if case .notSignedIn = self { return true }
+        return false
+    }
+
+    public var isOffline: Bool {
+        if case .unreachable = self { return true }
+        return false
+    }
+}
+
+/// Everything the app asks the server, as described in docs/api.md.
+public final class APIClient: Sendable {
+    public let baseURL: URL
+    private let tokens: TokenStore
+    private let session: URLSession
+
+    public init(baseURL: URL, tokens: TokenStore, session: URLSession = APIClient.makeSession()) {
+        self.baseURL = baseURL
+        self.tokens = tokens
+        self.session = session
+    }
+
+    public static func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }
+
+    /// Turns what the user typed into candidate server URLs. With no scheme,
+    /// HTTPS is tried first, then plain HTTP (a server on the home network).
+    public static func candidateURLs(for typed: String) -> [URL] {
+        var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        if text.hasSuffix("/api") { text.removeLast(4) }
+        guard !text.isEmpty else { return [] }
+        let lower = text.lowercased()
+        let candidates = (lower.hasPrefix("http://") || lower.hasPrefix("https://"))
+            ? [text]
+            : ["https://\(text)", "http://\(text)"]
+        return candidates.compactMap { URL(string: $0) }.filter { $0.host != nil }
+    }
+
+    // MARK: Requests
+
+    public func url(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        components.path = basePath + "/api" + path
+        if !query.isEmpty { components.queryItems = query }
+        return components.url!
+    }
+
+    /// A request with the device token set, for downloads and audio streams.
+    public func authorizedRequest(_ path: String, query: [URLQueryItem] = []) -> URLRequest {
+        var request = URLRequest(url: url(path, query: query))
+        if let token = tokens.read() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    public var authorizationHeader: [String: String] {
+        tokens.read().map { ["Authorization": "Bearer \($0)"] } ?? [:]
+    }
+
+    private struct ErrorBody: Decodable {
+        struct Inner: Decodable { var code: String; var message: String }
+        var error: Inner
+    }
+
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [],
+                      body: (any Encodable)? = nil, authorized: Bool = true) async throws -> Data {
+        var request = authorized ? authorizedRequest(path, query: query) : URLRequest(url: url(path, query: query))
+        if authorized, request.value(forHTTPHeaderField: "Authorization") == nil { throw APIError.notSignedIn }
+        request.httpMethod = method
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw APIError.unreachable(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.unexpected("No HTTP response.") }
+        guard (200..<300).contains(http.statusCode) else {
+            if let parsed = try? JSONDecoder().decode(ErrorBody.self, from: data) {
+                throw APIError.server(status: http.statusCode, code: parsed.error.code, message: parsed.error.message)
+            }
+            throw APIError.server(status: http.statusCode, code: "http_\(http.statusCode)",
+                                  message: "the server answered with status \(http.statusCode)")
+        }
+        return data
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            throw APIError.unexpected(String(describing: error))
+        }
+    }
+
+    // MARK: Server and accounts
+
+    public func info() async throws -> ServerInfo {
+        try decode(ServerInfo.self, await send("GET", "/info", authorized: false))
+    }
+
+    private struct SetupBody: Encodable {
+        var username: String
+        var password: String
+        var display_name: String?
+    }
+
+    public func setup(username: String, password: String, displayName: String?) async throws {
+        _ = try await send("POST", "/setup",
+                           body: SetupBody(username: username, password: password, display_name: displayName),
+                           authorized: false)
+    }
+
+    private struct LoginBody: Encodable {
+        var username: String?
+        var password: String?
+        var device_name: String
+        var platform: String
+    }
+
+    /// Signs in. With no user name and password, tries the trusted-header
+    /// sign-in (a proxy in front of the server has identified the user).
+    public func login(username: String?, password: String?, deviceName: String, platform: String) async throws -> LoginResponse {
+        let body = LoginBody(username: username, password: password, device_name: deviceName, platform: platform)
+        return try decode(LoginResponse.self, await send("POST", "/auth/login", body: body, authorized: false))
+    }
+
+    public func logout() async throws {
+        _ = try await send("POST", "/auth/logout")
+    }
+
+    public func devices() async throws -> [Device] {
+        try decode([Device].self, await send("GET", "/devices"))
+    }
+
+    public func removeDevice(id: String) async throws {
+        _ = try await send("DELETE", "/devices/\(id)")
+    }
+
+    // MARK: Library
+
+    public func works() async throws -> WorksResponse {
+        try decode(WorksResponse.self, await send("GET", "/works"))
+    }
+
+    public func work(id: String) async throws -> Work {
+        try decode(Work.self, await send("GET", "/works/\(id)"))
+    }
+
+    public func edition(id: String) async throws -> Edition {
+        try decode(Edition.self, await send("GET", "/editions/\(id)"))
+    }
+
+    public func cover(workID: String, thumb: Bool) async throws -> Data {
+        try await send("GET", "/works/\(workID)/cover", query: thumb ? [URLQueryItem(name: "size", value: "thumb")] : [])
+    }
+
+    public func fileRequest(editionID: String) -> URLRequest {
+        authorizedRequest("/editions/\(editionID)/file")
+    }
+
+    public func trackRequest(editionID: String, index: Int) -> URLRequest {
+        authorizedRequest("/editions/\(editionID)/tracks/\(index)")
+    }
+
+    public func startScan() async throws {
+        _ = try await send("POST", "/library/scan")
+    }
+
+    // MARK: Sync
+
+    public func push(progress: [ProgressRow], annotations: [AnnotationRow] = []) async throws -> PushResponse {
+        try decode(PushResponse.self,
+                   await send("POST", "/sync/push", body: PushBody(progress: progress, annotations: annotations)))
+    }
+
+    public func pull(since: Int64, limit: Int = 500) async throws -> PullResponse {
+        try decode(PullResponse.self, await send("GET", "/sync/pull", query: [
+            URLQueryItem(name: "since", value: String(since)),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]))
+    }
+
+    /// The live "time to pull" socket.
+    public func liveSocket() -> URLSessionWebSocketTask {
+        var request = authorizedRequest("/sync/ws")
+        var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+        components.scheme = components.scheme == "https" ? "wss" : "ws"
+        request.url = components.url
+        request.timeoutInterval = 30
+        return session.webSocketTask(with: request)
+    }
+}

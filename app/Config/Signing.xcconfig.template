@@ -1,0 +1,10 @@
+// Copy this file to Signing.xcconfig (which git ignores) and fill it in.
+//
+// DEVELOPMENT_TEAM: your Apple team id. In Xcode: Settings > Accounts, select
+//   your Apple ID, and the id is shown next to the team; or leave it empty
+//   and pick the team once in the target's Signing & Capabilities tab.
+// BUNDLE_ID: anything unique to you, such as com.yourname.books. Keep it the
+//   same between installs so the app's downloads and settings survive.
+
+DEVELOPMENT_TEAM =
+BUNDLE_ID = com.example.books

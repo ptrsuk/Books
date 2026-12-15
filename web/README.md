@@ -116,6 +116,12 @@ To try a build the way it is deployed, run the server with
   `position` lookup. Where one form has no counterpart, such as front matter
   or credits, it says so and stays put.
 
+- **Kept copies stay current.** When the library loads, each kept edition's
+  `file_hash` is compared with the server's; one that differs is fetched
+  again beside the old copy and swapped in whole, so a failed refresh loses
+  nothing (`OfflineStore.refresh`). Files are always fetched past the
+  browser's own cache, which would otherwise hand back the old file.
+
 - **Reading stats.** Time is counted as sessions (`src/stats/clock.ts`, the
   rules in `docs/api.md` under "Session"): while a book is open, on show and
   touched within the last three minutes, and while an audiobook plays. A
@@ -146,5 +152,5 @@ To try a build the way it is deployed, run the server with
 
 ## Not here yet
 
-A downloaded book is not refreshed if its file changes on the
-server; remove and download it again.
+The server's home shelves and search endpoints are not used (the whole
+library is in the page). Handwriting made on an iPad is not shown.

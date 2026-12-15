@@ -2,7 +2,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { Edition, EditionKind, ProgressRow, Work } from "../api/types";
 import { accountKey, getApi, getSession } from "../session";
 import { Store } from "../store";
+import { getOffline, OfflineStore } from "../offline";
 import { getSync } from "../sync";
+import { showToast } from "../ui/toasts";
 
 interface LibraryState {
   works: Work[];
@@ -46,6 +48,20 @@ export function refreshLibrary(): Promise<void> {
     try {
       const list = await getApi().works();
       target.set({ works: list.works, version: list.library_version, loading: false, error: null });
+      // A book kept on this device whose file has since changed is fetched again.
+      if (OfflineStore.supported) {
+        void getOffline()
+          .refresh(list.works)
+          .then((refreshed) => {
+            if (refreshed.length > 0) {
+              showToast({
+                title: refreshed.length === 1 ? "A downloaded book was updated" : "Downloaded books were updated",
+                detail: "The library has a newer file, so the copy kept here was fetched again.",
+              });
+            }
+          })
+          .catch(() => {});
+      }
       try {
         localStorage.setItem(key, JSON.stringify({ works: list.works, version: list.library_version }));
       } catch {

@@ -187,7 +187,10 @@ export class Api {
     const url = this.url(path);
     let response: Response;
     try {
-      response = await fetch(url, { headers: this.authHeaders, signal });
+      // Not from the browser's cache: with no word from the server on how
+      // long a file stays good, browsers guess, and hand back the old file
+      // after it has changed. What is worth keeping is kept by the app.
+      response = await fetch(url, { headers: this.authHeaders, signal, cache: "no-store" });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       throw new NetworkError(url);

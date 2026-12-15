@@ -130,4 +130,56 @@ describe("OfflineStore", () => {
     await store.removeAll();
     expect(store.kept.get()).toEqual({});
   });
+
+  it("fetches a kept book again when its file has changed on the server", async () => {
+    let words = "hello";
+    let hash = "h";
+    const api = {
+      edition: vi.fn(async () => ({ ...book, file_hash: hash })),
+      download: vi.fn(async () => new TextEncoder().encode(words)),
+    } as unknown as Api & { download: ReturnType<typeof vi.fn> };
+    const store = new OfflineStore(api, fresh());
+    await store.download(work, "book");
+    const library = () => [{ ...work, editions: [{ ...book, file_hash: hash }] }] as Work[];
+
+    // The same file: nothing is fetched.
+    expect(await store.refresh(library())).toEqual([]);
+    expect(api.download).toHaveBeenCalledTimes(1);
+
+    words = "hello again";
+    hash = "h2";
+    expect(await store.refresh(library())).toEqual(["book"]);
+    expect(await text(await store.file("book"))).toBe("hello again");
+    expect(store.get("book")).toMatchObject({ bytes: 11, edition: { file_hash: "h2" } });
+    expect(store.downloading.get()).toEqual({});
+    // And it is settled: the next look fetches nothing.
+    expect(await store.refresh(library())).toEqual([]);
+  });
+
+  it("keeps the old copy when fetching the new one fails, and when the book has left the library", async () => {
+    let fail = false;
+    const api = {
+      edition: vi.fn(async () => ({ ...audio, file_hash: "h2" })),
+      download: vi.fn(async (path: string) => {
+        if (fail && path.endsWith("/1")) throw new TypeError("offline");
+        return new TextEncoder().encode(fail ? "new" : "old");
+      }),
+    } as unknown as Api;
+    const name = fresh();
+    const store = new OfflineStore(api, name);
+    await store.download(work, "audio");
+    fail = true;
+    const changed = [{ ...work, editions: [{ ...audio, file_hash: "h2" }] }] as Work[];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await store.refresh(changed)).toEqual([]);
+    expect(await text(await store.file("audio", 0))).toBe("old");
+    expect(await text(await store.file("audio", 1))).toBe("old");
+    // Nothing half-fetched is left lying about.
+    const reopened = new OfflineStore(api, name);
+    await reopened.ready;
+    expect(reopened.get("audio")?.bytes).toBe(6);
+
+    expect(await store.refresh([])).toEqual([]);
+    expect(await text(await store.file("audio", 0))).toBe("old");
+  });
 });

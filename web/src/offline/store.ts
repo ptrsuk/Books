@@ -59,6 +59,8 @@ function finished(transaction: IDBTransaction): Promise<void> {
 }
 
 const fileKey = (editionId: string, part: number) => `${editionId}/${part}`;
+/** Every file key of one edition: "<id>/0", "<id>/1", ... */
+const prefixRange = (keyBase: string) => IDBKeyRange.bound(`${keyBase}/`, `${keyBase}/\uffff`);
 
 export class OfflineStore {
   /** What is kept on this device, by edition. */
@@ -137,37 +139,9 @@ export class OfflineStore {
     try {
       // Ask the browser not to clear this under storage pressure; it may say no.
       void navigator.storage?.persist?.().catch(() => false);
-      const edition = await this.api.edition(editionId);
-      const paths =
-        edition.kind === "audio"
-          ? (edition.tracks ?? []).map((track) => ({
-              path: `/editions/${editionId}/tracks/${track.index}`,
-              part: track.index,
-              size: track.size,
-              mime: track.mime,
-            }))
-          : [{ path: `/editions/${editionId}/file`, part: 0, size: edition.size, mime: edition.mime }];
-      if (paths.length === 0) throw new Error("This audiobook has no tracks to download.");
-      const total = paths.reduce((sum, each) => sum + each.size, 0) || 1;
+      const fetched = await this.fetchFiles(editionId, editionId, abort);
+      const record: KeptEdition = { id: editionId, work, ...fetched, savedAt: Date.now() };
       const db = await this.database();
-      let before = 0;
-      let bytes = 0;
-      for (const each of paths) {
-        const data = await this.api.download(
-          each.path,
-          (fraction) => this.setFraction(editionId, (before + fraction * each.size) / total),
-          abort.signal,
-        );
-        const write = db.transaction(FILES, "readwrite");
-        const copy = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
-        write.objectStore(FILES).put({ bytes: copy, type: each.mime } satisfies Stored, fileKey(editionId, each.part));
-        await finished(write);
-        before += each.size;
-        bytes += data.length;
-        this.setFraction(editionId, before / total);
-      }
-      if (abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
-      const record: KeptEdition = { id: editionId, work, edition, parts: paths.length, bytes, savedAt: Date.now() };
       const write = db.transaction(EDITIONS, "readwrite");
       write.objectStore(EDITIONS).put(record);
       await finished(write);
@@ -176,12 +150,104 @@ export class OfflineStore {
       await this.clear(editionId).catch(() => {});
       if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
     } finally {
-      this.aborts.delete(editionId);
-      this.downloading.set((all) => {
-        const { [editionId]: _gone, ...rest } = all;
-        return rest;
-      });
+      this.stopped(editionId);
     }
+  }
+
+  /**
+   * Fetches again the kept editions whose file has changed on the server
+   * since they were kept (a corrected EPUB, a re-encoded audiobook). `works`
+   * is the library as the server has just given it. The copy already here
+   * stays in use until the new one has arrived whole, so a refresh that
+   * fails or is cut off loses nothing. Returns the editions refreshed.
+   */
+  async refresh(works: Work[]): Promise<string[]> {
+    await this.ready;
+    const current = new Map(works.flatMap((work) => work.editions.map((edition) => [edition.id, { work, edition }])));
+    const refreshed: string[] = [];
+    for (const kept of Object.values(this.kept.get())) {
+      const now = current.get(kept.id);
+      // Gone from the library, or the same file: leave the copy alone.
+      if (!now || !now.edition.file_hash || now.edition.file_hash === kept.edition.file_hash) continue;
+      if (this.aborts.has(kept.id)) continue;
+      const abort = new AbortController();
+      this.aborts.set(kept.id, abort);
+      const staging = `${kept.id}.new`;
+      try {
+        const fetched = await this.fetchFiles(kept.id, staging, abort);
+        const record: KeptEdition = { id: kept.id, work: now.work, ...fetched, savedAt: Date.now() };
+        // Swap the new files in for the old in one step.
+        const db = await this.database();
+        const swap = db.transaction([FILES, EDITIONS], "readwrite");
+        const files = swap.objectStore(FILES);
+        const staged = await done(files.getAllKeys(prefixRange(staging)) as IDBRequest<string[]>);
+        files.delete(prefixRange(kept.id));
+        for (const key of staged) {
+          const stored = await done(files.get(key) as IDBRequest<Stored>);
+          files.put(stored, `${kept.id}/${key.slice(staging.length + 1)}`);
+          files.delete(key);
+        }
+        swap.objectStore(EDITIONS).put(record);
+        await finished(swap);
+        this.kept.set((all) => (all[kept.id] ? { ...all, [kept.id]: record } : all));
+        refreshed.push(kept.id);
+      } catch (error) {
+        // The old copy is still whole; try again the next time the library loads.
+        await this.clearFiles(staging).catch(() => {});
+        if (!(error instanceof DOMException && error.name === "AbortError")) console.warn(error);
+      } finally {
+        this.stopped(kept.id);
+      }
+    }
+    return refreshed;
+  }
+
+  /** Downloads an edition's files and stores them under `keyBase`. */
+  private async fetchFiles(
+    editionId: string,
+    keyBase: string,
+    abort: AbortController,
+  ): Promise<Pick<KeptEdition, "edition" | "parts" | "bytes">> {
+    const edition = await this.api.edition(editionId);
+    const paths =
+      edition.kind === "audio"
+        ? (edition.tracks ?? []).map((track) => ({
+            path: `/editions/${editionId}/tracks/${track.index}`,
+            part: track.index,
+            size: track.size,
+            mime: track.mime,
+          }))
+        : [{ path: `/editions/${editionId}/file`, part: 0, size: edition.size, mime: edition.mime }];
+    if (paths.length === 0) throw new Error("This audiobook has no tracks to download.");
+    const total = paths.reduce((sum, each) => sum + each.size, 0) || 1;
+    const db = await this.database();
+    let before = 0;
+    let bytes = 0;
+    for (const each of paths) {
+      const data = await this.api.download(
+        each.path,
+        (fraction) => this.setFraction(editionId, (before + fraction * each.size) / total),
+        abort.signal,
+      );
+      const write = db.transaction(FILES, "readwrite");
+      const copy = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+      write.objectStore(FILES).put({ bytes: copy, type: each.mime } satisfies Stored, fileKey(keyBase, each.part));
+      await finished(write);
+      before += each.size;
+      bytes += data.length;
+      this.setFraction(editionId, before / total);
+    }
+    if (abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
+    return { edition, parts: paths.length, bytes };
+  }
+
+  /** A download or refresh is over, however it ended. */
+  private stopped(editionId: string) {
+    this.aborts.delete(editionId);
+    this.downloading.set((all) => {
+      const { [editionId]: _gone, ...rest } = all;
+      return rest;
+    });
   }
 
   cancel(editionId: string) {
@@ -212,8 +278,14 @@ export class OfflineStore {
     const db = await this.database();
     const write = db.transaction([FILES, EDITIONS], "readwrite");
     write.objectStore(EDITIONS).delete(editionId);
-    // Every key of this edition: "<id>/0", "<id>/1", ...
-    write.objectStore(FILES).delete(IDBKeyRange.bound(`${editionId}/`, `${editionId}/￿`));
+    write.objectStore(FILES).delete(prefixRange(editionId));
+    await finished(write);
+  }
+
+  private async clearFiles(keyBase: string) {
+    const db = await this.database();
+    const write = db.transaction(FILES, "readwrite");
+    write.objectStore(FILES).delete(prefixRange(keyBase));
     await finished(write);
   }
 

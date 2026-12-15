@@ -193,6 +193,46 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @Test func aHighlightAndItsDeletionReachTheOtherDevice() async throws {
+        let phone = try await TestDevice(name: "test-notes-phone")
+        let pad = try await TestDevice(name: "test-notes-pad")
+        let edition = try #require(try await phone.api.works().works.compactMap { $0.edition(.epub) }.first)
+        let locator = try #require(JSON(text: #"{"href":"OEBPS/ch2.xhtml","type":"application/xhtml+xml","locations":{"progression":0.3},"text":{"highlight":"a truth universally acknowledged"}}"#))
+
+        let now = Date().millis
+        var made = AnnotationRow(editionID: edition.id, kind: AnnotationRow.highlight, locator: locator,
+                                 text: "Opening line", color: "yellow", createdAt: now, updatedAt: now)
+        made = try phone.db.saveLocalAnnotation(made, deviceID: phone.deviceID)
+        #expect(try phone.db.dirtyAnnotations().contains { $0.id == made.id })
+        await phone.sync.syncNow()
+        #expect(try phone.db.dirtyAnnotations().isEmpty)
+
+        await pad.sync.syncNow()
+        let onPad = try #require(try pad.db.annotations(editionID: edition.id).first { $0.id == made.id })
+        #expect(onPad.locator == locator)
+        #expect(onPad.text == "Opening line")
+        #expect(onPad.color == "yellow")
+        #expect(onPad.createdAt == made.createdAt)
+
+        // The iPad edits the note; the phone deletes it later. The deletion wins everywhere.
+        var edited = onPad
+        edited.text = "Opening line, edited"
+        edited = try pad.db.saveLocalAnnotation(edited, deviceID: pad.deviceID)
+        await pad.sync.syncNow()
+        await phone.sync.syncNow()
+        #expect(try phone.db.annotations(editionID: edition.id).first { $0.id == made.id }?.text == "Opening line, edited")
+
+        var gone = try #require(try phone.db.annotations(editionID: edition.id).first { $0.id == made.id })
+        gone.deleted = true
+        try phone.db.saveLocalAnnotation(gone, deviceID: phone.deviceID, now: Date(millis: edited.updatedAt + 5))
+        await phone.sync.syncNow()
+        await pad.sync.syncNow()
+        #expect(try pad.db.annotations(editionID: edition.id).contains { $0.id == made.id } == false)
+        #expect(try phone.db.annotations(editionID: edition.id).contains { $0.id == made.id } == false)
+        await phone.signOut()
+        await pad.signOut()
+    }
+
     @Test func aRevokedTokenIsReportedAsSignedOut() async throws {
         let device = try await TestDevice(name: "test-revoked")
         try await device.api.logout()

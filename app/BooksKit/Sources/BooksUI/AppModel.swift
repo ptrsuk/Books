@@ -297,6 +297,16 @@ public final class AppModel {
         schedulePush()
     }
 
+    /// Creates, changes or (with `deleted` set) removes a bookmark, highlight
+    /// or note, and sends it to the server shortly after.
+    @discardableResult
+    public func saveAnnotation(_ annotation: AnnotationRow) -> AnnotationRow? {
+        guard let db, let session else { return nil }
+        let saved = try? db.saveLocalAnnotation(annotation, deviceID: session.deviceID)
+        schedulePush()
+        return saved
+    }
+
     private func schedulePush() {
         pushTask?.cancel()
         pushTask = Task { [weak self] in

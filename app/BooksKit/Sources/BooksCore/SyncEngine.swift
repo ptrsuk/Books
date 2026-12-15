@@ -64,8 +64,9 @@ public actor SyncEngine {
     private func pushWaiting() async throws {
         while true {
             let waiting = try db.dirtyProgress(limit: 500)
-            if waiting.isEmpty { return }
-            let response = try await api.push(progress: waiting)
+            let notes = try db.dirtyAnnotations(limit: 500)
+            if waiting.isEmpty, notes.isEmpty { return }
+            let response = try await api.push(progress: waiting, annotations: notes)
             let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
             for result in response.progress {
                 guard let row = sent[result.id] else { continue }
@@ -79,7 +80,13 @@ public actor SyncEngine {
             for row in waiting where !answered.contains(row.editionID) {
                 try db.settlePushedProgress(sent: row, status: .rejected, current: nil)
             }
-            if waiting.count < 500 { return }
+            // Whatever the verdict, an annotation leaves the queue: retrying
+            // would not change the answer.
+            let judged = Dictionary(response.annotations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for row in notes {
+                try db.settlePushedAnnotation(sent: row, current: judged[row.id]?.current)
+            }
+            if waiting.count < 500, notes.count < 500 { return }
         }
     }
 

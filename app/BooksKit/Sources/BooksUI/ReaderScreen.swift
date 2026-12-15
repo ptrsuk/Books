@@ -20,6 +20,7 @@ struct ReaderScreen: View {
     @State private var reader: ReaderModel?
     @State private var showContents = false
     @State private var showSettings = false
+    @State private var showSearch = false
 
     var body: some View {
         ZStack {
@@ -37,8 +38,8 @@ struct ReaderScreen: View {
                         Button("Close") { close() }.buttonStyle(.glassProminent)
                     }
                 case .ready:
-                    if let navigator = reader.navigator {
-                        NavigatorHost(controller: navigator)
+                    if let host = reader.host {
+                        NavigatorHost(controller: host)
                             .ignoresSafeArea()
                     }
                     controls(reader)
@@ -51,9 +52,11 @@ struct ReaderScreen: View {
         .task {
             guard reader == nil else { return }
             let editionID = reading.edition.id
-            let created = ReaderModel(editionID: editionID, file: reading.file) { [weak model] locator, percent, finished in
+            let created = ReaderModel(editionID: editionID, file: reading.file, db: model.db, save: { [weak model] locator, percent, finished in
                 model?.saveProgress(editionID: editionID, locator: locator, percent: percent, finished: finished)
-            }
+            }, saveAnnotation: { [weak model] row in
+                model?.saveAnnotation(row)
+            })
             created.systemIsDark = colorScheme == .dark
             reader = created
             await created.open(savedProgress: model.progress(reading.edition))
@@ -62,6 +65,15 @@ struct ReaderScreen: View {
         .onDisappear { reader?.saveNow() }
         .sheet(isPresented: $showContents) {
             if let reader { ContentsList(reader: reader) }
+        }
+        .sheet(isPresented: $showSearch) {
+            if let reader { SearchList(reader: reader) }
+        }
+        .sheet(item: editingBinding) { row in
+            if let reader {
+                AnnotationEditor(reader: reader, row: row)
+                    .presentationDetents([.medium, .large])
+            }
         }
         .sheet(isPresented: $showSettings) {
             if let reader {
@@ -94,6 +106,10 @@ struct ReaderScreen: View {
         )
     }
 
+    private var editingBinding: Binding<AnnotationRow?> {
+        Binding(get: { reader?.editing }, set: { reader?.editing = $0 })
+    }
+
     private func close() {
         reader?.saveNow()
         model.reading = nil
@@ -107,9 +123,14 @@ struct ReaderScreen: View {
                     Button(action: close) { Image(systemName: "chevron.down").frame(width: 28, height: 28) }
                         .accessibilityLabel("Close book")
                     Spacer()
+                    Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
+                        .accessibilityLabel("Search in this book")
+                    Button { reader.toggleBookmark() } label: {
+                        Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: 28, height: 28)
+                    }
+                    .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
                     Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
-                        .accessibilityLabel("Contents")
-                        .disabled(reader.contents.isEmpty)
+                        .accessibilityLabel("Contents, bookmarks and highlights")
                     Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 28, height: 28) }
                         .accessibilityLabel("Text settings")
                 }
@@ -135,12 +156,48 @@ struct ReaderScreen: View {
     }
 }
 
+extension AnnotationRow: Identifiable {}
+
+/// Contents, bookmarks and highlights: the three ways to find a place.
 private struct ContentsList: View {
+    enum Pane: String, CaseIterable { case contents = "Contents", bookmarks = "Bookmarks", highlights = "Highlights" }
+
     let reader: ReaderModel
     @Environment(\.dismiss) private var dismiss
+    @State private var pane: Pane
+
+    init(reader: ReaderModel) {
+        self.reader = reader
+        _pane = State(initialValue: reader.contents.isEmpty ? .bookmarks : .contents)
+    }
 
     var body: some View {
         NavigationStack {
+            Group {
+                switch pane {
+                case .contents: contents
+                case .bookmarks: bookmarks
+                case .highlights: highlights
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("Show", selection: $pane) {
+                        ForEach(Pane.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 360)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var contents: some View {
+        if reader.contents.isEmpty {
+            ContentUnavailableView("No contents", systemImage: "list.bullet", description: Text("This book has no table of contents."))
+        } else {
             List(reader.contents) { entry in
                 Button {
                     reader.go(to: entry)
@@ -154,7 +211,189 @@ private struct ContentsList: View {
                 }
                 .buttonStyle(.plain)
             }
-            .navigationTitle("Contents")
+        }
+    }
+
+    @ViewBuilder private var bookmarks: some View {
+        if reader.bookmarks.isEmpty {
+            ContentUnavailableView("No bookmarks", systemImage: "bookmark",
+                                   description: Text("Tap the bookmark button on a page to keep its place."))
+        } else {
+            List {
+                ForEach(reader.bookmarks) { row in
+                    Button {
+                        reader.go(to: row)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Image(systemName: "bookmark.fill").foregroundStyle(.tint)
+                            Text(row.chapterTitle ?? "Bookmark")
+                            Spacer()
+                            Text(percentText(row)).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions { Button("Remove", role: .destructive) { reader.remove(row) } }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var highlights: some View {
+        if reader.highlights.isEmpty {
+            ContentUnavailableView("No highlights", systemImage: "highlighter",
+                                   description: Text("Select some text, then choose Highlight or Add note."))
+        } else {
+            List {
+                ForEach(reader.highlights) { row in
+                    Button {
+                        reader.go(to: row)
+                        dismiss()
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(SwiftUI.Color(HighlightColor.named(row.color).uiColor))
+                                .frame(width: 4)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.quote ?? "Highlight").font(.callout).lineLimit(4)
+                                if let note = row.text, !note.isEmpty {
+                                    Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                                }
+                                Text([row.chapterTitle, percentText(row)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { reader.remove(row) }
+                        Button("Edit") { dismiss(); reader.editing = row }
+                    }
+                }
+            }
+        }
+    }
+
+    private func percentText(_ row: AnnotationRow) -> String {
+        row.bookFraction.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
+    }
+}
+
+/// A highlight: its colour, its note, and a way to remove it.
+private struct AnnotationEditor: View {
+    let reader: ReaderModel
+    let row: AnnotationRow
+    @Environment(\.dismiss) private var dismiss
+    @State private var color: HighlightColor
+    @State private var note: String
+
+    init(reader: ReaderModel, row: AnnotationRow) {
+        self.reader = reader
+        self.row = row
+        _color = State(initialValue: HighlightColor.named(row.color))
+        _note = State(initialValue: row.text ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let quote = row.quote {
+                    Section {
+                        Text(quote).font(.callout).lineLimit(6)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 2).fill(SwiftUI.Color(color.uiColor)).frame(width: 4)
+                            }
+                    }
+                }
+                Section("Colour") {
+                    HStack(spacing: 18) {
+                        ForEach(HighlightColor.allCases) { option in
+                            Button { color = option } label: {
+                                Circle().fill(SwiftUI.Color(option.uiColor))
+                                    .frame(width: 34, height: 34)
+                                    .overlay { if option == color { Image(systemName: "checkmark").font(.footnote.bold()).foregroundStyle(.black) } }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(option.rawValue.capitalized)
+                            .accessibilityAddTraits(option == color ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section("Note") {
+                    TextField("Add a note", text: $note, axis: .vertical).lineLimit(3...10)
+                }
+                Section {
+                    Button("Remove highlight", role: .destructive) {
+                        reader.remove(row)
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Highlight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        reader.update(row, color: color, note: note)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Search inside the book.
+private struct SearchList: View {
+    let reader: ReaderModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var query: String
+
+    init(reader: ReaderModel) {
+        self.reader = reader
+        _query = State(initialValue: reader.searchedFor)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(reader.searchHits) { hit in
+                Button {
+                    reader.go(to: hit)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        (Text(hit.before.suffix(60).trimmingPrefix(while: \.isNewline)).foregroundStyle(.secondary)
+                            + Text(hit.match).bold()
+                            + Text(hit.after.prefix(80)).foregroundStyle(.secondary))
+                            .font(.callout).lineLimit(3)
+                        if let chapter = hit.chapter { Text(chapter).font(.caption).foregroundStyle(.tertiary) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .overlay {
+                if reader.searchHits.isEmpty {
+                    if reader.isSearching {
+                        ProgressView()
+                    } else if reader.searchedFor.isEmpty {
+                        ContentUnavailableView("Search this book", systemImage: "magnifyingglass")
+                    } else {
+                        ContentUnavailableView.search(text: reader.searchedFor)
+                    }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Words or a phrase")
+            .onSubmit(of: .search) { reader.search(query) }
+            .onChange(of: query) { _, text in if text.isEmpty { reader.clearSearch() } }
+            .navigationTitle(reader.searchHits.isEmpty ? "Search" : "\(reader.searchHits.count)\(reader.searchHits.count >= 500 ? "+" : "") results")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

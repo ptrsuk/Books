@@ -320,6 +320,71 @@ public final class AppDatabase: Sendable {
         }
     }
 
+    // MARK: Annotations (bookmarks, highlights, notes)
+
+    static func annotations(_ db: Database, editionID: String) throws -> [AnnotationRow] {
+        let decoder = JSONDecoder()
+        return try StoredAnnotation
+            .filter(sql: "edition_id = ? AND NOT deleted", arguments: [editionID])
+            .fetchAll(db)
+            .compactMap { try? decoder.decode(AnnotationRow.self, from: Data($0.json.utf8)) }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    public func annotations(editionID: String) throws -> [AnnotationRow] {
+        try writer.read { db in try Self.annotations(db, editionID: editionID) }
+    }
+
+    /// The annotations of one book, re-sent whenever they change (here or
+    /// from another device).
+    public func annotationStream(editionID: String) -> AsyncValueObservation<[AnnotationRow]> {
+        ValueObservation.tracking { db in try Self.annotations(db, editionID: editionID) }
+            .removeDuplicates()
+            .values(in: writer)
+    }
+
+    private static func store(_ db: Database, _ row: AnnotationRow, dirty: Bool) throws {
+        try StoredAnnotation(id: row.id, editionID: row.editionID, updatedAt: row.updatedAt,
+                             deleted: row.deleted, dirty: dirty,
+                             json: String(decoding: try JSONEncoder().encode(row), as: UTF8.self)).save(db)
+    }
+
+    /// Creates or changes an annotation on this device and queues it for the
+    /// next push. To delete, save it with `deleted` set.
+    @discardableResult
+    public func saveLocalAnnotation(_ annotation: AnnotationRow, deviceID: String?, now: Date = Date()) throws -> AnnotationRow {
+        try writer.write { db in
+            var row = annotation
+            let previous = try StoredAnnotation.fetchOne(db, key: row.id)?.updatedAt ?? 0
+            row.updatedAt = max(now.millis, previous + 1)
+            row.deviceID = deviceID
+            try Self.store(db, row, dirty: true)
+            return row
+        }
+    }
+
+    public func dirtyAnnotations(limit: Int = 500) throws -> [AnnotationRow] {
+        let decoder = JSONDecoder()
+        return try writer.read { db in
+            try StoredAnnotation.filter(sql: "dirty").limit(limit).fetchAll(db)
+                .compactMap { try? decoder.decode(AnnotationRow.self, from: Data($0.json.utf8)) }
+        }
+    }
+
+    /// The server judged a pushed annotation: it leaves the queue unless it
+    /// was edited again since, and a newer server copy replaces ours.
+    public func settlePushedAnnotation(sent: AnnotationRow, current: AnnotationRow?) throws {
+        try writer.write { db in
+            guard var stored = try StoredAnnotation.fetchOne(db, key: sent.id) else { return }
+            if let current, MergeRule.wins(incoming: current.updatedAt, over: stored.updatedAt) {
+                try Self.store(db, current, dirty: false)
+            } else if stored.updatedAt == sent.updatedAt, stored.dirty {
+                stored.dirty = false
+                try stored.update(db)
+            }
+        }
+    }
+
     /// Applies rows from a pull with the shared merge rule. Returns the rows
     /// that replaced what was stored.
     public func applyPulled(progress: [ProgressRow], annotations: [AnnotationRow], seq: Int64) throws -> [ProgressRow] {

@@ -132,6 +132,26 @@ enum SelfTest {
                 ReaderDebug.goToContentsEntry(1)
                 await pause(2)
                 note("after contents entry 1: \(ReaderDebug.percent)")
+                // Search, highlight, note, bookmark.
+                ReaderDebug.search("chapter")
+                _ = await wait("search to finish", seconds: 20) { !ReaderDebug.isSearching }
+                note("search hits for 'chapter': \(ReaderDebug.hitCount)")
+                ReaderDebug.goToHit(3)
+                await pause(2)
+                shot("05d-reader-search-hit")
+                let countBefore = ReaderDebug.annotationCount
+                ReaderDebug.highlightHit(3, color: "yellow")
+                ReaderDebug.highlightHit(4, color: "blue", note: "A note written by the self-test.")
+                ReaderDebug.toggleBookmark()
+                await pause(2)
+                note("annotations: \(countBefore) before, \(ReaderDebug.annotationCount) now; bookmark on this page: \(ReaderDebug.hasBookmarkHere)")
+                ReaderDebug.clearSearch()
+                ReaderDebug.setControls(true)
+                await pause(1)
+                shot("05e-reader-highlights")
+                ReaderDebug.editFirstHighlight()
+                await pause(1.5)
+                shot("05f-highlight-editor")
                 ReaderDebug.change { $0 = ReaderSettings() }
                 model.reading = nil
                 await pause(1.5)

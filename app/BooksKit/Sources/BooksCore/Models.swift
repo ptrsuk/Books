@@ -194,6 +194,39 @@ public struct AnnotationRow: Codable, Equatable, Sendable {
     public var deleted: Bool
     public var deviceID: String?
 
+    public init(id: String = UUID().uuidString.lowercased(), editionID: String, kind: String, locator: JSON,
+                text: String? = nil, color: String? = nil, createdAt: Millis, updatedAt: Millis,
+                deleted: Bool = false, deviceID: String? = nil) {
+        self.id = id
+        self.editionID = editionID
+        self.kind = kind
+        self.locator = locator
+        self.text = text
+        self.color = color
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.deleted = deleted
+        self.deviceID = deviceID
+    }
+
+    public static let highlight = "highlight"
+    public static let note = "note"
+    public static let bookmark = "bookmark"
+
+    /// What the server needs; `device_id` is the server's to fill in.
+    func encodeForPush(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(editionID, forKey: .editionID)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(locator, forKey: .locator)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encodeIfPresent(color, forKey: .color)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(deleted, forKey: .deleted)
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, kind, locator, text, color, deleted
         case editionID = "edition_id"
@@ -211,11 +244,15 @@ struct PushBody: Encodable {
         let row: ProgressRow
         func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
     }
+    private struct PushedAnnotation: Encodable {
+        let row: AnnotationRow
+        func encode(to encoder: Encoder) throws { try row.encodeForPush(to: encoder) }
+    }
     enum CodingKeys: String, CodingKey { case progress, annotations }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(progress.map(PushedProgress.init), forKey: .progress)
-        try c.encode(annotations, forKey: .annotations)
+        try c.encode(annotations.map(PushedAnnotation.init), forKey: .annotations)
     }
 }
 

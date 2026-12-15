@@ -145,6 +145,17 @@ export interface Collection {
   device_id?: string | null;
 }
 
+/** Handwriting over one page of a PDF, as pulls carry it: without the drawing itself. */
+export interface InkRow {
+  edition_id: string;
+  /** 0-based. */
+  page: number;
+  /** Bytes of the PNG picture of the drawing; 0 when the device sent none. */
+  preview_size: number;
+  updated_at: number;
+  deleted: boolean;
+}
+
 export type BookStatus = "want" | "reading" | "finished" | "dropped";
 
 /** What a person says about a book as a whole; one per work. */
@@ -222,6 +233,7 @@ export interface PullResponse {
   annotations?: Annotation[];
   collections?: Collection[];
   states?: BookState[];
+  ink?: InkRow[];
   seq: number;
   has_more: boolean;
   library_version: number;

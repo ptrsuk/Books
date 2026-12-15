@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { Annotation, BookState, Collection, ProgressRow } from "../api/types";
+import type { Annotation, BookState, Collection, InkRow, ProgressRow } from "../api/types";
 import { accountKey, getApi, getSession } from "../session";
 import { SyncEngine } from "./engine";
 
@@ -74,4 +74,19 @@ export function useCollections(): Collection[] {
 export function useBookStates(): Record<string, BookState> {
   const sync = getSync();
   return useSyncExternalStore(sync.states.subscribe, sync.states.get);
+}
+
+/** The pages of an edition that carry handwriting with a picture to show, by 0-based page. */
+export function useInk(editionId: string): Map<number, InkRow> {
+  const sync = getSync();
+  const all = useSyncExternalStore(sync.ink.subscribe, sync.ink.get);
+  return useMemo(
+    () =>
+      new Map(
+        Object.values(all)
+          .filter((row) => row.edition_id === editionId && row.preview_size > 0)
+          .map((row) => [row.page, row]),
+      ),
+    [all, editionId],
+  );
 }

@@ -1,5 +1,5 @@
 import { ApiError, type Api } from "../api/client";
-import type { Annotation, BookState, Collection, LocatorJson, ProgressRow, PushResult, SessionRow } from "../api/types";
+import type { Annotation, BookState, Collection, InkRow, LocatorJson, ProgressRow, PushResult, SessionRow } from "../api/types";
 import { Store } from "../store";
 import { decide } from "./merge";
 
@@ -22,6 +22,8 @@ interface Saved {
   /** What the user says of each book (shelf, rating), by work. */
   states: Record<string, BookState>;
   stateQueue: Record<string, BookState>;
+  /** Pages with handwriting made on another device, by "<edition>:<page>". Read only here. */
+  ink: Record<string, InkRow>;
   /** Reading and listening sessions not yet accepted by the server, by id. */
   sessionQueue: Record<string, SessionRow>;
   /** The last sequence number pulled. */
@@ -39,6 +41,7 @@ const EMPTY: Saved = {
   sessionQueue: {},
   states: {},
   stateQueue: {},
+  ink: {},
   seq: 0,
   libraryVersion: 0,
 };
@@ -56,6 +59,7 @@ export class SyncEngine {
   readonly annotations: Store<Record<string, Annotation>>;
   readonly collections: Store<Record<string, Collection>>;
   readonly states: Store<Record<string, BookState>>;
+  readonly ink: Store<Record<string, InkRow>>;
   readonly status = new Store<SyncStatus>("idle");
   readonly libraryVersion: Store<number>;
 
@@ -79,6 +83,7 @@ export class SyncEngine {
     this.annotations = new Store(this.saved.annotations);
     this.collections = new Store(this.saved.collections);
     this.states = new Store(this.saved.states);
+    this.ink = new Store(this.saved.ink);
     this.libraryVersion = new Store(this.saved.libraryVersion);
   }
 
@@ -393,6 +398,16 @@ export class SyncEngine {
           if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") states[row.work_id] = row;
         }
         this.saved.states = states;
+        if (page.ink?.length) {
+          const ink = { ...this.saved.ink };
+          for (const row of page.ink) {
+            const key = `${row.edition_id}:${row.page}`;
+            if (ink[key] && ink[key].updated_at > row.updated_at) continue;
+            if (row.deleted) delete ink[key];
+            else ink[key] = { edition_id: row.edition_id, page: row.page, preview_size: row.preview_size, updated_at: row.updated_at, deleted: false };
+          }
+          this.saved.ink = ink;
+        }
         this.saved.seq = Math.max(this.saved.seq, page.seq);
         this.saved.libraryVersion = page.library_version;
         this.commit();
@@ -420,6 +435,7 @@ export class SyncEngine {
     this.annotations.set(this.saved.annotations);
     this.collections.set(this.saved.collections);
     this.states.set(this.saved.states);
+    this.ink.set(this.saved.ink);
     this.libraryVersion.set(this.saved.libraryVersion);
     try {
       localStorage.setItem(this.storageKey, JSON.stringify(this.saved));
@@ -483,7 +499,7 @@ function load(key: string): Saved {
       // Data saved before annotations were kept here: pull again from the
       // start so highlights made earlier on other devices arrive.
       // The same for what was said about books before this browser kept that.
-      if (!saved.annotations || !saved.collections || !saved.states) saved.seq = 0;
+      if (!saved.annotations || !saved.collections || !saved.states || !saved.ink) saved.seq = 0;
       return { ...EMPTY, ...saved };
     }
   } catch {

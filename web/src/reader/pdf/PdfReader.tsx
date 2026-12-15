@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
-import { getSync, useAnnotations } from "../../sync";
+import { getSync, useAnnotations, useInk } from "../../sync";
 import { BookmarkIcon } from "../../ui/icons";
 import { dismissToastsWithKey, showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
@@ -462,6 +462,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
               highlights={highlights}
               total={total}
               found={shownHit}
+              editionId={edition.id}
             />
           )}
         </div>
@@ -558,10 +559,12 @@ interface PagesProps {
   total: number;
   /** A search result to outline on its page. */
   found: Hit | null;
+  editionId: string;
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found }: PagesProps) {
+function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, editionId }: PagesProps) {
+  const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
     const pages = new Map<number, Annotation[]>();
@@ -609,6 +612,19 @@ function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, 
           >
             {near.includes(number) && (
               <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} />
+            )}
+            {ink.has(index) && (
+              // Handwriting made with a Pencil on another device, as the picture that device sent.
+              <img
+                className="pdf-ink"
+                alt="Handwritten notes on this page"
+                loading="lazy"
+                src={getApi().mediaUrl(`/editions/${editionId}/ink/${index}/preview?v=${ink.get(index)!.updated_at}`)}
+                onError={(event) => {
+                  // No connection, or the drawing has just gone: the page is shown without it.
+                  event.currentTarget.hidden = true;
+                }}
+              />
             )}
             {byPage.get(number)?.map((annotation) =>
               rectsOf(annotation.locator, size).map(([x, y, width, height], index) => (

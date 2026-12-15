@@ -14,7 +14,12 @@ export interface ServerInfo {
   version: string;
   api_version: number;
   needs_setup: boolean;
-  auth: { password: boolean; trusted_header: boolean };
+  auth: {
+    password: boolean;
+    trusted_header: boolean;
+    /** Single sign-on, when the server offers it: the provider's name for the button. */
+    oidc?: { name: string } | null;
+  };
 }
 
 export interface LoginResult {

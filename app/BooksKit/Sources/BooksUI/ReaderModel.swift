@@ -103,7 +103,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
     }
     @ObservationIgnored private var inkTask: Task<Void, Never>?
-    @ObservationIgnored private let saveInk: (Int, Data?) -> Void
+    @ObservationIgnored private let saveInk: (Int, Data?, Data?) -> Void
     private(set) var host: ReaderHostController?
     /// Bookmarks, highlights and notes of this book, oldest first.
     private(set) var annotations: [AnnotationRow] = []
@@ -149,7 +149,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     init(editionID: String, file: URL, db: AppDatabase? = nil,
          save: @escaping (JSON, Double, Bool) -> Void,
          saveAnnotation: @escaping (AnnotationRow) -> AnnotationRow? = { _ in nil },
-         saveInk: @escaping (Int, Data?) -> Void = { _, _ in }) {
+         saveInk: @escaping (Int, Data?, Data?) -> Void = { _, _, _ in }) {
         self.saveInk = saveInk
         self.editionID = editionID
         self.file = file
@@ -367,14 +367,29 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         pdfMarks = []
         for row in annotations where !row.isBookmark {
             guard let number = row.locator["locations"]?["position"]?.intValue,
-                  let page = document.page(at: number - 1),
-                  case .array(let rects)? = row.locator["locations"]?["rects"] else { continue }
+                  let page = document.page(at: number - 1) else { continue }
+            let box = page.bounds(for: .mediaBox)
+            // Two forms exist: fractions of the upright page from its top-left
+            // (what the web reader writes), and page points from the bottom-left.
+            var bounds: [CGRect] = []
+            if case .array(let rects)? = row.locator["rects"] {
+                for rect in rects {
+                    guard case .array(let v) = rect, v.count == 4,
+                          let x = v[0].doubleValue, let y = v[1].doubleValue, let w = v[2].doubleValue, let h = v[3].doubleValue else { continue }
+                    bounds.append(CGRect(x: box.minX + x * box.width, y: box.minY + (1 - y - h) * box.height,
+                                         width: w * box.width, height: h * box.height))
+                }
+            } else if case .array(let rects)? = row.locator["locations"]?["rects"] {
+                for rect in rects {
+                    guard case .array(let v) = rect, v.count == 4,
+                          let x = v[0].doubleValue, let y = v[1].doubleValue, let w = v[2].doubleValue, let h = v[3].doubleValue else { continue }
+                    bounds.append(CGRect(x: x, y: y, width: w, height: h))
+                }
+            }
             let tint = HighlightColor.named(row.color).uiColor
-            for rect in rects {
-                guard case .array(let v) = rect, v.count == 4,
-                      let x = v[0].doubleValue, let y = v[1].doubleValue, let w = v[2].doubleValue, let h = v[3].doubleValue else { continue }
-                let hasNote = !(row.text ?? "").isEmpty
-                let mark = PDFAnnotation(bounds: CGRect(x: x, y: y, width: w, height: h),
+            for rect in bounds {
+                let hasNote = !(row.text ?? "").isEmpty || row.locator["style"]?.stringValue == "underline"
+                let mark = PDFAnnotation(bounds: rect,
                                          forType: hasNote ? .underline : .highlight, withProperties: nil)
                 mark.color = hasNote ? tint : tint.withAlphaComponent(0.45)
                 mark.userName = row.id
@@ -399,11 +414,19 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func addPDFHighlight(_ selection: PDFSelection, color: HighlightColor, note: String? = nil) -> AnnotationRow? {
         guard let document = pdf?.pdfView?.document, let page = selection.pages.first else { return nil }
         let index = document.index(for: page)
-        let rects: [JSON] = selection.selectionsByLine().filter { $0.pages.first == page }.map { line in
-            let b = line.bounds(for: page)
-            return .array([b.minX, b.minY, b.width, b.height].map { JSON.number((Double($0) * 100).rounded() / 100) })
+        let lines = selection.selectionsByLine().filter { $0.pages.first == page }.map { $0.bounds(for: page) }
+        let rects: [JSON] = lines.map { b in
+            .array([b.minX, b.minY, b.width, b.height].map { JSON.number((Double($0) * 100).rounded() / 100) })
         }
         guard !rects.isEmpty else { return nil }
+        // The same lines as fractions of the page from its top-left, the form
+        // the web reader draws from.
+        let box = page.bounds(for: .mediaBox)
+        let fractions: [JSON] = lines.map { b in
+            let values = [(b.minX - box.minX) / box.width, 1 - (b.maxY - box.minY) / box.height,
+                          b.width / box.width, b.height / box.height]
+            return .array(values.map { JSON.number((Double($0) * 100_000).rounded() / 100_000) })
+        }
         let quote = (selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let total = max(document.pageCount, 1)
         let locator: JSON = .object([
@@ -416,6 +439,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 "totalProgression": .number(Double(index) / Double(total)),
                 "rects": .array(rects),
             ]),
+            "rects": .array(fractions),
             "text": .object(["highlight": .string(String(quote.prefix(2000)))]),
         ])
         let now = Date().millis

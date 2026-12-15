@@ -10,7 +10,7 @@ import UIKit
 @MainActor
 final class InkController: NSObject, @preconcurrency PDFPageOverlayViewProvider, PKCanvasViewDelegate {
     /// Stores one page's drawing (nil when the page has been wiped clean).
-    private let save: (_ page: Int, _ drawing: Data?) -> Void
+    private let save: (_ page: Int, _ drawing: Data?, _ preview: Data?) -> Void
     private var canvases: [Int: PKCanvasView] = [:]
     /// What each page's canvas was last given or last saved, to tell the
     /// user's strokes from drawings arriving from the database.
@@ -29,7 +29,7 @@ final class InkController: NSObject, @preconcurrency PDFPageOverlayViewProvider,
         }
     }
 
-    init(save: @escaping (_ page: Int, _ drawing: Data?) -> Void) {
+    init(save: @escaping (_ page: Int, _ drawing: Data?, _ preview: Data?) -> Void) {
         self.save = save
     }
 
@@ -130,7 +130,10 @@ final class InkController: NSObject, @preconcurrency PDFPageOverlayViewProvider,
         guard data != known[page] else { return }
         known[page] = data
         drawings[page] = data
-        save(page, data)
+        // A picture of the page's ink for apps that cannot read PencilKit data.
+        let preview = data == nil || canvas.bounds.isEmpty ? nil
+            : canvas.drawing.image(from: canvas.bounds, scale: 1.5).pngData()
+        save(page, data, preview)
     }
 
     /// Saves everything outstanding (the book is closing).

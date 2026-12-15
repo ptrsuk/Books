@@ -26,7 +26,16 @@ enum SelfTest {
 
     private static var log: [String] = []
 
+    private static var failures = 0
+
+    /// Records one thing that must hold; the run exits non-zero if any did not.
+    private static func check(_ what: String, _ holds: Bool) {
+        if !holds { failures += 1 }
+        note("\(holds ? "PASS" : "FAIL") \(what)")
+    }
+
     private static func note(_ line: String) {
+        if line.hasPrefix("TIMED OUT") || line.contains("sign-in failed") { failures += 1 }
         log.append(line)
         try? log.joined(separator: "\n").write(to: folder!.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
     }
@@ -89,6 +98,7 @@ enum SelfTest {
 
         let works = model.snapshot.works
         note("works: \(works.map(\.title))")
+        check("the library lists books", !works.isEmpty)
         if let work = works.first(where: { $0.edition(.epub) != nil && $0.edition(.audio) != nil }) ?? works.first {
             model.libraryPath = [work.id]
             await pause(1.5)
@@ -107,6 +117,7 @@ enum SelfTest {
                 await pause(2)
                 shot("05-reader")
                 note("contents entries: \(ReaderDebug.contentsCount)")
+                check("the book has a table of contents", ReaderDebug.contentsCount > 0)
 
                 // Typography: sepia, larger, own line spacing, a named typeface.
                 ReaderDebug.change { $0.theme = .sepia; $0.fontSize = 1.4; $0.fontFamily = "Georgia"; $0.publisherStyles = false; $0.lineHeight = 1.8; $0.justify = true; $0.pageMargins = 1.6 }
@@ -126,6 +137,8 @@ enum SelfTest {
                 _ = await wait("reader to reopen", seconds: 15) { ReaderDebug.isOpen }
                 await pause(3)
                 note("reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - before) < 0.02 ? "SAME PLACE" : "MOVED"))")
+                check("a book reopens where it was closed", abs(ReaderDebug.percent - before) < 0.02)
+                check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05c-reader-reopened")
@@ -136,15 +149,18 @@ enum SelfTest {
                 ReaderDebug.search("chapter")
                 _ = await wait("search to finish", seconds: 20) { !ReaderDebug.isSearching }
                 note("search hits for 'chapter': \(ReaderDebug.hitCount)")
+                check("search in a book finds matches", ReaderDebug.hitCount > 0)
                 ReaderDebug.goToHit(3)
                 await pause(2)
                 shot("05d-reader-search-hit")
                 let countBefore = ReaderDebug.annotationCount
                 ReaderDebug.highlightHit(3, color: "yellow")
                 ReaderDebug.highlightHit(4, color: "blue", note: "A note written by the self-test.")
-                ReaderDebug.toggleBookmark()
+                // An earlier run against the same server may have left its bookmark here.
+                if !ReaderDebug.hasBookmarkHere { ReaderDebug.toggleBookmark() }
                 await pause(2)
                 note("annotations: \(countBefore) before, \(ReaderDebug.annotationCount) now; bookmark on this page: \(ReaderDebug.hasBookmarkHere)")
+                check("highlights and a bookmark were added", ReaderDebug.annotationCount > countBefore && ReaderDebug.hasBookmarkHere)
                 ReaderDebug.clearSearch()
                 ReaderDebug.setControls(true)
                 await pause(1)
@@ -179,6 +195,7 @@ enum SelfTest {
                 _ = await wait("pdf search", seconds: 20) { !ReaderDebug.isSearching }
                 await pause(1)
                 note("pdf: at \(place), bookmark here=\(ReaderDebug.hasBookmarkHere), search hits for 'willows'=\(ReaderDebug.hitCount)")
+                check("a PDF can be bookmarked and searched", ReaderDebug.hasBookmarkHere && ReaderDebug.hitCount > 0)
                 shot("05h-pdf-later-page")
                 model.reading = nil
                 await pause(2)
@@ -196,12 +213,15 @@ enum SelfTest {
                 let marksBefore = ReaderDebug.highlightCount
                 let marked = marksBefore < 2 ? ReaderDebug.highlightPDF("quietly past the willows", color: "green") : true
                 await pause(1.5)
+                check("a drawing on a PDF page is stored", drew && stored > 0 && ReaderDebug.pagesWithInk >= 1)
                 note("pdf highlights: before=\(marksBefore) made=\(marked) now=\(ReaderDebug.highlightCount)")
+                check("a PDF highlight is made or already there", marked && ReaderDebug.highlightCount >= 1)
                 ReaderDebug.setDrawing(true)
                 await pause(1.5)
                 shot("05i-pdf-ink")
                 ReaderDebug.setDrawing(false)
                 note("pdf reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - place) < 0.13 ? "SAME PAGE" : "MOVED"))")
+                check("a PDF reopens at the same page", abs(ReaderDebug.percent - place) < 0.13)
                 model.reading = nil
                 await pause(1.5)
             }
@@ -223,6 +243,7 @@ enum SelfTest {
             note("player \(work.title): playing=\(player.isPlaying) position=\(player.positionMs) duration=\(player.durationMs) chapters=\(player.chapters.map { $0.title ?? "?" }) current=\(player.currentChapter?.title ?? "none") error=\(player.errorMessage ?? "none")")
             player.skip(seconds: 30)
             await pause(2)
+            check("\(work.title) plays", player.isPlaying && player.errorMessage == nil && player.durationMs > 0)
             note("after skip: position=\(player.positionMs)")
             if player.chapters.count > 1 {
                 let second = player.chapters[1]
@@ -262,6 +283,7 @@ enum SelfTest {
         }
         await pause(1)
         note("collections: \(model.snapshot.collections.map { "\($0.name) (\($0.workIDs.count))" })")
+        check("there is a collection with books in it", model.snapshot.collections.contains { !$0.workIDs.isEmpty })
         model.libraryPath = []
         await pause(1.5)
         shot("07b-library-series")
@@ -279,12 +301,23 @@ enum SelfTest {
         await pause(4)
         shot("09-settings")
         note("sync error: \(model.syncError ?? "none"), last sync: \(model.snapshot.lastSyncAt)")
+        // Everything made during the run should have reached the server by now.
+        _ = await wait("changes to be sent", seconds: 15) { model.snapshot.waiting == 0 }
+        check("sync finished without an error", model.syncError == nil && model.snapshot.lastSyncAt > 0)
+        check("nothing is left waiting to send", model.snapshot.waiting == 0)
+
+        // Removing every download empties the device but keeps the library.
+        model.removeAllDownloads()
+        _ = await wait("downloads to be removed", seconds: 10) { model.snapshot.downloads.isEmpty }
+        check("remove all downloads leaves none", model.snapshot.downloads.isEmpty && !model.snapshot.works.isEmpty)
+        await pause(1)
+        shot("10-settings-after-removal")
         finish()
     }
 
     private static func finish() {
-        note("finished")
-        exit(0)
+        note(failures == 0 ? "finished: every check passed" : "finished: \(failures) FAILED")
+        exit(failures == 0 ? 0 : 1)
     }
 }
 #endif

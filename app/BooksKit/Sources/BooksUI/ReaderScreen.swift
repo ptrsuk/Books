@@ -56,8 +56,8 @@ struct ReaderScreen: View {
                 model?.saveProgress(editionID: editionID, locator: locator, percent: percent, finished: finished)
             }, saveAnnotation: { [weak model] row in
                 model?.saveAnnotation(row)
-            }, saveInk: { [weak model] page, drawing in
-                model?.saveInk(editionID: editionID, page: page, drawing: drawing)
+            }, saveInk: { [weak model] page, drawing, preview in
+                model?.saveInk(editionID: editionID, page: page, drawing: drawing, preview: preview)
             })
             created.systemIsDark = colorScheme == .dark
             reader = created
@@ -350,7 +350,7 @@ private struct AnnotationEditor: View {
                                     .overlay { if option == color { Image(systemName: "checkmark").font(.footnote.bold()).foregroundStyle(.black) } }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(option.rawValue.capitalized)
+                            .accessibilityLabel("\(option.rawValue.capitalized) highlight")
                             .accessibilityAddTraits(option == color ? .isSelected : [])
                         }
                     }

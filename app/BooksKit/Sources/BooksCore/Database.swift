@@ -157,8 +157,9 @@ struct StoredInk: Codable, FetchableRecord, PersistableRecord {
     var dirty: Bool
     var needsFetch: Bool
     var data: Data?
+    var preview: Data?
     enum CodingKeys: String, CodingKey {
-        case page, deleted, dirty, data
+        case page, deleted, dirty, data, preview
         case editionID = "edition_id"
         case updatedAt = "updated_at"
         case needsFetch = "needs_fetch"
@@ -248,6 +249,9 @@ public final class AppDatabase: Sendable {
                 t.column("data", .blob)
                 t.primaryKey(["edition_id", "page"])
             }
+        }
+        m.registerMigration("v4-ink-preview") { db in
+            try db.alter(table: "ink") { t in t.add(column: "preview", .blob) }
         }
         return m
     }
@@ -481,7 +485,7 @@ public final class AppDatabase: Sendable {
                 if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
                     // Keep the old drawing on screen until the new one arrives.
                     try StoredInk(editionID: row.editionID, page: row.page, updatedAt: row.updatedAt, deleted: row.deleted,
-                                  dirty: false, needsFetch: !row.deleted, data: row.deleted ? nil : stored?.data).save(db)
+                                  dirty: false, needsFetch: !row.deleted, data: row.deleted ? nil : stored?.data, preview: nil).save(db)
                 }
             }
             try Self.setValue(db, .syncSeq, String(seq))
@@ -557,11 +561,11 @@ public final class AppDatabase: Sendable {
 
     /// Stores the drawing made on this device and queues it. nil erases the page.
     @discardableResult
-    public func saveLocalInk(editionID: String, page: Int, data: Data?, now: Date = Date()) throws -> InkRow {
+    public func saveLocalInk(editionID: String, page: Int, data: Data?, preview: Data? = nil, now: Date = Date()) throws -> InkRow {
         try writer.write { db in
             let previous = try StoredInk.fetchOne(db, key: ["edition_id": editionID, "page": page])?.updatedAt ?? 0
             let stored = StoredInk(editionID: editionID, page: page, updatedAt: max(now.millis, previous + 1),
-                                   deleted: data == nil, dirty: true, needsFetch: false, data: data)
+                                   deleted: data == nil, dirty: true, needsFetch: false, data: data, preview: data == nil ? nil : preview)
             try stored.save(db)
             return stored.row
         }
@@ -569,7 +573,7 @@ public final class AppDatabase: Sendable {
 
     public func dirtyInk(limit: Int = 20) throws -> [InkUpload] {
         try writer.read { db in
-            try StoredInk.filter(sql: "dirty").limit(limit).fetchAll(db).map { InkUpload(row: $0.row, data: $0.data) }
+            try StoredInk.filter(sql: "dirty").limit(limit).fetchAll(db).map { InkUpload(row: $0.row, data: $0.data, preview: $0.preview) }
         }
     }
 
@@ -602,6 +606,15 @@ public final class AppDatabase: Sendable {
             stored.needsFetch = false
             if let data { stored.data = data }
             try stored.update(db)
+        }
+    }
+
+    /// How many changes made on this device have not reached the server yet.
+    public func waitingCount() throws -> Int {
+        try writer.read { db in
+            try ["progress", "annotation", "collection", "ink"].reduce(0) { sum, table in
+                try sum + (Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table) WHERE dirty") ?? 0)
+            }
         }
     }
 
@@ -660,6 +673,8 @@ public final class AppDatabase: Sendable {
         public var downloads: [String: DownloadSummary] = [:]
         public var collections: [CollectionRow] = []
         public var lastSyncAt: Millis = 0
+        /// Changes made here that the server has not had yet.
+        public var waiting = 0
         public init() {}
     }
 
@@ -671,6 +686,9 @@ public final class AppDatabase: Sendable {
             s.downloads = try Self.downloads(db)
             s.collections = try Self.collections(db)
             s.lastSyncAt = try Self.value(db, .lastSyncAt).flatMap(Int64.init) ?? 0
+            for table in ["progress", "annotation", "collection", "ink"] {
+                s.waiting += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table) WHERE dirty") ?? 0
+            }
             return s
         }
         .removeDuplicates()

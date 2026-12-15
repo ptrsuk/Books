@@ -12,6 +12,10 @@ public final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unche
     private let lock = NSLock()
     private var lastProgressWrite: [String: Date] = [:]
     private var backgroundCompletion: (() -> Void)?
+    /// How often each part has been restarted by itself since launch.
+    private var retries: [String: Int] = [:]
+    /// Errors that trying again will not cure.
+    static let lastingErrors: Set<String> = ["Signed out", "No longer on the server"]
 
     public static let backgroundIdentifier = "books.downloads"
 
@@ -68,14 +72,58 @@ public final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unche
                 fileHash: edition.fileHash, error: nil))
         }
         try db.saveDownloadParts(parts)
-        for part in parts {
+        for part in parts { launch(part) }
+    }
+
+    /// Starts the transfer for one part, carrying on from where an earlier
+    /// attempt stopped when the pieces it fetched were kept.
+    private func launch(_ part: DownloadPart) {
+        let resumeFile = resumeFile(editionID: part.editionID, part: part.part)
+        let task: URLSessionDownloadTask
+        if let data = try? Data(contentsOf: resumeFile), !data.isEmpty {
+            task = session.downloadTask(withResumeData: data)
+        } else {
             let request = part.part == DownloadPart.wholeFile
-                ? api.fileRequest(editionID: edition.id)
-                : api.trackRequest(editionID: edition.id, index: part.part)
-            let task = session.downloadTask(with: request)
-            task.taskDescription = Self.describe(editionID: edition.id, part: part.part)
-            task.countOfBytesClientExpectsToReceive = part.bytesTotal > 0 ? part.bytesTotal : NSURLSessionTransferSizeUnknown
-            task.resume()
+                ? api.fileRequest(editionID: part.editionID)
+                : api.trackRequest(editionID: part.editionID, index: part.part)
+            task = session.downloadTask(with: request)
+        }
+        try? FileManager.default.removeItem(at: resumeFile)
+        task.taskDescription = Self.describe(editionID: part.editionID, part: part.part)
+        task.countOfBytesClientExpectsToReceive = part.bytesTotal > 0 ? part.bytesTotal : NSURLSessionTransferSizeUnknown
+        task.resume()
+    }
+
+    private func mayRetry(_ key: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let tries = retries[key, default: 0]
+        if tries < 3 { retries[key] = tries + 1 }
+        return tries < 3
+    }
+
+    private func resumeFile(editionID: String, part: Int) -> URL {
+        files.folder(editionID: editionID).appendingPathComponent(".resume-\(part)")
+    }
+
+    /// Restarts parts that stopped for a passing reason (the connection
+    /// dropped, the app was quit). Called on launch and when the network
+    /// returns. Each part is retried a few times per launch at most; after
+    /// that the screen's own retry button is the way.
+    public func retryInterrupted() async {
+        let live = Set(await session.allTasks.compactMap { $0.taskDescription })
+        guard let all = try? db.downloads() else { return }
+        for summary in all.values {
+            for part in summary.parts where part.state == .failed && !Self.lastingErrors.contains(part.error ?? "") {
+                let key = Self.describe(editionID: part.editionID, part: part.part)
+                if live.contains(key) { continue }
+                guard mayRetry(key) else { continue }
+                try? db.updateDownloadPart(editionID: part.editionID, part: part.part) {
+                    $0.state = .queued
+                    $0.error = nil
+                }
+                launch(part)
+            }
         }
     }
 
@@ -107,6 +155,24 @@ public final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unche
                         $0.error = "Interrupted"
                     }
                 }
+            }
+        }
+    }
+
+    /// Stops every transfer the way a lost connection would, keeping what arrived.
+    func interruptForTesting() async {
+        for task in await session.allTasks {
+            guard let download = task as? URLSessionDownloadTask, let id = Self.parse(task.taskDescription) else { continue }
+            let partial = await download.cancelByProducingResumeData()
+            if let partial, !partial.isEmpty {
+                let file = resumeFile(editionID: id.editionID, part: id.part)
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? partial.write(to: file)
+            }
+            try? db.updateDownloadPart(editionID: id.editionID, part: id.part) {
+                guard $0.state != .done else { return }
+                $0.state = .failed
+                $0.error = "Interrupted"
             }
         }
     }
@@ -188,7 +254,14 @@ public final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unche
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let id = Self.parse(task.taskDescription) else { return }
-        if (error as? URLError)?.code == .cancelled { return }
+        // Keep what was fetched so the next attempt carries on rather than starting again.
+        // A cancel by the system (the app was quit) comes with these too; one of ours does not.
+        let partial = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        if let partial, !partial.isEmpty {
+            let file = resumeFile(editionID: id.editionID, part: id.part)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? partial.write(to: file)
+        } else if (error as? URLError)?.code == .cancelled { return }
         try? db.updateDownloadPart(editionID: id.editionID, part: id.part) {
             guard $0.state != .done else { return }
             $0.state = .failed

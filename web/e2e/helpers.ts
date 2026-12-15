@@ -8,7 +8,14 @@ export const test = base.extend<{ pageLog: void }>({
       page.on("console", (message) => {
         // Two warnings every chapter frame gives in Firefox, and which mean nothing here.
         if (/sandbox attribute|Layout was forced/.test(message.text())) return;
-        if (message.type() === "error" || message.type() === "warning") lines.push(`[${message.type()}] ${message.text().slice(0, 400)}`);
+        if (message.type() === "error" || message.type() === "warning") lines.push(`[${message.type()}] ${message.text().slice(0, 1500)}`);
+      });
+      // Where an uncaught error came from, which the browser's own report leaves out.
+      await page.addInitScript(() => {
+        window.addEventListener("error", (event) => console.error("uncaught:", event.message, event.error?.stack ?? ""));
+        window.addEventListener("unhandledrejection", (event) =>
+          console.error("unhandled rejection:", String(event.reason), event.reason?.stack ?? ""),
+        );
       });
       page.on("pageerror", (error) => lines.push(`[page error] ${error.message}`));
       page.on("requestfailed", (request) => lines.push(`[request failed] ${request.url()} ${request.failure()?.errorText ?? ""}`));
@@ -62,10 +69,13 @@ export async function bookReady(page: Page) {
 /** The reader's top bar hides while reading; a tap in the middle of the page brings it back. */
 export async function showBars(page: Page) {
   const bar = page.locator(".reader-bar.top");
-  if ((await bar.getAttribute("data-visible")) === "true") return;
   const size = page.viewportSize()!;
-  await page.mouse.click(size.width / 2, size.height / 2);
-  await expect(bar).toHaveAttribute("data-visible", "true");
+  // Arriving at a new place hides the bars again, so a tap made while the
+  // page is still settling may need repeating.
+  await expect(async () => {
+    if ((await bar.getAttribute("data-visible")) !== "true") await page.mouse.click(size.width / 2, size.height / 2);
+    await expect(bar).toHaveAttribute("data-visible", "true", { timeout: 1500 });
+  }).toPass({ timeout: 20_000 });
 }
 
 export async function goToChapter(page: Page, name: RegExp) {
@@ -73,6 +83,7 @@ export async function goToChapter(page: Page, name: RegExp) {
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByRole("dialog").getByRole("button", { name }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expectInBook(page, name);
 }
 
 /** The frame showing the page of the book that is on screen, and a paragraph fully in view in it. */

@@ -105,8 +105,12 @@ export class OfflineStore {
     return this.kept.get()[editionId];
   }
 
-  /** One of a kept edition's files: part 0 for a book, the track number for audio. */
-  async file(editionId: string, part = 0): Promise<Blob | undefined> {
+  /**
+   * One of a kept edition's files as bytes: part 0 for a book, the track
+   * number for audio. The readers take this, not a Blob: reading a Blob back
+   * is a second trip through the browser's storage that can fail offline.
+   */
+  async bytes(editionId: string, part = 0): Promise<{ bytes: ArrayBuffer; type: string } | undefined> {
     if (!this.get(editionId)) return undefined;
     const db = await this.database();
     const stored = await done(
@@ -114,7 +118,14 @@ export class OfflineStore {
     );
     if (!stored) return undefined;
     // Copies kept by earlier versions were stored as Blobs.
-    return stored instanceof Blob ? stored : new Blob([stored.bytes], { type: stored.type });
+    if (stored instanceof Blob) return { bytes: await stored.arrayBuffer(), type: stored.type };
+    return stored;
+  }
+
+  /** The same file as a Blob, for an address the audio player can be given. */
+  async file(editionId: string, part = 0): Promise<Blob | undefined> {
+    const stored = await this.bytes(editionId, part);
+    return stored && new Blob([stored.bytes], { type: stored.type });
   }
 
   /** Downloads an edition and keeps it. Rejects if the download fails; resolves quietly if cancelled. */

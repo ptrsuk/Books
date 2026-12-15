@@ -50,7 +50,8 @@ jobs:
         working-directory: app/BooksKit
         run: |
           set -o pipefail
-          xcodebuild test -scheme BooksKit-Package -destination 'platform=macOS' \
+          xcodebuild test -scheme BooksKit-Package \
+            -destination 'platform=macOS,variant=Mac Catalyst' \
             -derivedDataPath build -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGN_IDENTITY=- 2>&1 | tee test.log \
             | grep -E "error:|Test Suite|Test Case .* failed|Executed|✘|✔|\*\* TEST" || true

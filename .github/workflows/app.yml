@@ -1,0 +1,102 @@
+name: App
+
+# Builds the Apple app without signing it and runs its Swift package tests,
+# so a change to the app is checked somewhere other than its author's Mac.
+# Nothing here needs an Apple account, a certificate or a device.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "shared/**"
+      - ".github/workflows/app.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "shared/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Swift tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The app's copy of the merge-rule vectors matches the shared one
+        run: cmp shared/sync-vectors.json app/BooksKit/Tests/BooksCoreTests/sync-vectors.json
+      - name: Tool versions
+        run: xcodebuild -version && swift --version
+      - uses: actions/cache@v4
+        with:
+          path: app/BooksKit/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      # xcodebuild for Mac Catalyst rather than `swift test`: with Xcode 26
+      # the package manager refuses the whole package on plain macOS because
+      # Readium (used only on iOS and Catalyst) declares no macOS version.
+      - name: Schemes
+        working-directory: app/BooksKit
+        run: xcodebuild -list
+      - name: Test
+        working-directory: app/BooksKit
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme BooksKit-Package -destination 'platform=macOS' \
+            -derivedDataPath build -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_IDENTITY=- 2>&1 | tee test.log \
+            | grep -E "error:|Test Suite|Test Case .* failed|Executed|✘|✔|\*\* TEST" || true
+          grep -q "TEST SUCCEEDED" test.log
+      - name: Errors, if the tests failed
+        if: failure()
+        working-directory: app/BooksKit
+        run: grep -E "error:|failed|✘" test.log | sort -u | head -80 || tail -80 test.log
+
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iPhone and iPad
+            destination: generic/platform=iOS Simulator
+          - name: Mac
+            destination: platform=macOS,variant=Mac Catalyst
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tool versions
+        run: xcodebuild -version
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: app/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      - name: Generate the Xcode project
+        working-directory: app
+        run: xcodegen generate
+      - name: Build without signing
+        working-directory: app
+        run: |
+          set -o pipefail
+          xcodebuild -project Books.xcodeproj -scheme Books \
+            -destination '${{ matrix.destination }}' \
+            -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD|^\*\*" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Errors, if the build failed
+        if: failure()
+        working-directory: app
+        run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log

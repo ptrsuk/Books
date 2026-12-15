@@ -324,6 +324,13 @@ public final class AppModel {
                                             text: player.currentChapter?.title, createdAt: now, updatedAt: now)) != nil
     }
 
+    /// Stores the drawing on one PDF page (nil wipes it) and sends it shortly after.
+    public func saveInk(editionID: String, page: Int, drawing: Data?) {
+        guard let db else { return }
+        _ = try? db.saveLocalInk(editionID: editionID, page: page, data: drawing)
+        schedulePush()
+    }
+
     // MARK: Collections
 
     @discardableResult

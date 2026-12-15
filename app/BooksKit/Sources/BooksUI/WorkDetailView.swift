@@ -1,0 +1,210 @@
+import BooksCore
+import SwiftUI
+
+struct WorkDetailView: View {
+    @Environment(AppModel.self) private var model
+    let workID: String
+    @State private var expanded = false
+
+    var body: some View {
+        if let work = model.work(id: workID) {
+            ScrollView {
+                VStack(spacing: 20) {
+                    CoverView(work: work, thumb: false)
+                        .frame(maxHeight: 300)
+                        .padding(.top, 8)
+                    VStack(spacing: 4) {
+                        Text(work.title)
+                            .font(.system(.title2, design: .serif).weight(.semibold))
+                            .multilineTextAlignment(.center)
+                        if !work.authors.isEmpty {
+                            Text(work.authorLine).font(.headline).foregroundStyle(.secondary)
+                        }
+                        if let series = work.series {
+                            Text(seriesLine(series, work.seriesIndex)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    VStack(spacing: 12) {
+                        ForEach(work.editions) { edition in
+                            EditionCard(work: work, edition: edition)
+                        }
+                    }
+                    if let description = work.description, !description.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(plain(description))
+                                .font(.callout)
+                                .lineLimit(expanded ? nil : 6)
+                            Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
+                                .font(.callout)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding()
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+            }
+            .inlineTitle()
+        } else {
+            ContentUnavailableView("No longer in the library", systemImage: "book.closed")
+        }
+    }
+
+    private func seriesLine(_ series: String, _ index: Double?) -> String {
+        guard let index else { return series }
+        let number = index.rounded() == index ? String(Int(index)) : String(index)
+        return "\(series), book \(number)"
+    }
+
+    /// Descriptions often arrive as HTML from the publisher.
+    private func plain(_ text: String) -> String {
+        text.replacingOccurrences(of: "<br\\s*/?>|</p>", with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// One edition of a work: what it is, how far along, and the buttons to
+/// open and download it.
+struct EditionCard: View {
+    @Environment(AppModel.self) private var model
+    let work: Work
+    let edition: Edition
+
+    var body: some View {
+        let progress = model.progress(edition)
+        let download = model.download(edition)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Label(title, systemImage: icon).font(.headline)
+                Spacer()
+                Text(facts).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let narrators = edition.narrators, !narrators.isEmpty {
+                Text("Read by \(narrators.joined(separator: ", "))").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let progress, progress.percent > 0.001 || progress.finished {
+                HStack {
+                    ProgressView(value: progress.finished ? 1 : progress.percent)
+                    Text(progress.finished ? "Finished" : "\(Int((progress.percent * 100).rounded()))%")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            HStack(spacing: 12) {
+                openButton(progress: progress, download: download)
+                DownloadButton(edition: edition, download: download)
+            }
+            if download?.isComplete == true, download?.fileHash != edition.fileHash {
+                Button {
+                    model.startDownload(edition)
+                } label: {
+                    Label("The file on the server has changed. Download again", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.footnote)
+                }
+            }
+        }
+        .padding()
+        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func openButton(progress: ProgressRow?, download: DownloadSummary?) -> some View {
+        let started = (progress?.percent ?? 0) > 0.001 && progress?.finished != true
+        switch edition.kind {
+        case .audio:
+            Button {
+                model.listen(work, edition)
+            } label: {
+                Label(started ? "Continue listening" : "Listen", systemImage: "play.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+        case .epub:
+            Button {
+                model.openBook(work, edition)
+            } label: {
+                Label(started ? "Continue reading" : "Read", systemImage: "book.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(download?.isComplete != true)
+        default:
+            Text("PDF reading comes in a later version.")
+                .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var title: String {
+        switch edition.kind {
+        case .audio: return "Audiobook"
+        case .epub: return "Ebook"
+        case .pdf: return "PDF"
+        case nil: return edition.kindRaw.capitalized
+        }
+    }
+
+    private var icon: String {
+        switch edition.kind {
+        case .audio: return "headphones"
+        case .pdf: return "doc.richtext"
+        default: return "book"
+        }
+    }
+
+    private var facts: String {
+        var parts: [String] = []
+        if let duration = edition.durationMs, duration > 0 { parts.append(duration.durationText) }
+        if let size = edition.size, size > 0 { parts.append(size.byteText) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Download, progress with cancel, or remove, depending on the state.
+struct DownloadButton: View {
+    @Environment(AppModel.self) private var model
+    let edition: Edition
+    let download: DownloadSummary?
+    @State private var confirmRemove = false
+
+    var body: some View {
+        Group {
+            if let download {
+                if download.isComplete {
+                    Button { confirmRemove = true } label: {
+                        Label("Downloaded", systemImage: "checkmark.circle.fill")
+                    }
+                    .confirmationDialog("Remove this download?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                        Button("Remove download", role: .destructive) { model.removeDownload(edition) }
+                    } message: {
+                        Text("It stays in your library and can be downloaded again.")
+                    }
+                } else if download.hasFailed {
+                    Button { model.startDownload(edition) } label: {
+                        Label("Retry", systemImage: "exclamationmark.arrow.circlepath")
+                    }
+                    .help(download.firstError ?? "")
+                } else {
+                    Button { model.removeDownload(edition) } label: {
+                        HStack(spacing: 8) {
+                            ProgressView(value: download.fraction)
+                                .progressViewStyle(.circular)
+                            Text("\(Int((download.fraction * 100).rounded()))%").monospacedDigit()
+                            Image(systemName: "xmark")
+                        }
+                    }
+                    .accessibilityLabel("Cancel download")
+                }
+            } else if edition.kind != .pdf {
+                Button { model.startDownload(edition) } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+            }
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+    }
+}

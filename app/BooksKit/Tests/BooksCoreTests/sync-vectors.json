@@ -1,0 +1,16 @@
+{
+  "description": "Shared test vectors for the sync merge rule. Every client and the server must make the same decision for each case. Times are milliseconds since the Unix epoch. 'stored_updated_at' is the updated_at of the row the server already has (null if none), 'incoming_updated_at' is the pushed row's client timestamp and 'now' is the server clock at receipt. 'expect' is one of: applied (incoming replaces stored), stale (stored is kept and returned), rejected (incoming is refused, with 'reason').",
+  "max_future_ms": 86400000,
+  "cases": [
+    { "name": "first write is applied", "stored_updated_at": null, "incoming_updated_at": 1000, "now": 2000, "expect": "applied" },
+    { "name": "newer write wins", "stored_updated_at": 1000, "incoming_updated_at": 1001, "now": 2000, "expect": "applied" },
+    { "name": "older write loses", "stored_updated_at": 1000, "incoming_updated_at": 999, "now": 2000, "expect": "stale" },
+    { "name": "equal timestamps keep the stored row", "stored_updated_at": 1000, "incoming_updated_at": 1000, "now": 2000, "expect": "stale" },
+    { "name": "offline device syncing late loses to a newer row", "stored_updated_at": 1700000500000, "incoming_updated_at": 1700000000000, "now": 1700090000000, "expect": "stale" },
+    { "name": "client clock slightly ahead is accepted", "stored_updated_at": 1000, "incoming_updated_at": 1700000060000, "now": 1700000000000, "expect": "applied" },
+    { "name": "client clock exactly one day ahead is accepted", "stored_updated_at": null, "incoming_updated_at": 1700086400000, "now": 1700000000000, "expect": "applied" },
+    { "name": "client clock more than one day ahead is refused", "stored_updated_at": null, "incoming_updated_at": 1700086400001, "now": 1700000000000, "expect": "rejected", "reason": "clock_too_far_ahead" },
+    { "name": "future clock is refused even when it would win", "stored_updated_at": 1000, "incoming_updated_at": 1900000000000, "now": 1700000000000, "expect": "rejected", "reason": "clock_too_far_ahead" },
+    { "name": "negative timestamp is refused", "stored_updated_at": null, "incoming_updated_at": -1, "now": 1700000000000, "expect": "rejected", "reason": "invalid_timestamp" }
+  ]
+}

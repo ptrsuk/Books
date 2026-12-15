@@ -1,0 +1,385 @@
+import AVFoundation
+import BooksCore
+import Foundation
+import Observation
+import SwiftUI
+
+/// The app's one piece of shared state: who is signed in, the local copy of
+/// the library, and the services (sync, downloads, player) behind the screens.
+@MainActor
+@Observable
+public final class AppModel {
+    public enum Phase: Equatable {
+        case starting
+        case signedOut
+        case signedIn
+        case broken(String)
+    }
+
+    /// A book open in the reader.
+    public struct Reading: Identifiable, Equatable {
+        public var work: Work
+        public var edition: Edition
+        public var file: URL
+        public var id: String { edition.id }
+    }
+
+    public private(set) var phase: Phase = .starting
+    public private(set) var session: Session?
+    public private(set) var snapshot = AppDatabase.Snapshot()
+    public private(set) var isSyncing = false
+    public private(set) var syncError: String?
+    public private(set) var isRefreshingLibrary = false
+    /// The newest position that arrived from another device, for whichever
+    /// screen has that book open to offer a jump.
+    public private(set) var incomingProgress: ProgressRow?
+
+    public var reading: Reading?
+    public var showPlayer = false
+    public var alertMessage: String?
+
+    public let player = AudioPlayer()
+
+    @ObservationIgnored private var files: LibraryFiles?
+    @ObservationIgnored private(set) var db: AppDatabase?
+    @ObservationIgnored private(set) var api: APIClient?
+    @ObservationIgnored private(set) var covers: CoverStore?
+    @ObservationIgnored private var sync: SyncEngine?
+    @ObservationIgnored public private(set) var downloads: DownloadManager?
+    @ObservationIgnored private let tokens: TokenStore
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var pushTask: Task<Void, Never>?
+    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let backgroundDownloads: Bool
+
+    private static let sessionKey = "session"
+    private static let lastIdentityKey = "last.identity"
+
+    public init(tokens: TokenStore = KeychainTokenStore(), backgroundDownloads: Bool = true) {
+        self.tokens = tokens
+        self.backgroundDownloads = backgroundDownloads
+    }
+
+    // MARK: Start-up
+
+    public func bootstrap() {
+        guard phase == .starting else { return }
+        do {
+            let files = try LibraryFiles.standard()
+            self.files = files
+            db = try AppDatabase(path: files.databasePath)
+        } catch {
+            phase = .broken("The app could not open its storage. \(error.localizedDescription)")
+            return
+        }
+        if let data = defaults.data(forKey: Self.sessionKey),
+           let saved = try? JSONDecoder().decode(Session.self, from: data), tokens.read() != nil {
+            start(saved)
+        } else {
+            phase = .signedOut
+        }
+    }
+
+    private func start(_ session: Session) {
+        guard let db, let files else { return }
+        self.session = session
+        let api = APIClient(baseURL: session.serverURL, tokens: tokens)
+        self.api = api
+        covers = CoverStore(api: api, folder: files.coversFolder)
+        let sync = SyncEngine(api: api, db: db, deviceID: session.deviceID)
+        self.sync = sync
+        let downloads = DownloadManager(api: api, db: db, files: files, background: backgroundDownloads)
+        self.downloads = downloads
+
+        player.assetSource = { [weak self] editionID, track in
+            self?.asset(editionID: editionID, track: track) ?? AVURLAsset(url: URL(fileURLWithPath: "/dev/null"))
+        }
+        player.progressSink = { [weak self] editionID, locator, percent, finished in
+            self?.saveProgress(editionID: editionID, locator: locator, percent: percent, finished: finished)
+        }
+
+        tasks.append(Task { [weak self] in
+            do {
+                for try await snapshot in db.snapshots() {
+                    self?.snapshot = snapshot
+                }
+            } catch {}
+        })
+        tasks.append(Task { [weak self] in
+            for await event in sync.events {
+                self?.handle(event)
+            }
+        })
+        phase = .signedIn
+        Task {
+            await downloads.reconcile()
+            await sync.startLive()
+        }
+        refresh()
+    }
+
+    private func stop() {
+        player.close()
+        tasks.forEach { $0.cancel() }
+        tasks = []
+        pushTask?.cancel()
+        let sync = self.sync
+        Task { await sync?.stopLive() }
+        self.sync = nil
+        downloads = nil
+        api = nil
+        covers = nil
+        reading = nil
+        showPlayer = false
+    }
+
+    // MARK: Signing in and out
+
+    /// Finds the server behind what the user typed.
+    public func findServer(_ typed: String) async throws -> (URL, ServerInfo) {
+        let candidates = APIClient.candidateURLs(for: typed)
+        guard !candidates.isEmpty else { throw APIError.unreachable("That does not look like a server address.") }
+        var lastError: Error = APIError.unreachable("")
+        for url in candidates {
+            do {
+                let info = try await APIClient(baseURL: url, tokens: InMemoryTokenStore()).info()
+                guard info.apiVersion == 1 else {
+                    throw APIError.unexpected("This app needs a server with API version 1; this one has version \(info.apiVersion).")
+                }
+                return (url, info)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// Signs in (pass nil for both to try the proxy sign-in) and opens the library.
+    public func signIn(server: URL, username: String?, password: String?) async throws {
+        let client = APIClient(baseURL: server, tokens: InMemoryTokenStore())
+        let login = try await client.login(username: username, password: password,
+                                           deviceName: ThisDevice.name, platform: ThisDevice.platform)
+        // A different account or server must not inherit the previous one's library and positions.
+        let identity = "\(server.absoluteString)|\(login.user.id)"
+        if defaults.string(forKey: Self.lastIdentityKey) != identity {
+            eraseLocalData()
+        }
+        defaults.set(identity, forKey: Self.lastIdentityKey)
+        tokens.write(login.token)
+        let session = Session(serverURL: server, user: login.user, deviceID: login.deviceID)
+        defaults.set(try? JSONEncoder().encode(session), forKey: Self.sessionKey)
+        start(session)
+    }
+
+    public func createAdministrator(server: URL, username: String, password: String, displayName: String?) async throws {
+        try await APIClient(baseURL: server, tokens: InMemoryTokenStore())
+            .setup(username: username, password: password, displayName: displayName)
+        try await signIn(server: server, username: username, password: password)
+    }
+
+    /// Signs this device out and removes everything it downloaded.
+    public func signOut() async {
+        let api = self.api
+        stop()
+        try? await api?.logout()
+        tokens.write(nil)
+        defaults.removeObject(forKey: Self.sessionKey)
+        defaults.removeObject(forKey: Self.lastIdentityKey)
+        eraseLocalData()
+        session = nil
+        snapshot = .init()
+        phase = .signedOut
+    }
+
+    /// The server refused the token (signed out from another device, or the
+    /// password changed). Keep the downloads; ask to sign in again.
+    private func sessionExpired() {
+        guard phase == .signedIn else { return }
+        stop()
+        tokens.write(nil)
+        defaults.removeObject(forKey: Self.sessionKey)
+        phase = .signedOut
+    }
+
+    private func eraseLocalData() {
+        try? db?.eraseAll()
+        if let files {
+            try? FileManager.default.removeItem(at: files.downloadsFolder)
+            try? FileManager.default.removeItem(at: files.coversFolder)
+        }
+    }
+
+    // MARK: Library and sync
+
+    /// Syncs positions and refetches the library list. Safe to call often.
+    public func refresh() {
+        Task { await refreshNow() }
+    }
+
+    public func refreshNow() async {
+        guard let sync else { return }
+        isSyncing = true
+        async let library: Void = refreshLibrary()
+        await sync.syncNow()
+        await library
+        isSyncing = false
+    }
+
+    private func refreshLibrary() async {
+        guard let api, let db, !isRefreshingLibrary else { return }
+        isRefreshingLibrary = true
+        defer { isRefreshingLibrary = false }
+        do {
+            let response = try await api.works()
+            let previous = (try? db.int(.libraryVersion)) ?? 0
+            try db.replaceWorks(response.works, libraryVersion: response.libraryVersion)
+            if previous != 0, previous != response.libraryVersion { covers?.forgetAll() }
+        } catch let error as APIError where error.isUnauthorized {
+            sessionExpired()
+        } catch {
+            // Offline: the stored list stays.
+        }
+    }
+
+    private func handle(_ event: SyncEngine.Event) {
+        switch event {
+        case .remoteProgress(let row):
+            if player.book?.edition.id == row.editionID, !player.isPlaying, !player.isWaiting,
+               let position = AudioLocator.positionMs(row.locator) {
+                // Paused here, played on elsewhere: follow quietly.
+                player.seekWithoutSaving(to: position)
+            } else {
+                incomingProgress = row
+            }
+        case .libraryChanged:
+            Task { await refreshLibrary() }
+        case .unauthorized:
+            sessionExpired()
+        case .finished(let error):
+            syncError = error
+        }
+    }
+
+    public func clearIncomingProgress() {
+        incomingProgress = nil
+    }
+
+    /// Stores the user's place and sends it to the server shortly after.
+    public func saveProgress(editionID: String, locator: JSON, percent: Double, finished: Bool) {
+        guard let db, let session else { return }
+        _ = try? db.recordLocalProgress(editionID: editionID, locator: locator, percent: percent,
+                                        finished: finished, deviceID: session.deviceID)
+        schedulePush()
+    }
+
+    private func schedulePush() {
+        pushTask?.cancel()
+        pushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.sync?.syncNow()
+        }
+    }
+
+    /// Sends anything waiting straight away (the app is going to the background).
+    public func flush() {
+        pushTask?.cancel()
+        let sync = self.sync
+        Task { await sync?.syncNow() }
+    }
+
+    // MARK: Editions
+
+    public func progress(_ edition: Edition) -> ProgressRow? {
+        snapshot.progress[edition.id]
+    }
+
+    public func download(_ edition: Edition) -> DownloadSummary? {
+        snapshot.downloads[edition.id]
+    }
+
+    /// The edition with its tracks and chapters: from the server when it can
+    /// be reached, otherwise the copy saved earlier.
+    public func detail(for edition: Edition) async -> Edition? {
+        guard let api, let db else { return nil }
+        if let fresh = try? await api.edition(id: edition.id) {
+            try? db.saveEditionDetail(fresh)
+            return fresh
+        }
+        return try? db.editionDetail(id: edition.id)
+    }
+
+    public func startDownload(_ edition: Edition) {
+        Task {
+            guard let downloads, let detail = await detail(for: edition) else {
+                alertMessage = "Can't reach the server to download this."
+                return
+            }
+            do {
+                try await downloads.start(detail)
+            } catch {
+                alertMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func removeDownload(_ edition: Edition) {
+        if player.book?.edition.id == edition.id { player.pause() }
+        Task { try? await downloads?.remove(editionID: edition.id) }
+    }
+
+    public var downloadedBytes: Int64 {
+        snapshot.downloads.values.reduce(0) { $0 + $1.bytesDone }
+    }
+
+    // MARK: Reading
+
+    public func openBook(_ work: Work, _ edition: Edition) {
+        guard let file = downloads?.localFile(editionID: edition.id) else {
+            startDownload(edition)
+            return
+        }
+        reading = Reading(work: work, edition: edition, file: file)
+    }
+
+    // MARK: Listening
+
+    private func asset(editionID: String, track: Int) -> AVURLAsset? {
+        guard let api, let downloads else { return nil }
+        if let local = downloads.localFile(editionID: editionID, part: track)
+            ?? downloads.localFile(editionID: editionID, part: DownloadPart.wholeFile) {
+            return AVURLAsset(url: local)
+        }
+        let request = api.trackRequest(editionID: editionID, index: track)
+        return AVURLAsset(url: request.url!, options: ["AVURLAssetHTTPHeaderFieldsKey": api.authorizationHeader])
+    }
+
+    /// Opens the player on an audiobook, continuing from the saved position.
+    public func listen(_ work: Work, _ edition: Edition, autoplay: Bool = true) {
+        if player.book?.edition.id == edition.id {
+            showPlayer = true
+            if autoplay, !player.isPlaying { player.play() }
+            return
+        }
+        Task {
+            guard let detail = await detail(for: edition) else {
+                alertMessage = "This audiobook has not been downloaded, and the server can't be reached."
+                return
+            }
+            let saved = snapshot.progress[edition.id]
+            var start = saved.flatMap { AudioLocator.positionMs($0.locator) } ?? 0
+            if start == 0, let saved, let duration = detail.durationMs {
+                start = Int64(saved.percent * Double(duration))
+            }
+            player.load(.init(work: work, edition: detail), at: saved?.finished == true ? 0 : start, autoplay: autoplay)
+            showPlayer = true
+            if let data = await covers?.data(workID: work.id, thumb: false) {
+                player.setArtwork(imageData: data)
+            }
+        }
+    }
+
+    public func work(id: String) -> Work? {
+        snapshot.works.first { $0.id == id }
+    }
+}

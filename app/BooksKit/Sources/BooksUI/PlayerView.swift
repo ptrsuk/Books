@@ -1,0 +1,277 @@
+import BooksCore
+import SwiftUI
+
+/// The strip above the tab bar while something is loaded in the player.
+struct MiniPlayer: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let player = model.player
+        HStack(spacing: 10) {
+            if let book = player.book {
+                Button {
+                    model.showPlayer = true
+                } label: {
+                    HStack(spacing: 10) {
+                        CoverView(work: book.work).frame(width: 30, height: 30)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(book.work.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                            Text(player.currentChapter?.title ?? book.work.authorLine)
+                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open player, \(book.work.title)")
+
+                Button { player.skip(seconds: -AudioPlayer.skipBackSeconds) } label: {
+                    Image(systemName: "gobackward.15")
+                }
+                .accessibilityLabel("Back 15 seconds")
+                Button { player.togglePlay() } label: {
+                    Image(systemName: player.isPlaying || player.isWaiting ? "pause.fill" : "play.fill")
+                        .frame(width: 24)
+                }
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            }
+        }
+        .font(.title3)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+    }
+}
+
+/// The full player: cover, a scrubber for the current chapter, transport
+/// controls, speed, sleep timer and the chapter list.
+struct PlayerView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var scrubbing: Double?
+    @State private var showChapters = false
+
+    var body: some View {
+        let player = model.player
+        NavigationStack {
+            if let book = player.book {
+                VStack(spacing: 18) {
+                    CoverView(work: book.work, thumb: false)
+                        .frame(maxWidth: 320, maxHeight: 320)
+                        .padding(.top, 8)
+                        .frame(maxHeight: .infinity)
+
+                    VStack(spacing: 4) {
+                        Text(book.work.title)
+                            .font(.system(.title3, design: .serif).weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        Text(player.currentChapter?.title ?? book.work.authorLine)
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+
+                    scrubber(player)
+                    transport(player)
+
+                    if let error = player.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                    }
+
+                    HStack {
+                        speedMenu(player)
+                        Spacer()
+                        sleepMenu(player)
+                        Spacer()
+                        Button { showChapters = true } label: {
+                            Label("Chapters", systemImage: "list.bullet")
+                        }
+                        .disabled(player.chapters.isEmpty)
+                    }
+                    .buttonStyle(.glass)
+                    .labelStyle(.titleAndIcon)
+                    .font(.subheadline)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { dismiss() } label: { Image(systemName: "chevron.down") }
+                            .accessibilityLabel("Close player")
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button("Stop and close", systemImage: "stop.fill", role: .destructive) {
+                                player.close()
+                                dismiss()
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                        }
+                    }
+                }
+                .sheet(isPresented: $showChapters) { chapterList(player) }
+            } else {
+                ContentUnavailableView("Nothing playing", systemImage: "headphones")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 620)
+        #endif
+        .alert("Jump to where you got to on another device?", isPresented: jumpBinding) {
+            Button("Jump") {
+                if let row = model.incomingProgress, let position = AudioLocator.positionMs(row.locator) {
+                    player.seek(to: position)
+                }
+                model.clearIncomingProgress()
+            }
+            Button("Stay here", role: .cancel) { model.clearIncomingProgress() }
+        } message: {
+            if let row = model.incomingProgress, let position = AudioLocator.positionMs(row.locator) {
+                Text("Another device is at \(position.clockText), \(Int((row.percent * 100).rounded()))% through.")
+            }
+        }
+    }
+
+    private var jumpBinding: Binding<Bool> {
+        Binding(
+            get: { model.incomingProgress != nil && model.incomingProgress?.editionID == model.player.book?.edition.id },
+            set: { if !$0 { model.clearIncomingProgress() } }
+        )
+    }
+
+    private func scrubber(_ player: AudioPlayer) -> some View {
+        let range = player.chapterRange
+        let length = Double(range.upperBound - range.lowerBound)
+        let shown = scrubbing ?? Double(player.positionMs - range.lowerBound)
+        return VStack(spacing: 4) {
+            Slider(
+                value: Binding(get: { min(max(shown, 0), length) }, set: { scrubbing = $0 }),
+                in: 0...max(length, 1)
+            ) { editing in
+                if !editing, let target = scrubbing {
+                    player.seek(to: range.lowerBound + Int64(target))
+                    scrubbing = nil
+                }
+            }
+            .accessibilityLabel("Position in chapter")
+            HStack {
+                Text(Int64(shown).clockText)
+                Spacer()
+                Text("\((player.durationMs - player.positionMs).durationText) left in book")
+                Spacer()
+                Text("-" + Int64(max(0, length - shown)).clockText)
+            }
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+
+    private func transport(_ player: AudioPlayer) -> some View {
+        HStack(spacing: 0) {
+            Button { player.previousChapter() } label: { Image(systemName: "backward.end.fill") }
+                .font(.title2).accessibilityLabel("Previous chapter")
+            Spacer()
+            Button { player.skip(seconds: -AudioPlayer.skipBackSeconds) } label: { Image(systemName: "gobackward.15") }
+                .font(.largeTitle).accessibilityLabel("Back 15 seconds")
+            Spacer()
+            Button { player.togglePlay() } label: {
+                ZStack {
+                    if player.isWaiting {
+                        ProgressView().controlSize(.large)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 44))
+                    }
+                }
+                .frame(width: 72, height: 72)
+            }
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            .keyboardShortcut(.space, modifiers: [])
+            Spacer()
+            Button { player.skip(seconds: AudioPlayer.skipForwardSeconds) } label: { Image(systemName: "goforward.30") }
+                .font(.largeTitle).accessibilityLabel("Forward 30 seconds")
+            Spacer()
+            Button { player.nextChapter() } label: { Image(systemName: "forward.end.fill") }
+                .font(.title2).accessibilityLabel("Next chapter")
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 4)
+    }
+
+    private func speedMenu(_ player: AudioPlayer) -> some View {
+        @Bindable var player = player
+        return Menu {
+            Picker("Speed", selection: $player.rate) {
+                ForEach(AudioPlayer.rates, id: \.self) { rate in
+                    Text(rateText(rate)).tag(rate)
+                }
+            }
+        } label: {
+            Label(rateText(player.rate), systemImage: "speedometer")
+        }
+        .accessibilityLabel("Playback speed, \(rateText(player.rate))")
+    }
+
+    private func rateText(_ rate: Float) -> String {
+        (rate * 100).rounded() == (rate * 10).rounded() * 10
+            ? String(format: "%.1f×", rate).replacingOccurrences(of: ".0×", with: "×")
+            : String(format: "%.2f×", rate)
+    }
+
+    private func sleepMenu(_ player: AudioPlayer) -> some View {
+        Menu {
+            if player.sleepTimer != nil {
+                Button("Turn off", systemImage: "moon.zzz") { player.setSleepTimer(nil) }
+            }
+            ForEach([5, 10, 15, 30, 45, 60], id: \.self) { minutes in
+                Button("\(minutes) minutes") { player.setSleepTimer(minutes: minutes) }
+            }
+            if !player.chapters.isEmpty {
+                Button("End of chapter") { player.setSleepTimer(.endOfChapter) }
+            }
+        } label: {
+            switch player.sleepTimer {
+            case .until(let date):
+                Label { Text(timerInterval: Date()...max(date, Date()), countsDown: true).monospacedDigit() } icon: { Image(systemName: "moon.fill") }
+            case .endOfChapter:
+                Label("Chapter end", systemImage: "moon.fill")
+            case nil:
+                Label("Sleep", systemImage: "moon")
+            }
+        }
+        .accessibilityLabel("Sleep timer")
+    }
+
+    private func chapterList(_ player: AudioPlayer) -> some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List(Array(player.chapters.enumerated()), id: \.offset) { i, chapter in
+                    Button {
+                        player.seek(to: chapter.startMs ?? 0)
+                        showChapters = false
+                    } label: {
+                        HStack {
+                            Text(chapter.title ?? "Chapter \(i + 1)")
+                                .fontWeight(i == player.currentChapterIndex ? .semibold : .regular)
+                                .padding(.leading, CGFloat(chapter.level ?? 0) * 14)
+                            Spacer()
+                            Text((chapter.startMs ?? 0).clockText).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(i == player.currentChapterIndex ? Color.accentColor.opacity(0.12) : nil)
+                    .id(i)
+                }
+                .onAppear { if let i = player.currentChapterIndex { proxy.scrollTo(i, anchor: .center) } }
+            }
+            .navigationTitle("Chapters")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showChapters = false } } }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 480)
+        #endif
+    }
+}

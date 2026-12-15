@@ -1,0 +1,444 @@
+import AVFoundation
+import Foundation
+import MediaPlayer
+import Observation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+/// Plays one audiobook: a list of tracks treated as one long timeline.
+/// Positions are milliseconds from the start of the whole book, the same
+/// number the server stores and the chapters use.
+@MainActor
+@Observable
+public final class AudioPlayer {
+    public struct Book: Equatable, Sendable {
+        public var work: Work
+        /// With `tracks` and `chapters`.
+        public var edition: Edition
+        public init(work: Work, edition: Edition) {
+            self.work = work
+            self.edition = edition
+        }
+    }
+
+    public enum SleepTimer: Equatable, Sendable {
+        case until(Date)
+        case endOfChapter
+    }
+
+    /// Where to play a track from: a downloaded file, or the server.
+    public typealias AssetSource = @MainActor (_ editionID: String, _ trackIndex: Int) -> AVURLAsset
+    /// Called with the position to save: on pause, on seek, at the end and every few seconds of play.
+    public typealias ProgressSink = @MainActor (_ editionID: String, _ locator: JSON, _ percent: Double, _ finished: Bool) -> Void
+
+    public private(set) var book: Book?
+    public private(set) var isPlaying = false
+    public private(set) var isWaiting = false
+    public private(set) var positionMs: Int64 = 0
+    public private(set) var sleepTimer: SleepTimer?
+    public private(set) var errorMessage: String?
+    public var rate: Float = UserDefaults.standard.object(forKey: "player.rate") as? Float ?? 1 {
+        didSet {
+            UserDefaults.standard.set(rate, forKey: "player.rate")
+            player.defaultRate = rate
+            if isPlaying { player.rate = rate }
+            updateNowPlaying()
+        }
+    }
+
+    public static let rates: [Float] = [0.75, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3]
+    public static let skipBackSeconds: Double = 15
+    public static let skipForwardSeconds: Double = 30
+
+    @ObservationIgnored public var assetSource: AssetSource?
+    @ObservationIgnored public var progressSink: ProgressSink?
+
+    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var tracks: [Track] = []
+    /// Start of each track on the book's timeline, plus the end of the last.
+    @ObservationIgnored private var offsets: [Int64] = [0]
+    @ObservationIgnored private var trackIndex = 0
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var notificationTokens: [NSObjectProtocol] = []
+    @ObservationIgnored private var lastSavedAt = Date.distantPast
+    @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var wantsToPlay = false
+    @ObservationIgnored private var remoteCommandsReady = false
+
+    public init() {
+        player.defaultRate = rate
+        player.automaticallyWaitsToMinimizeStalling = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        observations.append(player.observe(\.timeControlStatus) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor in self?.statusChanged(status) }
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated { self?.trackEnded(item) }
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let message = ((note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey]) as? Error)?.localizedDescription
+            MainActor.assumeIsolated { self?.playbackFailed(message) }
+        })
+        #if os(iOS)
+        notificationTokens.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init)
+            MainActor.assumeIsolated { self?.interrupted(type: type, shouldResume: options?.contains(.shouldResume) ?? false) }
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
+            // Headphones unplugged: stop rather than carry on through the speaker.
+            if reason == .oldDeviceUnavailable { MainActor.assumeIsolated { self?.pause() } }
+        })
+        #endif
+    }
+
+    // MARK: Timeline
+
+    public var durationMs: Int64 { offsets.last ?? 0 }
+
+    public var chapters: [Chapter] {
+        guard let book else { return [] }
+        let listed = (book.edition.chapters ?? []).filter { $0.startMs != nil }
+        if !listed.isEmpty { return listed }
+        // No chapter marks: the tracks stand in for chapters.
+        guard tracks.count > 1 else { return [] }
+        return tracks.enumerated().map { i, track in
+            Chapter(index: i, title: track.title ?? "Part \(i + 1)", level: 0, startMs: offsets[i], href: nil)
+        }
+    }
+
+    public var currentChapterIndex: Int? {
+        chapters.lastIndex { ($0.startMs ?? 0) <= positionMs }
+    }
+
+    public var currentChapter: Chapter? {
+        currentChapterIndex.map { chapters[$0] }
+    }
+
+    /// Start and end of the current chapter (or of the whole book without chapters).
+    public var chapterRange: ClosedRange<Int64> {
+        let list = chapters
+        guard let i = currentChapterIndex else { return 0...max(durationMs, 1) }
+        let start = list[i].startMs ?? 0
+        let end = i + 1 < list.count ? (list[i + 1].startMs ?? durationMs) : durationMs
+        return start...max(end, start + 1)
+    }
+
+    public var percent: Double {
+        durationMs > 0 ? min(1, max(0, Double(positionMs) / Double(durationMs))) : 0
+    }
+
+    // MARK: Loading
+
+    /// Loads a book at a position, replacing whatever was playing.
+    public func load(_ book: Book, at startMs: Int64, autoplay: Bool) {
+        if self.book != nil { saveProgress() }
+        errorMessage = nil
+        sleepTimer = nil
+        self.book = book
+        tracks = (book.edition.tracks ?? []).sorted { $0.index < $1.index }
+        if tracks.isEmpty {
+            tracks = [Track(index: 0, title: nil, size: book.edition.size, durationMs: book.edition.durationMs, mime: book.edition.mime)]
+        }
+        var running: Int64 = 0
+        offsets = [0]
+        for track in tracks {
+            running += max(0, track.durationMs ?? 0)
+            offsets.append(running)
+        }
+        artwork = nil
+        configureSession()
+        setUpRemoteCommands()
+        // Opening a finished book starts it again rather than at its last second.
+        let start = startMs >= durationMs - 1000 ? 0 : startMs
+        wantsToPlay = autoplay
+        move(to: start, thenPlay: autoplay)
+    }
+
+    public func close() {
+        guard book != nil else { return }
+        saveProgress()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        book = nil
+        wantsToPlay = false
+        sleepTimer = nil
+        positionMs = 0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    public func setArtwork(imageData: Data) {
+        #if canImport(UIKit)
+        guard let image = UIImage(data: imageData) else { return }
+        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        #elseif canImport(AppKit)
+        guard let image = NSImage(data: imageData) else { return }
+        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        #endif
+        updateNowPlaying()
+    }
+
+    private func trackIndex(for positionMs: Int64) -> Int {
+        let i = offsets.dropFirst().firstIndex { positionMs < $0 }.map { $0 - 1 } ?? tracks.count - 1
+        return min(max(i, 0), tracks.count - 1)
+    }
+
+    private func move(to targetMs: Int64, thenPlay: Bool) {
+        guard let book else { return }
+        let target = min(max(0, targetMs), max(0, durationMs - 1))
+        let index = trackIndex(for: target)
+        let local = CMTime(value: target - offsets[index], timescale: 1000)
+        if index != trackIndex || player.currentItem == nil {
+            trackIndex = index
+            guard let asset = assetSource?(book.edition.id, tracks[index].index) else { return }
+            let item = AVPlayerItem(asset: asset)
+            item.audioTimePitchAlgorithm = .timeDomain
+            player.replaceCurrentItem(with: item)
+        }
+        positionMs = target
+        player.seek(to: local, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.updateNowPlaying() }
+        }
+        if thenPlay { player.play() }
+        updateNowPlaying()
+    }
+
+    // MARK: Controls
+
+    public func play() {
+        guard book != nil else { return }
+        if positionMs >= durationMs - 1000 { move(to: 0, thenPlay: false) }
+        errorMessage = nil
+        wantsToPlay = true
+        configureSession()
+        player.play()
+    }
+
+    public func pause() {
+        wantsToPlay = false
+        player.pause()
+        saveProgress()
+    }
+
+    public func togglePlay() {
+        isPlaying || isWaiting ? pause() : play()
+    }
+
+    public func seek(to positionMs: Int64) {
+        move(to: positionMs, thenPlay: wantsToPlay)
+        saveProgress()
+    }
+
+    /// Moves to a position that came from another device: nothing to save.
+    public func seekWithoutSaving(to positionMs: Int64) {
+        move(to: positionMs, thenPlay: false)
+    }
+
+    public func skip(seconds: Double) {
+        seek(to: positionMs + Int64(seconds * 1000))
+    }
+
+    public func nextChapter() {
+        let list = chapters
+        guard let i = currentChapterIndex, i + 1 < list.count else { return }
+        seek(to: list[i + 1].startMs ?? positionMs)
+    }
+
+    /// Back to the start of this chapter, or to the previous one when
+    /// already within its first three seconds.
+    public func previousChapter() {
+        let list = chapters
+        guard let i = currentChapterIndex else { return seek(to: 0) }
+        let start = list[i].startMs ?? 0
+        if positionMs - start < 3000, i > 0 {
+            seek(to: list[i - 1].startMs ?? 0)
+        } else {
+            seek(to: start)
+        }
+    }
+
+    public func setSleepTimer(_ timer: SleepTimer?) {
+        sleepTimer = timer
+    }
+
+    public func setSleepTimer(minutes: Int) {
+        sleepTimer = .until(Date().addingTimeInterval(Double(minutes) * 60))
+    }
+
+    // MARK: Player events
+
+    private func tick() {
+        guard book != nil, let item = player.currentItem, item.status == .readyToPlay else { return }
+        let seconds = player.currentTime().seconds
+        guard seconds.isFinite else { return }
+        let before = positionMs
+        let chapterBefore = currentChapterIndex
+        positionMs = min(offsets[trackIndex] + Int64(seconds * 1000), max(durationMs, 1))
+
+        switch sleepTimer {
+        case .until(let date) where Date() >= date:
+            sleepTimer = nil
+            pause()
+        case .endOfChapter where isPlaying && chapterBefore != nil && currentChapterIndex != chapterBefore && positionMs > before:
+            sleepTimer = nil
+            pause()
+        default:
+            break
+        }
+        if isPlaying, Date().timeIntervalSince(lastSavedAt) >= 10 { saveProgress() }
+    }
+
+    private func statusChanged(_ status: AVPlayer.TimeControlStatus) {
+        isPlaying = status == .playing
+        isWaiting = status == .waitingToPlayAtSpecifiedRate
+        if let error = player.currentItem?.error { errorMessage = error.localizedDescription }
+        updateNowPlaying()
+    }
+
+    private func trackEnded(_ item: AVPlayerItem?) {
+        guard book != nil, item === player.currentItem else { return }
+        if trackIndex + 1 < tracks.count {
+            if sleepTimer == .endOfChapter, (book?.edition.chapters ?? []).isEmpty {
+                // Tracks are the chapters here: stop at the boundary.
+                sleepTimer = nil
+                wantsToPlay = false
+                move(to: offsets[trackIndex + 1], thenPlay: false)
+                saveProgress()
+            } else {
+                move(to: offsets[trackIndex + 1], thenPlay: wantsToPlay)
+            }
+        } else {
+            wantsToPlay = false
+            positionMs = durationMs
+            saveProgress(finished: true)
+            updateNowPlaying()
+        }
+    }
+
+    private func playbackFailed(_ message: String?) {
+        wantsToPlay = false
+        errorMessage = message ?? "Playback stopped unexpectedly."
+        saveProgress()
+    }
+
+    #if os(iOS)
+    private func interrupted(type: AVAudioSession.InterruptionType?, shouldResume: Bool) {
+        switch type {
+        case .began:
+            let resume = wantsToPlay
+            pause()
+            wantsToPlay = resume
+        case .ended:
+            if wantsToPlay, shouldResume { play() } else { wantsToPlay = false }
+        default:
+            break
+        }
+    }
+    #endif
+
+    // MARK: Saving
+
+    private func saveProgress(finished: Bool = false) {
+        guard let book, durationMs > 0 else { return }
+        lastSavedAt = Date()
+        let local = positionMs - offsets[trackIndex]
+        let locator = AudioLocator.make(positionMs: positionMs, track: tracks[trackIndex].index, trackPositionMs: max(0, local))
+        progressSink?(book.edition.id, locator, percent, finished || positionMs >= durationMs - 1000)
+    }
+
+    // MARK: System integration
+
+    private func configureSession() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+        try? session.setActive(true)
+        #endif
+    }
+
+    private func setUpRemoteCommands() {
+        guard !remoteCommandsReady else { return }
+        remoteCommandsReady = true
+        let center = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (MPRemoteCommandEvent) -> Void) {
+            command.isEnabled = true
+            command.addTarget { [weak self] event in
+                guard self != nil else { return .commandFailed }
+                Task { @MainActor in action(event) }
+                return .success
+            }
+        }
+        on(center.playCommand) { [weak self] _ in self?.play() }
+        on(center.pauseCommand) { [weak self] _ in self?.pause() }
+        on(center.togglePlayPauseCommand) { [weak self] _ in self?.togglePlay() }
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: Self.skipBackSeconds)]
+        on(center.skipBackwardCommand) { [weak self] _ in self?.skip(seconds: -Self.skipBackSeconds) }
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: Self.skipForwardSeconds)]
+        on(center.skipForwardCommand) { [weak self] _ in self?.skip(seconds: Self.skipForwardSeconds) }
+        on(center.changePlaybackPositionCommand) { [weak self] event in
+            guard let self, let event = event as? MPChangePlaybackPositionCommandEvent else { return }
+            // The lock screen scrubs within the current chapter.
+            self.seek(to: self.chapterRange.lowerBound + Int64(event.positionTime * 1000))
+        }
+        // Steering-wheel and headphone "next/previous" are more use as 30 and 15 second skips.
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+    }
+
+    private func updateNowPlaying() {
+        guard let book else { return }
+        let range = chapterRange
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: currentChapter?.title ?? book.work.title,
+            MPMediaItemPropertyAlbumTitle: book.work.title,
+            MPMediaItemPropertyArtist: book.work.authorLine,
+            MPMediaItemPropertyPlaybackDuration: Double(range.upperBound - range.lowerBound) / 1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(max(0, positionMs - range.lowerBound)) / 1000,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #if os(macOS)
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        #endif
+    }
+}
+
+public extension Int64 {
+    /// 3723000 -> "1:02:03"; 83000 -> "1:23".
+    var clockText: String {
+        let total = Swift.max(0, self / 1000)
+        let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// 39600000 -> "11 hr"; 5400000 -> "1 hr 30 min".
+    var durationText: String {
+        let minutes = Swift.max(0, self / 60000)
+        let (h, m) = (minutes / 60, minutes % 60)
+        if h == 0 { return "\(m) min" }
+        return m == 0 ? "\(h) hr" : "\(h) hr \(m) min"
+    }
+}

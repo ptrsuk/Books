@@ -1,0 +1,208 @@
+import Foundation
+import Testing
+@testable import BooksCore
+
+// End-to-end tests against a running books-server. They are skipped unless
+// these are set:
+//   BOOKS_TEST_SERVER=http://localhost:8080 BOOKS_TEST_USER=... BOOKS_TEST_PASSWORD=... swift test
+// The server's library needs at least one EPUB and one audiobook.
+
+private let env = ProcessInfo.processInfo.environment
+private let liveServer: URL? = env["BOOKS_TEST_SERVER"].flatMap(URL.init(string:))
+
+/// One signed-in app install: its own token, database and download folder.
+private final class TestDevice {
+    let api: APIClient
+    let db: AppDatabase
+    let sync: SyncEngine
+    let files: LibraryFiles
+    let downloads: DownloadManager
+    let deviceID: String
+
+    init(name: String) async throws {
+        let tokens = InMemoryTokenStore()
+        api = APIClient(baseURL: liveServer!, tokens: tokens)
+        let login = try await api.login(username: env["BOOKS_TEST_USER"], password: env["BOOKS_TEST_PASSWORD"],
+                                        deviceName: name, platform: "test")
+        tokens.write(login.token)
+        deviceID = login.deviceID
+        db = try AppDatabase(path: nil)
+        sync = SyncEngine(api: api, db: db, deviceID: deviceID)
+        files = LibraryFiles(root: FileManager.default.temporaryDirectory.appendingPathComponent("books-test-\(UUID().uuidString)"))
+        downloads = DownloadManager(api: api, db: db, files: files, background: false)
+    }
+
+    func waitForDownload(_ editionID: String, seconds: Double = 60) async throws -> DownloadSummary {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if let summary = try db.download(editionID: editionID), summary.isComplete || summary.hasFailed { return summary }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw APIError.unexpected("download timed out")
+    }
+
+    func signOut() async {
+        try? await api.logout()
+        try? FileManager.default.removeItem(at: files.root)
+    }
+}
+
+@Suite(.enabled(if: liveServer != nil), .serialized)
+struct LiveServerTests {
+    @Test func signsInAndListsTheLibrary() async throws {
+        let info = try await APIClient(baseURL: liveServer!, tokens: InMemoryTokenStore()).info()
+        #expect(info.apiVersion == 1)
+        let device = try await TestDevice(name: "test-library")
+        let works = try await device.api.works()
+        #expect(works.total == works.works.count)
+        #expect(works.works.contains { $0.edition(.epub) != nil })
+        #expect(works.works.contains { $0.edition(.audio) != nil })
+        try device.db.replaceWorks(works.works, libraryVersion: works.libraryVersion)
+        #expect(try device.db.works().map(\.id).sorted() == works.works.map(\.id).sorted())
+        #expect(try device.db.int(.libraryVersion) == works.libraryVersion)
+
+        let devices = try await device.api.devices()
+        #expect(devices.contains { $0.id == device.deviceID && $0.current })
+        await device.signOut()
+
+        // The token is revoked after signing out.
+        await #expect(throws: APIError.self) { try await device.api.works() }
+    }
+
+    @Test func wrongPasswordIsReportedPlainly() async throws {
+        let api = APIClient(baseURL: liveServer!, tokens: InMemoryTokenStore())
+        do {
+            _ = try await api.login(username: env["BOOKS_TEST_USER"], password: "definitely-wrong", deviceName: "x", platform: "test")
+            Issue.record("expected a refusal")
+        } catch let error as APIError {
+            guard case .server(401, "bad_credentials", _) = error else { Issue.record("got \(error)"); return }
+            #expect(!error.isUnauthorized)
+        }
+    }
+
+    @Test func downloadsABookAndEveryTrackOfAnAudiobook() async throws {
+        let device = try await TestDevice(name: "test-downloads")
+        let works = try await device.api.works().works
+
+        let epub = try #require(works.compactMap { $0.edition(.epub) }.first)
+        try await device.downloads.start(try await device.api.edition(id: epub.id))
+        let book = try await device.waitForDownload(epub.id)
+        #expect(book.isComplete, "\(book.firstError ?? "")")
+        let bookFile = try #require(device.downloads.localFile(editionID: epub.id))
+        #expect(bookFile.pathExtension == "epub")
+        #expect(try Data(contentsOf: bookFile).count == Int(epub.size ?? -1))
+        #expect(try Data(contentsOf: bookFile).prefix(2) == Data("PK".utf8))
+
+        // The audiobook with the most tracks: one file per track.
+        var details: [Edition] = []
+        for edition in works.compactMap({ $0.edition(.audio) }) { details.append(try await device.api.edition(id: edition.id)) }
+        let audio = try #require(details.max { ($0.tracks?.count ?? 0) < ($1.tracks?.count ?? 0) })
+        let tracks = try #require(audio.tracks)
+        #expect(!tracks.isEmpty)
+        try await device.downloads.start(audio)
+        let summary = try await device.waitForDownload(audio.id)
+        #expect(summary.isComplete, "\(summary.firstError ?? "")")
+        #expect(summary.parts.count == tracks.count)
+        for track in tracks {
+            let file = try #require(device.downloads.localFile(editionID: audio.id, part: track.index))
+            let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value
+            #expect(size == track.size)
+        }
+        #expect(summary.bytesDone == tracks.reduce(0) { $0 + ($1.size ?? 0) })
+
+        // Starting again changes nothing; removing deletes the files.
+        try await device.downloads.start(audio)
+        #expect(try device.db.download(editionID: audio.id)?.isComplete == true)
+        try await device.downloads.remove(editionID: audio.id)
+        #expect(device.downloads.localFile(editionID: audio.id, part: tracks[0].index) == nil)
+        #expect(!FileManager.default.fileExists(atPath: device.files.folder(editionID: audio.id).path))
+        await device.signOut()
+    }
+
+    @Test func aPositionFollowsFromOneDeviceToAnother() async throws {
+        let phone = try await TestDevice(name: "test-phone")
+        let pad = try await TestDevice(name: "test-pad")
+        let edition = try #require(try await phone.api.works().works.compactMap { $0.edition(.epub) }.first)
+
+        // Both start level with the server.
+        await phone.sync.syncNow()
+        await pad.sync.syncNow()
+
+        // The phone reads on; a Readium-style locator must arrive untouched.
+        let locator = try #require(JSON(text: #"{"href":"OEBPS/ch3.xhtml","type":"application/xhtml+xml","locations":{"progression":0.4,"totalProgression":0.21,"position":17},"text":{"highlight":"snake_case stays"}}"#))
+        let written = try phone.db.recordLocalProgress(editionID: edition.id, locator: locator, percent: 0.21, finished: false, deviceID: phone.deviceID)
+        await phone.sync.syncNow()
+        #expect(try phone.db.dirtyProgress().isEmpty)
+
+        var events = pad.sync.events.makeAsyncIterator()
+        await pad.sync.syncNow()
+        let onPad = try #require(try pad.db.progress(editionID: edition.id))
+        #expect(onPad.locator == locator)
+        #expect(onPad.percent == 0.21)
+        #expect(onPad.updatedAt == written.updatedAt)
+        #expect(onPad.deviceID == phone.deviceID)
+        var sawRemote = false
+        var finished = 0 // the stream still holds the first sync's end
+        while finished < 2, let event = await events.next() {
+            if case .remoteProgress(let row) = event { sawRemote = row.editionID == edition.id }
+            if case .finished = event { finished += 1 }
+        }
+        #expect(sawRemote)
+
+        // The pad was offline with an older position: the server keeps the
+        // phone's, and the pad adopts it.
+        let older = Date(millis: written.updatedAt - 60_000)
+        try await pad.db.writer.write { db in try db.execute(sql: "DELETE FROM progress") }
+        try pad.db.recordLocalProgress(editionID: edition.id, locator: .object(["href": .string("OEBPS/ch1.xhtml")]), percent: 0.05, finished: false, deviceID: pad.deviceID, now: older)
+        await pad.sync.syncNow()
+        #expect(try pad.db.progress(editionID: edition.id)?.percent == 0.21)
+        #expect(try pad.db.dirtyProgress().isEmpty)
+
+        // A newer position from the pad wins and reaches the phone.
+        try pad.db.recordLocalProgress(editionID: edition.id, locator: locator, percent: 0.5, finished: false, deviceID: pad.deviceID)
+        await pad.sync.syncNow()
+        await phone.sync.syncNow()
+        #expect(try phone.db.progress(editionID: edition.id)?.percent == 0.5)
+        #expect(try phone.db.int(.syncSeq) == pad.db.int(.syncSeq))
+
+        await phone.signOut()
+        await pad.signOut()
+    }
+
+    @Test func theLiveSocketNudgesTheOtherDevice() async throws {
+        let phone = try await TestDevice(name: "test-live-phone")
+        let pad = try await TestDevice(name: "test-live-pad")
+        let edition = try #require(try await phone.api.works().works.compactMap { $0.edition(.audio) }.first)
+        await pad.sync.syncNow()
+        await pad.sync.startLive()
+        try await Task.sleep(nanoseconds: 1_000_000_000) // let the socket connect
+
+        let locator = AudioLocator.make(positionMs: 123_456, track: 0, trackPositionMs: 123_456)
+        try phone.db.recordLocalProgress(editionID: edition.id, locator: locator, percent: 0.3, finished: false, deviceID: phone.deviceID)
+        await phone.sync.syncNow()
+
+        // No pull is asked for here: the pad hears about it over the socket.
+        var arrived: ProgressRow?
+        for _ in 0..<50 {
+            if let row = try pad.db.progress(editionID: edition.id), row.deviceID == phone.deviceID { arrived = row; break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        #expect(arrived.flatMap { AudioLocator.positionMs($0.locator) } == 123_456)
+        await pad.sync.stopLive()
+        await phone.signOut()
+        await pad.signOut()
+    }
+
+    @Test func aRevokedTokenIsReportedAsSignedOut() async throws {
+        let device = try await TestDevice(name: "test-revoked")
+        try await device.api.logout()
+        var events = device.sync.events.makeAsyncIterator()
+        await device.sync.syncNow()
+        var sawUnauthorized = false
+        while let event = await events.next() {
+            if case .unauthorized = event { sawUnauthorized = true }
+            if case .finished = event { break }
+        }
+        #expect(sawUnauthorized)
+    }
+}

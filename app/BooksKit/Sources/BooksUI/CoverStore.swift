@@ -1,0 +1,106 @@
+import BooksCore
+import Foundation
+import SwiftUI
+
+/// Covers, fetched once with the device token and kept on disk so the
+/// library looks the same offline.
+@MainActor
+final class CoverStore {
+    private let api: APIClient
+    private let folder: URL
+    private let memory = NSCache<NSString, PlatformImage>()
+    private var inFlight: [String: Task<Data?, Never>] = [:]
+
+    init(api: APIClient, folder: URL) {
+        self.api = api
+        self.folder = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        memory.countLimit = 300
+    }
+
+    private func file(_ workID: String, thumb: Bool) -> URL {
+        folder.appendingPathComponent("\(workID)\(thumb ? "-thumb" : "").jpg")
+    }
+
+    func cached(workID: String, thumb: Bool) -> PlatformImage? {
+        memory.object(forKey: "\(workID)|\(thumb)" as NSString)
+    }
+
+    func data(workID: String, thumb: Bool) async -> Data? {
+        let key = "\(workID)|\(thumb)"
+        let url = file(workID, thumb: thumb)
+        if let data = try? Data(contentsOf: url) { return data }
+        if let task = inFlight[key] { return await task.value }
+        let api = self.api
+        let task = Task<Data?, Never> {
+            guard let data = try? await api.cover(workID: workID, thumb: thumb) else { return nil }
+            try? data.write(to: url, options: .atomic)
+            return data
+        }
+        inFlight[key] = task
+        let data = await task.value
+        inFlight[key] = nil
+        return data
+    }
+
+    func image(workID: String, thumb: Bool) async -> PlatformImage? {
+        if let hit = cached(workID: workID, thumb: thumb) { return hit }
+        guard let data = await data(workID: workID, thumb: thumb), let image = PlatformImage(data: data) else { return nil }
+        memory.setObject(image, forKey: "\(workID)|\(thumb)" as NSString)
+        return image
+    }
+
+    /// After a rescan a cover may have changed: forget the copies.
+    func forgetAll() {
+        memory.removeAllObjects()
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+}
+
+/// A book cover, with a tinted title card while it loads or when there is none.
+struct CoverView: View {
+    @Environment(AppModel.self) private var model
+    let work: Work
+    var thumb = true
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                placeholder
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: thumb ? 8 : 14, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: thumb ? 4 : 12, y: thumb ? 2 : 6)
+        .task(id: work.id) {
+            image = model.covers?.cached(workID: work.id, thumb: thumb)
+            if image == nil, work.coverEditionID != nil {
+                image = await model.covers?.image(workID: work.id, thumb: thumb)
+            }
+        }
+        .accessibilityLabel(Text("Cover of \(work.title)"))
+    }
+
+    private var placeholder: some View {
+        let hue = Double(abs(work.id.hashValue % 360)) / 360
+        return Rectangle()
+            .fill(LinearGradient(colors: [Color(hue: hue, saturation: 0.35, brightness: 0.55),
+                                          Color(hue: hue, saturation: 0.45, brightness: 0.35)],
+                                 startPoint: .top, endPoint: .bottom))
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(work.title).font(.system(thumb ? .caption : .title3, design: .serif).weight(.semibold))
+                    Text(work.authorLine).font(thumb ? .caption2 : .subheadline).opacity(0.8)
+                }
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .padding(thumb ? 8 : 16)
+            }
+    }
+}

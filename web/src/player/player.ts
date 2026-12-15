@@ -157,8 +157,29 @@ function releaseSource(source: string) {
   if (source.startsWith("blob:")) URL.revokeObjectURL(source);
 }
 
+let loading: { editionId: string; done: Promise<void> } | null = null;
+
 /** Loads an audiobook and gets ready at the saved position. */
-export async function loadAudiobook(editionId: string, autoplay = false): Promise<void> {
+export function loadAudiobook(editionId: string, autoplay = false): Promise<void> {
+  // Two callers asking for the same book share one load.
+  if (loading?.editionId === editionId) return loading.done;
+  const done = load(editionId, autoplay).finally(() => {
+    if (loading?.done === done) loading = null;
+  });
+  loading = { editionId, done };
+  return done;
+}
+
+/** Opens an audiobook at a given time and plays, as when switching from reading. */
+export async function listenFrom(editionId: string, positionMs: number): Promise<void> {
+  await loadAudiobook(editionId);
+  const current = state.get();
+  if (current.edition?.id !== editionId || current.status !== "ready") return;
+  seek(positionMs);
+  play();
+}
+
+async function load(editionId: string, autoplay: boolean): Promise<void> {
   if (state.get().edition?.id === editionId && state.get().status !== "error") {
     if (autoplay) play();
     return;

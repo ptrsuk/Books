@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { isMap, toAudio, toBook, type AlignmentMap } from "./map";
+
+const map: AlignmentMap = {
+  version: 1,
+  resources: [
+    { href: "front.xhtml", chars: 1000 },
+    { href: "ch1.xhtml", chars: 10000 },
+    { href: "ch2.xhtml", chars: 20000 },
+    { href: "notes.xhtml", chars: 50000 },
+  ],
+  points: [
+    [1, 0, 30_000],
+    [1, 500, 60_000],
+    [1, 9000, 600_000],
+    [2, 200, 700_000],
+    [2, 10000, 1_300_000],
+  ],
+};
+
+describe("alignment map", () => {
+  it("finds the audio for a place in the book", () => {
+    expect(toAudio(map, "ch1.xhtml", 0)).toBe(30_000);
+    expect(toAudio(map, "ch1.xhtml", 0.06)).toBe(60_000);
+    expect(toAudio(map, "ch1.xhtml", 0.95)).toBe(600_000);
+    expect(toAudio(map, "ch2.xhtml", 0.5)).toBe(1_300_000);
+    // A stretch that was not matched still starts from the last sentence that was.
+    expect(toAudio(map, "ch1.xhtml", 0.6)).toBe(60_000);
+  });
+
+  it("uses the sentence just ahead at the top of a chapter", () => {
+    expect(toAudio(map, "ch2.xhtml", 0)).toBe(700_000);
+  });
+
+  it("refuses where the book has no audio nearby", () => {
+    expect(toAudio(map, "front.xhtml", 0.5)).toBeNull();
+    expect(toAudio(map, "notes.xhtml", 0.5)).toBeNull();
+    expect(toAudio(map, "missing.xhtml", 0)).toBeNull();
+  });
+
+  it("finds the place in the book for a time", () => {
+    expect(toBook(map, 61_000)).toEqual({ href: "ch1.xhtml", progression: 0.05 });
+    expect(toBook(map, 700_000)).toEqual({ href: "ch2.xhtml", progression: 0.01 });
+    expect(toBook(map, 10_000)).toEqual({ href: "ch1.xhtml", progression: 0 });
+  });
+
+  it("refuses where the audio has no text nearby", () => {
+    expect(toBook(map, 300_000)).toBeNull();
+    expect(toBook(map, 2_000_000)).toBeNull();
+    expect(toBook({ ...map, points: [[1, 0, 500_000]] }, 0)).toBeNull();
+  });
+
+  it("recognises a usable map", () => {
+    expect(isMap(map)).toBe(true);
+    expect(isMap({ resources: [], points: [[1, 2]] })).toBe(false);
+    expect(isMap(null)).toBe(false);
+  });
+});

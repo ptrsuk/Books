@@ -105,6 +105,13 @@ To try a build the way it is deployed, run the server with
   accept fonts from blob addresses, so a bundled font is fetched by the app
   and handed to the page as a blob when it is chosen.
 
+- **Reading and listening.** When the server holds an alignment map for a
+  book and its audiobook (`docs/alignment.md`), the reader shows "Listen from
+  here" and the player "Read from here". The map is fetched once and looked
+  up in the page (`src/align/`), by the same rule as the server's
+  `position` lookup. Where one form has no counterpart, such as front matter
+  or credits, it says so and stays put.
+
 ## Not here yet
 
 Search in PDFs. A downloaded book is not refreshed if its file changes on the

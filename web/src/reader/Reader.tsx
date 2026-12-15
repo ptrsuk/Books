@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import type { Edition, ProgressRow, Work } from "../api/types";
+import { takeHandover } from "../align";
 import { cachedWorks, findEdition } from "../library/data";
 import { getOffline } from "../offline";
 import { goBack } from "../router";
@@ -50,7 +51,18 @@ export default function Reader({ editionId }: { editionId: string }) {
         await pulled;
         book = openEpub(bytes);
         if (abort.signal.aborted) return book.close();
-        setLoaded({ kind: "epub", work, edition, book, start: sync.get(editionId) });
+        // Coming from the audiobook: open where the listener was.
+        const from = takeHandover(editionId);
+        const start: ProgressRow | undefined = from
+          ? {
+              edition_id: editionId,
+              locator: { href: from.href, type: "application/xhtml+xml", locations: { progression: from.progression } },
+              percent: 0,
+              finished: false,
+              updated_at: Date.now(),
+            }
+          : sync.get(editionId);
+        setLoaded({ kind: "epub", work, edition, book, start });
       } catch (problem) {
         if (abort.signal.aborted) return;
         setError(

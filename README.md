@@ -23,16 +23,11 @@ behind a reverse proxy on the internet.
 # 1. Point the two volume paths in docker-compose.yml at your library and
 #    at a folder for the server's data, then:
 docker compose up -d
-
-# 2. Create the administrator (first run only):
-curl -X POST http://localhost:8080/api/setup \
-  -H 'content-type: application/json' \
-  -d '{"username": "me", "password": "a long password"}'
 ```
 
 Then open `http://<your-server>:8080` in a browser, or point an app at it, and
 sign in. On a fresh server the web reader offers to create the administrator
-itself, so step 2 is optional.
+itself. The admin page for users, devices and scans is at `/admin/`.
 
 ## Documentation
 

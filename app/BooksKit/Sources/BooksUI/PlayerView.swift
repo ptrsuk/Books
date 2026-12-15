@@ -134,6 +134,7 @@ struct PlayerView: View {
                         } label: {
                             Image(systemName: "ellipsis")
                         }
+                        .accessibilityLabel("More")
                     }
                 }
                 .sheet(isPresented: $showChapters) { chapterList(player) }

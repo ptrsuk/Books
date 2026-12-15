@@ -809,6 +809,8 @@ public enum ReaderDebug {
         return c.addPDFHighlight(found, color: HighlightColor.named(color), note: note) != nil
     }
     public static var highlightCount: Int { current?.highlights.count ?? -1 }
+    /// Removes every highlight in the open book, so repeated self-test runs do not pile them up.
+    public static func removeHighlights() { if let c = current { for row in c.highlights { c.remove(row) } } }
     public static func drawTestStroke(page: Int) -> Bool { current?.ink?.drawTestStroke(page: page) ?? false }
     public static var pagesWithInk: Int { current?.ink?.pagesWithInk ?? -1 }
     public static func setDrawing(_ on: Bool) { current?.isDrawing = on }

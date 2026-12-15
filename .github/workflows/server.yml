@@ -25,8 +25,11 @@ on:
       - "web/**"
       - ".github/workflows/server.yml"
 
+# The workflow name is part of the group because the release workflow calls
+# this one: there it reads "Release", so a rehearsal on main does not queue
+# behind, or get cancelled by, the ordinary build of main.
 concurrency:
-  group: server-${{ github.ref }}
+  group: server-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

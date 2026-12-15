@@ -3,6 +3,8 @@ import { ApiError } from "../api/client";
 import type { Device, ScanStatus } from "../api/types";
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
 import { goBack } from "../router";
+import { formatSize } from "../library/data";
+import { closeOffline, getOffline, useKept } from "../offline";
 import { getApi, signOut, useSession } from "../session";
 import { BackIcon } from "../ui/icons";
 import { showToast } from "../ui/toasts";
@@ -71,7 +73,19 @@ export function Settings() {
                   {session.user.is_admin ? " · Administrator" : ""}
                 </small>
               </div>
-              <button className="button small danger" onClick={() => void signOut()}>
+              <button
+                className="button small danger"
+                onClick={() => {
+                  // Books kept here belong to this account: they go with it.
+                  void getOffline()
+                    .removeAll()
+                    .catch(() => {})
+                    .then(() => {
+                      closeOffline();
+                      return signOut();
+                    });
+                }}
+              >
                 Sign out
               </button>
             </div>
@@ -85,6 +99,8 @@ export function Settings() {
               <PasswordForm />
             </div>
           </section>
+
+          <Downloads />
 
           <section className="card">
             <h3>Signed-in devices</h3>
@@ -227,5 +243,32 @@ function PasswordForm() {
         </button>
       </div>
     </form>
+  );
+}
+
+/** What is kept on this device for reading with no connection. */
+function Downloads() {
+  const kept = Object.values(useKept());
+  const bytes = kept.reduce((sum, each) => sum + each.bytes, 0);
+  return (
+    <section className="card">
+      <h3>Downloads</h3>
+      <div className="row">
+        <div className="label">
+          {kept.length === 0
+            ? "Nothing downloaded"
+            : `${kept.length} ${kept.length === 1 ? "title" : "titles"} · ${formatSize(bytes)}`}
+          <small>
+            Download a book or audiobook from its page in the library to open it without a connection. Your place and
+            highlights sync when you are back online.
+          </small>
+        </div>
+        {kept.length > 0 && (
+          <button className="button small danger" onClick={() => void getOffline().removeAll()}>
+            Remove all
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

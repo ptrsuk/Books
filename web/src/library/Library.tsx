@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import type { EditionKind, Work } from "../api/types";
+import { useKept } from "../offline";
 import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress } from "../sync";
@@ -8,7 +9,7 @@ import { Cover } from "./Cover";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
 import { openEdition, WorkSheet } from "./WorkSheet";
 
-type Filter = "all" | "read" | "audio";
+type Filter = "all" | "read" | "audio" | "kept";
 type Sort = "title" | "author" | "added" | "recent";
 
 const view = persistentStore<{ filter: Filter; sort: Sort }>("books.library.view", {
@@ -20,10 +21,12 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "read", label: "Books" },
   { value: "audio", label: "Audiobooks" },
+  { value: "kept", label: "Downloaded" },
 ];
 
-function matches(work: Work, filter: Filter): boolean {
+function matches(work: Work, filter: Filter, kept: Record<string, unknown>): boolean {
   if (filter === "all") return true;
+  if (filter === "kept") return work.editions.some((edition) => edition.id in kept);
   const wanted: EditionKind[] = filter === "audio" ? ["audio"] : ["epub", "pdf"];
   return work.editions.some((edition) => wanted.includes(edition.kind));
 }
@@ -37,9 +40,10 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.trim().toLowerCase());
 
+  const kept = useKept();
   const shown = useMemo(() => {
     const list = library.works.filter((work) => {
-      if (!matches(work, filter)) return false;
+      if (!matches(work, filter, kept)) return false;
       if (!search) return true;
       return [work.title, work.series ?? "", ...work.authors].some((text) =>
         text.toLowerCase().includes(search),
@@ -54,7 +58,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         a.sort_title.localeCompare(b.sort_title),
     };
     return list.sort(by[sort]);
-  }, [library.works, filter, sort, search, progress]);
+  }, [library.works, filter, sort, search, progress, kept]);
 
   // What is under way, most recent first.
   const continuing = useMemo(() => {
@@ -177,7 +181,12 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   onClick={() => navigate({ name: "work", workId: work.id })}
                   aria-label={`${work.title}${work.authors.length ? `, by ${work.authors.join(", ")}` : ""}, ${work.editions.map((e) => kindLabel[e.kind]).join(" and ")}`}
                 >
-                  <Cover work={work} badges progress={row?.finished ? 1 : row?.percent} />
+                  <Cover
+                    work={work}
+                    badges
+                    kept={work.editions.some((edition) => edition.id in kept)}
+                    progress={row?.finished ? 1 : row?.percent}
+                  />
                   <span className="caption">
                     <span className="title">{work.title}</span>
                     <span className="author">{work.authors.join(", ")}</span>

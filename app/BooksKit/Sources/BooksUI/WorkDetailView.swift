@@ -51,6 +51,7 @@ struct WorkDetailView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
+            .background { AmbientBackdrop(work: work) }
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -141,7 +142,7 @@ struct EditionCard: View {
             }
         }
         .padding()
-        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
     @ViewBuilder
@@ -156,7 +157,7 @@ struct EditionCard: View {
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
-        case .epub:
+        default:
             Button {
                 model.openBook(work, edition)
             } label: {
@@ -165,9 +166,6 @@ struct EditionCard: View {
             .buttonStyle(.glassProminent)
             .controlSize(.large)
             .disabled(download?.isComplete != true)
-        default:
-            Text("PDF reading comes in a later version.")
-                .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -231,7 +229,7 @@ struct DownloadButton: View {
                     }
                     .accessibilityLabel("Cancel download")
                 }
-            } else if edition.kind != .pdf {
+            } else {
                 Button { model.startDownload(edition) } label: {
                     Label("Download", systemImage: "arrow.down.circle")
                 }

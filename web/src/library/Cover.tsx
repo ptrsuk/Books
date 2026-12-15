@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Work } from "../api/types";
 import { getApi } from "../session";
-import { BookIcon, HeadphonesIcon } from "../ui/icons";
+import { BookIcon, HeadphonesIcon, DownloadedIcon } from "../ui/icons";
 
 const GRADIENTS = [
   ["#ff9f0a", "#ff375f"],
@@ -27,11 +27,13 @@ interface Props {
   /** 0 to 1: draws a progress line along the bottom edge. */
   progress?: number;
   badges?: boolean;
+  /** True when an edition is kept on this device. */
+  kept?: boolean;
   square?: boolean;
 }
 
 /** A work's cover, or a drawn one carrying its title when it has none. */
-export function Cover({ work, large, progress, badges, square }: Props) {
+export function Cover({ work, large, progress, badges, kept, square }: Props) {
   const [failed, setFailed] = useState(false);
   const url = failed ? null : getApi().coverUrl(work, !large);
   const [from, to] = GRADIENTS[hash(work.id) % GRADIENTS.length]!;
@@ -50,6 +52,11 @@ export function Cover({ work, large, progress, badges, square }: Props) {
       )}
       {badges && (
         <span className="badges">
+          {kept && (
+            <span className="badge" title="Downloaded">
+              <DownloadedIcon />
+            </span>
+          )}
           {(kinds.has("epub") || kinds.has("pdf")) && kinds.has("audio") && (
             <span className="badge" title="Book">
               <BookIcon />

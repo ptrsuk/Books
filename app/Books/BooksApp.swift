@@ -17,6 +17,7 @@ struct BooksApp: App {
                 .task { if SelfTest.isActive { await SelfTest.run(model) } }
                 #endif
         }
+        .commands { BooksCommands(model: model) }
     }
 }
 

@@ -955,3 +955,31 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Keeping an edition on this device. */
+.edition .keep {
+  flex: none;
+  color: var(--text-2);
+}
+.edition .icon-button.keep {
+  width: 36px;
+  height: 36px;
+}
+.edition .icon-button.keep svg {
+  width: 19px;
+  height: 19px;
+}
+.edition .keep[aria-pressed="true"] {
+  color: var(--accent);
+}
+.edition .button.keep {
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+.edition {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.edition .what {
+  flex-basis: 150px;
+}

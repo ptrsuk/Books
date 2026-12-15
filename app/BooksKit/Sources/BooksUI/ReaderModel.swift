@@ -2,6 +2,7 @@
 import BooksCore
 import Foundation
 import Observation
+import PDFKit
 import ReadiumNavigator
 import ReadiumShared
 import ReadiumStreamer
@@ -12,7 +13,7 @@ import UIKit
 
 /// The colours a highlight can have. The name is what syncs.
 enum HighlightColor: String, CaseIterable, Identifiable {
-    case yellow, green, blue, pink
+    case yellow, green, blue, pink, purple
     var id: String { rawValue }
     var uiColor: UIColor {
         switch self {
@@ -20,6 +21,7 @@ enum HighlightColor: String, CaseIterable, Identifiable {
         case .green: return UIColor(red: 0.35, green: 0.80, blue: 0.42, alpha: 1)
         case .blue: return UIColor(red: 0.33, green: 0.65, blue: 0.98, alpha: 1)
         case .pink: return UIColor(red: 0.98, green: 0.45, blue: 0.65, alpha: 1)
+        case .purple: return UIColor(red: 0.69, green: 0.50, blue: 0.95, alpha: 1)
         }
     }
     static func named(_ name: String?) -> HighlightColor { name.flatMap(HighlightColor.init(rawValue:)) ?? .yellow }
@@ -74,7 +76,7 @@ struct ContentsEntry: Identifiable {
 
 @MainActor
 @Observable
-final class ReaderModel: NSObject, EPUBNavigatorDelegate {
+final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     enum State: Equatable {
         case opening
         case ready
@@ -82,7 +84,26 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     }
 
     private(set) var state: State = .opening
-    private(set) var navigator: EPUBNavigatorViewController?
+    private(set) var epub: EPUBNavigatorViewController?
+    private(set) var pdf: PDFNavigatorViewController?
+    /// Whichever page view is showing the book.
+    var navigator: (any UIViewController & VisualNavigator)? { epub ?? pdf }
+    /// A PDF has fixed pages: no typefaces to choose and no highlights yet.
+    var isPDF: Bool { pdf != nil }
+    /// Drawing on PDF pages; nil for EPUBs.
+    @ObservationIgnored private(set) var ink: InkController?
+    /// While on, touches on a PDF page draw instead of turning pages.
+    var isDrawing = false {
+        didSet {
+            ink?.isDrawing = isDrawing
+            if isDrawing {
+                userTouchedControls = true
+                showControls = true
+            }
+        }
+    }
+    @ObservationIgnored private var inkTask: Task<Void, Never>?
+    @ObservationIgnored private let saveInk: (Int, Data?) -> Void
     private(set) var host: ReaderHostController?
     /// Bookmarks, highlights and notes of this book, oldest first.
     private(set) var annotations: [AnnotationRow] = []
@@ -127,7 +148,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     /// - Parameter saveAnnotation: stores a bookmark, highlight or note and queues it for sync.
     init(editionID: String, file: URL, db: AppDatabase? = nil,
          save: @escaping (JSON, Double, Bool) -> Void,
-         saveAnnotation: @escaping (AnnotationRow) -> AnnotationRow? = { _ in nil }) {
+         saveAnnotation: @escaping (AnnotationRow) -> AnnotationRow? = { _ in nil },
+         saveInk: @escaping (Int, Data?) -> Void = { _, _ in }) {
+        self.saveInk = saveInk
         self.editionID = editionID
         self.file = file
         self.db = db
@@ -138,6 +161,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     deinit {
         annotationTask?.cancel()
         searchTask?.cancel()
+        inkTask?.cancel()
+    }
+
+    // The PDF view is about to load its document: the moment to add the ink layer.
+    func navigator(_ navigator: PDFNavigatorViewController, setupPDFView view: PDFDocumentView) {
+        let ink = self.ink ?? InkController(save: saveInk)
+        self.ink = ink
+        ink.attach(to: view)
+        ink.isDrawing = isDrawing
+        guard inkTask == nil, let db else { return }
+        let editionID = editionID
+        inkTask = Task { [weak self] in
+            do {
+                for try await drawings in db.inkStream(editionID: editionID) {
+                    self?.ink?.show(drawings)
+                }
+            } catch {}
+        }
     }
 
     // MARK: Opening
@@ -187,32 +228,51 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         }
 
         do {
-            let navigator = try EPUBNavigatorViewController(
-                publication: publication,
-                initialLocation: start,
-                config: .init(
-                    preferences: preferences(),
-                    editingActions: EditingAction.defaultActions + [
-                        EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
-                        EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
-                    ]
+            let navigator: any UIViewController & VisualNavigator
+            if publication.conforms(to: .pdf) {
+                let made = try PDFNavigatorViewController(
+                    publication: publication,
+                    initialLocation: start,
+                    config: .init(
+                        preferences: PDFPreferences(scroll: true, scrollAxis: .vertical),
+                        editingActions: EditingAction.defaultActions + [
+                            EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
+                            EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                        ]
+                    )
                 )
-            )
-            navigator.delegate = self
-            let pageTurns = DirectionalNavigationAdapter(animatedTransition: true)
-            pageTurns.bind(to: navigator)
-            self.pageTurns = pageTurns
+                made.delegate = self
+                pdf = made
+                navigator = made
+            } else {
+                let made = try EPUBNavigatorViewController(
+                    publication: publication,
+                    initialLocation: start,
+                    config: .init(
+                        preferences: preferences(),
+                        editingActions: EditingAction.defaultActions + [
+                            EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
+                            EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                        ]
+                    )
+                )
+                made.delegate = self
+                made.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
+                    guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
+                    self.editing = row
+                }
+                let pageTurns = DirectionalNavigationAdapter(animatedTransition: true)
+                pageTurns.bind(to: made)
+                self.pageTurns = pageTurns
+                epub = made
+                navigator = made
+            }
             // A tap in the middle of the page shows or hides the controls.
             navigator.addObserver(.tap { [weak self] _ in
                 self?.userTouchedControls = true
                 self?.showControls.toggle()
                 return true
             })
-            navigator.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
-                guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
-                self.editing = row
-            }
-            self.navigator = navigator
             let host = ReaderHostController(navigator: navigator)
             host.model = self
             self.host = host
@@ -293,7 +353,83 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         annotations.filter { !$0.isBookmark }.sorted { ($0.bookFraction ?? 0) < ($1.bookFraction ?? 0) }
     }
 
+    // MARK: Highlights in PDFs
+
+    /// The marks we have put on PDF pages, so they can be taken off again.
+    @ObservationIgnored private var pdfMarks: [(page: PDFPage, mark: PDFAnnotation)] = []
+    @ObservationIgnored private var hitObserver: NSObjectProtocol?
+
+    /// A PDF highlight is drawn where it was made: its locator carries the
+    /// page and the rectangles of each highlighted line, in page points.
+    private func drawPDFHighlights() {
+        guard let document = pdf?.pdfView?.document else { return }
+        for (page, mark) in pdfMarks { page.removeAnnotation(mark) }
+        pdfMarks = []
+        for row in annotations where !row.isBookmark {
+            guard let number = row.locator["locations"]?["position"]?.intValue,
+                  let page = document.page(at: number - 1),
+                  case .array(let rects)? = row.locator["locations"]?["rects"] else { continue }
+            let tint = HighlightColor.named(row.color).uiColor
+            for rect in rects {
+                guard case .array(let v) = rect, v.count == 4,
+                      let x = v[0].doubleValue, let y = v[1].doubleValue, let w = v[2].doubleValue, let h = v[3].doubleValue else { continue }
+                let hasNote = !(row.text ?? "").isEmpty
+                let mark = PDFAnnotation(bounds: CGRect(x: x, y: y, width: w, height: h),
+                                         forType: hasNote ? .underline : .highlight, withProperties: nil)
+                mark.color = hasNote ? tint : tint.withAlphaComponent(0.45)
+                mark.userName = row.id
+                page.addAnnotation(mark)
+                pdfMarks.append((page, mark))
+            }
+        }
+        if hitObserver == nil, let view = pdf?.pdfView {
+            hitObserver = NotificationCenter.default.addObserver(forName: .PDFViewAnnotationHit, object: view, queue: .main) { [weak self] note in
+                let id = (note.userInfo?["PDFAnnotationHit"] as? PDFAnnotation)?.userName
+                Task { @MainActor in
+                    guard let self, let id, let row = self.annotations.first(where: { $0.id == id }) else { return }
+                    self.editing = row
+                }
+            }
+        }
+    }
+
+    /// Turns a selection in the PDF into a highlight (the first page of it,
+    /// if it runs over a page break).
+    @discardableResult
+    func addPDFHighlight(_ selection: PDFSelection, color: HighlightColor, note: String? = nil) -> AnnotationRow? {
+        guard let document = pdf?.pdfView?.document, let page = selection.pages.first else { return nil }
+        let index = document.index(for: page)
+        let rects: [JSON] = selection.selectionsByLine().filter { $0.pages.first == page }.map { line in
+            let b = line.bounds(for: page)
+            return .array([b.minX, b.minY, b.width, b.height].map { JSON.number((Double($0) * 100).rounded() / 100) })
+        }
+        guard !rects.isEmpty else { return nil }
+        let quote = (selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let total = max(document.pageCount, 1)
+        let locator: JSON = .object([
+            "href": .string(location?.href.string ?? "publication.pdf"),
+            "type": .string("application/pdf"),
+            "title": .string("Page \(index + 1)"),
+            "locations": .object([
+                "fragments": .array([.string("page=\(index + 1)")]),
+                "position": .number(Double(index + 1)),
+                "totalProgression": .number(Double(index) / Double(total)),
+                "rects": .array(rects),
+            ]),
+            "text": .object(["highlight": .string(String(quote.prefix(2000)))]),
+        ])
+        let now = Date().millis
+        let hasNote = !(note ?? "").isEmpty
+        return saveAnnotation(AnnotationRow(editionID: editionID, kind: hasNote ? AnnotationRow.note : AnnotationRow.highlight,
+                                            locator: locator, text: hasNote ? note : nil, color: color.rawValue,
+                                            createdAt: now, updatedAt: now))
+    }
+
     private func drawHighlights() {
+        if isPDF {
+            drawPDFHighlights()
+            return
+        }
         let decorations: [Decoration] = annotations.compactMap { row in
             guard !row.isBookmark, let locator = row.readiumLocator else { return nil }
             let tint = HighlightColor.named(row.color).uiColor
@@ -301,7 +437,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
             return Decoration(id: row.id, locator: locator,
                               style: (row.text ?? "").isEmpty ? .highlight(tint: tint) : .underline(tint: tint))
         }
-        navigator?.apply(decorations: decorations, in: "highlights")
+        epub?.apply(decorations: decorations, in: "highlights")
     }
 
     /// The bookmark on the page being shown, if there is one.
@@ -329,9 +465,16 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     /// Turns the selected text into a highlight; with `thenEdit`, opens it
     /// straight away so a note can be typed.
     func highlightSelection(thenEdit: Bool) {
-        guard let selection = navigator?.currentSelection else { return }
+        if let view = pdf?.pdfView {
+            guard let selection = view.currentSelection else { return }
+            let made = addPDFHighlight(selection, color: lastColor)
+            view.clearSelection()
+            if thenEdit { editing = made }
+            return
+        }
+        guard let selection = epub?.currentSelection else { return }
         let made = addHighlight(at: selection.locator, color: lastColor)
-        navigator?.clearSelection()
+        epub?.clearSelection()
         if thenEdit { editing = made }
     }
 
@@ -413,14 +556,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         searchHits = []
         searchedFor = ""
         isSearching = false
-        navigator?.apply(decorations: [], in: "search")
+        epub?.apply(decorations: [], in: "search")
     }
 
     /// Goes to a search result and marks the matching words on the page.
     func go(to hit: SearchHit) {
         Task {
             await navigator?.go(to: hit.locator)
-            navigator?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
+            epub?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
                                                       style: .underline(tint: .systemOrange))], in: "search")
         }
     }
@@ -449,11 +592,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
 
     private func applySettings() {
         userTouchedControls = true
-        navigator?.submitPreferences(preferences())
+        epub?.submitPreferences(preferences())
     }
 
     /// The page colour, so the area around the page matches it.
     var pageBackground: UIColor {
+        if isPDF { return .secondarySystemBackground }
         switch settings.theme {
         case .auto: return systemIsDark ? .black : .white
         case .light: return .white
@@ -463,17 +607,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     }
 
     var pageIsDark: Bool {
-        settings.theme == .dark || (settings.theme == .auto && systemIsDark)
+        if isPDF { return systemIsDark }
+        return settings.theme == .dark || (settings.theme == .auto && systemIsDark)
     }
 
     // MARK: Saving the place
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         latest = locator
+        // The PDF's pages exist only once it has loaded; draw its highlights then.
+        if isPDF, location == nil { location = locator; drawPDFHighlights() }
         location = locator
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
-        chapterTitle = locator.title
+        chapterTitle = locator.title ?? locator.locations.position.map { "Page \($0)" }
         currentHref = locator.href.string
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
@@ -485,6 +632,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
 
     /// Writes the current place now (the reader is closing).
     func saveNow() {
+        ink?.flushAll()
         pendingSave?.cancel()
         pendingSave = nil
         guard let latest, let text = try? latest.jsonString(), let json = JSON(text: text) else { return }
@@ -521,6 +669,15 @@ public enum ReaderDebug {
         c.addHighlight(at: c.searchHits[index].locator, color: HighlightColor.named(color), note: note)
     }
     public static func toggleBookmark() { current?.toggleBookmark() }
+    /// Highlights the first match of some words in the open PDF, standing in for a finger.
+    public static func highlightPDF(_ words: String, color: String, note: String? = nil) -> Bool {
+        guard let c = current, let found = c.pdf?.pdfView?.document?.findString(words, withOptions: .caseInsensitive).dropFirst(105).first else { return false }
+        return c.addPDFHighlight(found, color: HighlightColor.named(color), note: note) != nil
+    }
+    public static var highlightCount: Int { current?.highlights.count ?? -1 }
+    public static func drawTestStroke(page: Int) -> Bool { current?.ink?.drawTestStroke(page: page) ?? false }
+    public static var pagesWithInk: Int { current?.ink?.pagesWithInk ?? -1 }
+    public static func setDrawing(_ on: Bool) { current?.isDrawing = on }
     public static func editFirstHighlight() { current?.editing = current?.highlights.first }
     public static func clearSearch() { current?.clearSearch() }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }

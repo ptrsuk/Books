@@ -1,5 +1,6 @@
 import type { AudioLocator, Chapter, Edition, ProgressRow, Work } from "../api/types";
 import { cachedWorks, findEdition, formatClock } from "../library/data";
+import { getOffline } from "../offline";
 import { getApi } from "../session";
 import { persistentStore, Store, useStore } from "../store";
 import { getSync } from "../sync";
@@ -116,15 +117,44 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
   if (index !== trackIndex) {
     trackIndex = index;
     pendingSeekMs = offsetMs;
-    audio.src = getApi().mediaUrl(`/editions/${edition.id}/tracks/${index}`);
-    audio.playbackRate = playerPrefs.get().rate;
-    audio.load();
+    const request = ++sourceToken;
+    void trackSource(edition.id, index).then((source) => {
+      // A later track change, or another book, has overtaken this one.
+      if (request !== sourceToken) return releaseSource(source);
+      releaseSource(currentSource);
+      currentSource = source;
+      audio.src = source;
+      audio.playbackRate = playerPrefs.get().rate;
+      audio.load();
+      if (play) void audio.play().catch(() => patch({ playing: false }));
+    });
+    return;
   } else if (audio.readyState >= 1) {
     audio.currentTime = offsetMs / 1000;
   } else {
     pendingSeekMs = offsetMs;
   }
   if (play) void audio.play().catch(() => patch({ playing: false }));
+}
+
+let sourceToken = 0;
+let currentSource = "";
+
+/** Where a track plays from: the copy kept on this device, or the server. */
+async function trackSource(editionId: string, index: number): Promise<string> {
+  try {
+    const offline = getOffline();
+    await offline.ready;
+    const file = await offline.file(editionId, index);
+    if (file) return URL.createObjectURL(file);
+  } catch {
+    // Storage unreadable: play from the server.
+  }
+  return getApi().mediaUrl(`/editions/${editionId}/tracks/${index}`);
+}
+
+function releaseSource(source: string) {
+  if (source.startsWith("blob:")) URL.revokeObjectURL(source);
 }
 
 /** Loads an audiobook and gets ready at the saved position. */
@@ -138,8 +168,11 @@ export async function loadAudiobook(editionId: string, autoplay = false): Promis
   patch({ status: "loading" });
   try {
     const api = getApi();
-    const edition = await api.edition(editionId);
-    const work = findEdition(cachedWorks(), editionId)?.work ?? (await api.work(edition.work_id));
+    const offline = getOffline();
+    await offline.ready;
+    const kept = offline.get(editionId);
+    const edition = kept?.edition ?? (await api.edition(editionId));
+    const work = findEdition(cachedWorks(), editionId)?.work ?? kept?.work ?? (await api.work(edition.work_id));
     if (token !== loadToken) return;
     if (edition.kind !== "audio" || !edition.tracks?.length) throw new Error("This is not an audiobook.");
 
@@ -273,6 +306,9 @@ export function setSleepTimer(option: number | "chapter" | null) {
 /** Stops playback and forgets the audiobook. */
 export function stopPlayer() {
   loadToken++;
+  sourceToken++;
+  releaseSource(currentSource);
+  currentSource = "";
   if (state.get().edition) save(true);
   stopRemote?.();
   stopRemote = null;

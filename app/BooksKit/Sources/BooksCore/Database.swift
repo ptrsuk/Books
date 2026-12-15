@@ -148,6 +148,24 @@ struct StoredCollection: Codable, FetchableRecord, PersistableRecord {
     var row: CollectionRow? { try? JSONDecoder().decode(CollectionRow.self, from: Data(json.utf8)) }
 }
 
+struct StoredInk: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "ink"
+    var editionID: String
+    var page: Int
+    var updatedAt: Millis
+    var deleted: Bool
+    var dirty: Bool
+    var needsFetch: Bool
+    var data: Data?
+    enum CodingKeys: String, CodingKey {
+        case page, deleted, dirty, data
+        case editionID = "edition_id"
+        case updatedAt = "updated_at"
+        case needsFetch = "needs_fetch"
+    }
+    var row: InkRow { InkRow(editionID: editionID, page: page, size: data?.count, updatedAt: updatedAt, deleted: deleted) }
+}
+
 public final class AppDatabase: Sendable {
     public let writer: any DatabaseWriter
 
@@ -216,6 +234,19 @@ public final class AppDatabase: Sendable {
                 t.column("deleted", .boolean).notNull()
                 t.column("dirty", .boolean).notNull()
                 t.column("json", .text).notNull()
+            }
+        }
+        m.registerMigration("v3-ink") { db in
+            try db.create(table: "ink") { t in
+                t.column("edition_id", .text).notNull()
+                t.column("page", .integer).notNull()
+                t.column("updated_at", .integer).notNull()
+                t.column("deleted", .boolean).notNull()
+                t.column("dirty", .boolean).notNull()
+                // The server has a newer drawing than `data`; fetch it.
+                t.column("needs_fetch", .boolean).notNull()
+                t.column("data", .blob)
+                t.primaryKey(["edition_id", "page"])
             }
         }
         return m
@@ -420,7 +451,7 @@ public final class AppDatabase: Sendable {
     /// Applies rows from a pull with the shared merge rule. Returns the rows
     /// that replaced what was stored.
     public func applyPulled(progress: [ProgressRow], annotations: [AnnotationRow],
-                            collections: [CollectionRow] = [], seq: Int64) throws -> [ProgressRow] {
+                            collections: [CollectionRow] = [], ink: [InkRow] = [], seq: Int64) throws -> [ProgressRow] {
         let encoder = JSONEncoder()
         return try writer.write { db in
             var applied: [ProgressRow] = []
@@ -443,6 +474,14 @@ public final class AppDatabase: Sendable {
                 let stored = try StoredCollection.fetchOne(db, key: row.id)
                 if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
                     try StoredCollection(row, dirty: false).save(db)
+                }
+            }
+            for row in ink {
+                let stored = try StoredInk.fetchOne(db, key: ["edition_id": row.editionID, "page": row.page])
+                if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
+                    // Keep the old drawing on screen until the new one arrives.
+                    try StoredInk(editionID: row.editionID, page: row.page, updatedAt: row.updatedAt, deleted: row.deleted,
+                                  dirty: false, needsFetch: !row.deleted, data: row.deleted ? nil : stored?.data).save(db)
                 }
             }
             try Self.setValue(db, .syncSeq, String(seq))
@@ -494,6 +533,78 @@ public final class AppDatabase: Sendable {
         }
     }
 
+    // MARK: Ink (drawings on PDF pages)
+
+    /// The drawings of one PDF by 0-based page, re-sent whenever any changes.
+    public func inkStream(editionID: String) -> AsyncValueObservation<[Int: Data]> {
+        ValueObservation.tracking { db in
+            var out: [Int: Data] = [:]
+            for stored in try StoredInk.filter(sql: "edition_id = ? AND NOT deleted", arguments: [editionID]).fetchAll(db) {
+                if let data = stored.data { out[stored.page] = data }
+            }
+            return out
+        }
+        .removeDuplicates()
+        .values(in: writer)
+    }
+
+    public func ink(editionID: String, page: Int) throws -> Data? {
+        try writer.read { db in
+            guard let stored = try StoredInk.fetchOne(db, key: ["edition_id": editionID, "page": page]), !stored.deleted else { return nil }
+            return stored.data
+        }
+    }
+
+    /// Stores the drawing made on this device and queues it. nil erases the page.
+    @discardableResult
+    public func saveLocalInk(editionID: String, page: Int, data: Data?, now: Date = Date()) throws -> InkRow {
+        try writer.write { db in
+            let previous = try StoredInk.fetchOne(db, key: ["edition_id": editionID, "page": page])?.updatedAt ?? 0
+            let stored = StoredInk(editionID: editionID, page: page, updatedAt: max(now.millis, previous + 1),
+                                   deleted: data == nil, dirty: true, needsFetch: false, data: data)
+            try stored.save(db)
+            return stored.row
+        }
+    }
+
+    public func dirtyInk(limit: Int = 20) throws -> [InkUpload] {
+        try writer.read { db in
+            try StoredInk.filter(sql: "dirty").limit(limit).fetchAll(db).map { InkUpload(row: $0.row, data: $0.data) }
+        }
+    }
+
+    public func settlePushedInk(sent: InkRow, current: InkRow?) throws {
+        try writer.write { db in
+            guard var stored = try StoredInk.fetchOne(db, key: ["edition_id": sent.editionID, "page": sent.page]) else { return }
+            if let current, MergeRule.wins(incoming: current.updatedAt, over: stored.updatedAt) {
+                stored.updatedAt = current.updatedAt
+                stored.deleted = current.deleted
+                stored.dirty = false
+                stored.needsFetch = !current.deleted
+                if current.deleted { stored.data = nil }
+                try stored.update(db)
+            } else if stored.updatedAt == sent.updatedAt, stored.dirty {
+                stored.dirty = false
+                try stored.update(db)
+            }
+        }
+    }
+
+    public func inkNeedingFetch(limit: Int = 50) throws -> [InkRow] {
+        try writer.read { db in try StoredInk.filter(sql: "needs_fetch").limit(limit).fetchAll(db).map(\.row) }
+    }
+
+    /// Stores a drawing fetched from the server, unless the page changed meanwhile.
+    public func storeFetchedInk(_ row: InkRow, data: Data?) throws {
+        try writer.write { db in
+            guard var stored = try StoredInk.fetchOne(db, key: ["edition_id": row.editionID, "page": row.page]),
+                  stored.updatedAt == row.updatedAt, stored.needsFetch else { return }
+            stored.needsFetch = false
+            if let data { stored.data = data }
+            try stored.update(db)
+        }
+    }
+
     // MARK: Downloads
 
     static func downloads(_ db: Database) throws -> [String: DownloadSummary] {
@@ -534,7 +645,7 @@ public final class AppDatabase: Sendable {
 
     public func eraseAll() throws {
         try writer.write { db in
-            for table in ["work", "edition_detail", "progress", "annotation", "collection", "download", "kv"] {
+            for table in ["work", "edition_detail", "progress", "annotation", "collection", "ink", "download", "kv"] {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
         }

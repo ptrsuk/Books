@@ -75,7 +75,27 @@ To try a build the way it is deployed, run the server with
   Readium's decorations, found again by their quoted text
   (`src/reader/annotations.ts`, conventions in `docs/api.md`).
 
+- **Search inside an EPUB.** The search button (or Ctrl/Cmd+F) reads each
+  chapter's text from the copy of the book already in memory, so it needs
+  nothing from the server. A result is a quote locator like a highlight's,
+  which is how the page finds and outlines it (`src/reader/epub/search.ts`).
+
+- **Highlights in PDFs.** Selected text on a page is stored as the page, the
+  words and boxes given as fractions of the page, so any app can draw them at
+  any zoom (`src/reader/pdf/locator.ts`). They are drawn as bars between the
+  page image and its selectable text.
+
+- **Offline.** A book, PDF or audiobook can be downloaded from its page in
+  the library. The files are kept in IndexedDB (`src/offline/store.ts`),
+  which also works over plain HTTP, and the readers and player open a kept
+  copy before asking the server. Positions and highlights made offline are
+  queued and sent when the server is back. Signing out removes the downloads.
+  The app itself is kept by a small service worker (`public/sw.js`), so it
+  opens with no connection; browsers only allow that on HTTPS or localhost.
+  On a plain-HTTP address the downloads still save a slow or metered link,
+  but the page needs the server to load.
+
 ## Not here yet
 
-Highlighting in PDFs, search inside a book, and offline reading in the
-browser.
+Search in PDFs. A downloaded book is not refreshed if its file changes on the
+server; remove and download it again.

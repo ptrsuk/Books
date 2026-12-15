@@ -48,7 +48,7 @@ struct ReaderScreen: View {
         }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
-        .preferredColorScheme(reader.map { $0.settings.theme == .auto ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
+        .preferredColorScheme(reader.map { $0.settings.theme == .auto || $0.isPDF ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
         .task {
             guard reader == nil else { return }
             let editionID = reading.edition.id
@@ -56,6 +56,8 @@ struct ReaderScreen: View {
                 model?.saveProgress(editionID: editionID, locator: locator, percent: percent, finished: finished)
             }, saveAnnotation: { [weak model] row in
                 model?.saveAnnotation(row)
+            }, saveInk: { [weak model] page, drawing in
+                model?.saveInk(editionID: editionID, page: page, drawing: drawing)
             })
             created.systemIsDark = colorScheme == .dark
             reader = created
@@ -131,8 +133,23 @@ struct ReaderScreen: View {
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
                     Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
-                    Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 28, height: 28) }
-                        .accessibilityLabel("Text settings")
+                    if reader.isPDF {
+                        Button { reader.isDrawing.toggle() } label: {
+                            Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                                .frame(width: 28, height: 28)
+                        }
+                        .accessibilityLabel(reader.isDrawing ? "Stop drawing" : "Draw on the page")
+                        if reader.isDrawing {
+                            Button(role: .destructive) { reader.ink?.eraseCurrentPage() } label: {
+                                Image(systemName: "eraser").frame(width: 28, height: 28)
+                            }
+                            .accessibilityLabel("Erase this page's drawing")
+                        }
+                    }
+                    if !reader.isPDF {
+                        Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 28, height: 28) }
+                            .accessibilityLabel("Text settings")
+                    }
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -153,6 +170,21 @@ struct ReaderScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: reader.showControls)
+        .background {
+            // Keyboard shortcuts for a Mac or an iPad with a keyboard.
+            Group {
+                Button("Close book") { close() }.keyboardShortcut(.escape, modifiers: [])
+                Button("Search in book") { showSearch = true }.keyboardShortcut("f", modifiers: .command)
+                Button("Bookmark page") { reader.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
+                Button("Contents") { showContents = true }.keyboardShortcut("t", modifiers: .command)
+                Button("Larger text") { reader.settings.fontSize = min(reader.settings.fontSize + 0.1, ReaderSettings.fontSizeRange.upperBound) }
+                    .keyboardShortcut("+", modifiers: .command)
+                Button("Smaller text") { reader.settings.fontSize = max(reader.settings.fontSize - 0.1, ReaderSettings.fontSizeRange.lowerBound) }
+                    .keyboardShortcut("-", modifiers: .command)
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
     }
 }
 
@@ -227,7 +259,7 @@ private struct ContentsList: View {
                     } label: {
                         HStack {
                             Image(systemName: "bookmark.fill").foregroundStyle(.tint)
-                            Text(row.chapterTitle ?? "Bookmark")
+                            Text(row.chapterTitle ?? row.locator["locations"]?["position"]?.intValue.map { "Page \($0)" } ?? "Bookmark")
                             Spacer()
                             Text(percentText(row)).foregroundStyle(.secondary).monospacedDigit()
                         }
@@ -403,10 +435,36 @@ private struct SearchList: View {
 /// Typography: typeface, size, spacing, margins, theme.
 private struct ReaderSettingsView: View {
     @Bindable var reader: ReaderModel
+    @State private var custom = ReaderSettings.loadCustom()
+
+    private var presets: [ReaderSettings.Preset] { ReaderSettings.presets + (custom.map { [$0] } ?? []) }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(presets) { preset in
+                                let selected = reader.settings.matches(preset)
+                                Button {
+                                    reader.settings = reader.settings.applying(preset)
+                                } label: {
+                                    Label(preset.name, systemImage: preset.symbol)
+                                        .font(.subheadline)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                } header: {
+                    Text("Presets")
+                }
                 Section {
                     Picker("Theme", selection: $reader.settings.theme) {
                         ForEach(ReaderSettings.Theme.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -449,6 +507,11 @@ private struct ReaderSettingsView: View {
                     Text("Turn this off to set line spacing and alignment yourself.")
                 }
                 Section {
+                    Button("Save these as my preset") {
+                        reader.settings.saveAsCustom()
+                        custom = ReaderSettings.loadCustom()
+                    }
+                    .disabled(presets.contains { reader.settings.matches($0) })
                     Button("Reset to defaults") { reader.settings = ReaderSettings() }
                 }
             }

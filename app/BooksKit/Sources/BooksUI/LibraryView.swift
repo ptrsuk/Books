@@ -248,14 +248,59 @@ struct LibraryView: View {
         return out.sorted { $0.2.updatedAt > $1.2.updatedAt }.prefix(12).map { $0 }
     }
 
+    private func resume(_ work: Work, _ edition: Edition) {
+        edition.kind == .audio ? model.listen(work, edition) : model.openBook(work, edition)
+    }
+
+    /// The book the user was in last, large, with one button to carry on.
+    private func hero(_ item: (work: Work, edition: Edition, progress: ProgressRow)) -> some View {
+        HStack(spacing: 16) {
+            CoverView(work: item.work).frame(height: 132)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.edition.kind == .audio ? "Keep listening" : "Keep reading")
+                    .font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(.secondary)
+                Text(item.work.title).font(.system(.title3, design: .serif).weight(.semibold)).lineLimit(2)
+                Text(item.work.authorLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                HStack(spacing: 12) {
+                    Button { resume(item.work, item.edition) } label: {
+                        Label(item.edition.kind == .audio ? "Listen" : "Read",
+                              systemImage: item.edition.kind == .audio ? "play.fill" : "book.fill")
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glassProminent)
+                    ProgressView(value: item.progress.percent).tint(.accentColor).frame(maxWidth: 160)
+                    Text("\(Int((item.progress.percent * 100).rounded()))%")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background {
+            LinearGradient(colors: [Color(hue: item.work.hue, saturation: 0.45, brightness: 0.6).opacity(0.55),
+                                    Color(hue: item.work.hue + 0.08, saturation: 0.35, brightness: 0.4).opacity(0.25)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .padding(.horizontal)
+        .accessibilityElement(children: .contain)
+    }
+
     private var continueRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Continue").font(.title3.weight(.semibold)).padding(.horizontal)
+        let items = continuing
+        return VStack(alignment: .leading, spacing: 14) {
+            if let first = items.first { hero(first) }
+            if items.count > 1 {
+                Text("Continue").font(.title3.weight(.semibold)).padding(.horizontal)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(continuing, id: \.edition.id) { item in
+                    ForEach(items.dropFirst(), id: \.edition.id) { item in
                         Button {
-                            item.edition.kind == .audio ? model.listen(item.work, item.edition) : model.openBook(item.work, item.edition)
+                            resume(item.work, item.edition)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 CoverView(work: item.work)
@@ -311,6 +356,10 @@ struct WorkCell: View {
             CoverView(work: work)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .topTrailing) { badges }
+            if let percent = started {
+                ProgressView(value: percent).tint(.accentColor)
+                    .accessibilityLabel("\(Int((percent * 100).rounded())) percent read")
+            }
             Text(work.title)
                 .font(.footnote.weight(.semibold))
                 .lineLimit(2)
@@ -323,9 +372,21 @@ struct WorkCell: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// How far the furthest-on edition is, if it is started and not finished.
+    private var started: Double? {
+        let rows = work.editions.compactMap { model.snapshot.progress[$0.id] }
+        guard !rows.contains(where: \.finished) else { return nil }
+        return rows.map(\.percent).max().flatMap { $0 > 0.001 ? $0 : nil }
+    }
+
+    private var finished: Bool {
+        work.editions.contains { model.snapshot.progress[$0.id]?.finished == true }
+    }
+
     @ViewBuilder private var badges: some View {
         let downloaded = work.editions.contains { model.snapshot.downloads[$0.id]?.isComplete == true }
         HStack(spacing: 4) {
+            if finished { Image(systemName: "checkmark") }
             if work.edition(.audio) != nil { Image(systemName: "headphones") }
             if downloaded { Image(systemName: "arrow.down.circle.fill") }
         }
@@ -334,7 +395,7 @@ struct WorkCell: View {
         .padding(.vertical, 4)
         .glassEffect()
         .padding(5)
-        .opacity(work.edition(.audio) != nil || downloaded ? 1 : 0)
+        .opacity(work.edition(.audio) != nil || downloaded || finished ? 1 : 0)
     }
 }
 

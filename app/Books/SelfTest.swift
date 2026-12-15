@@ -160,6 +160,53 @@ enum SelfTest {
             }
         }
 
+        // Download and open a PDF, move through it, bookmark, search, reopen.
+        if let work = works.first(where: { $0.edition(.pdf) != nil }), let edition = work.edition(.pdf) {
+            model.libraryPath = [work.id]
+            model.startDownload(edition)
+            if await wait("pdf download", until: { model.download(edition)?.isComplete == true }) {
+                model.openBook(work, edition)
+                _ = await wait("pdf to open", seconds: 15) { ReaderDebug.isOpen }
+                await pause(2)
+                ReaderDebug.setControls(true)
+                await pause(1)
+                shot("05g-pdf")
+                ReaderDebug.go(fraction: 0.6)
+                await pause(2)
+                let place = ReaderDebug.percent
+                if !ReaderDebug.hasBookmarkHere { ReaderDebug.toggleBookmark() }
+                ReaderDebug.search("willows")
+                _ = await wait("pdf search", seconds: 20) { !ReaderDebug.isSearching }
+                await pause(1)
+                note("pdf: at \(place), bookmark here=\(ReaderDebug.hasBookmarkHere), search hits for 'willows'=\(ReaderDebug.hitCount)")
+                shot("05h-pdf-later-page")
+                model.reading = nil
+                await pause(2)
+                note("pdf saved: \(model.snapshot.progress[edition.id].map { "\($0.percent) \($0.locator.text)" } ?? "nothing")")
+                model.openBook(work, edition)
+                _ = await wait("pdf to reopen", seconds: 15) { ReaderDebug.isOpen }
+                await pause(1)
+                note("pdf one second after reopening: \(ReaderDebug.percent)")
+                await pause(4)
+                let inkBefore = ReaderDebug.pagesWithInk
+                let drew = ReaderDebug.drawTestStroke(page: 4)
+                await pause(1.5)
+                let stored = (try? model.db?.ink(editionID: edition.id, page: 4))??.count ?? 0
+                note("pdf ink: pages with ink before=\(inkBefore), drew on page 5=\(drew), stored bytes=\(stored), pages with ink now=\(ReaderDebug.pagesWithInk)")
+                let marksBefore = ReaderDebug.highlightCount
+                let marked = marksBefore < 2 ? ReaderDebug.highlightPDF("quietly past the willows", color: "green") : true
+                await pause(1.5)
+                note("pdf highlights: before=\(marksBefore) made=\(marked) now=\(ReaderDebug.highlightCount)")
+                ReaderDebug.setDrawing(true)
+                await pause(1.5)
+                shot("05i-pdf-ink")
+                ReaderDebug.setDrawing(false)
+                note("pdf reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - place) < 0.13 ? "SAME PAGE" : "MOVED"))")
+                model.reading = nil
+                await pause(1.5)
+            }
+        }
+
         // Play every audiobook: chapters, track boundaries, the end of the book.
         var audioIndex = 0
         for work in works {

@@ -27,6 +27,8 @@ import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
+import { SearchPanel, type SearchState } from "./SearchPanel";
+import type { Hit } from "./search";
 
 interface Props {
   work: Work;
@@ -56,7 +58,10 @@ export function EpubReader({ work, edition, book, start }: Props) {
   const [failure, setFailure] = useState<string | null>(null);
   const [locator, setLocator] = useState<Locator | undefined>(() => startLocator(book, start));
   const [chrome, setChrome] = useState(true);
-  const [panel, setPanel] = useState<"contents" | "settings" | null>(null);
+  const [panel, setPanel] = useState<"contents" | "settings" | "search" | null>(null);
+  const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
+  /** The search result being shown on the page. */
+  const [shownHit, setShownHit] = useState<Hit | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
   /** The contents entry on screen, as Readium reports it. */
   const [section, setSection] = useState<string | null>(null);
@@ -103,6 +108,11 @@ export function EpubReader({ work, edition, book, start }: Props) {
     let lastSaved = "";
 
     const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f" && !fixedLayout) {
+        event.preventDefault();
+        setPanel("search");
+        return;
+      }
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "Escape") {
         setPanel(null);
@@ -137,6 +147,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
       window.clearTimeout(pendingTap.current);
       pendingTap.current = window.setTimeout(() => {
         if (!alive) return;
+        setShownHit(null);
         if (marking.current) {
           // With a highlight's bar up, a tap on the page only puts it away.
           setActiveId(null);
@@ -282,6 +293,25 @@ export function EpubReader({ work, edition, book, start }: Props) {
     nav.applyDecorations(decorations, "annotations");
   }, [annotations, ready, theme.background, theme.dark]);
 
+  // The search result that was picked, marked on the page until the next tap.
+  useEffect(() => {
+    const nav = navigator.current;
+    if (!ready || !nav) return;
+    const at = shownHit && Locator.deserialize(shownHit.locator);
+    nav.applyDecorations(
+      at
+        ? [
+            {
+              id: "search-hit",
+              locator: at,
+              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#ff9f2e" : "#f0730c", enforceContrast: false },
+            },
+          ]
+        : [],
+      "search",
+    );
+  }, [shownHit, ready, theme.dark]);
+
   useEffect(() => {
     const nav = navigator.current;
     if (!ready || !nav) return;
@@ -414,6 +444,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
         visible={chrome}
         onContents={() => setPanel("contents")}
         onSettings={() => setPanel("settings")}
+        onSearch={fixedLayout ? undefined : () => setPanel("search")}
       >
         <button
           className="icon-button"
@@ -513,6 +544,21 @@ export function EpubReader({ work, edition, book, start }: Props) {
         />
       )}
       {panel === "settings" && <SettingsPanel kind="epub" onClose={() => setPanel(null)} />}
+      {panel === "search" && (
+        <SearchPanel
+          book={book}
+          state={search}
+          onState={setSearch}
+          onClose={() => setPanel(null)}
+          onPick={(hit) => {
+            const target = Locator.deserialize(hit.locator);
+            if (target) navigator.current?.go(target, false, () => {});
+            setShownHit(hit);
+            setPanel(null);
+            setChrome(false);
+          }}
+        />
+      )}
       {selected && !noted && panel === null && (
         <MarkBar
           onColor={highlight}

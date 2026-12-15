@@ -197,7 +197,7 @@ release.
 | The library is empty | The left side of the `/library` volume is wrong, or the container's user cannot read it. `docker compose exec books ls /library` shows what the server sees. |
 | `permission denied` on `/config` in the log | Set `PUID` and `PGID` to the owner of the data folder (99 and 100 on Unraid). |
 | New files do not appear | Network shares often do not report changes. Press **Scan now** on the admin page; a full scan also runs every 24 hours (`SCAN_INTERVAL_HOURS`). |
-| An ebook and its audiobook show as two titles | Their titles or authors differ. Put the two in a folder of their own (`Author/Title/`), fix the tags, or attach one to the other: "Correcting metadata" in [api.md](api.md). |
+| An ebook and its audiobook show as two titles | Their titles or authors differ by more than the server will bridge on its own ("Library layout" in [deployment.md](deployment.md#library-layout) says what it bridges). Put the two in a folder of their own (`Author/Title/`), fix the tags, or attach one to the other: "Correcting metadata" in [api.md](api.md). |
 | Audio stops or will not seek behind a proxy | The proxy is buffering or stripping `Range` headers; see the nginx example. |
 | Forgot a password | Another administrator can delete and re-add the account, but that loses its reading history. Better: `docker compose exec books books-server reset-password NAME`, which asks for a new password and signs that person's devices out. It works for the administrator too. |
 

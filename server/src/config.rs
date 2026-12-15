@@ -51,6 +51,10 @@ pub struct Config {
     /// Serve an OPDS catalogue under `/opds`, for e-readers and reading apps
     /// that browse and download that way. `OPDS_ENABLED`, off by default.
     pub opds_enabled: bool,
+    /// After each scan, join an ebook and its audiobook that sit in
+    /// different folders under slightly different titles into one title.
+    /// `PAIR_FORMATS`, on by default.
+    pub pair_formats: bool,
     /// Serve KOReader's progress sync protocol under `/kosync`.
     /// `KOSYNC_ENABLED`, off by default.
     pub kosync_enabled: bool,
@@ -246,6 +250,7 @@ impl Config {
             abs_compat: bool_var("ABS_COMPAT", false)?,
             opds_enabled: bool_var("OPDS_ENABLED", false)?,
             kosync_enabled: bool_var("KOSYNC_ENABLED", false)?,
+            pair_formats: bool_var("PAIR_FORMATS", true)?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
             cors_origins: var("CORS_ORIGINS")
@@ -280,6 +285,7 @@ impl Config {
             abs_compat: false,
             opds_enabled: false,
             kosync_enabled: false,
+            pair_formats: true,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),

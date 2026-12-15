@@ -509,3 +509,75 @@ async fn alignment_maps_are_stored_per_edition_pair() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn an_ebook_and_audiobook_alone_in_a_folder_are_one_title() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    let library = server.library();
+    // The M4B is tagged "The Test Audiobook" by "Ann Author"; the EPUB has a
+    // longer title, as publishers' files often do.
+    let together = library.join("Ann Author/The Test Audiobook");
+    common::copy_fixture("book.m4b", &together.join("book.m4b"));
+    common::write_epub(
+        &together.join("book.epub"),
+        "The Test Audiobook: A Novel in Two Chapters",
+        "Ann Author",
+    );
+    // Elsewhere, the same pair of titles stays apart: nothing says they
+    // belong together.
+    common::write_epub(
+        &library.join("Shelf/other.epub"),
+        "The Test Audiobook, Annotated",
+        "Ann Author",
+    );
+    // An unrelated ebook beside an audiobook is not swallowed either.
+    let mixed = library.join("Ann Author/Mixed");
+    common::copy_fixture("chapters.mp3", &mixed.join("chapters.mp3"));
+    common::write_epub(
+        &mixed.join("else.epub"),
+        "Something Else Entirely",
+        "Ann Author",
+    );
+
+    let summary = server.scan().await;
+    assert_eq!(summary.errors, 0, "{summary:?}");
+    let list = server.get("/api/works", &token).await.json();
+    let works = list["works"].as_array().unwrap();
+    let kinds = |work: &Value| -> Vec<String> {
+        let mut kinds: Vec<String> = work["editions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["kind"].as_str().unwrap().to_string())
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let pair: Vec<&Value> = works
+        .iter()
+        .filter(|w| kinds(w) == ["audio", "epub"])
+        .collect();
+    assert_eq!(pair.len(), 1, "{list}");
+    assert!(pair[0]["title"]
+        .as_str()
+        .unwrap()
+        .starts_with("The Test Audiobook"));
+    assert_eq!(works.len(), 4, "{list}");
+
+    // A forced rescan reads everything again and changes nothing.
+    books_server::scanner::scan(&server.state, true)
+        .await
+        .unwrap();
+    let again = server.get("/api/works", &token).await.json();
+    assert_eq!(again["works"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        again["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| kinds(w) == ["audio", "epub"])
+            .count(),
+        1
+    );
+}

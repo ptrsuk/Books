@@ -1,6 +1,8 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import type { Annotation } from "../api/types";
 import { goBack } from "../router";
-import { BackIcon, ListIcon, TextIcon } from "../ui/icons";
+import { BackIcon, CopyIcon, ListIcon, NoteIcon, TextIcon, TrashIcon } from "../ui/icons";
+import { COLORS, changeAnnotation, deleteAnnotation, quoteOf, tint, whereOf, type Color } from "./annotations";
 import type { Theme } from "./prefs";
 
 /** The reader's colours, handed to CSS so the bars match the page. */
@@ -45,34 +47,192 @@ interface ContentsProps {
   entries: { title: string; level: number; current: boolean; key: string }[];
   onPick: (index: number) => void;
   onClose: () => void;
+  /** Bookmarks and highlights, shown on their own tabs. */
+  marks?: {
+    all: Annotation[];
+    onPick: (annotation: Annotation) => void;
+    /** False where text cannot be highlighted yet, as in PDFs. */
+    highlights?: boolean;
+  };
 }
 
-export function Contents({ entries, onPick, onClose }: ContentsProps) {
+type Tab = "contents" | "bookmarks" | "highlights";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "contents", label: "Contents" },
+  { id: "bookmarks", label: "Bookmarks" },
+  { id: "highlights", label: "Highlights" },
+];
+
+/** The drawer beside the page: the table of contents, and what the reader marked. */
+export function Contents({ entries, onPick, onClose, marks }: ContentsProps) {
+  const tabs = TABS.filter((tab) => {
+    if (tab.id === "contents") return entries.length > 0;
+    return marks !== undefined && (tab.id === "bookmarks" || marks.highlights !== false);
+  });
+  const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? "contents");
+  const shown = (marks?.all ?? []).filter((annotation) =>
+    tab === "bookmarks" ? annotation.kind === "bookmark" : annotation.kind !== "bookmark",
+  );
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="drawer glass" role="dialog" aria-label="Contents">
-        <h2>Contents</h2>
-        <ol>
-          {entries.map((entry, index) => (
-            <li key={entry.key}>
-              <button
-                aria-current={entry.current}
-                style={{ paddingLeft: 14 + entry.level * 18 }}
-                onClick={() => onPick(index)}
-                ref={
-                  entry.current
-                    ? (element) => {
-                        element?.scrollIntoView({ block: "center" });
-                      }
-                    : undefined
-                }
-              >
-                {entry.title}
+      <aside className="drawer glass" role="dialog" aria-label={TABS.find((each) => each.id === tab)!.label}>
+        {tabs.length > 1 ? (
+          <div className="segmented" role="group" aria-label="Show">
+            {tabs.map((each) => (
+              <button key={each.id} aria-pressed={each.id === tab} onClick={() => setTab(each.id)}>
+                {each.label}
               </button>
-            </li>
-          ))}
-        </ol>
+            ))}
+          </div>
+        ) : (
+          <h2>{tabs[0]?.label ?? "Contents"}</h2>
+        )}
+        {tab === "contents" && (
+          <ol>
+            {entries.map((entry, index) => (
+              <li key={entry.key}>
+                <button
+                  aria-current={entry.current}
+                  style={{ paddingLeft: 14 + entry.level * 18 }}
+                  onClick={() => onPick(index)}
+                  ref={
+                    entry.current
+                      ? (element) => {
+                          element?.scrollIntoView({ block: "center" });
+                        }
+                      : undefined
+                  }
+                >
+                  {entry.title}
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        {tab !== "contents" && shown.length === 0 && (
+          <p className="drawer-empty">
+            {tab === "bookmarks"
+              ? "No bookmarks yet. Use the bookmark button at the top of the page to add one."
+              : "No highlights yet. Select some text in the book to highlight it or add a note."}
+          </p>
+        )}
+        {tab !== "contents" && shown.length > 0 && (
+          <ul className="marks">
+            {shown.map((annotation) => (
+              <li key={annotation.id}>
+                <button className="mark" onClick={() => marks!.onPick(annotation)}>
+                  {annotation.kind !== "bookmark" && (
+                    <q style={{ "--tint": tint(annotation.color) } as CSSProperties}>{quoteOf(annotation)}</q>
+                  )}
+                  {annotation.text && <span className="mark-note">{annotation.text}</span>}
+                  <small>{whereOf(annotation) || "Bookmark"}</small>
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={annotation.kind === "bookmark" ? "Remove bookmark" : "Delete highlight"}
+                  onClick={() => deleteAnnotation(annotation)}
+                >
+                  <TrashIcon />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </aside>
+    </div>
+  );
+}
+
+interface MarkBarProps {
+  /** The colour in use, when changing an existing highlight. */
+  color?: string | null;
+  hasNote?: boolean;
+  onColor: (color: Color) => void;
+  onNote: () => void;
+  onCopy?: () => void;
+  onDelete?: () => void;
+}
+
+/** The bar that appears for selected text or a tapped highlight. */
+export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete }: MarkBarProps) {
+  return (
+    <div className="mark-bar glass" role="toolbar" aria-label={onDelete ? "Highlight" : "Selected text"}>
+      {COLORS.map((each) => (
+        <button
+          key={each}
+          className="ink"
+          style={{ "--tint": tint(each) } as CSSProperties}
+          aria-label={`Highlight ${each}`}
+          aria-pressed={color === each}
+          onClick={() => onColor(each)}
+        />
+      ))}
+      <span className="mark-bar-rule" />
+      <button className="icon-button" aria-label={hasNote ? "Edit note" : "Add a note"} onClick={onNote}>
+        <NoteIcon />
+      </button>
+      {onCopy && (
+        <button className="icon-button" aria-label="Copy" onClick={onCopy}>
+          <CopyIcon />
+        </button>
+      )}
+      {onDelete && (
+        <button className="icon-button" aria-label="Delete highlight" onClick={onDelete}>
+          <TrashIcon />
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface NoteEditorProps {
+  annotation: Annotation;
+  onClose: () => void;
+}
+
+/** Writes or changes the note on a highlight. */
+export function NoteEditor({ annotation, onClose }: NoteEditorProps) {
+  const [text, setText] = useState(annotation.text ?? "");
+  const save = () => {
+    const note = text.trim();
+    if (note !== (annotation.text ?? "")) {
+      changeAnnotation(annotation, { text: note || null, kind: note ? "note" : "highlight" });
+    }
+    onClose();
+  };
+  return (
+    <div className="scrim" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <form
+        className="sheet note-editor glass"
+        role="dialog"
+        aria-label="Note"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <h2>Note</h2>
+        <q style={{ "--tint": tint(annotation.color) } as CSSProperties}>{quoteOf(annotation)}</q>
+        <textarea
+          autoFocus
+          rows={5}
+          value={text}
+          placeholder="Write a note"
+          aria-label="Note"
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
+          }}
+        />
+        <div className="note-actions">
+          <button type="button" className="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="button primary">
+            Save
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

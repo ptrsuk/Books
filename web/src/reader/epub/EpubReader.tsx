@@ -1,10 +1,27 @@
-import { EpubNavigator, EpubPreferences, type EpubNavigatorListeners } from "@readium/navigator";
+import {
+  DecorationStyleType,
+  EpubNavigator,
+  EpubPreferences,
+  type Decoration,
+  type DecorationObserver,
+  type EpubNavigatorListeners,
+} from "@readium/navigator";
 import { Locator } from "@readium/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Edition, ProgressRow, Work } from "../../api/types";
-import { getSync } from "../../sync";
+import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
+import { getSync, useAnnotations } from "../../sync";
+import { BookmarkIcon } from "../../ui/icons";
 import { dismissToastsWithKey, showToast } from "../../ui/toasts";
-import { Contents, ReaderTop, themeProps } from "../Chrome";
+import {
+  changeAnnotation,
+  createAnnotation,
+  deleteAnnotation,
+  quoteFromRange,
+  quoteLocator,
+  wash,
+  type Color,
+} from "../annotations";
+import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
@@ -45,6 +62,22 @@ export function EpubReader({ work, edition, book, start }: Props) {
   const [section, setSection] = useState<string | null>(null);
   /** True while moving to a position that came from another device. */
   const adopting = useRef(false);
+  const annotations = useAnnotations(edition.id);
+  /** The windows of the chapters on screen, to read what is selected in them. */
+  const frames = useRef(new Set<Window>());
+  /** Text selected in the book and not yet highlighted. */
+  const [selected, setSelected] = useState<{ locator: LocatorJson; frame: Window } | null>(null);
+  /** The highlight that was tapped. */
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [noteId, setNoteId] = useState<string | null>(null);
+  const active = annotations.find((annotation) => annotation.id === activeId);
+  const noted = annotations.find((annotation) => annotation.id === noteId);
+  /** True while the bar for a selection or a highlight is up. */
+  const marking = useRef(false);
+  marking.current = selected !== null || active !== undefined;
+  const chapterTitleRef = useRef("");
+  /** The timer of a tap on the page that has not been acted on yet. */
+  const pendingTap = useRef(0);
 
   const total = book.positions.length;
   const fixedLayout = book.publication.metadata.effectiveLayout === "fixed";
@@ -71,7 +104,12 @@ export function EpubReader({ work, edition, book, start }: Props) {
 
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "Escape") return setPanel(null);
+      if (event.key === "Escape") {
+        setPanel(null);
+        setActiveId(null);
+        setNoteId(null);
+        return;
+      }
       if ((event.target as HTMLElement | null)?.closest?.("input, select, textarea, [role=dialog]")) return;
       if (["ArrowRight", "PageDown", " "].includes(event.key)) {
         event.preventDefault();
@@ -82,8 +120,78 @@ export function EpubReader({ work, edition, book, start }: Props) {
       }
     };
 
+    // A tap on a highlight is reported twice: as a plain tap, and a moment
+    // later as the highlight being chosen. The plain tap waits that moment,
+    // so choosing a highlight near the edge does not also turn the page.
+    const pageTap = (event: { x: number; targetFrameSrc: string }): boolean => {
+      if (fixedLayout) return false;
+      const frame = [...frames.current].find((each) => {
+        try {
+          return !each.closed && each.location.href === event.targetFrameSrc;
+        } catch {
+          return false;
+        }
+      });
+      const width = (frame?.innerWidth ?? window.innerWidth) * (frame?.devicePixelRatio ?? window.devicePixelRatio);
+      const across = width > 0 ? event.x / width : 0.5;
+      window.clearTimeout(pendingTap.current);
+      pendingTap.current = window.setTimeout(() => {
+        if (!alive) return;
+        if (marking.current) {
+          // With a highlight's bar up, a tap on the page only puts it away.
+          setActiveId(null);
+        } else if (across < 0.25) {
+          nav.goLeft(false, () => {});
+          setChrome(false);
+        } else if (across > 0.75) {
+          nav.goRight(false, () => {});
+          setChrome(false);
+        } else {
+          setChrome((shown) => !shown);
+        }
+      }, 60);
+      return true;
+    };
+
     const listeners: Partial<EpubNavigatorListeners> = {
-      frameLoaded: (frame) => frame.addEventListener("keydown", onKey),
+      frameLoaded: (frame) => {
+        frame.addEventListener("keydown", onKey);
+        for (const other of frames.current) if (other.closed) frames.current.delete(other);
+        frames.current.add(frame);
+        frame.document.addEventListener("selectionchange", () => {
+          if (alive && frame.getSelection()?.isCollapsed !== false) {
+            setSelected((current) => (current?.frame === frame ? null : current));
+          }
+        });
+      },
+      textSelected: (selection) => {
+        if (!alive) return;
+        const frame = [...frames.current].find((each) => {
+          try {
+            return !each.closed && each.location.href === selection.targetFrameSrc;
+          } catch {
+            return false;
+          }
+        });
+        const range = frame?.getSelection()?.rangeCount ? frame.getSelection()!.getRangeAt(0) : null;
+        const quote = range && quoteFromRange(range);
+        const href = selection.locator?.href ?? nav.currentLocator.href;
+        if (!frame || !quote) return;
+        const link = book.publication.readingOrder.findWithHref(splitFragment(href)[0]);
+        setActiveId(null);
+        setSelected({
+          frame,
+          locator: quoteLocator(
+            quote,
+            {
+              href: splitFragment(href)[0],
+              type: link?.type ?? "application/xhtml+xml",
+              title: chapterTitleRef.current || undefined,
+            },
+            book.positions.map((position) => ({ href: position.href, locations: position.locations })),
+          ),
+        });
+      },
       positionChanged: (next) => {
         if (!alive) return;
         setLocator(next);
@@ -101,6 +209,8 @@ export function EpubReader({ work, edition, book, start }: Props) {
       // Readium watches which heading is on screen, which is what tells
       // sections apart when a whole book is a single file.
       timelineItemChanged: (item) => alive && setSection(item?.references[0] ?? null),
+      tap: (event) => pageTap(event),
+      click: (event) => pageTap(event),
       miscPointer: () => setChrome((shown) => !shown),
       scroll: () => setChrome(false),
       handleLocator: (target) => {
@@ -136,16 +246,58 @@ export function EpubReader({ work, edition, book, start }: Props) {
       alive = false;
       window.removeEventListener("keydown", onKey);
       navigator.current = null;
+      window.clearTimeout(pendingTap.current);
+      frames.current.clear();
       void nav.destroy();
       void getSync().push();
     };
-  }, [book, edition.id, start, total, turn]);
+  }, [book, edition.id, fixedLayout, start, total, turn]);
 
   // ---------------------------------------------------------- preferences
   useEffect(() => {
     if (!ready) return;
     void navigator.current?.submitPreferences(new EpubPreferences(readium));
   }, [readium, ready]);
+
+  // ----------------------------------------------------------- highlights
+  useEffect(() => {
+    const nav = navigator.current;
+    if (!ready || !nav) return;
+    const decorations: Decoration[] = [];
+    for (const annotation of annotations) {
+      if (annotation.kind === "bookmark") continue;
+      const at = Locator.deserialize(annotation.locator);
+      if (!at?.text?.highlight) continue;
+      decorations.push({
+        id: annotation.id,
+        locator: at,
+        style: {
+          // A highlight with a note is underlined as well.
+          type: annotation.text ? DecorationStyleType.HighlightUnderline : DecorationStyleType.Highlight,
+          tint: wash(annotation.color, theme.background, theme.dark),
+          enforceContrast: false,
+        },
+      });
+    }
+    nav.applyDecorations(decorations, "annotations");
+  }, [annotations, ready, theme.background, theme.dark]);
+
+  useEffect(() => {
+    const nav = navigator.current;
+    if (!ready || !nav) return;
+    const observer: DecorationObserver = {
+      onDecorationActivated: (event) => {
+        window.clearTimeout(pendingTap.current);
+        setSelected(null);
+        setActiveId(event.decoration.id);
+        // Not reported as handled: Readium would then swallow the next tap
+        // on the page, since the tap that chose this highlight came first.
+        return false;
+      },
+    };
+    nav.registerDecorationObserver("annotations", observer);
+    return () => nav.unregisterDecorationObserver(observer);
+  }, [ready]);
 
   // ------------------------------------------------- another device moved
   useEffect(() => {
@@ -208,6 +360,37 @@ export function EpubReader({ work, edition, book, start }: Props) {
     return best;
   }, [book, currentHref, section]);
   const chapterTitle = book.toc[chapterIndex]?.title ?? locator?.title ?? "";
+  chapterTitleRef.current = chapterTitle;
+
+  // A bookmark belongs to the page it was made on: the same position in the same chapter.
+  const bookmark = annotations.find((annotation) => {
+    if (annotation.kind !== "bookmark") return false;
+    const at = annotation.locator as { href?: string; locations?: { position?: number } };
+    return at.href === currentHref && at.locations?.position === locator?.locations.position;
+  });
+  const toggleBookmark = () => {
+    if (bookmark) return deleteAnnotation(bookmark);
+    const here = navigator.current?.currentLocator ?? locator;
+    if (!here) return;
+    createAnnotation({
+      edition_id: edition.id,
+      kind: "bookmark",
+      locator: { ...here.serialize(), ...(chapterTitle ? { title: chapterTitle } : {}) },
+    });
+  };
+  const highlight = (color: Color): string | null => {
+    if (!selected) return null;
+    const id = createAnnotation({ edition_id: edition.id, kind: "highlight", color, locator: selected.locator });
+    selected.frame.getSelection()?.removeAllRanges();
+    setSelected(null);
+    return id;
+  };
+  const goToAnnotation = (annotation: Annotation) => {
+    const target = Locator.deserialize(annotation.locator);
+    if (target) navigator.current?.go(target, false, () => {});
+    setPanel(null);
+    setChrome(false);
+  };
 
   const goToPosition = (index: number) => {
     const target = book.positions[Math.min(total - 1, Math.max(0, index - 1))];
@@ -229,9 +412,18 @@ export function EpubReader({ work, edition, book, start }: Props) {
       <ReaderTop
         title={work.title}
         visible={chrome}
-        onContents={book.toc.length > 0 ? () => setPanel("contents") : null}
+        onContents={() => setPanel("contents")}
         onSettings={() => setPanel("settings")}
-      />
+      >
+        <button
+          className="icon-button"
+          aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}
+          aria-pressed={bookmark !== undefined}
+          onClick={toggleBookmark}
+        >
+          <BookmarkIcon filled={bookmark !== undefined} />
+        </button>
+      </ReaderTop>
 
       <div
         className="reader-stage"
@@ -260,7 +452,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
         <span>{total > 0 ? `${percent}%` : ""}</span>
       </footer>
 
-      <div className="reader-bar bottom glass" data-visible={chrome} inert={!chrome}>
+      <div className="reader-bar bottom glass" data-visible={chrome && !marking.current} inert={!chrome || marking.current}>
         <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
           ‹
         </button>
@@ -299,6 +491,7 @@ export function EpubReader({ work, edition, book, start }: Props) {
             key: `${index}-${entry.href}`,
           }))}
           onClose={() => setPanel(null)}
+          marks={{ all: annotations, onPick: goToAnnotation }}
           onPick={(index) => {
             const entry = book.toc[index]!;
             const link = book.publication.linkWithHref(splitFragment(entry.href)[0]);
@@ -320,6 +513,39 @@ export function EpubReader({ work, edition, book, start }: Props) {
         />
       )}
       {panel === "settings" && <SettingsPanel kind="epub" onClose={() => setPanel(null)} />}
+      {selected && !noted && panel === null && (
+        <MarkBar
+          onColor={highlight}
+          onNote={() => setNoteId(highlight("yellow"))}
+          onCopy={() => {
+            selected.frame.document.execCommand("copy");
+            selected.frame.getSelection()?.removeAllRanges();
+            setSelected(null);
+            showToast({ title: "Copied" });
+          }}
+        />
+      )}
+      {active && !selected && !noted && panel === null && (
+        <MarkBar
+          color={active.color ?? "yellow"}
+          hasNote={Boolean(active.text)}
+          onColor={(color) => changeAnnotation(active, { color })}
+          onNote={() => setNoteId(active.id)}
+          onDelete={() => {
+            deleteAnnotation(active);
+            setActiveId(null);
+          }}
+        />
+      )}
+      {noted && (
+        <NoteEditor
+          annotation={noted}
+          onClose={() => {
+            setNoteId(null);
+            setActiveId(null);
+          }}
+        />
+      )}
     </div>
   );
 

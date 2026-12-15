@@ -146,3 +146,25 @@ export const ChevronDownIcon = (p: P) => (
     <path d="m6 9.5 6 6 6-6" />
   </Icon>
 );
+export const BookmarkIcon = ({ filled, ...p }: P & { filled?: boolean }) => (
+  <Icon {...p} fill={filled ? "currentColor" : "none"}>
+    <path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z" />
+  </Icon>
+);
+export const NoteIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 5h14v10l-4 4H5z" />
+    <path d="M15 19v-4h4M8.5 9.5h7M8.5 13h4" />
+  </Icon>
+);
+export const CopyIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
+  </Icon>
+);
+export const TrashIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7M10.5 11v5M13.5 11v5" />
+  </Icon>
+);

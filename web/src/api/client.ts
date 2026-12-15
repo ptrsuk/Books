@@ -1,4 +1,5 @@
 import type {
+  Annotation,
   Device,
   Edition,
   LoginResult,
@@ -144,8 +145,8 @@ export class Api {
   scanStatus = () => this.request<ScanStatus>("GET", "/library/scan");
   startScan = () => this.request<void>("POST", "/library/scan");
 
-  push = (progress: ProgressRow[], keepalive = false) =>
-    this.request<PushResponse>("POST", "/sync/push", { progress, annotations: [] }, { keepalive });
+  push = (progress: ProgressRow[], annotations: Annotation[] = [], keepalive = false) =>
+    this.request<PushResponse>("POST", "/sync/push", { progress, annotations }, { keepalive });
   pull = (since: number) => this.request<PullResponse>("GET", `/sync/pull?since=${since}`);
 
   coverUrl(work: Work, thumb = true): string | null {

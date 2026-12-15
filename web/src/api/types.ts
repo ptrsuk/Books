@@ -108,20 +108,41 @@ export interface ProgressRow {
   device_id?: string | null;
 }
 
-export interface PushResult {
+export type AnnotationKind = "highlight" | "note" | "bookmark";
+
+export interface Annotation {
+  /** A UUID made up by the device that created it. */
+  id: string;
+  edition_id: string;
+  kind: AnnotationKind;
+  locator: LocatorJson;
+  /** The note, if any. */
+  text: string | null;
+  /** A colour name: yellow, green, blue, pink or purple. */
+  color: string | null;
+  created_at: number;
+  updated_at: number;
+  deleted: boolean;
+  server_updated_at?: number;
+  device_id?: string | null;
+}
+
+export interface PushResult<Row = ProgressRow> {
   id: string;
   status: "applied" | "stale" | "rejected";
   reason?: string;
-  current?: ProgressRow;
+  current?: Row;
 }
 
 export interface PushResponse {
   seq: number;
   progress: PushResult[];
+  annotations?: PushResult<Annotation>[];
 }
 
 export interface PullResponse {
   progress: ProgressRow[];
+  annotations?: Annotation[];
   seq: number;
   has_more: boolean;
   library_version: number;

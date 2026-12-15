@@ -283,6 +283,21 @@ never collides:
 `deleted: true` and a new `updated_at`; deleted rows stay on the server so
 the deletion reaches every device.
 
+The server stores `locator`, `text` and `color` as given. So that every app
+draws the same thing, clients follow these conventions:
+
+- A `highlight` has no note. A `note` is a highlight with a note in `text`.
+  A `bookmark` marks a page and may have neither.
+- `color` is one of `yellow`, `green`, `blue`, `pink`, `purple`. Treat an
+  unknown value as `yellow`.
+- An EPUB highlight's locator names the chapter (`href`, as for progress),
+  where the quote starts (`locations.progression`, `position`,
+  `totalProgression`) and the quote itself in `text`:
+  `{"highlight": "<the words>", "before": "<up to 48 characters before>", "after": "<up to 48 after>"}`.
+  The quote is found again by its text, so it survives a change of font or
+  screen. A `title` (the chapter's name) is there for lists.
+- A bookmark's locator is a progress locator, with a `title`.
+
 **Collection**, a user-made shelf, also with a client-made UUID. Membership
 is part of the record, so reordering or adding a title means pushing the
 whole collection again:

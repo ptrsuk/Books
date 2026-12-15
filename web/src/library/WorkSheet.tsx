@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
 import type { Edition, Work } from "../api/types";
+import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { navigate } from "../router";
 import { getSync, useAllProgress } from "../sync";
-import { BookIcon, CloseIcon, HeadphonesIcon } from "../ui/icons";
+import { BookIcon, CheckIcon, CloseIcon, DownloadIcon, HeadphonesIcon } from "../ui/icons";
+import { showToast } from "../ui/toasts";
 import { Cover } from "./Cover";
 import { formatDuration, formatSize, kindLabel } from "./data";
 
@@ -27,6 +29,8 @@ function describe(edition: Edition): string {
 /** A work's details and its editions, shown over the library. */
 export function WorkSheet({ work }: { work: Work }) {
   const progress = useAllProgress();
+  const kept = useKept();
+  const downloading = useDownloading();
   const sheet = useRef<HTMLDivElement>(null);
   const close = () => navigate({ name: "library" }, { replace: true });
 
@@ -100,6 +104,45 @@ export function WorkSheet({ work }: { work: Work }) {
                         Mark finished
                       </button>
                     )}
+                    {OfflineStore.supported &&
+                      (edition.id in downloading ? (
+                        <button
+                          className="button small keep"
+                          aria-label={`Downloading, ${Math.round(downloading[edition.id]! * 100)}%. Cancel`}
+                          title="Cancel the download"
+                          onClick={() => getOffline().cancel(edition.id)}
+                        >
+                          {Math.round(downloading[edition.id]! * 100)}%
+                        </button>
+                      ) : edition.id in kept ? (
+                        <button
+                          className="icon-button keep"
+                          aria-label="Downloaded. Remove from this device"
+                          title="Downloaded. Remove from this device"
+                          aria-pressed="true"
+                          onClick={() => void getOffline().remove(edition.id)}
+                        >
+                          <CheckIcon />
+                        </button>
+                      ) : (
+                        <button
+                          className="icon-button keep"
+                          aria-label={`Download to this device, ${formatSize(edition.size)}`}
+                          title="Download to this device"
+                          onClick={() =>
+                            void getOffline()
+                              .download(work, edition.id)
+                              .catch((error) =>
+                                showToast({
+                                  title: "The download did not finish",
+                                  detail: error instanceof Error ? error.message : undefined,
+                                }),
+                              )
+                          }
+                        >
+                          <DownloadIcon />
+                        </button>
+                      ))}
                     <button className="button small primary" onClick={() => openEdition(edition)}>
                       {audio ? (started ? "Resume" : "Listen") : started ? "Continue" : "Read"}
                     </button>

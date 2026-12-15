@@ -49,9 +49,10 @@ Open the server's address in a browser (`http://<your-server>:8080`, or your
 else to run. It reads EPUB and PDF, plays audiobooks and keeps your place in
 step with the apps. See [web/README.md](../web/README.md).
 
-It works over plain HTTP on a home network as well as over HTTPS. The web
-reader needs the server to be reachable; reading offline is what the apps are
-for.
+It works over plain HTTP on a home network as well as over HTTPS. Books and
+audiobooks can be downloaded in the browser either way. To open the reader
+itself with no connection, serve it over HTTPS (a reverse proxy, or Tailscale
+Serve): browsers only keep a site for offline use on HTTPS or `localhost`.
 
 To host the reader's files somewhere else (a static site, a CDN), build them
 from `web/`, set `CORS_ORIGINS` on the server to that site's address, and

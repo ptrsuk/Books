@@ -16,6 +16,8 @@ interface Props {
   work: Work;
   edition: Edition;
   start: ProgressRow | undefined;
+  /** The file itself, when it is kept on this device. */
+  data?: Blob;
 }
 
 interface Size {
@@ -28,7 +30,7 @@ const POINT = 96 / 72;
 /** Pages kept drawn at once; the rest are blank boxes of the right size. */
 const MAX_DRAWN = 8;
 
-export function PdfReader({ work, edition, start }: Props) {
+export function PdfReader({ work, edition, start, data }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
   const scroller = useRef<HTMLDivElement>(null);
@@ -57,11 +59,17 @@ export function PdfReader({ work, edition, start }: Props) {
         const api = getApi();
         // The server answers range requests, so pages show before the whole
         // file has arrived.
-        task = lib.getDocument({
-          url: api.url(`/editions/${edition.id}/file`),
-          httpHeaders: api.authHeaders,
-          rangeChunkSize: 262_144,
-        });
+        task = lib.getDocument(
+          data
+            ? // Kept on this device: no server needed.
+              { data: await data.arrayBuffer() }
+            : {
+                url: api.url(`/editions/${edition.id}/file`),
+                httpHeaders: api.authHeaders,
+                rangeChunkSize: 262_144,
+              },
+        );
+        if (!alive) return void task.destroy();
         const document = await task.promise;
         if (!alive) return;
         const first = await document.getPage(1);

@@ -85,6 +85,17 @@ To try a build the way it is deployed, run the server with
   any zoom (`src/reader/pdf/locator.ts`). They are drawn as bars between the
   page image and its selectable text.
 
+- **Offline.** A book, PDF or audiobook can be downloaded from its page in
+  the library. The files are kept in IndexedDB (`src/offline/store.ts`),
+  which also works over plain HTTP, and the readers and player open a kept
+  copy before asking the server. Positions and highlights made offline are
+  queued and sent when the server is back. Signing out removes the downloads.
+  The app itself is kept by a small service worker (`public/sw.js`), so it
+  opens with no connection; browsers only allow that on HTTPS or localhost.
+  On a plain-HTTP address the downloads still save a slow or metered link,
+  but the page needs the server to load.
+
 ## Not here yet
 
-Search in PDFs, and offline reading in the browser.
+Search in PDFs. A downloaded book is not refreshed if its file changes on the
+server; remove and download it again.

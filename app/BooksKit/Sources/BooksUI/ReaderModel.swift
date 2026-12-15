@@ -74,7 +74,7 @@ struct ContentsEntry: Identifiable {
 
 @MainActor
 @Observable
-final class ReaderModel: NSObject, EPUBNavigatorDelegate {
+final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     enum State: Equatable {
         case opening
         case ready
@@ -82,7 +82,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     }
 
     private(set) var state: State = .opening
-    private(set) var navigator: EPUBNavigatorViewController?
+    private(set) var epub: EPUBNavigatorViewController?
+    private(set) var pdf: PDFNavigatorViewController?
+    /// Whichever page view is showing the book.
+    var navigator: (any UIViewController & VisualNavigator)? { epub ?? pdf }
+    /// A PDF has fixed pages: no typefaces to choose and no highlights yet.
+    var isPDF: Bool { pdf != nil }
     private(set) var host: ReaderHostController?
     /// Bookmarks, highlights and notes of this book, oldest first.
     private(set) var annotations: [AnnotationRow] = []
@@ -187,32 +192,45 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         }
 
         do {
-            let navigator = try EPUBNavigatorViewController(
-                publication: publication,
-                initialLocation: start,
-                config: .init(
-                    preferences: preferences(),
-                    editingActions: EditingAction.defaultActions + [
-                        EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
-                        EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
-                    ]
+            let navigator: any UIViewController & VisualNavigator
+            if publication.conforms(to: .pdf) {
+                let made = try PDFNavigatorViewController(
+                    publication: publication,
+                    initialLocation: start,
+                    config: .init(preferences: PDFPreferences(scroll: true, scrollAxis: .vertical))
                 )
-            )
-            navigator.delegate = self
-            let pageTurns = DirectionalNavigationAdapter(animatedTransition: true)
-            pageTurns.bind(to: navigator)
-            self.pageTurns = pageTurns
+                made.delegate = self
+                pdf = made
+                navigator = made
+            } else {
+                let made = try EPUBNavigatorViewController(
+                    publication: publication,
+                    initialLocation: start,
+                    config: .init(
+                        preferences: preferences(),
+                        editingActions: EditingAction.defaultActions + [
+                            EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
+                            EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                        ]
+                    )
+                )
+                made.delegate = self
+                made.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
+                    guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
+                    self.editing = row
+                }
+                let pageTurns = DirectionalNavigationAdapter(animatedTransition: true)
+                pageTurns.bind(to: made)
+                self.pageTurns = pageTurns
+                epub = made
+                navigator = made
+            }
             // A tap in the middle of the page shows or hides the controls.
             navigator.addObserver(.tap { [weak self] _ in
                 self?.userTouchedControls = true
                 self?.showControls.toggle()
                 return true
             })
-            navigator.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
-                guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
-                self.editing = row
-            }
-            self.navigator = navigator
             let host = ReaderHostController(navigator: navigator)
             host.model = self
             self.host = host
@@ -301,7 +319,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
             return Decoration(id: row.id, locator: locator,
                               style: (row.text ?? "").isEmpty ? .highlight(tint: tint) : .underline(tint: tint))
         }
-        navigator?.apply(decorations: decorations, in: "highlights")
+        epub?.apply(decorations: decorations, in: "highlights")
     }
 
     /// The bookmark on the page being shown, if there is one.
@@ -329,9 +347,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     /// Turns the selected text into a highlight; with `thenEdit`, opens it
     /// straight away so a note can be typed.
     func highlightSelection(thenEdit: Bool) {
-        guard let selection = navigator?.currentSelection else { return }
+        guard let selection = epub?.currentSelection else { return }
         let made = addHighlight(at: selection.locator, color: lastColor)
-        navigator?.clearSelection()
+        epub?.clearSelection()
         if thenEdit { editing = made }
     }
 
@@ -413,14 +431,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         searchHits = []
         searchedFor = ""
         isSearching = false
-        navigator?.apply(decorations: [], in: "search")
+        epub?.apply(decorations: [], in: "search")
     }
 
     /// Goes to a search result and marks the matching words on the page.
     func go(to hit: SearchHit) {
         Task {
             await navigator?.go(to: hit.locator)
-            navigator?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
+            epub?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
                                                       style: .underline(tint: .systemOrange))], in: "search")
         }
     }
@@ -449,11 +467,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
 
     private func applySettings() {
         userTouchedControls = true
-        navigator?.submitPreferences(preferences())
+        epub?.submitPreferences(preferences())
     }
 
     /// The page colour, so the area around the page matches it.
     var pageBackground: UIColor {
+        if isPDF { return .secondarySystemBackground }
         switch settings.theme {
         case .auto: return systemIsDark ? .black : .white
         case .light: return .white
@@ -463,7 +482,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
     }
 
     var pageIsDark: Bool {
-        settings.theme == .dark || (settings.theme == .auto && systemIsDark)
+        if isPDF { return systemIsDark }
+        return settings.theme == .dark || (settings.theme == .auto && systemIsDark)
     }
 
     // MARK: Saving the place
@@ -473,7 +493,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate {
         location = locator
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
-        chapterTitle = locator.title
+        chapterTitle = locator.title ?? locator.locations.position.map { "Page \($0)" }
         currentHref = locator.href.string
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in

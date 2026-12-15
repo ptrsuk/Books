@@ -72,6 +72,24 @@ as a fallback.
 - A `cover.jpg` or `folder.jpg` beside audio files is used when the files have
   no embedded cover.
 
+### Metadata files beside a book
+
+When a book has a folder to itself, these files in that folder override the
+metadata embedded in the book, so you can fix details without retagging:
+
+| File | Format |
+| --- | --- |
+| `metadata.json` | Audiobookshelf's format: `title`, `authors`, `narrators`, `series` (`"Name #2"`), `description`, `publisher`, `publishedYear`, `isbn`, `asin`, `language` |
+| `metadata.opf` | Calibre's format (used if there is no `metadata.json`) |
+| `desc.txt` | A description, used if nothing else supplies one |
+| `reader.txt` | Narrators, one per line, used if nothing else supplies them |
+
+A folder that holds several books of the same kind (two EPUBs, say) is a
+shelf, and metadata files in it are ignored. Titles lose a trailing
+"(Unabridged)", "Surname, Forename" authors are turned round, and HTML in
+descriptions is reduced to plain text. Anything still wrong can be corrected
+through the API, and those corrections survive rescans.
+
 ## Accounts and sign-in
 
 The server always does its own sign-in, whatever network it is on. Apps sign

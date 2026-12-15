@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Books server</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>Books</h1>
+    <span id="who"></span>
+    <button id="sign-out" class="plain" hidden>Sign out</button>
+  </header>
+
+  <main>
+    <p id="message" role="status" hidden></p>
+
+    <section id="setup" hidden>
+      <h2>Welcome</h2>
+      <p>This server has no accounts yet. Create the administrator.</p>
+      <form id="setup-form">
+        <label>User name <input name="username" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button>Create account</button>
+      </form>
+    </section>
+
+    <section id="login" hidden>
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label>User name <input name="username" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Sign in</button>
+      </form>
+      <button id="proxy-login" class="plain" hidden>Sign in without a password</button>
+    </section>
+
+    <div id="app" hidden>
+      <section>
+        <h2>Library</h2>
+        <p id="scan-status" class="muted"></p>
+        <p>
+          <button id="scan" hidden>Scan now</button>
+          <button id="scan-force" class="plain" hidden>Re-read every file</button>
+        </p>
+        <input id="search" type="search" placeholder="Search title, author or series">
+        <p id="library-count" class="muted"></p>
+        <ul id="works" class="works"></ul>
+      </section>
+
+      <section>
+        <h2>Devices</h2>
+        <p class="muted">Apps and browsers signed in to your account.</p>
+        <table><tbody id="devices"></tbody></table>
+      </section>
+
+      <section id="users-section" hidden>
+        <h2>Users</h2>
+        <table><tbody id="users"></tbody></table>
+        <form id="user-form" class="row">
+          <input name="username" placeholder="User name" required>
+          <input name="password" type="password" placeholder="Password" minlength="8" autocomplete="new-password" required>
+          <label class="check"><input name="is_admin" type="checkbox"> Administrator</label>
+          <button>Add user</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>Password</h2>
+        <form id="password-form" class="row">
+          <input name="current_password" type="password" placeholder="Current password" autocomplete="current-password">
+          <input name="new_password" type="password" placeholder="New password" minlength="8" autocomplete="new-password" required>
+          <button>Change password</button>
+        </form>
+        <p class="muted">Changing it signs out your other devices.</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="muted" id="version"></footer>
+  <script src="app.js"></script>
+</body>
+</html>

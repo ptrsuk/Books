@@ -21,14 +21,11 @@ behind a reverse proxy on the internet.
 # 1. Point the two volume paths in docker-compose.yml at your library and
 #    at a folder for the server's data, then:
 docker compose up -d
-
-# 2. Create the administrator (first run only):
-curl -X POST http://localhost:8080/api/setup \
-  -H 'content-type: application/json' \
-  -d '{"username": "me", "password": "a long password"}'
 ```
 
-Then point an app at `http://<your-server>:8080` and sign in.
+Then open `http://<your-server>:8080/` in a browser to create the
+administrator account and check that your books were found, and point an app
+at the same address.
 
 ## Documentation
 

@@ -162,7 +162,9 @@ impl Config {
             scan_interval_hours: 0,
             watch_library: false,
             backup_keep: 0,
-            pdfium_lib_path: None,
+            // PDFium is bound once per process, by whichever scan runs first,
+            // so every test server must agree on where it is.
+            pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: None,
             cors_origins: vec![],
         }

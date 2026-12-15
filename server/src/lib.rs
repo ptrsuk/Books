@@ -12,6 +12,7 @@ pub mod error;
 pub mod library;
 pub mod notes;
 pub mod oidc;
+pub mod opds;
 pub mod scanner;
 pub mod sync;
 pub mod upload;
@@ -86,6 +87,8 @@ pub struct Inner {
     pub scan_status: Mutex<ScanStatus>,
     /// Wakes the background scan loop.
     pub scan_trigger: Notify,
+    /// Recently checked user names and passwords; see `auth::password_user`.
+    pub password_memory: Mutex<HashMap<String, (auth::PasswordUser, Instant)>>,
     /// Sign-ins through an OpenID Connect provider that are in flight.
     pub oidc: oidc::OidcState,
 }
@@ -110,6 +113,7 @@ impl AppState {
             login_failures: Mutex::new(HashMap::new()),
             scan_status: Mutex::new(ScanStatus::default()),
             scan_trigger: Notify::new(),
+            password_memory: Mutex::new(HashMap::new()),
             oidc: oidc::OidcState::default(),
         }))
     }
@@ -172,6 +176,9 @@ pub fn build_app(state: AppState) -> Router {
     let mut app = Router::new().nest("/api", api).merge(admin::routes());
     if state.config.abs_compat {
         app = app.nest("/abs", abs::routes());
+    }
+    if state.config.opds_enabled {
+        app = app.nest("/opds", opds::routes());
     }
     if let Some(web_dir) = &state.config.web_dir {
         // Built assets have content hashes in their names, so only the page

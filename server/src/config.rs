@@ -48,6 +48,9 @@ pub struct Config {
     /// Serve the Audiobookshelf-compatible progress API under `/abs`.
     /// `ABS_COMPAT`, off by default.
     pub abs_compat: bool,
+    /// Serve an OPDS catalogue under `/opds`, for e-readers and reading apps
+    /// that browse and download that way. `OPDS_ENABLED`, off by default.
+    pub opds_enabled: bool,
     /// Path of the PDFium shared library. `PDFIUM_LIB_PATH`, optional.
     pub pdfium_lib_path: Option<PathBuf>,
     /// Folder holding the built web reader, served at the root. `WEB_DIR`,
@@ -238,6 +241,7 @@ impl Config {
                 None => Some(8192 * 1_048_576),
             },
             abs_compat: bool_var("ABS_COMPAT", false)?,
+            opds_enabled: bool_var("OPDS_ENABLED", false)?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
             cors_origins: var("CORS_ORIGINS")
@@ -270,6 +274,7 @@ impl Config {
             uploads_enabled: false,
             upload_max_bytes: Some(8192 * 1_048_576),
             abs_compat: false,
+            opds_enabled: false,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),

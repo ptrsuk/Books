@@ -26,6 +26,8 @@ services:
       # Optional: allow uploads from the admin page. Also remove ":ro" below.
       # UPLOADS_ENABLED: "true"
       # ABS_COMPAT: "true"
+      # Optional: an OPDS catalogue at /opds for e-readers such as KOReader.
+      # OPDS_ENABLED: "true"
     volumes:
       # Your ebooks and audiobooks. Read-only is enough.
       - /path/to/your/library:/library:ro

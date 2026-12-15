@@ -180,6 +180,72 @@ fn query_token(query: Option<&str>) -> Option<String> {
         .filter(|value| !value.is_empty() && value.len() <= 128)
 }
 
+/// Who a user name and password belong to, for the protocols that send
+/// both with every request (OPDS, KOReader sync) instead of a device token.
+#[derive(Debug, Clone)]
+pub struct PasswordUser {
+    pub user_id: String,
+    pub username: String,
+    pub is_admin: bool,
+}
+
+/// How long a checked user name and password are remembered. Checking one
+/// takes tens of milliseconds by design, far too slow for every cover a
+/// catalogue shows; a changed password clears the memory at once.
+const PASSWORD_MEMORY: Duration = Duration::from_secs(300);
+
+/// Check a user name and password that arrive with a request, remembering
+/// the answer briefly. Wrong ones count toward the sign-in rate limit.
+pub(crate) async fn password_user(
+    state: &AppState,
+    addr: &ClientAddr,
+    username: &str,
+    password: &str,
+) -> ApiResult<PasswordUser> {
+    let key = hex::encode(Sha256::digest(
+        format!("{}\0{}", username.trim().to_lowercase(), password).as_bytes(),
+    ));
+    {
+        let mut memory = state.password_memory.lock().unwrap();
+        memory.retain(|_, (_, at)| at.elapsed() < PASSWORD_MEMORY);
+        if let Some((user, _)) = memory.get(&key) {
+            return Ok(user.clone());
+        }
+    }
+    let found = password_sign_in(state, addr, username, password).await?;
+    let user = PasswordUser {
+        user_id: found.id,
+        username: found.username,
+        is_admin: found.is_admin,
+    };
+    let mut memory = state.password_memory.lock().unwrap();
+    if memory.len() < 10_000 {
+        memory.insert(key, (user.clone(), Instant::now()));
+    }
+    Ok(user)
+}
+
+/// The user named by an HTTP Basic `Authorization` header.
+pub(crate) async fn basic_user(parts: &mut Parts, state: &AppState) -> ApiResult<PasswordUser> {
+    use base64::Engine;
+    let credentials = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
+        .and_then(|(_, encoded)| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .ok()
+        })
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or(ApiError::Unauthorized)?;
+    let (username, password) = credentials.split_once(':').ok_or(ApiError::Unauthorized)?;
+    let addr = ClientAddr::from_request_parts(parts, state).await?;
+    password_user(state, &addr, username, password).await
+}
+
 /// Like [`AuthUser`], but only for administrators.
 pub struct AdminUser(pub AuthUser);
 
@@ -374,6 +440,8 @@ struct InfoOut {
     uploads: bool,
     /// Whether the Audiobookshelf-compatible API is served under `/abs`.
     abs_compat: bool,
+    /// Whether the OPDS catalogue is served under `/opds`.
+    opds: bool,
 }
 
 #[derive(Serialize)]
@@ -406,6 +474,7 @@ async fn info(State(state): State<AppState>) -> ApiResult<Json<InfoOut>> {
         },
         uploads: state.config.uploads_enabled,
         abs_compat: state.config.abs_compat,
+        opds: state.config.opds_enabled,
     }))
 }
 
@@ -690,6 +759,7 @@ async fn change_password(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.password_memory.lock().unwrap().clear();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -786,6 +856,7 @@ async fn delete_user(
     if done.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    state.password_memory.lock().unwrap().clear();
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -20,6 +20,7 @@ Nothing has been released yet. The first release will contain:
   bookmarks, collections and handwritten ink, with a WebSocket nudge.
 - Read and listen in step: alignment maps, a job queue for the optional
   aligner container, and an API to jump between text and audio.
+- An optional OPDS catalogue for e-readers and other reading apps.
 - An admin page, optional uploads, an optional Audiobookshelf-compatible
   progress API, daily database snapshots with backup and restore commands.
 - Docker image for amd64 and arm64, a Docker Compose file and an Unraid

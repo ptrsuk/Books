@@ -27,6 +27,11 @@ public final class AppModel {
 
     public private(set) var phase: Phase = .starting
     public private(set) var session: Session?
+    /// Files being sent to the server's library (see Importing.swift).
+    public internal(set) var imports: [ImportItem] = []
+    /// Files handed to the app before it had finished starting.
+    @ObservationIgnored var waitingImports: [ImportItem] = []
+    public var showImports = false
     public private(set) var snapshot = AppDatabase.Snapshot()
     public private(set) var isSyncing = false
     public private(set) var syncError: String?
@@ -193,6 +198,11 @@ public final class AppModel {
             }
         })
         phase = .signedIn
+        if !waitingImports.isEmpty {
+            let files = waitingImports
+            waitingImports = []
+            sendCopiedImports(files)
+        }
         Task {
             await downloads.reconcile()
             await downloads.retryInterrupted()
@@ -892,6 +902,11 @@ public final class AppModel {
     /// `books://continue`, `books://continue/audio`, `books://continue/book`, `books://library`.
     @discardableResult
     public func open(url: URL) -> Bool {
+        // A book or audiobook file sent to the app from Files or a share sheet.
+        if Self.isImportableFile(url) {
+            importFiles([url])
+            return true
+        }
         guard url.scheme == "books", let action = url.host else { return false }
         if phase == .starting || (phase == .signedIn && snapshot.works.isEmpty) {
             waitingLink = url

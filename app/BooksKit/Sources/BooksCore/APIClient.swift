@@ -124,6 +124,38 @@ public final class APIClient: Sendable {
         return data
     }
 
+    /// Sends a file on this device into the server's library (administrators,
+    /// and only when the server has uploads turned on). The file is streamed
+    /// from disk, never held in memory.
+    public func upload(file: URL, to libraryPath: String, overwrite: Bool = false) async throws -> UploadAnswer {
+        var query = [URLQueryItem(name: "path", value: libraryPath)]
+        if overwrite { query.append(URLQueryItem(name: "overwrite", value: "true")) }
+        var request = authorizedRequest("/library/upload", query: query)
+        guard request.value(forHTTPHeaderField: "Authorization") != nil else { throw APIError.notSignedIn }
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.upload(for: request, fromFile: file)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw APIError.unreachable(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.unexpected("No HTTP response.") }
+        guard (200..<300).contains(http.statusCode) else {
+            if let parsed = try? JSONDecoder().decode(ErrorBody.self, from: data) {
+                throw APIError.server(status: http.statusCode, code: parsed.error.code, message: parsed.error.message)
+            }
+            throw APIError.server(status: http.statusCode, code: "http_\(http.statusCode)",
+                                  message: "the server answered with status \(http.statusCode)")
+        }
+        return try decode(UploadAnswer.self, data)
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do {
             return try JSONDecoder().decode(type, from: data)

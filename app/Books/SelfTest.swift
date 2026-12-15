@@ -191,6 +191,11 @@ enum SelfTest {
                 note("previous chapter: \(player.currentChapter?.title ?? "none") at \(player.positionMs)")
                 shot("\(tag)-player-chapters")
             }
+            let marked = model.bookmarkPlayerMoment()
+            let again = model.bookmarkPlayerMoment()
+            await pause(1)
+            let marks = ((try? model.db?.annotations(editionID: edition.id)) ?? []).filter { $0.kind == AnnotationRow.bookmark }
+            note("player bookmark: added=\(marked) second press ignored=\(!again) bookmarks now=\(marks.count) last=\(marks.last?.text ?? "?") at \(marks.last.flatMap { AudioLocator.positionMs($0.locator) } ?? -1)")
             player.seek(to: player.durationMs - 3000)
             await pause(7)
             note("at the end: position=\(player.positionMs) of \(player.durationMs) playing=\(player.isPlaying) saved=\(String(describing: model.snapshot.progress[edition.id].map { "\($0.percent) finished=\($0.finished)" }))")
@@ -203,6 +208,15 @@ enum SelfTest {
         shot("07-library-with-mini-player")
 
         model.libraryPath = []
+        await pause(1.5)
+        shot("07b-library-series")
+        if let series = model.snapshot.works.compactMap(\.series).first {
+            model.libraryPath = ["series:" + series]
+            await pause(1.5)
+            shot("07c-series")
+            note("series page: \(series), \(model.snapshot.works.filter { $0.series == series }.count) books")
+            model.libraryPath = []
+        }
         model.tab = .downloads
         await pause(1.5)
         shot("08-downloads")

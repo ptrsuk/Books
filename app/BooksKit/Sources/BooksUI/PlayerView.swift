@@ -268,14 +268,7 @@ struct PlayerView: View {
     }
 
     private func addBookmark(_ player: AudioPlayer) {
-        guard let book = player.book else { return }
-        let position = player.positionMs
-        // A second press at the same moment should not leave two bookmarks.
-        guard !bookmarks.contains(where: { abs((AudioLocator.positionMs($0.locator) ?? -10_000) - position) < 3000 }) else { return }
-        let locator = player.locator(at: position)
-        let now = Date().millis
-        model.saveAnnotation(AnnotationRow(editionID: book.edition.id, kind: AnnotationRow.bookmark, locator: locator,
-                                           text: player.currentChapter?.title, createdAt: now, updatedAt: now))
+        model.bookmarkPlayerMoment()
         justBookmarked = true
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)

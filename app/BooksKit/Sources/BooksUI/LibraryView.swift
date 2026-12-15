@@ -14,7 +14,26 @@ struct LibraryView: View {
         var id: String { rawValue }
     }
 
+    enum Status: String, CaseIterable, Identifiable {
+        case any = "Any", unread = "Not started", started = "In progress", finished = "Finished"
+        var id: String { rawValue }
+    }
+
+    /// One cell of the grid: a book, or a series standing in for its books.
+    private enum Item: Identifiable {
+        case work(Work)
+        case series(String, [Work])
+        var id: String {
+            switch self {
+            case .work(let work): return work.id
+            case .series(let name, _): return LibraryRoute.series(name)
+            }
+        }
+    }
+
     @State private var search = ""
+    @AppStorage("library.status") private var status = Status.any
+    @AppStorage("library.groupSeries") private var groupSeries = true
     @AppStorage("library.filter") private var filter = Filter.all
     @AppStorage("library.sort") private var sort = Sort.title
 
@@ -36,9 +55,12 @@ struct LibraryView: View {
                     emptyState
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(shown) { work in
-                            NavigationLink(value: work.id) {
-                                WorkCell(work: work)
+                        ForEach(items) { item in
+                            NavigationLink(value: item.id) {
+                                switch item {
+                                case .work(let work): WorkCell(work: work)
+                                case .series(let name, let works): SeriesCell(name: name, works: works)
+                                }
                             }
                             .buttonStyle(.plain)
                         }
@@ -50,7 +72,11 @@ struct LibraryView: View {
         }
         .navigationTitle("Library")
         .navigationDestination(for: String.self) { id in
-            WorkDetailView(workID: id).environment(model)
+            if let name = LibraryRoute.seriesName(id) {
+                SeriesView(name: name).environment(model)
+            } else {
+                WorkDetailView(workID: id).environment(model)
+            }
         }
         .searchable(text: $search, prompt: "Title, author or series")
         .refreshable { await model.refreshNow() }
@@ -60,8 +86,12 @@ struct LibraryView: View {
                     Picker("Sort by", selection: $sort) {
                         ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    Picker("Show", selection: $status) {
+                        ForEach(Status.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Toggle("Group series", isOn: $groupSeries)
                 } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                    Label("Sort and filter", systemImage: status == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
             }
         }
@@ -77,6 +107,12 @@ struct LibraryView: View {
         case .audio: works = works.filter { $0.edition(.audio) != nil }
         case .downloaded: works = works.filter { $0.editions.contains { model.snapshot.downloads[$0.id]?.isComplete == true } }
         }
+        switch status {
+        case .any: break
+        case .unread: works = works.filter { state(of: $0) == .unread }
+        case .started: works = works.filter { state(of: $0) == .started }
+        case .finished: works = works.filter { state(of: $0) == .finished }
+        }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         if !query.isEmpty {
             works = works.filter {
@@ -91,6 +127,35 @@ struct LibraryView: View {
         case .recent: works.sort { added($0) > added($1) }
         }
         return works
+    }
+
+    /// How far the user has got with a work, across its editions.
+    private func state(of work: Work) -> Status {
+        let rows = work.editions.compactMap { model.snapshot.progress[$0.id] }
+        if rows.contains(where: \.finished) { return .finished }
+        if rows.contains(where: { $0.percent > 0.001 }) { return .started }
+        return .unread
+    }
+
+    /// The grid: when grouping, a series of two or more books becomes one
+    /// cell, placed where its first book would have been.
+    private var items: [Item] {
+        let works = shown
+        guard groupSeries, search.isEmpty else { return works.map(Item.work) }
+        var bySeries: [String: [Work]] = [:]
+        for work in works { if let name = work.series, !name.isEmpty { bySeries[name, default: []].append(work) } }
+        var placed = Set<String>()
+        var out: [Item] = []
+        for work in works {
+            if let name = work.series, let group = bySeries[name], group.count > 1 {
+                if placed.insert(name).inserted {
+                    out.append(.series(name, group.sorted { ($0.seriesIndex ?? .infinity, $0.title) < ($1.seriesIndex ?? .infinity, $1.title) }))
+                }
+            } else {
+                out.append(.work(work))
+            }
+        }
+        return out
     }
 
     private func added(_ work: Work) -> Millis {
@@ -156,7 +221,8 @@ struct LibraryView: View {
             ContentUnavailableView.search(text: search).padding(.top, 60)
         } else {
             ContentUnavailableView("Nothing here", systemImage: "tray",
-                                   description: Text(filter == .downloaded ? "Books you download appear here and work offline." : "No titles of this kind."))
+                                   description: Text(status != .any ? "No titles match the \"\(status.rawValue)\" filter."
+                                                        : filter == .downloaded ? "Books you download appear here and work offline." : "No titles of this kind."))
                 .padding(.top, 60)
         }
     }
@@ -195,5 +261,76 @@ struct WorkCell: View {
         .glassEffect()
         .padding(5)
         .opacity(work.edition(.audio) != nil || downloaded ? 1 : 0)
+    }
+}
+
+/// Routes pushed on the library's navigation stack: a work id, or a series.
+enum LibraryRoute {
+    private static let prefix = "series:"
+    static func series(_ name: String) -> String { prefix + name }
+    static func seriesName(_ route: String) -> String? {
+        route.hasPrefix(prefix) ? String(route.dropFirst(prefix.count)) : nil
+    }
+}
+
+/// A series in the grid: its first covers fanned out, and how many books.
+struct SeriesCell: View {
+    let name: String
+    let works: [Work]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                ForEach(Array(works.prefix(3).enumerated().reversed()), id: \.element.id) { index, work in
+                    CoverView(work: work)
+                        .scaleEffect(1 - CGFloat(index) * 0.07, anchor: .bottomLeading)
+                        .offset(x: CGFloat(index) * 12)
+                        .opacity(index == 0 ? 1 : 0.85)
+                        .shadow(radius: index == 0 ? 3 : 0, x: 2)
+                }
+            }
+            .padding(.trailing, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(name).font(.footnote.weight(.semibold)).lineLimit(2)
+            Text("\(works.count) books").font(.caption).foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), series of \(works.count) books")
+    }
+}
+
+/// The books of one series, in reading order.
+struct SeriesView: View {
+    @Environment(AppModel.self) private var model
+    let name: String
+
+    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 170), spacing: 16, alignment: .top)]
+
+    private var works: [Work] {
+        model.snapshot.works.filter { $0.series == name }
+            .sorted { ($0.seriesIndex ?? .infinity, $0.title) < ($1.seriesIndex ?? .infinity, $1.title) }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 20) {
+                ForEach(works) { work in
+                    NavigationLink(value: work.id) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            WorkCell(work: work)
+                            if let index = work.seriesIndex {
+                                Text("Book \(index.rounded() == index ? String(Int(index)) : String(index))")
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle(name)
+        .inlineTitle()
     }
 }

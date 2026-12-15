@@ -21,7 +21,10 @@ struct WorkDetailView: View {
                             Text(work.authorLine).font(.headline).foregroundStyle(.secondary)
                         }
                         if let series = work.series {
-                            Text(seriesLine(series, work.seriesIndex)).font(.subheadline).foregroundStyle(.secondary)
+                            NavigationLink(value: LibraryRoute.series(series)) {
+                                Label(seriesLine(series, work.seriesIndex), systemImage: "books.vertical")
+                                    .font(.subheadline)
+                            }
                         }
                     }
                     VStack(spacing: 12) {

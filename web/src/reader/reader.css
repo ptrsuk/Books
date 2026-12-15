@@ -635,3 +635,37 @@
 .pdf-page .textLayer .endOfContent {
   display: none;
 }
+
+/* Small phones: the PDF bar's five controls and page box must all fit. */
+@media (max-width: 400px) {
+  .reader-bar {
+    gap: 0;
+    padding: 0 4px;
+  }
+  .reader-bar .icon-button {
+    width: 40px;
+    height: 44px;
+  }
+  .page-jump {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .page-jump input {
+    width: 46px;
+    padding: 0;
+  }
+}
+@media (max-width: 400px) {
+  /* No room for the title beside the controls; screen readers still get it. */
+  .reader-bar.top h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .reader-bar.top > .icon-button:first-child {
+    margin-right: auto;
+  }
+}

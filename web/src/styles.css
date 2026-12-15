@@ -1272,3 +1272,26 @@ a {
   accent-color: var(--accent);
   flex: none;
 }
+
+/* Easier to hit with a thumb. */
+.stars button {
+  padding: 7px 4px;
+}
+
+/* On a narrow phone the search box is only an icon wide beside the other
+   buttons: in use, it takes the whole bar. */
+@media (max-width: 420px) {
+  .topbar .search:focus-within,
+  .topbar .search:has(input:not(:placeholder-shown)) {
+    position: absolute;
+    inset: 8px;
+    max-width: none;
+    margin: 0;
+    z-index: 2;
+  }
+  .topbar .search:focus-within input,
+  .topbar .search:has(input:not(:placeholder-shown)) input {
+    height: 100%;
+    background: var(--surface);
+  }
+}

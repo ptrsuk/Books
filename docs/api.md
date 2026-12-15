@@ -205,6 +205,8 @@ edition, used to switch between reading and listening at the same place.
 Maps are shared by all users and are produced by an alignment tool, not by
 the reader apps. The server stores them without interpreting them: `format`
 names the layout of `map`, so a reader can tell whether it understands it.
+The layout made by this repository's tool is `books-align-1`, described in
+[alignment.md](alignment.md).
 
 - `GET /api/editions/{id}/alignments`: the maps that involve an edition,
   without their contents:

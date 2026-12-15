@@ -1,0 +1,23 @@
+name: Tools
+
+on:
+  push:
+    branches: [main]
+    paths: ["tools/**", ".github/workflows/tools.yml"]
+  pull_request:
+    paths: ["tools/**", ".github/workflows/tools.yml"]
+
+jobs:
+  align:
+    name: Alignment tool
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest -v test_align
+        working-directory: tools/align

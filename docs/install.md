@@ -50,6 +50,7 @@ list them in `LIBRARY_DIRS` (`/books,/audiobooks`).
 
 ## Unraid
 
+In a hurry: [First evening](tonight.md) is the whole path in ten steps.
 While the repository is private, follow
 [Installing on Unraid, step by step](install-unraid.md) instead: it covers
 the access token and signing Docker in. The short version, for when the

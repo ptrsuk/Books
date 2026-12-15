@@ -45,7 +45,8 @@ apps. The admin page for users, devices, scans and backups is at `/admin/`.
 **[The install guide](docs/install.md)** has the full steps for Docker
 Compose and Unraid, HTTPS with Tailscale or a reverse proxy, updating, and
 what to check when something is wrong. On Unraid while the image is
-private: **[step by step](docs/install-unraid.md)**.
+private: **[step by step](docs/install-unraid.md)**, or the
+ten-step [first evening](docs/tonight.md) checklist.
 
 ## Documentation
 

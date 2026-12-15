@@ -44,6 +44,7 @@ The PDF test runs only when `PDFIUM_LIB_PATH` is set, as it is in CI.
 | `src/covers.rs` | Cover normalisation and thumbnails |
 | `src/library.rs` | Browsing, covers, downloads and range-request streaming |
 | `src/sync.rs` | Push/pull sync, the merge rule, WebSocket nudges |
+| `src/notes.rs` | Per-book lists and Markdown export of highlights, notes and ink |
 | `src/backup.rs` | Nightly database snapshots |
 | `migrations/` | SQLite schema |
 | `../shared/sync-vectors.json` | Merge-rule test vectors shared with the apps |

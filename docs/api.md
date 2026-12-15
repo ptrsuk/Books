@@ -297,6 +297,13 @@ draws the same thing, clients follow these conventions:
   The quote is found again by its text, so it survives a change of font or
   screen. A `title` (the chapter's name) is there for lists.
 - A bookmark's locator is a progress locator, with a `title`.
+- A PDF highlight's locator is the PDF progress locator for its page
+  (`href`, `locations.fragments: ["page=N"]`, `locations.position`), the
+  marked words in `text.highlight`, and where to draw it in `rects`: a list
+  of `[x, y, width, height]`, each a fraction (0 to 1) of the page as
+  displayed upright, measured from its top-left corner. Fractions keep a
+  mark in place at any zoom and on any screen. An optional `style` of
+  `highlight` (default), `underline` or `strikethrough` says how to draw it.
 
 **Collection**, a user-made shelf, also with a client-made UUID. Membership
 is part of the record, so reordering or adding a title means pushing the
@@ -328,9 +335,15 @@ library (the book may have been removed).
 ```
 
 `page` is 0-based. `format` defaults to `pencilkit`. A drawing may be up to
-8 MB. To erase a page, push `deleted: true` (no `data` needed). Ink rows
+8 MB. The canvas is the page: one canvas point is one PDF point, with the
+origin at the top-left of the upright page, so a drawing lines up on every
+device. `preview` is optional: a transparent PNG of the drawing (base64, up
+to 2 MB) covering the whole page, which lets apps that cannot read `format`
+(the web reader cannot read PencilKit) still show the handwriting. Send it
+again with every change; a push without one clears it. To erase a page, push `deleted: true` (no `data` needed). Ink rows
 **returned** by the server never include `data`; they carry `size` instead,
-and the drawing is fetched separately (see below), so pulls stay small.
+and `preview_size` (0 when there is no preview), and the drawing is fetched
+separately (see below), so pulls stay small.
 
 Rows returned by the server also carry `server_updated_at` and `device_id`
 (the device that wrote them).
@@ -400,6 +413,30 @@ The signed-in user's drawing for one page, as the raw bytes that were pushed
 (`application/octet-stream`, with the format in an `X-Ink-Format` header).
 `404` if the page has no ink. Use the ink rows from a pull to know which
 pages to fetch and when one has changed.
+
+### `GET /api/editions/{id}/ink/{page}/preview`
+
+The PNG preview of that page's drawing (`image/png`). `404` if the page has
+no ink or it was pushed without a preview.
+
+### `GET /api/editions/{id}/annotations`
+
+Everything the signed-in user has marked in one book, for a notes screen or
+for a client that does not keep a local copy:
+`{"annotations": [...], "ink": [...]}`. Annotations are in reading order
+(by page and height on the page for a PDF, by time for audio, by
+`totalProgression` otherwise) and deleted ones are left out. `ink` lists the
+pages with a drawing, without the drawings.
+
+### `GET /api/editions/{id}/annotations/export`
+
+The same as a Markdown document (`text/markdown`): quotes, notes, where each
+one is, bookmarks, and which pages have handwriting.
+
+### `GET /api/annotations/summary`
+
+The books the user has marked up, most recently changed first:
+`[{"edition_id", "highlights", "notes", "bookmarks", "ink_pages", "updated_at"}]`.
 
 ### `GET /api/sync/ws` (WebSocket)
 

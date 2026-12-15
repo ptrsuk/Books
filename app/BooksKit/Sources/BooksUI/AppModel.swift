@@ -380,6 +380,43 @@ public final class AppModel {
     }
 
     /// Stores the user's place and sends it to the server shortly after.
+    // MARK: Shelf and rating
+
+    /// Where a book stands: what the user said, moved on by what they have read.
+    public func shelf(of work: Work) -> Shelf? {
+        Shelf.of(state: snapshot.states[work.id], positions: work.editions.compactMap { snapshot.progress[$0.id] })
+    }
+
+    public func rating(of work: Work) -> Double? { snapshot.states[work.id]?.rating }
+
+    /// Puts a book on a shelf by hand (nil takes the user's word back and lets reading decide).
+    public func setShelf(_ shelf: Shelf?, for work: Work) {
+        var row = currentState(work)
+        row.status = shelf?.rawValue
+        row.finishedAt = shelf == .finished ? (row.finishedAt ?? Date().millis) : nil
+        saveState(row)
+    }
+
+    /// Half stars from 0.5 to 5; nil removes the rating.
+    public func setRating(_ rating: Double?, for work: Work) {
+        var row = currentState(work)
+        row.rating = rating.map { min(5, max(0.5, ($0 * 2).rounded() / 2)) }
+        saveState(row)
+    }
+
+    /// Straight from the database: the snapshot lags a change made a moment ago.
+    private func currentState(_ work: Work) -> StateRow {
+        (try? db?.state(workID: work.id)) ?? snapshot.states[work.id] ?? StateRow(workID: work.id, updatedAt: 0)
+    }
+
+    private func saveState(_ row: StateRow) {
+        guard let db else { return }
+        var row = row
+        row.updatedAt = Date().millis
+        try? db.saveLocalState(row)
+        schedulePush()
+    }
+
     #if DEBUG
     /// Lets the self-test open the stats screen.
     public var debugShowStats = false
@@ -776,6 +813,8 @@ public final class AppModel {
     public var continuing: [ContinueItem] {
         var out: [ContinueItem] = []
         for work in snapshot.works {
+            // A book given up, or marked finished by hand, is not waiting to be continued.
+            guard shelf(of: work) != .dropped, shelf(of: work) != .finished || snapshot.states[work.id]?.status != "finished" else { continue }
             for edition in work.editions {
                 if let p = snapshot.progress[edition.id], !p.finished, p.percent > 0.001 {
                     out.append(ContinueItem(work: work, edition: edition, progress: p))

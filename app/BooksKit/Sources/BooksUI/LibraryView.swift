@@ -19,6 +19,7 @@ struct LibraryView: View {
 
     enum Status: String, CaseIterable, Identifiable {
         case any = "Any", unread = "Not started", started = "In progress", finished = "Finished"
+        case want = "Want to read", dropped = "Gave up"
         var id: String { rawValue }
     }
 
@@ -200,6 +201,8 @@ struct LibraryView: View {
         case .unread: works = works.filter { state(of: $0) == .unread }
         case .started: works = works.filter { state(of: $0) == .started }
         case .finished: works = works.filter { state(of: $0) == .finished }
+        case .want: works = works.filter { state(of: $0) == .want }
+        case .dropped: works = works.filter { state(of: $0) == .dropped }
         }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         if !query.isEmpty {
@@ -219,10 +222,13 @@ struct LibraryView: View {
 
     /// How far the user has got with a work, across its editions.
     private func state(of work: Work) -> Status {
-        let rows = work.editions.compactMap { model.snapshot.progress[$0.id] }
-        if rows.contains(where: \.finished) { return .finished }
-        if rows.contains(where: { $0.percent > 0.001 }) { return .started }
-        return .unread
+        switch model.shelf(of: work) {
+        case .want: return .want
+        case .reading: return .started
+        case .finished: return .finished
+        case .dropped: return .dropped
+        case nil: return .unread
+        }
     }
 
     /// The grid: when grouping, a series of two or more books becomes one

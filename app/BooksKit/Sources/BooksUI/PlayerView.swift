@@ -50,6 +50,11 @@ struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing: Double?
     @State private var showChapters = false
+    @State private var bookmarks: [AnnotationRow] = []
+    @State private var listPane = ListPane.chapters
+    @State private var justBookmarked = false
+
+    private enum ListPane: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks" }
 
     var body: some View {
         let player = model.player
@@ -82,10 +87,12 @@ struct PlayerView: View {
                         Spacer()
                         sleepMenu(player)
                         Spacer()
-                        Button { showChapters = true } label: {
-                            Label("Chapters", systemImage: "list.bullet")
+                        Button {
+                            listPane = player.chapters.isEmpty ? .bookmarks : .chapters
+                            showChapters = true
+                        } label: {
+                            Label(player.chapters.isEmpty ? "Bookmarks" : "Chapters", systemImage: "list.bullet")
                         }
-                        .disabled(player.chapters.isEmpty)
                     }
                     .buttonStyle(.glass)
                     .labelStyle(.titleAndIcon)
@@ -101,6 +108,13 @@ struct PlayerView: View {
                             .accessibilityLabel("Close player")
                     }
                     ToolbarItem(placement: .primaryAction) {
+                        Button { addBookmark(player) } label: {
+                            Image(systemName: justBookmarked ? "bookmark.fill" : "bookmark")
+                        }
+                        .accessibilityLabel("Bookmark this moment")
+                        .sensoryFeedback(.success, trigger: justBookmarked) { _, now in now }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
                         Menu {
                             Button("Stop and close", systemImage: "stop.fill", role: .destructive) {
                                 player.close()
@@ -112,6 +126,16 @@ struct PlayerView: View {
                     }
                 }
                 .sheet(isPresented: $showChapters) { chapterList(player) }
+                .task(id: book.edition.id) {
+                    bookmarks = []
+                    guard let db = model.db else { return }
+                    do {
+                        for try await rows in db.annotationStream(editionID: book.edition.id) {
+                            bookmarks = rows.filter { $0.kind == AnnotationRow.bookmark }
+                                .sorted { (AudioLocator.positionMs($0.locator) ?? 0) < (AudioLocator.positionMs($1.locator) ?? 0) }
+                        }
+                    } catch {}
+                }
             } else {
                 ContentUnavailableView("Nothing playing", systemImage: "headphones")
             }
@@ -243,8 +267,79 @@ struct PlayerView: View {
         .accessibilityLabel("Sleep timer")
     }
 
+    private func addBookmark(_ player: AudioPlayer) {
+        guard let book = player.book else { return }
+        let position = player.positionMs
+        // A second press at the same moment should not leave two bookmarks.
+        guard !bookmarks.contains(where: { abs((AudioLocator.positionMs($0.locator) ?? -10_000) - position) < 3000 }) else { return }
+        let locator = player.locator(at: position)
+        let now = Date().millis
+        model.saveAnnotation(AnnotationRow(editionID: book.edition.id, kind: AnnotationRow.bookmark, locator: locator,
+                                           text: player.currentChapter?.title, createdAt: now, updatedAt: now))
+        justBookmarked = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            justBookmarked = false
+        }
+    }
+
     private func chapterList(_ player: AudioPlayer) -> some View {
         NavigationStack {
+            Group {
+                if listPane == .chapters {
+                    chapterRows(player)
+                } else if bookmarks.isEmpty {
+                    ContentUnavailableView("No bookmarks", systemImage: "bookmark",
+                                           description: Text("Tap the bookmark button while listening to keep a moment."))
+                } else {
+                    List {
+                        ForEach(bookmarks, id: \.id) { row in
+                            Button {
+                                player.seek(to: AudioLocator.positionMs(row.locator) ?? 0)
+                                showChapters = false
+                            } label: {
+                                HStack {
+                                    Image(systemName: "bookmark.fill").foregroundStyle(.tint)
+                                    Text(row.text ?? "Bookmark")
+                                    Spacer()
+                                    Text((AudioLocator.positionMs(row.locator) ?? 0).clockText).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions {
+                                Button("Remove", role: .destructive) {
+                                    var gone = row
+                                    gone.deleted = true
+                                    model.saveAnnotation(gone)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("Show", selection: $listPane) {
+                        ForEach(ListPane.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 300)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { showChapters = false } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 480)
+        #endif
+    }
+
+    @ViewBuilder
+    private func chapterRows(_ player: AudioPlayer) -> some View {
+        if player.chapters.isEmpty {
+            ContentUnavailableView("No chapters", systemImage: "list.bullet", description: Text("This audiobook has no chapter marks."))
+        } else {
             ScrollViewReader { proxy in
                 List(Array(player.chapters.enumerated()), id: \.offset) { i, chapter in
                     Button {
@@ -266,12 +361,6 @@ struct PlayerView: View {
                 }
                 .onAppear { if let i = player.currentChapterIndex { proxy.scrollTo(i, anchor: .center) } }
             }
-            .navigationTitle("Chapters")
-            .inlineTitle()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showChapters = false } } }
         }
-        #if os(macOS)
-        .frame(minWidth: 380, minHeight: 480)
-        #endif
     }
 }

@@ -364,11 +364,18 @@ public final class AudioPlayer {
 
     // MARK: Saving
 
+    /// The synced form of a moment in the book: overall offset, track, offset in that track.
+    public func locator(at positionMs: Int64) -> JSON {
+        guard !tracks.isEmpty else { return AudioLocator.make(positionMs: positionMs, track: 0, trackPositionMs: positionMs) }
+        let index = trackIndex(for: positionMs)
+        return AudioLocator.make(positionMs: positionMs, track: tracks[index].index,
+                                 trackPositionMs: max(0, positionMs - offsets[index]))
+    }
+
     private func saveProgress(finished: Bool = false) {
         guard let book, durationMs > 0 else { return }
         lastSavedAt = Date()
-        let local = positionMs - offsets[trackIndex]
-        let locator = AudioLocator.make(positionMs: positionMs, track: tracks[trackIndex].index, trackPositionMs: max(0, local))
+        let locator = locator(at: positionMs)
         progressSink?(book.edition.id, locator, percent, finished || positionMs >= durationMs - 1000)
     }
 

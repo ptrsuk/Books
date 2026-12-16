@@ -231,6 +231,12 @@ export function NoteEditor({ annotation, onClose }: NoteEditorProps) {
         role="dialog"
         ref={box}
         aria-label="Note"
+        onKeyDown={(event) => {
+          // Wherever the editor is shown, Escape puts it away unsaved.
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          onClose();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           save();

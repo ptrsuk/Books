@@ -32,7 +32,7 @@ async function open(page: Page, title: string, chapter: string, words: string | 
   await page.getByRole("dialog").getByRole("button", { name: chapter, exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expectInBook(page, words);
-  await expect.poll(() => moved(page)).toBe(0);
+  await expect.poll(() => moved(page), `${title} opens at the start of ${chapter}`).toBe(0);
 }
 
 const foot = (page: Page) => page.locator(".reader-foot");
@@ -128,7 +128,12 @@ test("a book in vertical lines moves a screen at a time through a chapter", asyn
     await page.keyboard.press("PageDown");
     turns += 1;
     await expect
-      .poll(async () => (await moved(page)) !== before || !(await foot(page).innerText()).includes("第一章"))
+      .poll(
+        // Further along this chapter, or the footer naming the next one. (The next chapter's
+        // frame is on show at its start a moment before the footer says so: that is not a move on.)
+        async () => (await moved(page)) > before || !(await foot(page).innerText()).includes("第一章"),
+        `turn ${turns} moves on from ${before} of ${strip.length - strip.view}`,
+      )
       .toBe(true);
   }
   expect(turns).toBeGreaterThan(Math.floor(strip.length / strip.view));

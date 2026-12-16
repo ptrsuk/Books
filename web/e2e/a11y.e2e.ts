@@ -1,36 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { check } from "./axe";
 import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpers";
-
-// Every screen is run through axe (WCAG 2 A and AA: names, roles, contrast)
-// in the light and the dark look. Book pages themselves are the publisher's
-// and are left out; the bars and panels around them are checked.
-
-async function check(page: Page, screen: string) {
-  // A panel still fading in would be measured at half its contrast.
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
-  // Nothing may push the page wider than the screen: on a phone that shrinks everything.
-  const [wide, screenWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-  expect(wide, `${screen} is wider than the screen`).toBeLessThanOrEqual(screenWidth);
-  // iOS Safari zooms in on a field with text under 16px and stays zoomed.
-  const small = await page.evaluate(() =>
-    matchMedia("(pointer: coarse)").matches
-      ? [...document.querySelectorAll("input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea")]
-          .filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16)
-          .map((field) => field.getAttribute("aria-label") ?? field.getAttribute("placeholder") ?? field.tagName)
-      : [],
-  );
-  expect(small, `${screen} has fields under 16px on a touch screen`).toEqual([]);
-  const found = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-    .exclude(".reader iframe")
-    .exclude(".textLayer")
-    .analyze();
-  const faults = found.violations.flatMap((fault) =>
-    fault.nodes.map((node) => `${fault.id}: ${node.target.join(" ")}\n    ${node.failureSummary?.split("\n").slice(1, 3).join(" ").trim().slice(0, 260)}`),
-  );
-  expect(faults, `${screen}:\n  ${faults.join("\n  ")}`).toEqual([]);
-}
 
 for (const look of ["light", "dark"] as const) {
   test.describe(`${look} look`, () => {
@@ -59,6 +29,9 @@ for (const look of ["light", "dark"] as const) {
       await page.goto("/#/help/https");
       await expect(page.getByRole("heading", { name: "The easy way: Tailscale Serve" })).toBeVisible();
       await check(page, "help");
+      // The guide is one long page: the keyboard's first stop is the way back out of it.
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: /^Back/ })).toBeFocused();
     });
 
     test("the readers and the player pass the accessibility checks", async ({ page }) => {
@@ -75,6 +48,12 @@ for (const look of ["light", "dark"] as const) {
       await openTitle(page, "Field Notes", "Read");
       await expect(page.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 30_000 });
       await check(page, "PDF reader");
+      await showBars(page);
+      await page.getByRole("button", { name: "Contents" }).click();
+      await page.getByRole("button", { name: "Pages", exact: true }).click();
+      await expect(page.getByRole("list", { name: "Pages" }).getByRole("button").first()).toBeVisible();
+      await check(page, "PDF page thumbnails");
+      await page.keyboard.press("Escape");
       await page.goto("/#/");
       await openTitle(page, "Night Crossing", "Listen");
       await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });

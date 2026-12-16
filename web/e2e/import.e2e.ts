@@ -1,3 +1,4 @@
+import { check, keepsFocus } from "./axe";
 import { expect, type Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { signIn, test } from "./helpers";
@@ -47,9 +48,12 @@ test("an administrator adds a book from this device and it joins the library", a
   await expect(sheet.getByRole("list", { name: "Files to add" })).toContainText(`${title}/${title}.epub`);
   await expect(sheet).toContainText("Left out");
   await expect(sheet).toContainText("holiday.txt");
+  await check(page, "add books");
+  await keepsFocus(page, sheet, "the Add books panel");
   await sheet.getByRole("button", { name: "Add 1 file" }).click();
   // A second try of this test finds the file from the first.
   await expect(sheet.getByRole("list", { name: "Progress" })).toContainText(/Added|Already in the library/);
+  await check(page, "add books, finished");
   await sheet.getByRole("button", { name: "Done" }).click();
   await expect(page.locator(".work", { hasText: title })).toBeVisible({ timeout: 45_000 });
 });
@@ -108,6 +112,9 @@ test("an administrator corrects a book's details, joins it to another book and s
   await either.first().click();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: "Edit details" }).click();
+  await expect(sheet.getByLabel("Title")).toBeVisible();
+  await check(page, "edit details");
+  await keepsFocus(page, sheet, "the book's sheet while editing");
   await sheet.getByLabel("Title").fill(fixed);
   await sheet.getByLabel("Authors, with commas between them").fill("Una Upload, Ed Itor");
   await sheet.getByLabel("Series", { exact: true }).fill("Test Shelf");
@@ -185,8 +192,12 @@ test("books of a series are gathered, and the next one is offered once one is fi
   await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Series" }).click();
   const card = page.locator(".series-card", { hasText: "Waterways" });
   await expect(card).toContainText(/\d+ books/);
-  await card.click();
+  await check(page, "series");
+  // The card is a button like any other: the keyboard opens it.
+  await card.focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Waterways" })).toBeVisible();
+  await check(page, "one series");
   await expect(page.locator(".work").first()).toContainText("The River Book");
   await expect(page.locator(".work").first()).toContainText("Book 1");
   await expect(page.locator(".work", { hasText: second })).toContainText("Book 2");

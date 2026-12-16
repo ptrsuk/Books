@@ -168,8 +168,8 @@ async function trackSource(editionId: string, index: number): Promise<string> {
   try {
     const offline = getOffline();
     await offline.ready;
-    const file = await offline.file(editionId, index);
-    if (file) return URL.createObjectURL(file);
+    const kept = await offline.address(editionId, index);
+    if (kept) return kept;
   } catch {
     // Storage unreadable: play from the server.
   }

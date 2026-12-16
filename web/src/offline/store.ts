@@ -28,6 +28,31 @@ interface Stored {
   type: string;
 }
 
+/**
+ * A large file, kept as pieces of `pieceSize` bytes under `pieceKey`: an
+ * audiobook in one file can be bigger than a phone's free memory, so it must
+ * never be held whole, neither while it downloads nor while it plays.
+ */
+interface InPieces {
+  type: string;
+  size: number;
+  pieces: number;
+  pieceSize: number;
+}
+
+const MB = 1024 * 1024;
+/** Sizes in bytes. Tests make them small; `books.offline.pieceBytes` in localStorage does the same in a browser. */
+export const SIZES = { piece: 4 * MB, wholeUpTo: 16 * MB };
+function sizes() {
+  try {
+    const asked = Number(globalThis.localStorage?.getItem("books.offline.pieceBytes"));
+    if (asked > 0) return { piece: asked, wholeUpTo: asked };
+  } catch {
+    // No storage to ask: the usual sizes.
+  }
+  return SIZES;
+}
+
 const FILES = "files";
 const EDITIONS = "editions";
 
@@ -60,6 +85,9 @@ function finished(transaction: IDBTransaction): Promise<void> {
 }
 
 const fileKey = (editionId: string, part: number) => `${editionId}/${part}`;
+/** The pieces of a file sort after its own key and inside `prefixRange`. The service worker (public/sw.js) builds the same keys. */
+const pieceKey = (editionId: string, part: number, piece: number) => `${editionId}/${part}#${String(piece).padStart(6, "0")}`;
+const inPieces = (stored: unknown): stored is InPieces => typeof (stored as InPieces | undefined)?.pieces === "number";
 /** Every file key of one edition: "<id>/0", "<id>/1", ... */
 const prefixRange = (keyBase: string) => IDBKeyRange.bound(`${keyBase}/`, `${keyBase}/\uffff`);
 
@@ -117,8 +145,18 @@ export class OfflineStore {
     if (!this.get(editionId)) return undefined;
     const db = await this.database();
     const stored = await done(
-      db.transaction(FILES).objectStore(FILES).get(fileKey(editionId, part)) as IDBRequest<Stored | Blob | undefined>,
+      db.transaction(FILES).objectStore(FILES).get(fileKey(editionId, part)) as IDBRequest<Stored | InPieces | Blob | undefined>,
     );
+    if (inPieces(stored)) {
+      // A reader needs the whole of a book at once; pieces are joined for it.
+      const whole = new Uint8Array(stored.size);
+      for (let piece = 0; piece < stored.pieces; piece += 1) {
+        const bytes = await this.piece(editionId, part, piece);
+        if (!bytes) return undefined;
+        whole.set(new Uint8Array(bytes), piece * stored.pieceSize);
+      }
+      return { bytes: whole.buffer, type: stored.type };
+    }
     if (!stored) {
       // The record says kept and the file is gone: the browser cleared it
       // (Safari does after a week away). Stop saying it is here.
@@ -130,10 +168,57 @@ export class OfflineStore {
     return stored;
   }
 
+  private async piece(editionId: string, part: number, piece: number): Promise<ArrayBuffer | undefined> {
+    const db = await this.database();
+    const bytes = await done(db.transaction(FILES).objectStore(FILES).get(pieceKey(editionId, part, piece)) as IDBRequest<ArrayBuffer | undefined>);
+    // A piece gone means the browser cleared storage: stop saying the book is here.
+    if (!bytes) void this.remove(editionId).catch(() => {});
+    return bytes;
+  }
+
+  private async head(editionId: string, part: number): Promise<Stored | InPieces | Blob | undefined> {
+    if (!this.get(editionId)) return undefined;
+    const db = await this.database();
+    return done(db.transaction(FILES).objectStore(FILES).get(fileKey(editionId, part)) as IDBRequest<Stored | InPieces | Blob | undefined>);
+  }
+
   /** The same file as a Blob, for an address the audio player can be given. */
   async file(editionId: string, part = 0): Promise<Blob | undefined> {
+    const head = await this.head(editionId, part);
+    if (inPieces(head)) {
+      // Joined a piece at a time, so the page never holds more than one piece
+      // of it: what has been joined is the browser's to keep, not the page's.
+      let joined = new Blob([], { type: head.type });
+      for (let piece = 0; piece < head.pieces; piece += 1) {
+        const bytes = await this.piece(editionId, part, piece);
+        if (!bytes) return undefined;
+        joined = new Blob([joined, bytes], { type: head.type });
+      }
+      return joined;
+    }
     const stored = await this.bytes(editionId, part);
     return stored && new Blob([stored.bytes], { type: stored.type });
+  }
+
+  /**
+   * Where the audio player can play a kept file from. A file kept in pieces
+   * is played through the service worker when there is one (HTTPS or
+   * localhost): it hands the player only the stretch being played, so a file
+   * of any size plays. Without one, the file is joined into a Blob.
+   */
+  async address(editionId: string, part = 0): Promise<string | undefined> {
+    const head = await this.head(editionId, part);
+    if (inPieces(head) && typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
+      const address = new URL(`kept/${encodeURIComponent(this.name)}/${encodeURIComponent(editionId)}/${part}`, document.baseURI).href;
+      // A service worker from before this was added would pass the address on to the server: ask first.
+      const answers = await fetch(address, { headers: { Range: "bytes=0-0" } }).then(
+        (response) => response.status === 206,
+        () => false,
+      );
+      if (answers) return address;
+    }
+    const file = await this.file(editionId, part);
+    return file && URL.createObjectURL(file);
   }
 
   /** Downloads an edition and keeps it. Rejects if the download fails; resolves quietly if cancelled. */
@@ -236,7 +321,13 @@ export class OfflineStore {
     const db = await this.database();
     let before = 0;
     let bytes = 0;
+    const { piece: pieceSize, wholeUpTo } = sizes();
     for (const each of paths) {
+      if (each.size > wholeUpTo && (await this.fetchInPieces(editionId, keyBase, each, pieceSize, before, total, abort))) {
+        before += each.size;
+        bytes += each.size;
+        continue;
+      }
       const data = await this.api.download(
         each.path,
         (fraction) => this.setFraction(editionId, (before + fraction * each.size) / total),
@@ -256,6 +347,43 @@ export class OfflineStore {
     }
     if (abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
     return { edition, parts: paths.length, bytes };
+  }
+
+  /**
+   * Downloads one large file a piece at a time, each piece written to
+   * storage before the next is asked for. False if the server (or something
+   * in front of it) will not send part of a file: the caller then downloads
+   * it whole.
+   */
+  private async fetchInPieces(
+    editionId: string,
+    keyBase: string,
+    each: { path: string; part: number; size: number; mime: string },
+    pieceSize: number,
+    before: number,
+    total: number,
+    abort: AbortController,
+  ): Promise<boolean> {
+    const db = await this.database();
+    const pieces = Math.ceil(each.size / pieceSize);
+    let version: string | null = null;
+    for (let piece = 0; piece < pieces; piece += 1) {
+      const start = piece * pieceSize;
+      const end = Math.min(each.size, start + pieceSize) - 1;
+      const got = await this.api.downloadPiece(each.path, start, end, abort.signal);
+      if (!got.ranged) return false;
+      // Pieces of two versions of a file must never be joined.
+      if (piece > 0 && got.version !== version) throw new Error("The file changed on the server while it was downloading. Try again.");
+      version = got.version;
+      const write = db.transaction(FILES, "readwrite");
+      write.objectStore(FILES).put(got.bytes, pieceKey(keyBase, each.part, piece));
+      await finished(write);
+      this.setFraction(editionId, (before + end + 1) / total);
+    }
+    const write = db.transaction(FILES, "readwrite");
+    write.objectStore(FILES).put({ type: each.mime, size: each.size, pieces, pieceSize } satisfies InPieces, fileKey(keyBase, each.part));
+    await finished(write);
+    return true;
   }
 
   /** A download or refresh is over, however it ended. */

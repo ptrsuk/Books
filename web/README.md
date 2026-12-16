@@ -217,9 +217,16 @@ To try a build the way it is deployed, run the server with
     off, carries on from where it stopped with a `Range` request, up to four
     times, and only if the file is unchanged (`If-Range`).
   - A download is checked against the browser's storage estimate before it
-    starts, and "full" is said in words. A file is held in memory once while
-    it is saved, so a single file bigger than the phone's free memory cannot
-    be downloaded (it still plays from the server).
+    starts, and "full" is said in words.
+  - A file over 16 MB is downloaded and stored in 4 MB pieces
+    (`fetchInPieces` in `offline/store.ts`), so an audiobook in one file can
+    be bigger than the phone's free memory. To play it, the service worker
+    answers the player's range requests from the pieces (`kept/` in
+    `public/sw.js`); on plain HTTP, where there is no service worker, the
+    pieces are joined into a Blob, which the browser may still hold in
+    memory. A book or PDF kept in pieces is joined for the reader, which
+    needs it whole. `e2e/pieces.e2e.ts` makes the pieces tiny
+    (`books.offline.pieceBytes` in localStorage, for tests only).
   - The player looks up the next file 45 seconds before the current one
     ends, so the change is immediate: a locked phone stops a page that goes
     quiet. Lock-screen controls and artwork come from the Media Session API.

@@ -43,9 +43,9 @@ public final class APIClient: Sendable {
         self.session = session
     }
 
-    public static func makeSession() -> URLSession {
+    public static func makeSession(timeout: TimeInterval = 20) -> URLSession {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForRequest = timeout
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }

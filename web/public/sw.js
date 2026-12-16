@@ -1,6 +1,8 @@
 // Books web reader: keeps the app itself available with no connection.
 // Books and audiobooks are kept by the page in IndexedDB, not here; the API
-// is never cached, so what the server says is always fresh.
+// is never cached, so what the server says is always fresh. The one thing
+// read from the page's storage here is a large kept audiobook, which is
+// handed to the player a stretch at a time (see "kept/" below).
 //
 // Browsers only run service workers on HTTPS or localhost. On a plain-HTTP
 // address the app still works, but needs the server to load.
@@ -60,6 +62,102 @@ function coverKey(url) {
   return key.href;
 }
 
+// ---------------------------------------------------------------- kept/
+// A file the page keeps in pieces (src/offline/store.ts), played from
+// "kept/<database>/<edition>/<part>". The player asks for a range; only the
+// pieces that hold it are read, one at a time, so a file bigger than the
+// device's memory still plays.
+
+function settled(made) {
+  return new Promise((resolve, reject) => {
+    made.onsuccess = () => resolve(made.result);
+    made.onerror = () => reject(made.error);
+  });
+}
+
+function openKept(name) {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open(name);
+    // Never made by the page: there is nothing kept. Do not leave an empty database behind.
+    opening.onupgradeneeded = () => opening.transaction.abort();
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+}
+
+async function keptFile(path, range) {
+  const [name, edition, part] = path.split("/").map(decodeURIComponent);
+  const missing = () => new Response("Not kept on this device.", { status: 404 });
+  let db;
+  try {
+    db = await openKept(name);
+  } catch {
+    return missing();
+  }
+  const read = (key) => settled(db.transaction("files").objectStore("files").get(key));
+  let head;
+  try {
+    head = await read(`${edition}/${part}`);
+  } catch {
+    head = undefined;
+  }
+  if (!head || typeof head.pieces !== "number") {
+    db.close();
+    return missing();
+  }
+  let start = 0;
+  let end = head.size - 1;
+  const asked = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
+  if (asked && (asked[1] || asked[2])) {
+    if (asked[1]) {
+      start = Number(asked[1]);
+      if (asked[2]) end = Math.min(end, Number(asked[2]));
+    } else {
+      // "bytes=-500": the last 500.
+      start = Math.max(0, head.size - Number(asked[2]));
+    }
+    if (start > end || start >= head.size) {
+      db.close();
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${head.size}` } });
+    }
+  }
+  let at = start;
+  const body = new ReadableStream({
+    async pull(controller) {
+      if (at > end) {
+        db.close();
+        return controller.close();
+      }
+      const index = Math.floor(at / head.pieceSize);
+      let piece;
+      try {
+        piece = await read(`${edition}/${part}#${String(index).padStart(6, "0")}`);
+      } catch {
+        piece = undefined;
+      }
+      if (!piece) {
+        db.close();
+        return controller.error(new Error("A piece of the kept file is gone."));
+      }
+      const from = at - index * head.pieceSize;
+      const to = Math.min(piece.byteLength, end - index * head.pieceSize + 1);
+      controller.enqueue(new Uint8Array(piece, from, to - from));
+      at += to - from;
+    },
+    cancel() {
+      db.close();
+    },
+  });
+  const headers = {
+    "Content-Type": head.type || "application/octet-stream",
+    "Content-Length": String(end - start + 1),
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+  };
+  if (asked) headers["Content-Range"] = `bytes ${start}-${end}/${head.size}`;
+  return new Response(body, { status: asked ? 206 : 200, headers });
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -92,6 +190,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (path.startsWith("admin")) return;
+  if (path.startsWith("kept/")) {
+    event.respondWith(keptFile(path.slice("kept/".length), request.headers.get("Range")));
+    return;
+  }
 
   // The page itself: the newest when the server answers, the kept one when not.
   if (request.mode === "navigate" || path === "" || path === "index.html") {

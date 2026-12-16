@@ -1,9 +1,9 @@
 // @vitest-environment node
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../api/client";
 import type { Edition, Work } from "../api/types";
-import { OfflineStore } from "./store";
+import { OfflineStore, SIZES } from "./store";
 
 const work = { id: "w", title: "A Book", authors: [], editions: [] } as unknown as Work;
 
@@ -181,5 +181,99 @@ describe("OfflineStore", () => {
 
     expect(await store.refresh([])).toEqual([]);
     expect(await text(await store.file("audio", 0))).toBe("old");
+  });
+
+  describe("a file too large to hold whole", () => {
+    const CONTENT = "abcdefghijklmnopqrstuvwxyz";
+    const big: Edition = { ...book, id: "big", size: CONTENT.length };
+    const bigAudio: Edition = { ...audio, id: "bigaudio", size: CONTENT.length + 3, tracks: [{ ...audio.tracks![0]!, size: CONTENT.length }, audio.tracks![1]!] };
+    const usual = { ...SIZES };
+    beforeEach(() => Object.assign(SIZES, { piece: 4, wholeUpTo: 10 }));
+    afterEach(() => Object.assign(SIZES, usual));
+
+    function piecesApi(over: Partial<{ ranged: boolean; version: (start: number) => string }> = {}) {
+      const api = fakeApi();
+      const more = api as unknown as { edition: unknown; downloadPiece: ReturnType<typeof vi.fn> };
+      more.edition = vi.fn(async (id: string) => (id === "big" ? big : id === "bigaudio" ? bigAudio : book));
+      more.downloadPiece = vi.fn(async (_path: string, start: number, end: number) => ({
+        bytes: new TextEncoder().encode(CONTENT.slice(start, end + 1)).buffer,
+        version: over.version?.(start) ?? "v1",
+        ranged: over.ranged ?? true,
+      }));
+      return api as typeof api & { downloadPiece: ReturnType<typeof vi.fn> };
+    }
+
+    it("is downloaded and stored a piece at a time, and reads back whole", async () => {
+      const api = piecesApi();
+      const db = fresh();
+      const store = new OfflineStore(api, db);
+      await store.ready;
+      await store.download(work, "big");
+      // 26 bytes in pieces of 4: seven requests, the last of two bytes; never the whole file at once.
+      expect(api.downloadPiece.mock.calls.map((call) => [call[1], call[2]])).toEqual([[0, 3], [4, 7], [8, 11], [12, 15], [16, 19], [20, 23], [24, 25]]);
+      expect(api.download).not.toHaveBeenCalled();
+      expect(store.get("big")).toMatchObject({ parts: 1, bytes: 26 });
+      store.close();
+
+      const again = new OfflineStore(piecesApi(), db);
+      await again.ready;
+      const file = await again.file("big");
+      expect(file?.type).toBe("application/epub+zip");
+      expect(await text(file)).toBe(CONTENT);
+      expect(new TextDecoder().decode((await again.bytes("big"))!.bytes)).toBe(CONTENT);
+    });
+
+    it("keeps small tracks whole beside a large one", async () => {
+      const api = piecesApi();
+      const store = new OfflineStore(api, fresh());
+      await store.ready;
+      await store.download(work, "bigaudio");
+      expect(api.downloadPiece).toHaveBeenCalledTimes(7);
+      expect(api.download).toHaveBeenCalledTimes(1);
+      expect(await text(await store.file("bigaudio", 0))).toBe(CONTENT);
+      expect(await text(await store.file("bigaudio", 1))).toBe("t1!");
+      // With no service worker (plain HTTP, or this test), the player gets the joined file.
+      const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:joined");
+      expect(await store.address("bigaudio", 0)).toBe("blob:joined");
+      expect((created.mock.calls[0]![0] as Blob).size).toBe(26);
+    });
+
+    it("is downloaded whole when the server will not send part of a file", async () => {
+      const api = piecesApi({ ranged: false });
+      const store = new OfflineStore(api, fresh());
+      await store.ready;
+      await store.download(work, "big");
+      expect(api.downloadPiece).toHaveBeenCalledTimes(1);
+      expect(api.download).toHaveBeenCalledTimes(1);
+      expect(await text(await store.file("big"))).toBe("hello");
+    });
+
+    it("never joins pieces of two versions of a file", async () => {
+      const api = piecesApi({ version: (start) => (start < 12 ? "v1" : "v2") });
+      const store = new OfflineStore(api, fresh());
+      await store.ready;
+      await expect(store.download(work, "big")).rejects.toThrow(/changed on the server/);
+      expect(store.get("big")).toBeUndefined();
+      expect(await store.file("big")).toBeUndefined();
+    });
+
+    it("is removed with all its pieces", async () => {
+      const db = fresh();
+      const store = new OfflineStore(piecesApi(), db);
+      await store.ready;
+      await store.download(work, "big");
+      await store.remove("big");
+      store.close();
+      const raw = await new Promise<IDBDatabase>((resolve) => {
+        const open = indexedDB.open(db);
+        open.onsuccess = () => resolve(open.result);
+      });
+      const keys = await new Promise<IDBValidKey[]>((resolve) => {
+        const all = raw.transaction("files").objectStore("files").getAllKeys();
+        all.onsuccess = () => resolve(all.result);
+      });
+      raw.close();
+      expect(keys).toEqual([]);
+    });
   });
 });

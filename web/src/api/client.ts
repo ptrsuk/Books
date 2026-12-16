@@ -409,6 +409,41 @@ export class Api {
     }
     return bytes;
   }
+  /**
+   * One stretch of a file, bytes `start` to `end` inclusive, for keeping a
+   * large file piece by piece. `ranged` is false when the answer was the whole
+   * file instead (something between here and the server dropped the Range).
+   */
+  async downloadPiece(path: string, start: number, end: number, signal?: AbortSignal): Promise<{ bytes: ArrayBuffer; version: string | null; ranged: boolean }> {
+    const url = this.url(path);
+    for (let failures = 0; ; ) {
+      const limit = deadline(STALL_TIMEOUT_MS, signal);
+      try {
+        const response = await fetch(url, {
+          headers: { ...this.authHeaders, Range: `bytes=${start}-${end}` },
+          signal: limit.signal,
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          if (response.status === 401) this.onUnauthorized?.();
+          throw new ApiError(response.status, "http_error", `The server answered ${response.status}.`);
+        }
+        const bytes = await response.arrayBuffer();
+        const ranged = response.status === 206;
+        if (ranged && bytes.byteLength !== end - start + 1) throw new TypeError("cut short");
+        return { bytes, version: response.headers.get("ETag") ?? response.headers.get("Last-Modified"), ranged };
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        if (signal?.aborted) throw error instanceof DOMException ? error : new DOMException("Stopped", "AbortError");
+        failures += 1;
+        if (failures > RESUMES) throw new NetworkError(url, limit.timedOut);
+        await new Promise((resolve) => window.setTimeout(resolve, 1000 * failures));
+        if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
+      } finally {
+        limit.done();
+      }
+    }
+  }
 }
 
 /** A device name for the server's device list, such as "Safari on Mac". */

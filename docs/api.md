@@ -756,12 +756,54 @@ each row once in its latest state, including rows this device pushed.
 {
   "progress": [ ... ], "annotations": [ ... ], "collections": [ ... ], "ink": [ ... ],
   "sessions": [ ... ], "states": [ ... ],
-  "seq": 42, "has_more": false, "library_version": 12
+  "seq": 42, "has_more": false, "library_version": 12,
+  "history": "5c0f7a52-..."
 }
 ```
 
 Store `seq` and pass it as `since` next time. While `has_more` is true, pull
 again straight away. `limit` defaults to 500 (maximum 2000).
+
+`history` names the line of history that `seq` counts along. Store it with
+`seq`.
+
+### After a restore
+
+A server restored from a backup, or set up afresh on the same address, has
+lost what was synced after the backup was made, while the devices still hold
+it. A device can tell in two ways, and should act on either:
+
+- `history` differs from the one stored with its `seq` (the reliable sign);
+- a pull answers with a `seq` lower than the `since` it was asked with (the
+  server never does this otherwise; it is the only sign from servers older
+  than `history`).
+
+What a device then does:
+
+1. Forget `seq` (pull from `0`) and store the new `history`.
+2. Merge what the pull returns by the usual rule: a row the device holds
+   with a newer `updated_at` stays as the device has it.
+3. Push every row it holds, of every kind, not only its queue, and
+   **including rows it holds as deleted**. This is what brings back the
+   reading, notes and deletions made since the backup.
+
+The server makes this safe to do from every device, in any order and more
+than once: rows are matched by their ids and merged by the rule above, so a
+row offered twice is `stale` the second time and nothing is doubled; a
+deleted row offered as deleted stays deleted, and an older live copy from
+another device cannot bring it back, because the deletion is the newer
+write. Two limits follow from the same rule. A device that keeps no record
+of what it deleted cannot pass the deletion on, so the backup's copy of that
+row returns. And a row for a book that is no longer in the library is
+rejected by itself (`unknown_edition`), like any other.
+
+After a restore the server's numbering jumps ahead by a million, so a
+device that takes no notice of any of this still receives every change made
+from then on; it just does not give back what it holds.
+
+A device whose clock is more than a day ahead has its rows rejected
+(`clock_too_far_ahead`). It should keep them and offer them again once its
+clock is right, rather than drop them.
 
 ### `GET /api/editions/{id}/ink/{page}`
 
@@ -969,12 +1011,13 @@ While the app is open, the server says when to pull. Authenticate with the
 (browsers). The server sends JSON text messages; clients send nothing.
 
 ```json
-{ "type": "hello",   "seq": 42, "library_version": 12 }
+{ "type": "hello",   "seq": 42, "library_version": 12, "history": "5c0f7a52-..." }
 { "type": "changes", "seq": 43, "device_id": "0193..." }
 { "type": "library", "library_version": 13 }
 ```
 
-- `hello` arrives on connect: pull if `seq` is ahead of yours.
+- `hello` arrives on connect: pull if `seq` is ahead of yours, or if
+  `history` is not the one you stored (see "After a restore").
 - `changes`: the user's rows changed up to `seq`. Ignore it if `device_id` is
   your own; otherwise pull. `device_id` may be null.
 - `library`: refetch the work list.

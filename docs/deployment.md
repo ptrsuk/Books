@@ -402,11 +402,14 @@ anything. The database it replaces is kept as
 can be undone the same way. A backup from an older version is brought up to
 date when the server starts.
 
-After a restore, sync change numbers skip ahead by a million so that apps
-never miss changes made from then on. Devices keep working if they were signed in when the backup
-was made. Apps that had synced newer positions or notes than the backup holds
-will send what they still have queued, but changes they had already synced
-and that are missing from the backup are not sent again.
+Devices keep working after a restore if they were signed in when the backup
+was made; one that signed in later has to sign in again. What was read,
+noted or deleted after the backup is not in it, but the devices still hold
+their copies: the web reader notices that the server has gone back and
+offers it everything it has, so that work returns the next time each device
+is opened. Nothing is doubled by this, and what was deleted stays deleted on
+the devices that did the deleting. (The rules an app follows are in
+[api.md](api.md#after-a-restore).)
 
 Moving to another machine is the same thing: install the server there, put
 the backup in its `/config`, and restore it.

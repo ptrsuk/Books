@@ -179,6 +179,8 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<Restored>
         .bind(next)
         .execute(&pool)
         .await?;
+    // And they are told outright that this is not the history they knew.
+    crate::db::new_history(&pool).await?;
     let count = |table: &'static str| {
         let pool = pool.clone();
         async move {

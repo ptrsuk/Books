@@ -61,6 +61,8 @@ Mac that you build and install yourself.
 - An admin page for first-run setup, accounts, devices, scans and files with
   problems.
 - Daily database snapshots, with backup and restore commands.
+- After a restore from a backup, devices can tell (a `history` id in sync
+  answers) and give back what they hold from since the backup.
 - A copy of the database is kept before an update changes it, and an older
   version refuses, without touching it, a database a newer one has used.
 - Lists, pages and the web reader's own files are sent compressed (gzip or

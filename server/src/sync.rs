@@ -346,6 +346,10 @@ pub struct PullOut {
     pub has_more: bool,
     /// Changes whenever the library index changes; refetch works when it moves.
     pub library_version: i64,
+    /// Which line of history `seq` belongs to. It changes when the server is
+    /// restored from a backup or set up afresh: see "After a restore" in
+    /// docs/api.md.
+    pub history: String,
 }
 
 // ------------------------------------------------------------------ storage
@@ -1246,7 +1250,10 @@ async fn pull(
     let seq = if has_more {
         page.last().map(|p| p.2).unwrap_or(q.since)
     } else {
-        head.max(q.since)
+        // Not `since` when that is the larger: a device that has seen more
+        // history than there is must be able to tell (the server was
+        // restored from a backup, or set up afresh).
+        head
     };
     drop(conn);
     Ok(Json(PullOut {
@@ -1259,6 +1266,7 @@ async fn pull(
         seq,
         has_more,
         library_version: db::meta_get_i64(&state.db, "library_version").await?,
+        history: db::history(&state.db).await?,
     }))
 }
 
@@ -1297,7 +1305,10 @@ async fn nudge_loop(mut socket: WebSocket, state: AppState, user: AuthUser) {
     let library_version = db::meta_get_i64(&state.db, "library_version")
         .await
         .unwrap_or(0);
-    let hello = json!({ "type": "hello", "seq": seq, "library_version": library_version });
+    let history = db::history(&state.db).await.unwrap_or_default();
+    let hello = json!({
+        "type": "hello", "seq": seq, "library_version": library_version, "history": history,
+    });
     if socket
         .send(Message::Text(hello.to_string().into()))
         .await

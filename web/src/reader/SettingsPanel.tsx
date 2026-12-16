@@ -67,9 +67,23 @@ export function SettingsPanel({ kind, onClose }: Props) {
                 <button aria-pressed={prefs.pdfZoom === "fit"} onClick={() => updatePrefs({ pdfZoom: "fit" })}>
                   Fit width
                 </button>
+                <button aria-pressed={prefs.pdfZoom === "page"} onClick={() => updatePrefs({ pdfZoom: "page" })}>
+                  Fit page
+                </button>
+              </div>
+              <div className="segmented">
                 {[0.75, 1, 1.5, 2].map((zoom) => (
                   <button key={zoom} aria-pressed={prefs.pdfZoom === zoom} onClick={() => updatePrefs({ pdfZoom: zoom })}>
                     {zoom * 100}%
+                  </button>
+                ))}
+              </div>
+            </Group>
+            <Group label="Pages side by side">
+              <div className="segmented">
+                {(["auto", "single", "double"] as const).map((pdfSpread) => (
+                  <button key={pdfSpread} aria-pressed={prefs.pdfSpread === pdfSpread} onClick={() => updatePrefs({ pdfSpread })}>
+                    {pdfSpread === "auto" ? "Auto" : pdfSpread === "single" ? "One" : "Two"}
                   </button>
                 ))}
               </div>

@@ -3,6 +3,7 @@ import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
+import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
 import { BookmarkIcon } from "../../ui/icons";
 import { dismissToastsWithKey, showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
@@ -29,7 +30,6 @@ interface Size {
 }
 
 /** CSS pixels per PDF point at 100%. */
-const POINT = 96 / 72;
 /** Pages kept drawn at once; the rest are blank boxes of the right size. */
 const MAX_DRAWN = 8;
 
@@ -41,6 +41,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
   const [pdfjs, setPdfjs] = useState<typeof import("pdfjs-dist") | null>(null);
   const [sizes, setSizes] = useState<Size[]>([]);
   const [width, setWidth] = useState(0);
+  const [height, setHeight] = useState(0);
   const [page, setPage] = useState(1);
   const [failure, setFailure] = useState<string | null>(null);
   const [chrome, setChrome] = useState(true);
@@ -123,20 +124,22 @@ export function PdfReader({ work, edition, start, data }: Props) {
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    const measure = () => {
+      setWidth(element.clientWidth);
+      // What can be seen of a page: the scroller, less the room kept for the bars.
+      const style = getComputedStyle(element);
+      setHeight(element.clientHeight - parseFloat(style.paddingTop) - Math.min(parseFloat(style.paddingBottom), 24));
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    setWidth(element.clientWidth);
+    measure();
     return () => observer.disconnect();
   }, [pdf]);
 
-  const scale = useMemo(() => {
-    const first = sizes[0];
-    if (!first || !width) return POINT;
-    if (prefs.pdfZoom === "fit") return Math.min(2.5, Math.max(0.2, (Math.min(width, 1200) - 24) / first.width));
-    return prefs.pdfZoom * POINT;
-  }, [sizes, width, prefs.pdfZoom]);
-
   const total = pdf?.numPages ?? 0;
+  const two = twoAcross(prefs.pdfSpread, total, sizes[0], width, height);
+  const scale = useMemo(() => scaleFor(prefs.pdfZoom, sizes[0], width, height, two), [sizes, width, height, prefs.pdfZoom, two]);
+  const rows = useMemo(() => rowsOf(sizes.length, two), [sizes.length, two]);
 
   const scrollToPage = useCallback((target: number) => {
     const element = scroller.current?.querySelector<HTMLElement>(`[data-page="${target}"]`);
@@ -146,20 +149,34 @@ export function PdfReader({ work, edition, start, data }: Props) {
   // Open at the saved page, and stay on the same page when the zoom changes.
   useEffect(() => {
     if (pdf && width) scrollToPage(pageRef.current);
-  }, [pdf, scale, width > 0, scrollToPage]);
+  }, [pdf, scale, two, width > 0, scrollToPage]);
 
   // ---------------------------------------------------------- which page
   const save = useRef<number | undefined>(undefined);
   const moved = useRef(false);
+  /** The page last asked for by name, while its row is still the one on screen. */
+  const wanted = useRef(0);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element || !total) return;
     const line = element.getBoundingClientRect().top + element.clientHeight * 0.35;
     let current = 1;
+    let rowTop = NaN;
+    let row: number[] = [];
     for (const node of element.querySelectorAll<HTMLElement>("[data-page]")) {
-      if (node.getBoundingClientRect().top <= line) current = Number(node.dataset.page);
-      else break;
+      const top = node.getBoundingClientRect().top;
+      if (top > line) break;
+      // Side by side, the page being read is the left one of the pair...
+      if (top !== rowTop) {
+        current = Number(node.dataset.page);
+        row = [];
+      }
+      row.push(Number(node.dataset.page));
+      rowTop = top;
     }
+    // ...unless the reader asked for the right one by number, bookmark or thumbnail.
+    if (row.includes(wanted.current)) current = wanted.current;
+    else wanted.current = 0;
     if (current === pageRef.current) return;
     pageRef.current = current;
     setPage(current);
@@ -192,9 +209,12 @@ export function PdfReader({ work, edition, start, data }: Props) {
     (target: number) => {
       const clamped = Math.min(Math.max(1, Math.round(target)), Math.max(1, total));
       moved.current = true;
+      wanted.current = clamped;
       scrollToPage(clamped);
+      // Already on screen beside its neighbour: nothing scrolls, so say which page it is now.
+      onScroll();
     },
-    [scrollToPage, total],
+    [scrollToPage, total, onScroll],
   );
 
   // Bring the picked search result to the middle of the screen.
@@ -463,6 +483,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
             </div>
           ) : (
             <Pages
+              rows={rows}
               pdf={pdf}
               pdfjs={pdfjs}
               sizes={sizes}
@@ -495,6 +516,20 @@ export function PdfReader({ work, edition, start, data }: Props) {
               setPanel(null);
             },
           }}
+          pages={
+            pdf && (
+              <Thumbnails
+                pdf={pdf}
+                sizes={sizes}
+                current={page}
+                marked={new Set(annotations.map((annotation) => pageFromLocator(asRow(annotation.locator), total) ?? 0))}
+                onPick={(number) => {
+                  jump(number);
+                  setPanel(null);
+                }}
+              />
+            )
+          }
           onPick={(index) => {
             jump(outline[index]!.page);
             setPanel(null);
@@ -559,6 +594,8 @@ function asRow(locator: LocatorJson): ProgressRow {
 }
 
 interface PagesProps {
+  /** The pages of each row: one, or two side by side. */
+  rows: number[][];
   pdf: PDFDocumentProxy;
   pdfjs: typeof import("pdfjs-dist");
   sizes: Size[];
@@ -573,7 +610,7 @@ interface PagesProps {
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, editionId }: PagesProps) {
+function Pages({ rows, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, editionId }: PagesProps) {
   const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
@@ -607,8 +644,11 @@ function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, 
 
   return (
     <>
-      {sizes.map((size, index) => {
-        const number = index + 1;
+      {rows.map((row) => (
+        <div className="pdf-row" key={row[0]} style={{ gap: GUTTER }}>
+          {row.map((number) => {
+        const index = number - 1;
+        const size = sizes[index]!;
         return (
           <div
             key={number}
@@ -668,9 +708,91 @@ function Pages({ pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, 
               ))}
           </div>
         );
-      })}
+          })}
+        </div>
+      ))}
     </>
   );
+}
+
+interface ThumbnailsProps {
+  pdf: PDFDocumentProxy;
+  sizes: Size[];
+  current: number;
+  /** Pages with a bookmark, highlight or note. */
+  marked: Set<number>;
+  onPick: (page: number) => void;
+}
+
+const THUMB_WIDTH = 96;
+
+/** A small picture of every page, to find a place by its look. Each is drawn when it comes into view. */
+function Thumbnails({ pdf, sizes, current, marked, onPick }: ThumbnailsProps) {
+  const list = useRef<HTMLOListElement>(null);
+  const [seen, setSeen] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const shown = entries.filter((entry) => entry.isIntersecting).map((entry) => Number((entry.target as HTMLElement).dataset.thumb));
+        if (shown.length > 0) setSeen((before) => new Set([...before, ...shown]));
+      },
+      { root: element.closest(".drawer"), rootMargin: "60% 0px" },
+    );
+    for (const item of element.children) observer.observe(item);
+    element.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "center" });
+    return () => observer.disconnect();
+    // Where the reader was when the drawer opened is where the list opens; it does not chase the page after that.
+  }, [sizes.length]);
+
+  return (
+    <ol className="pdf-thumbs" ref={list} aria-label="Pages">
+      {sizes.map((size, index) => {
+        const number = index + 1;
+        return (
+          <li key={number} data-thumb={number}>
+            <button aria-label={`Page ${number}`} aria-current={number === current} onClick={() => onPick(number)}>
+              <span className="pdf-thumb" style={{ aspectRatio: `${size.width} / ${size.height}` }}>
+                {seen.has(number) && <Thumb pdf={pdf} number={number} />}
+                {marked.has(number) && <i aria-hidden="true" />}
+              </span>
+              <small aria-hidden="true">{number}</small>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Thumb({ pdf, number }: { pdf: PDFDocumentProxy; number: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let alive = true;
+    let task: RenderTask | null = null;
+    (async () => {
+      try {
+        const page = await pdf.getPage(number);
+        const target = canvas.current;
+        if (!alive || !target) return;
+        const density = Math.min(window.devicePixelRatio || 1, 2);
+        const viewport = page.getViewport({ scale: (THUMB_WIDTH * density) / page.getViewport({ scale: 1 }).width });
+        target.width = Math.floor(viewport.width);
+        target.height = Math.floor(viewport.height);
+        task = page.render({ canvas: target, viewport });
+        await task.promise;
+      } catch (error) {
+        if ((error as Error)?.name !== "RenderingCancelledException" && alive) console.warn(error);
+      }
+    })();
+    return () => {
+      alive = false;
+      task?.cancel();
+    };
+  }, [pdf, number]);
+  return <canvas ref={canvas} aria-hidden="true" />;
 }
 
 interface CanvasProps {

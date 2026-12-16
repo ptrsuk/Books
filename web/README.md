@@ -84,6 +84,12 @@ To try a build the way it is deployed, run the server with
   PDF.js and outlines the result on its page. Scanned pages with no text
   have nothing to find (`src/reader/pdf/search.ts`).
 
+- **PDF pages.** Zoom is fit width, fit page or a percentage; pages sit two
+  side by side on a wide screen (the first one alone, so facing pages stay
+  facing), or always or never if asked (`src/reader/pdf/layout.ts`). The
+  contents drawer has a Pages tab of small pictures, drawn as they scroll
+  into view.
+
 - **Highlights in PDFs.** Selected text on a page is stored as the page, the
   words and boxes given as fractions of the page, so any app can draw them at
   any zoom (`src/reader/pdf/locator.ts`). They are drawn as bars between the

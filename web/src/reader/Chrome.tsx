@@ -61,19 +61,23 @@ interface ContentsProps {
     /** False where text cannot be highlighted yet, as in PDFs. */
     highlights?: boolean;
   };
+  /** A small picture of every page, for books made of pages (PDFs). */
+  pages?: ReactNode;
 }
 
-type Tab = "contents" | "bookmarks" | "highlights";
+type Tab = "pages" | "contents" | "bookmarks" | "highlights";
 const TABS: { id: Tab; label: string }[] = [
   { id: "contents", label: "Contents" },
+  { id: "pages", label: "Pages" },
   { id: "bookmarks", label: "Bookmarks" },
   { id: "highlights", label: "Highlights" },
 ];
 
 /** The drawer beside the page: the table of contents, and what the reader marked. */
-export function Contents({ entries, onPick, onClose, marks }: ContentsProps) {
+export function Contents({ entries, onPick, onClose, marks, pages }: ContentsProps) {
   const tabs = TABS.filter((tab) => {
     if (tab.id === "contents") return entries.length > 0;
+    if (tab.id === "pages") return pages !== undefined;
     return marks !== undefined && (tab.id === "bookmarks" || marks.highlights !== false);
   });
   const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? "contents");
@@ -95,6 +99,7 @@ export function Contents({ entries, onPick, onClose, marks }: ContentsProps) {
         ) : (
           <h2>{tabs[0]?.label ?? "Contents"}</h2>
         )}
+        {tab === "pages" && pages}
         {tab === "contents" && (
           <ol>
             {entries.map((entry, index) => (
@@ -117,14 +122,14 @@ export function Contents({ entries, onPick, onClose, marks }: ContentsProps) {
             ))}
           </ol>
         )}
-        {tab !== "contents" && shown.length === 0 && (
+        {tab !== "contents" && tab !== "pages" && shown.length === 0 && (
           <p className="drawer-empty">
             {tab === "bookmarks"
               ? "No bookmarks yet. Use the bookmark button at the top of the page to add one."
               : "No highlights yet. Select some text in the book to highlight it or add a note."}
           </p>
         )}
-        {tab !== "contents" && shown.length > 0 && (
+        {tab !== "contents" && tab !== "pages" && shown.length > 0 && (
           <ul className="marks">
             {shown.map((annotation) => (
               <li key={annotation.id}>

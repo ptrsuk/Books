@@ -358,6 +358,20 @@ disk: include `/config` in your normal backups as well. Copying a snapshot
 from `backups` is always safe. Copying the live `books.db` while the server
 runs is not, unless `books.db-wal` is copied in the same instant.
 
+### Updates, and going back to an older version
+
+An update of the server may change the database, and an older version
+cannot use the result. So the first time a new version starts, before it
+changes anything, it keeps a copy as
+`/config/backups/before-update-<number>.db` (the newest three are kept) and
+says so in the log.
+
+An older version started on a database that a newer one has used stops at
+once, changes nothing, and names the copy it can use. To go back for good,
+restore that copy as described below; what was read and noted since the
+update is not in it. To go forward again, start the newer version: nothing
+was lost.
+
 ### A backup right now
 
 - On the admin page, under "Backup", press "Download a backup"

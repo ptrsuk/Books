@@ -61,6 +61,8 @@ Mac that you build and install yourself.
 - An admin page for first-run setup, accounts, devices, scans and files with
   problems.
 - Daily database snapshots, with backup and restore commands.
+- A copy of the database is kept before an update changes it, and an older
+  version refuses, without touching it, a database a newer one has used.
 - Lists, pages and the web reader's own files are sent compressed (gzip or
   Brotli) to clients that ask, about a quarter of the size; book, track and
   cover files go out untouched.

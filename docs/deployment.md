@@ -257,6 +257,14 @@ template for the same image. Copy it to
 choose it under Docker > Add Container > Template. The
 [install guide](install.md#unraid) has the steps.
 
+### Building the image yourself
+
+`sh scripts/build-image.sh [IMAGE]` builds the image from a copy of the
+source with nothing but Docker (BuildKit is not needed, so it also works on
+a NAS). It names the image `ghcr.io/ptrsuk/books-server:edge` unless told
+otherwise, so an existing container uses it once recreated. With BuildKit,
+`docker build -f server/Dockerfile -t books-server .` does the same.
+
 ## Without Docker
 
 Build with `cargo build --release` in `server/` and run the binary with the
@@ -349,6 +357,20 @@ protect against a damaged database or a mistake, but they sit on the same
 disk: include `/config` in your normal backups as well. Copying a snapshot
 from `backups` is always safe. Copying the live `books.db` while the server
 runs is not, unless `books.db-wal` is copied in the same instant.
+
+### Updates, and going back to an older version
+
+An update of the server may change the database, and an older version
+cannot use the result. So the first time a new version starts, before it
+changes anything, it keeps a copy as
+`/config/backups/before-update-<number>.db` (the newest three are kept) and
+says so in the log.
+
+An older version started on a database that a newer one has used stops at
+once, changes nothing, and names the copy it can use. To go back for good,
+restore that copy as described below; what was read and noted since the
+update is not in it. To go forward again, start the newer version: nothing
+was lost.
 
 ### A backup right now
 

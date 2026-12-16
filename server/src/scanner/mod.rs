@@ -1148,6 +1148,14 @@ pub async fn run_scan(state: &AppState, force: bool) -> bool {
     match result {
         Ok(summary) => {
             tracing::info!(?summary, "library scan finished");
+            if summary.found == 0 {
+                tracing::warn!(
+                    "no books were found in {:?}: check that the library path points at the \
+                     folder that holds your EPUB, PDF and audiobook files, and that the \
+                     server's user may read it",
+                    state.config.library_dirs
+                );
+            }
             status.last_error = None;
             status.last_summary = Some(summary);
         }

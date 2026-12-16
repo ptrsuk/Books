@@ -175,8 +175,61 @@ stopped until the next pair. More: [alignment.md](alignment.md).
   (Docker page, container icon, **Logs**) names every file and folder the
   server was not allowed to open. Unraid's **Tools**, **New Permissions**
   on the share puts that right.
+- **Restoring a backup**: stop the container on the **Docker** page, then
+  in the terminal (with the file you want, and your own paths if you changed
+  them):
+
+  ```sh
+  docker run --rm -e PUID=99 -e PGID=100 -v /mnt/user/appdata/books-server:/config ghcr.io/ptrsuk/books-server:edge books-server restore /config/backups/books-2026-12-15.db
+  ```
+
+  It says what the backup holds and where it kept the database it
+  replaced. Start the container again.
+- **The container stops straight after an update or a "force update"**
+  with a log line about a newer version of the server: the image you now
+  have is older than the one that last ran. Build or fetch the newer one
+  again and nothing is lost. More:
+  [deployment.md](deployment.md#updates-and-going-back-to-an-older-version).
 - **Forgot the password**: Docker page, container icon, **Console**, then
   `books-server reset-password YOUR_NAME`.
+
+## Building the image on the Unraid server
+
+Use this when the published image is older than the source (for example
+while the project's automatic builds are not running). It builds the image
+on your server with nothing but Docker, under the same name, so the
+container you already have picks it up. It costs nothing.
+
+1. Unraid terminal, one line (it uses the sign-in from step 2 to fetch the
+   source, about 2 MB, into memory):
+
+   ```sh
+   T=$(grep -A1 '"ghcr.io"' /root/.docker/config.json | sed -n 's/.*"auth": *"\([^"]*\)".*/\1/p' | base64 -d | cut -d: -f2-) && rm -rf /tmp/books-src && mkdir /tmp/books-src && curl -fsSL -H "Authorization: Bearer $T" https://api.github.com/repos/ptrsuk/Books/tarball/main | tar -xz --strip-components=1 -C /tmp/books-src && sh /tmp/books-src/scripts/build-image.sh
+   ```
+
+   It prints three stages and ends with `== built ghcr.io/ptrsuk/books-server:edge`.
+   The first stage compiles the server and is the long one: about four minutes on four fast
+   cores, a quarter of an hour or more on a small or old processor.
+   Reading and playing carry on meanwhile, on the old image.
+2. **Docker** page, click the container's icon, **Edit**, change nothing,
+   **Apply**. Unraid recreates the container from the image that is now on
+   the server. Do not use **force update** for this: it downloads the
+   published image again, which is the older one.
+3. To check: `docker image ls ghcr.io/ptrsuk/books-server` in the terminal
+   shows the image as created minutes ago, and the **Docker** page shows the
+   container as just started.
+
+Space: the build downloads about 1 GB and uses up to 4.5 GB of
+Docker's storage (the `docker.img` file, 20 GB unless you changed it) while
+it runs. Afterwards it keeps about 2.7 GB, the two images it compiles with, so
+that the next build starts sooner; `docker image rm rust:1-trixie
+node:22-slim` gives that back.
+
+If the first line stops with `curl: (22)` and `401` or `404`, the sign-in
+was forgotten (Unraid keeps it in memory): repeat step 2 and run it again.
+If Unraid shows "update ready" beside the container afterwards, that is the
+published image being different from yours; leave it until the published one
+is current again.
 
 Trouble not covered here: the table at the end of
 [install.md](install.md#if-something-is-wrong).

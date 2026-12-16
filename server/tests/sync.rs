@@ -646,3 +646,131 @@ async fn collections_sync_as_whole_records() {
     assert_eq!(bad["collections"][0]["reason"], "id_not_a_uuid");
     assert_eq!(bad["collections"][1]["reason"], "name_invalid");
 }
+
+/// The same server, started again on its data folder.
+async fn restarted(f: Fixture) -> Fixture {
+    let config = f.server.state.config.clone();
+    let pool = books_server::db::open(&config.db_path()).await.unwrap();
+    let state = books_server::AppState::new(config, pool);
+    Fixture {
+        server: TestServer {
+            app: books_server::build_app(state.clone()),
+            state,
+            dir: f.server.dir,
+        },
+        ..f
+    }
+}
+
+#[tokio::test]
+async fn after_a_restore_a_device_can_offer_everything_it_holds() {
+    let f = fixture().await;
+    let t = now_ms() - 600_000;
+    let kept = "11111111-0b7d-4c1a-9a51-2f0d6f0c9b11";
+    let doomed = "22222222-0b7d-4c1a-9a51-2f0d6f0c9b11";
+    let later = "33333333-0b7d-4c1a-9a51-2f0d6f0c9b11";
+    let session = |id: &str, at: i64| {
+        json!({
+            "id": id, "edition_id": f.epub, "kind": "read", "started_at": at,
+            "duration_ms": 60_000, "day": "2026-12-15", "updated_at": at,
+        })
+    };
+    let first_session = "44444444-0b7d-4c1a-9a51-2f0d6f0c9b11";
+    let later_session = "55555555-0b7d-4c1a-9a51-2f0d6f0c9b11";
+
+    // Before the backup.
+    let before = push(
+        &f,
+        &f.phone,
+        json!({
+            "progress": [progress(&f.epub, 0.20, t)],
+            "annotations": [note(kept, &f.epub, "first", t, false), note(doomed, &f.epub, "going", t, false)],
+            "sessions": [session(first_session, t)],
+        }),
+    )
+    .await;
+    assert_eq!(before["sessions"][0]["status"], "applied", "{before}");
+    let saved = f.server.dir.path().join("saved.db");
+    books_server::backup::snapshot(&f.server.state.db, &saved)
+        .await
+        .unwrap();
+
+    // After it: reading goes on, a note is edited, one deleted, one added.
+    let held = json!({
+        "progress": [progress(&f.epub, 0.60, t + 1000)],
+        "annotations": [
+            note(kept, &f.epub, "edited", t + 1000, false),
+            note(doomed, &f.epub, "going", t + 1000, true),
+            note(later, &f.epub, "made later", t + 1000, false),
+        ],
+        "sessions": [session(first_session, t), session(later_session, t + 1000)],
+    });
+    push(&f, &f.phone, held.clone()).await;
+    let known = pull(&f, &f.phone, 0).await;
+    let (old_seq, old_history) = (known["seq"].as_i64().unwrap(), known["history"].clone());
+    assert!(old_history.as_str().is_some_and(|h| !h.is_empty()));
+
+    // The server is restored from the backup and started again.
+    f.server.state.db.close().await;
+    let config = f.server.state.config.clone();
+    books_server::backup::restore(&config, &saved)
+        .await
+        .unwrap();
+    let f = restarted(f).await;
+
+    // The phone asks from where it was: both signs of a restore are there.
+    let woke = pull(&f, &f.phone, old_seq).await;
+    assert_ne!(woke["history"], old_history);
+    assert!(woke["seq"].as_i64().unwrap() < old_seq);
+    // Read from the start, the server holds what the backup held.
+    let start = pull(&f, &f.phone, 0).await;
+    assert_eq!(start["progress"][0]["percent"], 0.20);
+    assert_eq!(start["annotations"].as_array().unwrap().len(), 2);
+
+    // The phone offers everything it holds, deleted rows included.
+    let offered = push(&f, &f.phone, held.clone()).await;
+    assert_eq!(offered["progress"][0]["status"], "applied");
+    for row in offered["annotations"].as_array().unwrap() {
+        assert_eq!(row["status"], "applied", "{row}");
+    }
+    assert_eq!(offered["sessions"][0]["status"], "stale");
+    assert_eq!(offered["sessions"][1]["status"], "applied");
+
+    let check = |pulled: &Value| {
+        assert_eq!(pulled["progress"].as_array().unwrap().len(), 1);
+        assert_eq!(pulled["progress"][0]["percent"], 0.60);
+        let notes = pulled["annotations"].as_array().unwrap();
+        assert_eq!(notes.len(), 3, "one row each, no doubles: {notes:?}");
+        let find = |id: &str| notes.iter().find(|n| n["id"] == id).unwrap();
+        assert_eq!(find(kept)["text"], "edited");
+        assert_eq!(find(doomed)["deleted"], true, "a delete must stay a delete");
+        assert_eq!(find(later)["deleted"], false);
+        assert_eq!(pulled["sessions"].as_array().unwrap().len(), 2);
+    };
+    let after = pull(&f, &f.phone, 0).await;
+    check(&after);
+    // Numbering went on far past anything a device saw before, so a device
+    // that only goes by `seq` still fetches these changes.
+    assert!(after["seq"].as_i64().unwrap() > old_seq + 900_000);
+    assert_eq!(after["history"], woke["history"]);
+
+    // A second device offering the same rows changes nothing.
+    let again = push(&f, &f.tablet, held).await;
+    assert_eq!(again["seq"], after["seq"]);
+    for kind in ["progress", "annotations", "sessions"] {
+        for row in again[kind].as_array().unwrap() {
+            assert_eq!(row["status"], "stale", "{kind}: {row}");
+        }
+    }
+    check(&pull(&f, &f.tablet, 0).await);
+
+    // A device that was offline since before the deletion, and still shows
+    // the note, cannot bring it back.
+    let zombie = push(
+        &f,
+        &f.tablet,
+        json!({ "annotations": [note(doomed, &f.epub, "going", t, false)] }),
+    )
+    .await;
+    assert_eq!(zombie["annotations"][0]["status"], "stale");
+}

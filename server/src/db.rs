@@ -49,6 +49,7 @@ pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
         .with_context(|| format!("opening database {}{}", path.display(), way_back(path)))?;
     before_update(&pool, path).await?;
     MIGRATOR.run(&pool).await.context("running migrations")?;
+    begin_history(&pool).await?;
     Ok(pool)
 }
 
@@ -178,6 +179,7 @@ pub async fn open_memory() -> anyhow::Result<SqlitePool> {
         .connect_with(options)
         .await?;
     MIGRATOR.run(&pool).await?;
+    begin_history(&pool).await?;
     Ok(pool)
 }
 
@@ -187,6 +189,34 @@ pub async fn meta_get_i64(pool: &SqlitePool, key: &str) -> sqlx::Result<i64> {
         .fetch_optional(pool)
         .await?;
     Ok(v.and_then(|(s,)| s.parse().ok()).unwrap_or(0))
+}
+
+/// Names this database's line of history. Change numbers only mean
+/// something within one line: a restore starts a new one, and so does a
+/// server set up afresh, which is how apps know to start reading again.
+pub async fn history(pool: &SqlitePool) -> sqlx::Result<String> {
+    let id: Option<(String,)> = sqlx::query_as("SELECT value FROM meta WHERE key = 'history'")
+        .fetch_optional(pool)
+        .await?;
+    Ok(id.map(|(id,)| id).unwrap_or_default())
+}
+
+/// Give a database that has none its line of history.
+async fn begin_history(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO meta (key, value) VALUES ('history', ?)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Begin a new line of history (after a restore).
+pub async fn new_history(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES ('history', ?)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn bump_library_version(pool: &SqlitePool) -> sqlx::Result<i64> {

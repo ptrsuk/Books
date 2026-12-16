@@ -76,7 +76,7 @@ class BookFetcher implements Fetcher {
     }
     if (type === "application/xhtml+xml" || type === "text/html") {
       const source = new TextDecoder().decode(bytes);
-      return new TextEncoder().encode(rewriteHtml(source, path, type, this.urlFor));
+      return new TextEncoder().encode(rewriteHtml(source, path, type, this.urlFor, this.info.manifest.metadata.layout !== "fixed"));
     }
     return bytes;
   }

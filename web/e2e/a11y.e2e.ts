@@ -116,7 +116,8 @@ test("the keyboard alone opens a book, reaches the reader's bar and comes back",
   await expect(async () => {
     await page.keyboard.press("Tab");
     await expect(book).toBeFocused({ timeout: 200 });
-  }).toPass({ timeout: 20_000 });
+    // Tried again at once: the book sits after the bar's buttons and the titles before it.
+  }).toPass({ timeout: 20_000, intervals: [20] });
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "The River Book" });
   await expect(sheet).toBeVisible();

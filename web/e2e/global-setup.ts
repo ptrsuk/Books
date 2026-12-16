@@ -1,5 +1,8 @@
 import type { FullConfig } from "@playwright/test";
 
+/** What make-library.mjs writes: five everyday titles and five awkward ones. */
+const TITLES = 10;
+
 /** Waits until the server has finished reading the test library. */
 export default async function globalSetup(config: FullConfig) {
   const base = config.projects[0]!.use.baseURL!;
@@ -25,8 +28,8 @@ export default async function globalSetup(config: FullConfig) {
   for (;;) {
     const works = (await (await fetch(new URL("api/works", base), { headers })).json()) as { works?: unknown[] };
     const count = Array.isArray(works) ? works.length : (works.works?.length ?? 0);
-    if (count >= 4) return;
-    if (Date.now() > deadline) throw new Error(`The test library was not indexed in time (${count} of 4 titles).`);
+    if (count >= TITLES) return;
+    if (Date.now() > deadline) throw new Error(`The test library was not indexed in time (${count} of ${TITLES} titles).`);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }

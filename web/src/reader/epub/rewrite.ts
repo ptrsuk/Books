@@ -1,4 +1,5 @@
 import { isExternal, resolvePath } from "./paths";
+import { addRepairs } from "./repair";
 
 // A chapter is shown in a frame built from a blob, which has no folder of its
 // own to load its images, stylesheets and fonts from. So before a chapter or
@@ -32,8 +33,12 @@ export function rewriteCss(css: string, from: string, urlFor: UrlFor): string {
 
 const XLINK = "http://www.w3.org/1999/xlink";
 
-/** Rewrites a chapter that lives at `from`, returning its new source. */
-export function rewriteHtml(source: string, from: string, type: string, urlFor: UrlFor): string {
+/**
+ * Rewrites a chapter that lives at `from`, returning its new source. With
+ * `repair`, the chapter also gets the rules that stop a book's own styles
+ * cutting its text off (see repair.ts).
+ */
+export function rewriteHtml(source: string, from: string, type: string, urlFor: UrlFor, repair = false): string {
   const isXhtml = type !== "text/html";
   let doc = new DOMParser().parseFromString(source, isXhtml ? "application/xhtml+xml" : "text/html");
   if (doc.getElementsByTagName("parsererror").length > 0) {
@@ -85,6 +90,8 @@ export function rewriteHtml(source: string, from: string, type: string, urlFor: 
     const style = element.getAttribute("style");
     if (style && style.includes("url(")) element.setAttribute("style", rewriteCss(style, from, urlFor));
   }
+
+  if (repair) addRepairs(doc);
 
   if (isXhtml) return new XMLSerializer().serializeToString(doc);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;

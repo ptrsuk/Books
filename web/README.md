@@ -84,6 +84,16 @@ To try a build the way it is deployed, run the server with
   PDF.js and outlines the result on its page. Scanned pages with no text
   have nothing to find (`src/reader/pdf/search.ts`).
 
+- **Awkward EPUBs.** A right-to-left book turns leftwards: arrows, edge taps
+  and the bottom bar follow the page. A book in vertical lines is shown by
+  Readium as one sideways strip per chapter; the reader moves it a screenful
+  at a time and only then changes chapter (`src/reader/epub/direction.ts`).
+  Reflowable chapters that carry styles get a few rules after their own, so
+  that a fixed height, `overflow: hidden` or pixel widths cannot cut text off
+  (`src/reader/epub/repair.ts`); chapters with no styles are left untouched,
+  because Readium gives its default look only to those. `e2e/edge-books.mjs`
+  makes one book of each kind for `e2e/edge.e2e.ts`.
+
 - **PDF pages.** Zoom is fit width, fit page or a percentage; pages sit two
   side by side on a wide screen (the first one alone, so facing pages stay
   facing), or always or never if asked (`src/reader/pdf/layout.ts`). The

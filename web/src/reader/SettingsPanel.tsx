@@ -17,7 +17,10 @@ import {
 } from "./prefs";
 
 interface Props {
-  kind: "epub" | "pdf";
+  /** "fixed" is an EPUB whose pages are drawn exactly as its maker laid them out. */
+  kind: "epub" | "pdf" | "fixed";
+  /** A book set in vertical lines: each chapter is one sideways strip, so pages and columns do not apply. */
+  sideways?: boolean;
   onClose: () => void;
 }
 
@@ -25,7 +28,7 @@ interface Props {
 // The font buttons are drawn in their own fonts.
 installFonts();
 
-export function SettingsPanel({ kind, onClose }: Props) {
+export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
   const prefs = useReaderPrefs();
   const box = useDialogFocus<HTMLElement>();
   const mine = useCustomPreset();
@@ -94,6 +97,10 @@ export function SettingsPanel({ kind, onClose }: Props) {
               onChange={(pdfDarkPages) => updatePrefs({ pdfDarkPages })}
             />
           </>
+        ) : kind === "fixed" ? (
+          <p className="drawer-empty">
+            This book's pages are laid out as pictures, so its text cannot be restyled. Two pages show side by side on a wide screen.
+          </p>
         ) : (
           <>
             <Group label="Style">
@@ -148,29 +155,31 @@ export function SettingsPanel({ kind, onClose }: Props) {
               </div>
             </Group>
 
-            <Group label="Layout">
-              <div className="segmented">
-                <button aria-pressed={!prefs.scroll} onClick={() => updatePrefs({ scroll: false })}>
-                  Pages
-                </button>
-                <button aria-pressed={prefs.scroll} onClick={() => updatePrefs({ scroll: true })}>
-                  Scroll
-                </button>
-              </div>
-              {!prefs.scroll && (
+            {!sideways && (
+              <Group label="Layout">
                 <div className="segmented">
-                  {(["auto", 1, 2] as const).map((columns) => (
-                    <button
-                      key={columns}
-                      aria-pressed={prefs.columns === columns}
-                      onClick={() => updatePrefs({ columns })}
-                    >
-                      {columns === "auto" ? "Auto columns" : columns === 1 ? "One" : "Two"}
-                    </button>
-                  ))}
+                  <button aria-pressed={!prefs.scroll} onClick={() => updatePrefs({ scroll: false })}>
+                    Pages
+                  </button>
+                  <button aria-pressed={prefs.scroll} onClick={() => updatePrefs({ scroll: true })}>
+                    Scroll
+                  </button>
                 </div>
-              )}
-            </Group>
+                {!prefs.scroll && (
+                  <div className="segmented">
+                    {(["auto", 1, 2] as const).map((columns) => (
+                      <button
+                        key={columns}
+                        aria-pressed={prefs.columns === columns}
+                        onClick={() => updatePrefs({ columns })}
+                      >
+                        {columns === "auto" ? "Auto columns" : columns === 1 ? "One" : "Two"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Group>
+            )}
 
             <Group label="Alignment">
               <div className="segmented">

@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("no accounts yet: create the administrator with POST /api/setup");
     }
 
+    books_server::warn_about_data_folder(&state.config.config_dir);
     tokio::spawn(scanner::background_loop(state.clone()));
     tokio::spawn(backup::background_loop(state.clone()));
     if state.config.metadata_lookup {

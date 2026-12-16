@@ -300,6 +300,7 @@ dependencies = [
  "httpdate",
  "image",
  "ipnet",
+ "libc",
  "lofty",
  "lopdf",
  "md-5",

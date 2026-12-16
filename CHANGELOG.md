@@ -66,6 +66,11 @@ Mac that you build and install yourself.
   cover files go out untouched.
 - A readiness check (`/api/ready`) behind the container's health status: an
   unmounted library or an unwritable data folder shows as unhealthy.
+- Made for shared folders on a NAS: books added through the apps get the
+  permissions of the library folder, a half-sent upload is never taken for
+  a book and is cleared away later, the health check writes nothing to
+  disk, files and folders the server may not open are named in the log, and
+  a database placed on a network or overlay share draws a warning at start.
 - Docker image for amd64 and arm64, a Docker Compose file and Unraid
   templates for the server and the aligner.
 

@@ -299,6 +299,35 @@ Real books are bigger than the made-up ones, so a first scan of real files
 is slower (covers are larger, and audio files on a hard disk take time to
 open); the other figures do not depend on file size.
 
+## Network shares and NAS disks
+
+- **Keep `/config` on a local disk.** The database is SQLite, which relies
+  on file locking that network and overlay filesystems (NFS, SMB, Unraid's
+  `/mnt/user`, other FUSE mounts) do not always provide; it is also much
+  slower there. At start the server logs a warning when its data folder is
+  on one of these. The library itself can be on any of them.
+- **New files may go unnoticed for a while.** The server asks the system to
+  tell it when the library changes (`WATCH_LIBRARY`), and network and
+  overlay filesystems often do not. The full scan every
+  `SCAN_INTERVAL_HOURS` catches what was missed, a scan can be started by
+  hand (admin page, the web reader's Settings, `POST /api/library/scan`),
+  and an upload through the server is always seen at once.
+- **Sleeping disks.** The server sets no time limit on reading a file, so a
+  request for a book on a disk that has to spin up waits for it rather than
+  failing. The health check touches the database and only looks at the
+  library folder's permissions, so it does not wake or keep awake the disks
+  the books are on.
+- **Uploads** are written beside their destination as a hidden
+  `.upload-….part` file and renamed when complete, so they need no space
+  inside the container and a half-sent file is never taken for a book. If
+  the server is stopped mid-upload the partial file stays; a scan removes
+  it once it is a day old. What an upload creates gets the permissions of
+  the library folder (files without the execute bits), whatever the
+  server's own files in `/config` have.
+- **Files the server may not read.** A file or folder that the server's
+  user (`PUID`/`PGID` in Docker) cannot open is named in the log at each
+  scan and left out of the library.
+
 ## Backups
 
 There are two things to keep safe:

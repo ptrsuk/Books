@@ -52,6 +52,29 @@ fn sidecar_mtime(dir: &Path) -> i64 {
         .unwrap_or(0)
 }
 
+/// An upload that never finished (the server was stopped, or the connection
+/// was cut in a way that left no chance to clean up) leaves its partial file
+/// behind. Nothing reads those; remove them once they are a day old, so that
+/// an upload still under way is never touched.
+fn remove_abandoned_upload(path: &Path, name: &str) {
+    use crate::upload::{PARTIAL_PREFIX, PARTIAL_SUFFIX};
+    const ABANDONED_AFTER: Duration = Duration::from_secs(24 * 3600);
+    if !(name.starts_with(PARTIAL_PREFIX) && name.ends_with(PARTIAL_SUFFIX)) {
+        return;
+    }
+    let old = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age > ABANDONED_AFTER);
+    if old && path.is_file() {
+        match std::fs::remove_file(path) {
+            Ok(()) => tracing::info!("removed an unfinished upload: {}", path.display()),
+            Err(e) => tracing::warn!("unfinished upload {}: {e}", path.display()),
+        }
+    }
+}
+
 /// Something on disk that should be an edition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -143,8 +166,25 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
     let walker = WalkDir::new(root)
         .follow_links(true)
         .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !is_hidden(&e.file_name().to_string_lossy()));
-    for entry in walker.filter_map(Result::ok) {
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            if e.depth() > 0 && is_hidden(&name) {
+                remove_abandoned_upload(e.path(), &name);
+                return false;
+            }
+            true
+        });
+    for entry in walker {
+        // A folder the server may not open (another owner, no permission
+        // for its user) holds books nobody will see: say so, since the
+        // scan otherwise looks complete.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                tracing::warn!("the library scan could not look inside a folder: {e}");
+                continue;
+            }
+        };
         let path = entry.path();
         if !entry.file_type().is_file() {
             continue;

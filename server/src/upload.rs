@@ -107,6 +107,42 @@ fn too_large(limit: u64) -> ApiError {
     ))
 }
 
+/// Give what an upload created the permissions of the library folder it
+/// went into: folders the same, files the same without the execute bits.
+///
+/// The server otherwise creates files for its own user only (the database
+/// holds password hashes), which is wrong for a book on a shared folder:
+/// the other people and programs that use the share, over the network or
+/// from other containers, must be able to read and tidy what was added.
+#[cfg(unix)]
+fn share_like_the_library(root: &Path, folders: &[PathBuf], file: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::metadata(root) else {
+        return;
+    };
+    // The set-group-id bit comes along, so that a share which hands its
+    // group to everything inside it keeps doing so below the new folders.
+    let folder_mode = meta.permissions().mode() & 0o2777;
+    let mode = folder_mode & 0o777;
+    for folder in folders {
+        if let Err(e) =
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(folder_mode))
+        {
+            tracing::warn!("permissions of {}: {e}", folder.display());
+        }
+    }
+    if let Err(e) = std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode & 0o666)) {
+        tracing::warn!("permissions of {}: {e}", file.display());
+    }
+}
+
+#[cfg(not(unix))]
+fn share_like_the_library(_root: &Path, _folders: &[PathBuf], _file: &Path) {}
+
+/// The name an upload is written under until it is complete.
+pub const PARTIAL_PREFIX: &str = ".upload-";
+pub const PARTIAL_SUFFIX: &str = ".part";
+
 /// Upload one file: the request body is the file itself.
 async fn upload(
     State(state): State<AppState>,
@@ -145,6 +181,14 @@ async fn upload(
     let io = |what: &'static str| {
         move |e: std::io::Error| ApiError::Internal(anyhow::anyhow!("{what}: {e}"))
     };
+    // Folders this upload has to make, outermost first, to give them the
+    // library's permissions afterwards.
+    let mut made: Vec<PathBuf> = dir
+        .ancestors()
+        .take_while(|d| d.starts_with(root) && *d != root.as_path() && !d.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    made.reverse();
     tokio::fs::create_dir_all(dir).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied
             || e.kind() == std::io::ErrorKind::ReadOnlyFilesystem
@@ -169,7 +213,10 @@ async fn upload(
 
     // Write under a hidden name the scanner ignores, then move into place,
     // so a half-finished upload is never indexed.
-    let partial = dir.join(format!(".upload-{}.part", crate::new_id()));
+    let partial = dir.join(format!(
+        "{PARTIAL_PREFIX}{}{PARTIAL_SUFFIX}",
+        crate::new_id()
+    ));
     let mut guard = PartialFile(Some(partial.clone()));
     let mut file = tokio::fs::File::create(&partial).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied
@@ -204,6 +251,7 @@ async fn upload(
         .await
         .map_err(io("moving file into place"))?;
     guard.0 = None;
+    share_like_the_library(root, &made, &dest);
 
     tracing::info!(path = %relative.display(), size, "file uploaded");
     state.scan_trigger.notify_one();

@@ -180,3 +180,62 @@ async fn a_link_in_the_library_cannot_lead_an_upload_outside() {
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn uploads_take_the_permissions_of_the_library_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = TestServer::with_config(|c| c.uploads_enabled = true).await;
+    let admin = server.setup_admin().await;
+    // A share that its group may write to and that hands its group on,
+    // which is neither what this process nor the container's own files get.
+    fs::set_permissions(server.library(), fs::Permissions::from_mode(0o2775)).unwrap();
+
+    let reply = server
+        .send(upload(
+            &admin,
+            "New%20Author/New%20Book/book.epub",
+            b"book".to_vec(),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+
+    let mode = |path: &str| {
+        fs::metadata(server.library().join(path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+    assert_eq!(mode("New Author"), 0o2775);
+    assert_eq!(mode("New Author/New Book"), 0o2775);
+    assert_eq!(mode("New Author/New Book/book.epub"), 0o664);
+}
+
+#[tokio::test]
+async fn an_upload_that_was_cut_off_is_cleared_away_a_day_later() {
+    let server = TestServer::with_config(|c| c.uploads_enabled = true).await;
+    let folder = server.library().join("Ann Author");
+    fs::create_dir_all(&folder).unwrap();
+    let fresh = folder.join(".upload-1.part");
+    let stale = folder.join(".upload-2.part");
+    let other = folder.join(".something-else");
+    for path in [&fresh, &stale, &other] {
+        fs::write(path, b"half a book").unwrap();
+    }
+    let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    for path in [&stale, &other] {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(two_days_ago)
+            .unwrap();
+    }
+
+    server.scan().await;
+
+    assert!(fresh.exists(), "an upload under way must be left alone");
+    assert!(!stale.exists(), "the abandoned one should be gone");
+    assert!(other.exists(), "other hidden files are not the server's");
+}

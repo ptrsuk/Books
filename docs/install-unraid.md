@@ -71,7 +71,7 @@ and save it as `config/plugins/dockerMan/templates-user/my-books-server.xml`.
    | Field | What to enter |
    | --- | --- |
    | **Library** | The folder with your ebooks and audiobooks, for example `/mnt/user/media/books`. Read/write lets you add books from the apps; choose read-only if the server should never write there. If ebooks and audiobooks live in different shares, give their common parent (or see "more than one folder" below). |
-   | **Appdata** | Leave `/mnt/user/appdata/books-server`. |
+   | **Appdata** | Leave `/mnt/user/appdata/books-server`, unless you have a cache pool: then enter `/mnt/cache/appdata/books-server` (with your pool's name in place of `cache`). The database lives here, and databases are slow and can be damaged behind the `/mnt/user` share layer; going to the pool directly avoids it. The server's log says so at start when it finds its database on such a share. |
    | **Port** | Leave 8080 unless something else on the server uses it. |
    | **Admin user**, **Admin password** | Optional. Fill both in to have your account made for you; the password needs at least 8 characters. Otherwise the first page you open asks you to make it. |
 
@@ -160,6 +160,20 @@ stopped until the next pair. More: [alignment.md](alignment.md).
 - **Backups**: the database is copied nightly into
   `/mnt/user/appdata/books-server/backups`. Including the appdata share in
   your usual backup is enough. More: [deployment.md](deployment.md#backups).
+- **A book copied into the share does not show up.** Unraid does not
+  always tell programs about new files under `/mnt/user`, so the server may
+  not notice at once. It looks through the whole library every 24 hours
+  regardless (**Scan interval (hours)**, under **Show more settings**), and you can
+  start a scan any time from the web reader's **Settings** or from
+  `/admin/`. Books added through the apps appear straight away.
+- **Books added through the apps** are written as the user and group in the
+  template (`99` and `100`, Unraid's `nobody` and `users`), with the same
+  permissions as the library folder itself, so they can be read and tidied
+  over the network like everything else in the share.
+- **A book is in the share but not in the library**: the container's log
+  (Docker page, container icon, **Logs**) names every file and folder the
+  server was not allowed to open. Unraid's **Tools**, **New Permissions**
+  on the share puts that right.
 - **Forgot the password**: Docker page, container icon, **Console**, then
   `books-server reset-password YOUR_NAME`.
 

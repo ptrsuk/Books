@@ -247,13 +247,24 @@ last-write-wins, each with a case in `src/sync/engine.edge.test.ts`:
   (`clock_too_far_ahead`). They stay queued, the reader says once that the
   device's date looks wrong, and when the clock is right again they are dated
   now and sent (`e2e/sync.e2e.ts` does this against the real server).
-- *A server restored from a backup, or set up afresh.* Its history is shorter
-  than the browser has seen (`seq` goes backwards), so the browser reads from
-  the start again and offers every row it holds; the usual merge decides.
+- *A server restored from a backup, or set up afresh.* The server names its
+  run of sequence numbers (`history` in a pull and in the socket's hello) and
+  a restore renews the name; an older server shows it only by a `seq` that
+  goes backwards. Either way the browser reads from the start again and
+  offers every row it holds, deletions included; the usual merge decides
+  (docs/api.md, "After a restore").
 - *Two tabs.* Both write the same saved copy; a `storage` event merges the
   other tab's copy row by row instead of letting the last writer win.
 - *More than 2000 unsent changes.* They go in batches until the queue stops
   shrinking.
+
+**Older browsers.** PDF.js is loaded in its "legacy" build through
+`src/reader/pdf/worker.ts`, with `older.ts` first in both the page and the
+worker: the plain build needs `Promise.try`, `Map.getOrInsert` and
+`Promise.withResolvers`, which a Safari or Firefox a year or two old lacks.
+`e2e/oldbrowser.e2e.ts` opens a PDF with those taken away from the page. What
+then sets the oldest browser that works is the stylesheets (`color-mix`:
+Safari 16.2; `:has`: Firefox 121); nothing older was tried.
 
 ## Not here yet
 

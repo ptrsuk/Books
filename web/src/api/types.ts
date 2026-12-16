@@ -245,6 +245,8 @@ export interface PullResponse {
   states?: BookState[];
   ink?: InkRow[];
   seq: number;
+  /** Names the server's run of sequence numbers; a restore renews it. Missing from older servers. */
+  history?: string;
   has_more: boolean;
   library_version: number;
 }

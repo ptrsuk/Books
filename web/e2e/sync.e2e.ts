@@ -43,3 +43,41 @@ test("a device with the wrong date is told, and its place is saved once the date
   expect(time).toBeGreaterThan(Date.now() + 8 * 60_000);
   expect(time).toBeLessThan(Date.now() + 12 * 60_000);
 });
+
+// A server restored from a backup says so by giving its history a new name
+// (docs/api.md, "After a restore"). The reader then offers everything it holds.
+
+test("after the server is restored, the browser offers it everything it holds", async ({ page }) => {
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 4\./);
+  // The place has been sent, and nothing is left waiting.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const key = Object.keys(localStorage).find((name) => name.startsWith("books.sync"));
+        const saved = JSON.parse((key && localStorage.getItem(key)) || "{}");
+        return saved.history !== undefined && Object.keys(saved.queue ?? { x: 1 }).length === 0 && Object.keys(saved.progress ?? {}).length > 0;
+      }),
+    )
+    .toBe(true);
+
+  const offered: { progress: unknown[] }[] = [];
+  await page.route("**/api/sync/push", async (route) => {
+    offered.push(route.request().postDataJSON());
+    await route.continue();
+  });
+  await page.route("**/api/sync/pull*", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), history: "restored" } });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => offered.reduce((count, body) => count + body.progress.length, 0), { timeout: 15_000 }).toBeGreaterThan(0);
+
+  // Once is enough.
+  const sent = offered.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(1500);
+  expect(offered.length).toBe(sent);
+});

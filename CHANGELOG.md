@@ -73,6 +73,8 @@ Mac that you build and install yourself.
   a database placed on a network or overlay share draws a warning at start.
 - Docker image for amd64 and arm64, a Docker Compose file and Unraid
   templates for the server and the aligner.
+- `scripts/build-image.sh` builds the image on the machine that will run
+  it, with any Docker, for when the published image is behind the source.
 
 ### Web reader
 

@@ -255,6 +255,14 @@ template for the same image. Copy it to
 choose it under Docker > Add Container > Template. The
 [install guide](install.md#unraid) has the steps.
 
+### Building the image yourself
+
+`sh scripts/build-image.sh [IMAGE]` builds the image from a copy of the
+source with nothing but Docker (BuildKit is not needed, so it also works on
+a NAS). It names the image `ghcr.io/ptrsuk/books-server:edge` unless told
+otherwise, so an existing container uses it once recreated. With BuildKit,
+`docker build -f server/Dockerfile -t books-server .` does the same.
+
 ## Without Docker
 
 Build with `cargo build --release` in `server/` and run the binary with the

@@ -105,6 +105,23 @@ test("highlights and notes from every book are listed, filtered, and open the bo
     await expect(page.getByText("Nothing matches.")).toBeVisible();
     await page.getByRole("searchbox", { name: "Search highlights and notes" }).fill("herons");
 
+    // The note and its colour can be changed here, and a deleted mark brought back.
+    await river$.getByRole("button", { name: "Edit note" }).click();
+    const editor = page.getByRole("dialog", { name: "Note" });
+    await editor.getByRole("button", { name: "Green" }).click();
+    await editor.getByRole("textbox", { name: "Note" }).fill("Remember the herons at dusk");
+    await editor.getByRole("button", { name: "Save" }).click();
+    await expect(river$.getByText("Remember the herons at dusk")).toBeVisible();
+    await page.getByRole("group", { name: "Colour" }).getByRole("button", { name: "Pink" }).click();
+    await expect(page.getByText("Nothing matches.")).toBeVisible();
+    await page.getByRole("group", { name: "Colour" }).getByRole("button", { name: "Green" }).click();
+    await expect(page.locator(".notes-mark")).toHaveCount(1);
+    await page.getByRole("button", { name: "Any colour" }).click();
+    await river$.getByRole("button", { name: "Delete highlight" }).click();
+    await expect(page.locator(".notes-mark")).toHaveCount(0);
+    await page.locator(".toast", { hasText: "Highlight and its note deleted" }).getByRole("button", { name: "Undo" }).click();
+    await expect(river$.getByText("Remember the herons at dusk")).toBeVisible();
+
     // Picking one opens the book there.
     await page.locator(".notes-mark").click();
     await bookReady(page);

@@ -6,7 +6,8 @@ import { getApi } from "../session";
 import { persistentStore, Store, useStore } from "../store";
 import { listeningChanged } from "../stats";
 import { getSync } from "../sync";
-import { dismissToastsWithKey, showToast } from "../ui/toasts";
+import { OfferGate, offerDetail } from "../sync/offers";
+import { showToast } from "../ui/toasts";
 
 // One audiobook plays at a time, on one <audio> element that outlives the
 // player screen, so listening carries on while browsing the library.
@@ -292,21 +293,26 @@ function onRemoteProgress(row: ProgressRow) {
   if (!current.edition) return;
   const target = locatorPosition(row, current.durationMs);
   if (Math.abs(target - current.positionMs) < 5000) return;
-  const key = `remote-${current.edition.id}`;
   if (!current.playing) {
     // Not listening right now: quietly take the newer place.
     seek(target, { save: false });
     return;
   }
-  showToast(
-    {
-      title: `Jump to ${formatClock(target)}?`,
-      detail: "You listened further on another device.",
-      action: { label: "Jump", run: () => seek(target, { save: false }) },
-      dismissLabel: "Stay here",
-    },
-    { key },
-  );
+  gateFor(current.edition.id).offer(row.device_id, {
+    title: `Jump to ${formatClock(target)}?`,
+    detail: offerDetail(target > current.positionMs, "listened"),
+    jump: () => seek(target, { save: false }),
+  });
+}
+
+/** One gate per audiobook being played: what was turned down for one book says nothing about the next. */
+let gate: { editionId: string; gate: OfferGate } | null = null;
+function gateFor(editionId: string): OfferGate {
+  if (gate?.editionId !== editionId) {
+    gate?.gate.close();
+    gate = { editionId, gate: new OfferGate(`remote-${editionId}`) };
+  }
+  return gate.gate;
 }
 
 /** Starts the audio, and says so when the browser will not. */
@@ -415,7 +421,8 @@ export function stopPlayer() {
   pendingSeekMs = null;
   readying = -1;
   dropReadied();
-  if (state.get().edition) dismissToastsWithKey(`remote-${state.get().edition!.id}`);
+  gate?.gate.close();
+  gate = null;
   state.set(IDLE);
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = null;

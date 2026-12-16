@@ -169,6 +169,12 @@ export const CopyIcon = (p: P) => (
     <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
   </Icon>
 );
+/** A selection carried over the page: a line that runs on past the edge of the sheet. */
+export const OverleafIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M13 4.5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h7M8 9h5M8 12.5h12M16.5 9l3.5 3.5-3.5 3.5" />
+  </Icon>
+);
 export const TrashIcon = (p: P) => (
   <Icon {...p}>
     <path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7M10.5 11v5M13.5 11v5" />

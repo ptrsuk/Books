@@ -8,6 +8,8 @@ export interface Toast {
   action?: { label: string; run: () => void };
   /** Shown beside the action to turn the offer down. */
   dismissLabel?: string;
+  /** Called when the offer is turned down by its button (not when it times out). */
+  onDismiss?: () => void;
 }
 
 const toasts = new Store<Toast[]>([]);
@@ -46,7 +48,13 @@ export function Toasts() {
           </p>
           {toast.action && (
             <>
-              <button className="button small" onClick={() => dismissToast(toast.id)}>
+              <button
+                className="button small"
+                onClick={() => {
+                  toast.onDismiss?.();
+                  dismissToast(toast.id);
+                }}
+              >
                 {toast.dismissLabel ?? "Dismiss"}
               </button>
               <button

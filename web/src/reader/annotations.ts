@@ -1,5 +1,6 @@
 import type { Annotation, LocatorJson } from "../api/types";
 import { getSync } from "../sync";
+import { showToast } from "../ui/toasts";
 
 // Highlights, notes and bookmarks as the reader makes them. The colour names
 // and the locator shape are shared with the other apps (docs/api.md).
@@ -142,8 +143,18 @@ export function changeAnnotation(annotation: Annotation, change: Partial<Pick<An
   getSync().saveAnnotation({ ...annotation, ...change });
 }
 
-export function deleteAnnotation(annotation: Annotation) {
+/**
+ * Deletes a mark and, unless `quiet`, offers for a few seconds to put it
+ * back: a highlight with a long note is one slip of the finger from gone.
+ */
+export function deleteAnnotation(annotation: Annotation, quiet = false) {
   getSync().saveAnnotation({ ...annotation, deleted: true });
+  if (quiet) return;
+  const title = annotation.kind === "bookmark" ? "Bookmark removed" : annotation.text ? "Highlight and its note deleted" : "Highlight deleted";
+  showToast(
+    { title, dismissLabel: "OK", action: { label: "Undo", run: () => getSync().saveAnnotation({ ...annotation, deleted: false }) } },
+    { key: "deleted-mark", seconds: 8 },
+  );
 }
 
 /** The words a highlight covers, for lists. */

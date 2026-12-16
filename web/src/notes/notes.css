@@ -192,3 +192,29 @@ button.notes-mark:hover {
 .notes-more {
   justify-self: center;
 }
+
+/* Each mark with its two small buttons: note or colour, and delete. */
+.notes-book li {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+.notes-book li .notes-mark {
+  flex: 1;
+  min-width: 0;
+}
+.notes-actions {
+  display: flex;
+  flex: none;
+  padding-top: 4px;
+  color: var(--text-2);
+}
+.notes-actions .icon-button {
+  width: 40px;
+  height: 40px;
+}
+@media (max-width: 420px) {
+  .notes-actions {
+    flex-direction: column;
+  }
+}

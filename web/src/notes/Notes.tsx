@@ -3,10 +3,11 @@ import type { Annotation } from "../api/types";
 import { Cover } from "../library/Cover";
 import { useLibrary } from "../library/data";
 import { listenFrom } from "../player/player";
-import { COLORS, quoteOf, tint } from "../reader/annotations";
+import { COLORS, deleteAnnotation, quoteOf, tint } from "../reader/annotations";
+import { NoteEditor } from "../reader/Chrome";
 import { goBack, navigate } from "../router";
 import { getSync } from "../sync";
-import { BackIcon, BookmarkIcon, SearchIcon } from "../ui/icons";
+import { BackIcon, BookmarkIcon, NoteIcon, SearchIcon, TrashIcon } from "../ui/icons";
 import { byBook, gather, markedBooks, matches, NO_FILTER, openAt, placeLabel, type Filter, type KindFilter, type Marked } from "./index";
 import "./notes.css";
 
@@ -35,13 +36,15 @@ function open(marked: Marked) {
 
 const day = (time: number) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-/** Every highlight, note and bookmark in every book. Looking only: changes are made in the book. */
+/** Every highlight, note and bookmark in every book, to read, recolour, annotate or delete. */
 export function Notes() {
   const sync = getSync();
   const all = useSyncExternalStore(sync.annotations.subscribe, sync.annotations.get);
   const { works } = useLibrary();
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [limit, setLimit] = useState(PAGE);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = editingId ? (all[editingId] as Annotation | undefined) : undefined;
   const change = (part: Partial<Filter>) => {
     setFilter((now) => ({ ...now, ...part }));
     setLimit(PAGE);
@@ -160,6 +163,26 @@ export function Notes() {
                       {shown.map((each) => (
                         <li key={each.annotation.id}>
                           <Mark marked={each} />
+                          <span className="notes-actions">
+                            {each.annotation.kind !== "bookmark" && (
+                              <button
+                                className="icon-button"
+                                aria-label={each.annotation.text ? "Edit note" : "Add a note"}
+                                title={each.annotation.text ? "Edit note or colour" : "Add a note or change colour"}
+                                onClick={() => setEditingId(each.annotation.id)}
+                              >
+                                <NoteIcon />
+                              </button>
+                            )}
+                            <button
+                              className="icon-button"
+                              aria-label={each.annotation.kind === "bookmark" ? "Remove bookmark" : "Delete highlight"}
+                              title={each.annotation.kind === "bookmark" ? "Remove bookmark" : "Delete highlight"}
+                              onClick={() => deleteAnnotation(each.annotation)}
+                            >
+                              <TrashIcon />
+                            </button>
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -175,6 +198,7 @@ export function Notes() {
           )}
         </div>
       </main>
+      {editing && !editing.deleted && <NoteEditor annotation={editing} onClose={() => setEditingId(null)} />}
     </>
   );
 }

@@ -773,3 +773,10 @@
   /* A grid row may squash anything that scrolls; this one keeps its height. */
   min-height: max-content;
 }
+
+/* The note editor's colour row. */
+.note-colors {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}

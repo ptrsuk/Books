@@ -2,7 +2,7 @@ import { useDialogFocus } from "../ui/dialog";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Annotation } from "../api/types";
 import { goBack } from "../router";
-import { BackIcon, CopyIcon, ListIcon, NoteIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
+import { BackIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
 import { COLORS, changeAnnotation, deleteAnnotation, quoteOf, tint, whereOf, type Color } from "./annotations";
 import type { Theme } from "./prefs";
 
@@ -164,10 +164,12 @@ interface MarkBarProps {
   onNote: () => void;
   onCopy?: () => void;
   onDelete?: () => void;
+  /** Carries a selection over onto the next page. */
+  onExtend?: () => void;
 }
 
 /** The bar that appears for selected text or a tapped highlight. */
-export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete }: MarkBarProps) {
+export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete, onExtend }: MarkBarProps) {
   return (
     <div className="mark-bar glass" role="toolbar" aria-label={onDelete ? "Highlight" : "Selected text"}>
       {COLORS.map((each) => (
@@ -189,6 +191,11 @@ export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete }: M
           <CopyIcon />
         </button>
       )}
+      {onExtend && (
+        <button className="icon-button" aria-label="Continue onto the next page" title="Continue onto the next page" onClick={onExtend}>
+          <OverleafIcon />
+        </button>
+      )}
       {onDelete && (
         <button className="icon-button" aria-label="Delete highlight" onClick={onDelete}>
           <TrashIcon />
@@ -203,14 +210,17 @@ interface NoteEditorProps {
   onClose: () => void;
 }
 
-/** Writes or changes the note on a highlight. */
+const colorOf = (annotation: Annotation): Color => (COLORS as readonly string[]).includes(annotation.color ?? "") ? (annotation.color as Color) : "yellow";
+
+/** Writes or changes the note on a highlight, and its colour. */
 export function NoteEditor({ annotation, onClose }: NoteEditorProps) {
   const [text, setText] = useState(annotation.text ?? "");
+  const [color, setColor] = useState<Color>(colorOf(annotation));
   const box = useDialogFocus<HTMLFormElement>();
   const save = () => {
     const note = text.trim();
-    if (note !== (annotation.text ?? "")) {
-      changeAnnotation(annotation, { text: note || null, kind: note ? "note" : "highlight" });
+    if (note !== (annotation.text ?? "") || color !== colorOf(annotation)) {
+      changeAnnotation(annotation, { text: note || null, kind: note ? "note" : "highlight", color });
     }
     onClose();
   };
@@ -227,7 +237,20 @@ export function NoteEditor({ annotation, onClose }: NoteEditorProps) {
         }}
       >
         <h2>Note</h2>
-        <q style={{ "--tint": tint(annotation.color) } as CSSProperties}>{quoteOf(annotation)}</q>
+        <q style={{ "--tint": tint(color) } as CSSProperties}>{quoteOf(annotation)}</q>
+        <div className="note-colors" role="group" aria-label="Colour">
+          {COLORS.map((each) => (
+            <button
+              type="button"
+              key={each}
+              className="ink"
+              style={{ "--tint": tint(each) } as CSSProperties}
+              aria-label={each[0]!.toUpperCase() + each.slice(1)}
+              aria-pressed={color === each}
+              onClick={() => setColor(each)}
+            />
+          ))}
+        </div>
         <textarea
           autoFocus
           rows={5}

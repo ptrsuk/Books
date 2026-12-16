@@ -1327,3 +1327,8 @@ a {
   color: var(--text);
   opacity: 0.86;
 }
+.row .label small a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}

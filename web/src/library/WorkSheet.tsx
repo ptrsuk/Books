@@ -29,7 +29,14 @@ function downloadedNote(editionId: string) {
   } catch {
     // No storage: say it each time.
   }
-  showToast({ title: first.title, detail: first.detail }, { key: "download-note", seconds: 25 });
+  showToast(
+    {
+      title: first.title,
+      detail: first.detail,
+      ...(first.guide ? { action: { label: "Show me how", run: () => void window.open(first.guide!.url, "_blank", "noreferrer") } } : {}),
+    },
+    { key: "download-note", seconds: 25 },
+  );
 }
 
 const EditDetails = lazy(() => import("./EditDetails").then((module) => ({ default: module.EditDetails })));
@@ -159,7 +166,7 @@ export function WorkSheet({ work }: { work: Work }) {
                           aria-label="Downloaded. Remove from this device"
                           title="Downloaded. Remove from this device"
                           aria-pressed="true"
-                          onClick={() => void getOffline().remove(edition.id)}
+                          onClick={() => void getOffline().remove(edition.id).catch(() => showToast({ title: "It could not be removed", detail: "The browser's storage did not answer. Try again." }))}
                         >
                           <CheckIcon />
                         </button>

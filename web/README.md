@@ -198,6 +198,14 @@ To try a build the way it is deployed, run the server with
   - Uploading asks for a screen wake lock (HTTPS only), says to keep the
     page open, and offers what was not sent again.
 
+- **When something breaks.** Every screen sits in `Screen`
+  (`src/ui/Screen.tsx`): a fault in one shows a message there with a way on,
+  not a blank page, and the small player, toasts and shortcut list simply go
+  away if they are what broke. A promise that fails with nobody waiting is
+  logged from `src/main.tsx`. The browser tests fail if the page throws or
+  leaves a rejection unhandled, even when the test's own steps pass
+  (`e2e/helpers.ts`).
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole

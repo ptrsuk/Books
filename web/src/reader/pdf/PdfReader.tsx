@@ -82,7 +82,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
                 rangeChunkSize: 262_144,
               },
         );
-        if (!alive) return void task.destroy();
+        if (!alive) return void task.destroy().catch(() => {});
         const document = await task.promise;
         if (!alive) return;
         const first = await document.getPage(1);
@@ -102,7 +102,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
     })();
     return () => {
       alive = false;
-      void task?.destroy();
+      void task?.destroy().catch(() => {});
     };
     // `start` is only where to open; a later change must not reload the file.
   }, [edition.id]);

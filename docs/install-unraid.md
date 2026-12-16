@@ -109,7 +109,8 @@ answers with a line of JSON that starts `{"name":"books-server"`.
   any of your Tailscale devices. For HTTPS, which browsers need before they
   will keep books for offline reading: on Unraid 7, edit the container, turn
   on **Use Tailscale** and choose **Serve**; otherwise see
-  [install.md](install.md#tailscale).
+  [install.md](install.md#tailscale), or the step-by-step
+  [https.md](https.md).
 - **The iPhone and iPad app**: enter the same address on its first screen
   and sign in.
 

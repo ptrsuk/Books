@@ -35,5 +35,5 @@ export default defineConfig({
   server: {
     proxy: { "/api": { target: server, ws: true, changeOrigin: true } },
   },
-  test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
 });

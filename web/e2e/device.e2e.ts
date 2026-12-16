@@ -48,6 +48,8 @@ test.describe("with the browser's answers changed", () => {
     await expect(downloads).toContainText("1 title");
     await expect(downloads.getByRole("note").first()).toContainText("This address is plain HTTP");
     await expect(downloads.getByRole("note").first()).toContainText("HTTPS");
+    // The way out is one tap away: the step-by-step guide.
+    await expect(downloads.getByRole("link", { name: "How to get an HTTPS address" })).toHaveAttribute("href", /docs\/https\.md$/);
 
     await downloads.getByRole("button", { name: "Remove all" }).click();
     await expect(downloads).toContainText("Nothing downloaded");

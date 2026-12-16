@@ -5,7 +5,17 @@ export const test = base.extend<{ pageLog: void }>({
   pageLog: [
     async ({ page }, use, info) => {
       const lines: string[] = [];
+      // Faults nothing caught: an error thrown in the page, or a promise that failed with nobody waiting.
+      const faults: string[] = [];
       page.on("console", (message) => {
+        // "ResizeObserver loop" is the browser saying a layout took two passes, not a fault.
+        if (
+          message.type() === "error" &&
+          /^(uncaught:|unhandled rejection:|Unhandled:|A screen failed:)/.test(message.text()) &&
+          !/ResizeObserver loop/.test(message.text())
+        ) {
+          faults.push(message.text().slice(0, 600));
+        }
         // Two warnings every chapter frame gives in Firefox, and which mean nothing here.
         if (/sandbox attribute|Layout was forced/.test(message.text())) return;
         if (message.type() === "error" || message.type() === "warning") lines.push(`[${message.type()}] ${message.text().slice(0, 1500)}`);
@@ -13,13 +23,20 @@ export const test = base.extend<{ pageLog: void }>({
       // Where an uncaught error came from, which the browser's own report leaves out.
       await page.addInitScript(() => {
         window.addEventListener("error", (event) => console.error("uncaught:", event.message, event.error?.stack ?? ""));
-        window.addEventListener("unhandledrejection", (event) =>
-          console.error("unhandled rejection:", String(event.reason), event.reason?.stack ?? ""),
-        );
+        window.addEventListener("unhandledrejection", (event) => {
+          // Giving up a request on leaving a screen is not a fault.
+          if (event.reason?.name === "AbortError") return;
+          console.error("unhandled rejection:", String(event.reason), event.reason?.stack ?? "");
+        });
       });
-      page.on("pageerror", (error) => lines.push(`[page error] ${error.message}`));
+      page.on("pageerror", (error) => {
+        lines.push(`[page error] ${error.message}`);
+        faults.push(`page error: ${error.message}\n${error.stack?.split("\n").slice(0, 4).join("\n") ?? ""}`);
+      });
       page.on("requestfailed", (request) => lines.push(`[request failed] ${request.url()} ${request.failure()?.errorText ?? ""}`));
       await use();
+      // A test that passes while the page throws behind it has not passed.
+      if (info.status === info.expectedStatus) expect.soft([...new Set(faults)], "faults nothing in the page handled").toEqual([]);
       if (info.status !== info.expectedStatus) {
         // The report's files cannot always be fetched, so the log says what was on screen.
         const screen = await page.locator("body").ariaSnapshot({ timeout: 3000 }).catch(() => "(could not be read)");

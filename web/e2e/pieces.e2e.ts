@@ -103,3 +103,49 @@ test("an audiobook kept in pieces plays and seeks with the server out of reach",
   await expect(sheet.getByRole("button", { name: /Download to this device/ })).toBeVisible();
   await page.evaluate(() => localStorage.removeItem("books.offline.pieceBytes"));
 });
+
+test("when the kept pieces cannot be played, the audiobook plays from the server instead", async ({ page }) => {
+  await signIn(page);
+  await page.evaluate(() => localStorage.setItem("books.offline.pieceBytes", "4096"));
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  await openSheet(page, "Night Crossing");
+  const sheet = page.getByRole("dialog", { name: "Night Crossing" });
+  const kept = sheet.getByRole("button", { name: "Downloaded. Remove from this device" });
+  if (await kept.count()) await kept.click();
+  await sheet.getByRole("button", { name: /Download to this device/ }).click();
+  await expect(kept).toBeVisible({ timeout: 30_000 });
+
+  // The browser clears part of what was kept, as Safari does after a week away.
+  await page.evaluate(async () => {
+    const name = (await indexedDB.databases()).map((each) => each.name ?? "").find((each) => each.startsWith("books-offline:"))!;
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const open = indexedDB.open(name);
+      open.onsuccess = () => resolve(open.result);
+    });
+    const write = db.transaction("files", "readwrite");
+    const files = write.objectStore("files");
+    const keys = await new Promise<string[]>((resolve) => {
+      const all = files.getAllKeys();
+      all.onsuccess = () => resolve(all.result as string[]);
+    });
+    for (const key of keys.filter((each) => each.includes("#"))) files.delete(key);
+    await new Promise((resolve) => (write.oncomplete = resolve));
+    db.close();
+  });
+
+  await sheet.getByRole("button", { name: /^(Listen|Resume)$/ }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  const clock = page.locator(".times span").first();
+  const start = seconds(await clock.textContent());
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(async () => seconds(await clock.textContent()), { timeout: 20_000 }).toBeGreaterThan(start + 1);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+
+  // And the book no longer claims to be on this device.
+  await page.goto("/#/");
+  await openSheet(page, "Night Crossing");
+  await expect(sheet.getByRole("button", { name: /Download to this device/ })).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("books.offline.pieceBytes"));
+});

@@ -516,8 +516,34 @@ audio.addEventListener("ended", () => {
   void getSync().push();
 });
 
+/** Sources the service worker was asked for and the player would not take, so they are not tried again. */
+const refusedKept = new Set<string>();
+
 audio.addEventListener("error", () => {
   if (!audio.getAttribute("src") || state.get().status !== "ready") return;
+  // A kept file played through the service worker that this browser's player
+  // will not take: play the same file joined into one, from the same place.
+  const edition = state.get().edition;
+  if (edition && currentSource.includes("/kept/") && !refusedKept.has(currentSource)) {
+    refusedKept.add(currentSource);
+    const index = trackIndex;
+    const at = Math.max(0, state.get().positionMs - (trackStarts[index] ?? 0));
+    const playing = state.get().playing;
+    const request = ++sourceToken;
+    void getOffline()
+      .file(edition.id, index)
+      .then((file) => {
+        if (request !== sourceToken) return;
+        const source = file ? URL.createObjectURL(file) : getApi().mediaUrl(`/editions/${edition.id}/tracks/${index}`);
+        currentSource = source;
+        pendingSeekMs = at;
+        audio.src = source;
+        audio.playbackRate = playerPrefs.get().rate;
+        audio.load();
+        if (playing) start();
+      });
+    return;
+  }
   patch({
     playing: false,
     buffering: false,

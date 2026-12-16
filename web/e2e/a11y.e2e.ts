@@ -56,6 +56,9 @@ for (const look of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: "Highlights and notes" })).toBeVisible();
       await expect(page.locator(".notes .card").first()).toBeVisible();
       await check(page, "highlights and notes");
+      await page.goto("/#/help/https");
+      await expect(page.getByRole("heading", { name: "The easy way: Tailscale Serve" })).toBeVisible();
+      await check(page, "help");
     });
 
     test("the readers and the player pass the accessibility checks", async ({ page }) => {

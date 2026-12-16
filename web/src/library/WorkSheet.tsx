@@ -33,7 +33,7 @@ function downloadedNote(editionId: string) {
     {
       title: first.title,
       detail: first.detail,
-      ...(first.guide ? { action: { label: "Show me how", run: () => void window.open(first.guide!.url, "_blank", "noreferrer") } } : {}),
+      ...(first.guide ? { action: { label: "Show me how", run: () => void (window.location.hash = first.guide!.url) } } : {}),
     },
     { key: "download-note", seconds: 25 },
   );

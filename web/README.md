@@ -206,6 +206,12 @@ To try a build the way it is deployed, run the server with
   leaves a rejection unhandled, even when the test's own steps pass
   (`e2e/helpers.ts`).
 
+- **Help.** `#/help/https` shows `docs/https.md` inside the reader
+  (`src/help/`), read by a small Markdown reader of our own, so the guide
+  is one file and can be read without access to the repository. The Docker
+  build copies that one file in beside `web/` (`server/Dockerfile`,
+  `.dockerignore`).
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole

@@ -17,6 +17,7 @@ const Player = lazy(() => import("./player/Player"));
 // So do the screens most visits never open.
 const Settings = lazy(() => import("./settings/Settings").then((module) => ({ default: module.Settings })));
 const Stats = lazy(() => import("./stats/Stats").then((module) => ({ default: module.Stats })));
+const Help = lazy(() => import("./help/Help").then((module) => ({ default: module.Help })));
 const Notes = lazy(() => import("./notes/Notes").then((module) => ({ default: module.Notes })));
 
 export function App() {
@@ -67,6 +68,10 @@ export function App() {
       ) : route.name === "notes" ? (
         <Screen key={route.name}>
           <Notes />
+        </Screen>
+      ) : route.name === "help" && route.guide === "https" ? (
+        <Screen key={route.name}>
+          <Help name="https" />
         </Screen>
       ) : (
         <Screen key="library">

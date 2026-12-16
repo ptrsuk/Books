@@ -27,8 +27,8 @@ const isSafari = (env: Surroundings) =>
 const isIos = (env: Surroundings) =>
   /iPhone|iPad|iPod/.test(env.userAgent) || (/Macintosh/.test(env.userAgent) && env.touchPoints > 1);
 
-/** The step-by-step guide to an HTTPS address, in the project's documentation. */
-export const HTTPS_GUIDE = "https://github.com/ptrsuk/Books/blob/main/docs/https.md";
+/** The step-by-step guide to an HTTPS address: docs/https.md, shown inside the reader. */
+export const HTTPS_GUIDE = "#/help/https";
 
 export interface Caution {
   key: "no-offline-app" | "week" | "may-clear";

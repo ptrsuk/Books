@@ -61,9 +61,13 @@ echo "== 2 of 3: the web reader"
 # shellcheck disable=SC2086
 docker run --rm $DOCKER_RUN_ARGS \
   -v "$ROOT/web:/src:ro" \
+  -v "$ROOT/docs:/docs:ro" \
   -v "$OUT:/out" \
   node:22-slim sh -euc "
     cp -r /src /tmp/web
+    # The guide the reader shows is the documentation's own file, one folder up from web/.
+    mkdir -p /tmp/docs
+    cp /docs/https.md /tmp/docs/
     cd /tmp/web
     rm -rf node_modules dist
     npm ci --no-audit --no-fund

@@ -252,7 +252,7 @@ function InstallCard() {
             {!window.isSecureContext && (
               <>
                 {" "}
-                <a href={HTTPS_GUIDE} target="_blank" rel="noreferrer">
+                <a href={HTTPS_GUIDE}>
                   How to get an HTTPS address
                 </a>
               </>
@@ -309,7 +309,7 @@ function Downloads() {
               {warning.guide && (
                 <>
                   {" "}
-                  <a href={warning.guide.url} target="_blank" rel="noreferrer">
+                  <a href={warning.guide.url}>
                     {warning.guide.label}
                   </a>
                 </>

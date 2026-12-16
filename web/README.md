@@ -84,6 +84,22 @@ To try a build the way it is deployed, run the server with
   PDF.js and outlines the result on its page. Scanned pages with no text
   have nothing to find (`src/reader/pdf/search.ts`).
 
+- **Awkward EPUBs.** A right-to-left book turns leftwards: arrows, edge taps
+  and the bottom bar follow the page. A book in vertical lines is shown by
+  Readium as one sideways strip per chapter; the reader moves it a screenful
+  at a time and only then changes chapter (`src/reader/epub/direction.ts`).
+  Reflowable chapters that carry styles get a few rules after their own, so
+  that a fixed height, `overflow: hidden` or pixel widths cannot cut text off
+  (`src/reader/epub/repair.ts`); chapters with no styles are left untouched,
+  because Readium gives its default look only to those. `e2e/edge-books.mjs`
+  makes one book of each kind for `e2e/edge.e2e.ts`.
+
+- **PDF pages.** Zoom is fit width, fit page or a percentage; pages sit two
+  side by side on a wide screen (the first one alone, so facing pages stay
+  facing), or always or never if asked (`src/reader/pdf/layout.ts`). The
+  contents drawer has a Pages tab of small pictures, drawn as they scroll
+  into view.
+
 - **Highlights in PDFs.** Selected text on a page is stored as the page, the
   words and boxes given as fractions of the page, so any app can draw them at
   any zoom (`src/reader/pdf/locator.ts`). They are drawn as bars between the
@@ -205,6 +221,12 @@ To try a build the way it is deployed, run the server with
   logged from `src/main.tsx`. The browser tests fail if the page throws or
   leaves a rejection unhandled, even when the test's own steps pass
   (`e2e/helpers.ts`).
+
+- **Help.** `#/help/https` shows `docs/https.md` inside the reader
+  (`src/help/`), read by a small Markdown reader of our own, so the guide
+  is one file and can be read without access to the repository. The Docker
+  build copies that one file in beside `web/` (`server/Dockerfile`,
+  `.dockerignore`).
 
 ## Not here yet
 

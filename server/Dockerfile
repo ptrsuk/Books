@@ -51,6 +51,8 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web/ ./
+# The guides the reader shows are the documentation's own files.
+COPY docs/https.md /src/docs/https.md
 RUN npx vite build
 
 

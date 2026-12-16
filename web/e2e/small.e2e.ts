@@ -57,6 +57,9 @@ test("the library, a book's sheet, highlights, settings and stats fit a 320-poin
   await page.goto("/#/notes");
   await expect(page.getByRole("heading", { name: "Highlights and notes" })).toBeVisible();
   await fits(page, "highlights and notes", ".topbar, .notes-filters");
+  await page.goto("/#/help/https");
+  await expect(page.getByRole("heading", { name: "The easy way: Tailscale Serve" })).toBeVisible();
+  await fits(page, "help", ".topbar, .help");
   await page.goto("/#/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Library" })).toBeVisible();

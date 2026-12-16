@@ -34,6 +34,8 @@ export default defineConfig({
   build: { target: "es2022", sourcemap: true },
   server: {
     proxy: { "/api": { target: server, ws: true, changeOrigin: true } },
+    // The guides shown in the reader are the files in ../docs.
+    fs: { allow: [".."] },
   },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
 });

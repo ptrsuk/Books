@@ -49,7 +49,13 @@ test.describe("with the browser's answers changed", () => {
     await expect(downloads.getByRole("note").first()).toContainText("This address is plain HTTP");
     await expect(downloads.getByRole("note").first()).toContainText("HTTPS");
     // The way out is one tap away: the step-by-step guide.
-    await expect(downloads.getByRole("link", { name: "How to get an HTTPS address" })).toHaveAttribute("href", /docs\/https\.md$/);
+    await downloads.getByRole("link", { name: "How to get an HTTPS address" }).click();
+    await expect(page.getByRole("heading", { name: "Giving Books an HTTPS address" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "The easy way: Tailscale Serve" })).toBeVisible();
+    await expect(page.locator(".help pre").first()).toHaveText("tailscale serve --bg 8080");
+    // The guide is part of the app: nothing was fetched from anywhere else for it.
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Downloads" })).toBeVisible();
 
     await downloads.getByRole("button", { name: "Remove all" }).click();
     await expect(downloads).toContainText("Nothing downloaded");

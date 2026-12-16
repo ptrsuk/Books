@@ -1,5 +1,5 @@
-import { expect } from "@playwright/test";
-import { openTitle, signIn, test, userFor } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { openTitle, showBars, signIn, test, userFor } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -59,4 +59,94 @@ test("handwriting made on another device appears on its page, and goes when eras
 
   expect((await push({ deleted: true })).ok()).toBe(true);
   await expect(ink).toHaveCount(0);
+});
+
+const pagesInRow = (page: Page, number: number) =>
+  page
+    .locator(`.pdf-row:has(.pdf-page[data-page="${number}"]) .pdf-page`)
+    .evaluateAll((pages) => pages.map((each) => (each as HTMLElement).dataset.page));
+
+async function display(page: Page, group: string, choice: string) {
+  await showBars(page);
+  await page.getByRole("button", { name: "Display settings" }).click();
+  await page.getByRole("region", { name: group }).getByRole("button", { name: choice, exact: true }).click();
+  await page.keyboard.press("Escape");
+}
+
+test("a wide screen shows two pages side by side, a narrow one shows one", async ({ page }) => {
+  const size = page.viewportSize()!;
+  const wide = size.width >= 1000;
+  if (wide) {
+    // The first page stands alone, like a cover, so that facing pages stay facing.
+    expect(await pagesInRow(page, 1)).toEqual(["1"]);
+    expect(await pagesInRow(page, 2)).toEqual(["2", "3"]);
+    const left = (await page.locator('.pdf-page[data-page="2"]').boundingBox())!;
+    const right = (await page.locator('.pdf-page[data-page="3"]').boundingBox())!;
+    expect(right.x).toBeGreaterThan(left.x + left.width);
+    expect(right.x + right.width).toBeLessThanOrEqual(size.width);
+
+    // Asking for the right-hand page of a pair names that page, not its neighbour.
+    const jump = page.getByLabel("Go to page");
+    await jump.fill("3");
+    await jump.press("Enter");
+    await expect(jump).toHaveValue("3");
+    await expect(page.locator('.pdf-page[data-page="3"]')).toBeInViewport();
+  } else {
+    expect(await pagesInRow(page, 2)).toEqual(["2"]);
+  }
+
+  await display(page, "Pages side by side", wide ? "One" : "Two");
+  await expect.poll(() => pagesInRow(page, 2)).toEqual(wide ? ["2"] : ["2", "3"]);
+  if (!wide) {
+    const right = (await page.locator('.pdf-page[data-page="3"]').boundingBox())!;
+    expect(right.x + right.width).toBeLessThanOrEqual(size.width + 1);
+  }
+  await display(page, "Pages side by side", "Auto");
+  await expect.poll(() => pagesInRow(page, 2)).toEqual(wide ? ["2", "3"] : ["2"]);
+});
+
+test("fit page shows a whole page at once, fit width fills the screen", async ({ page }) => {
+  const size = page.viewportSize()!;
+  await display(page, "Pages side by side", "One");
+  await display(page, "Zoom", "Fit page");
+  const jump = page.getByLabel("Go to page");
+  await jump.fill("4");
+  await jump.press("Enter");
+  const sheet = page.locator('.pdf-page[data-page="4"]');
+  await expect(sheet.locator("canvas")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = (await sheet.boundingBox())!;
+      return box.height <= size.height && box.width <= size.width && box.y >= 0 && box.y + box.height <= size.height + 1;
+    })
+    .toBe(true);
+
+  await display(page, "Zoom", "Fit width");
+  await expect.poll(async () => (await sheet.boundingBox())!.width).toBeGreaterThan(size.width * 0.9);
+  // The tall page no longer fits: an upright page as wide as the screen is taller than it.
+  if (size.width > size.height) expect((await sheet.boundingBox())!.height).toBeGreaterThan(size.height);
+  await display(page, "Pages side by side", "Auto");
+});
+
+test("the contents drawer shows every page as a small picture to jump to", async ({ page }) => {
+  await showBars(page);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  const strip = page.getByRole("list", { name: "Pages" });
+  await expect(strip.getByRole("button")).toHaveCount(14);
+  // Pictures are drawn as they come into view.
+  const eleventh = strip.getByRole("button", { name: "Page 11", exact: true });
+  await eleventh.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => eleventh.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.width))
+    .not.toBe(300);
+  await eleventh.click();
+  await expect(page.getByRole("dialog", { name: "Pages" })).toHaveCount(0);
+  await expect(page.locator('.pdf-page[data-page="11"]')).toBeInViewport();
+  await expect(page.getByLabel("Go to page")).toHaveValue("11");
+
+  await showBars(page);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Page 11", exact: true })).toHaveAttribute("aria-current", "true");
 });

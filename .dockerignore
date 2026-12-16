@@ -5,3 +5,5 @@ app
 web/node_modules
 web/dist
 docs
+# One guide is built into the web reader.
+!docs/https.md

@@ -11,6 +11,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { zipSync, strToU8 } from "fflate";
 import { chromium } from "@playwright/test";
+import { writeEdgeBooks } from "./edge-books.mjs";
 
 const root = resolve(process.argv[2] ?? "e2e/.tmp/library");
 rmSync(root, { recursive: true, force: true });
@@ -77,6 +78,8 @@ chapters.forEach((_, index) => {
   files[`OEBPS/c${index + 1}.xhtml`] = strToU8(chapterFile(index));
 });
 writeFileSync(join(folder("Ada Rivers", "The River Book"), "The River Book.epub"), zipSync(files));
+// Five awkward books for edge.e2e.ts: fixed layout, right to left, vertical, enormous, careless.
+writeEdgeBooks(root);
 
 // ------------------------------------------------------------------- PDF
 const browser = await chromium.launch();

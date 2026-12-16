@@ -11,7 +11,8 @@ export type Route =
   | { name: "listen"; editionId: string }
   | { name: "settings" }
   | { name: "stats" }
-  | { name: "notes" };
+  | { name: "notes" }
+  | { name: "help"; guide: string };
 
 export function parseRoute(hash: string): Route {
   const [first, second] = hash.replace(/^#\/?/, "").split("/");
@@ -21,6 +22,7 @@ export function parseRoute(hash: string): Route {
   if (first === "settings") return { name: "settings" };
   if (first === "stats") return { name: "stats" };
   if (first === "notes") return { name: "notes" };
+  if (first === "help" && second) return { name: "help", guide: second };
   return { name: "library" };
 }
 
@@ -38,6 +40,8 @@ export function routeHash(route: Route): string {
       return "#/stats";
     case "notes":
       return "#/notes";
+    case "help":
+      return `#/help/${route.guide}`;
     default:
       return "#/";
   }

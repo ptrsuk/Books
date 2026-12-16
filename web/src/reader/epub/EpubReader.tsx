@@ -34,6 +34,7 @@ import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
 import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
+import { directionOf, stripStep } from "./direction";
 import { pageShown, steadyFrames } from "./frames";
 import { fractionFor, progressionFor } from "./place";
 import { searchBook, type Hit } from "./search";
@@ -81,6 +82,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const annotations = useAnnotations(edition.id);
   /** The windows of the chapters on screen, to read what is selected in them. */
   const frames = useRef(new Set<Window>());
+  const direction = useMemo(
+    () => directionOf(book.publication.metadata.languages, book.publication.metadata.readingProgression),
+    [book],
+  );
   /** Text selected in the book and not yet highlighted. */
   const [selected, setSelected] = useState<{ locator: LocatorJson; frame: Window } | null>(null);
   /** The highlight that was tapped. */
@@ -103,20 +108,25 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     };
   }, [edition.id]);
   /** The laid-out length of the chapter on screen and of one page of it (see place.ts). */
-  const chapterOnScreen = (): { total: number; view: number; paged: boolean } | null => {
+  /** The chapter frame that is on show: Readium keeps the neighbouring chapters loaded and hidden in the same place. */
+  const frameOnScreen = useCallback((): Window | undefined => {
     const stage = container.current?.getBoundingClientRect();
-    const frame = [...frames.current].find((each) => {
+    return [...frames.current].find((each) => {
       try {
         const box = each.frameElement?.getBoundingClientRect();
-        // Readium keeps the neighbouring chapters loaded and hidden in the same place.
         if (each.closed || (each.frameElement as HTMLElement | null)?.style.visibility === "hidden") return false;
         return box && stage && box.width > 0 && box.left < stage.right && box.right > stage.left;
       } catch {
         return false;
       }
     });
+  }, []);
+  const chapterOnScreen = (): { total: number; view: number; paged: boolean } | null => {
+    const frame = frameOnScreen();
     const page = frame?.document.scrollingElement ?? frame?.document.documentElement;
     if (!frame || !page) return null;
+    // Vertical lines: one strip that scrolls sideways, never cut into pages.
+    if (direction.vertical) return { total: page.scrollWidth, view: frame.innerWidth, paged: false };
     return readiumRef.current.scroll
       ? { total: page.scrollHeight, view: frame.innerHeight, paged: false }
       : { total: page.scrollWidth, view: frame.innerWidth, paged: true };
@@ -147,14 +157,33 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const readiumRef = useRef(readium);
   readiumRef.current = readium;
 
-  const turn = useCallback((direction: 1 | -1) => {
-    const nav = navigator.current;
-    if (!nav) return;
-    readingActivity();
-    if (direction > 0) nav.goForward(false, () => {});
-    else nav.goBackward(false, () => {});
-    setChrome(false);
-  }, []);
+  const turn = useCallback(
+    (way: 1 | -1) => {
+      const nav = navigator.current;
+      if (!nav) return;
+      readingActivity();
+      setChrome(false);
+      if (direction.vertical) {
+        // Readium leaves a vertical chapter as one sideways strip and only moves
+        // between chapters; a page turn here is a screenful along the strip.
+        const frame = frameOnScreen();
+        const strip = frame?.document.scrollingElement;
+        if (frame && strip) {
+          const next = stripStep(Math.abs(strip.scrollLeft), strip.scrollWidth, frame.innerWidth, way > 0);
+          if (next !== null) {
+            // The strip runs leftwards from zero, so its offsets are negative.
+            strip.scrollTo({ left: direction.vertical === "rl" ? -next : next, behavior: "auto" });
+            return;
+          }
+        }
+      }
+      if (way > 0) nav.goForward(false, () => {});
+      else nav.goBackward(false, () => {});
+    },
+    [direction, frameOnScreen],
+  );
+  /** A turn asked for by side: the left arrow, or a tap on the left edge. */
+  const turnToward = useCallback((side: "left" | "right") => turn((side === "left") === direction.rightToLeft ? 1 : -1), [direction, turn]);
 
   // ------------------------------------------------------------ navigator
   useEffect(() => {
@@ -206,10 +235,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         barsKey();
       } else if (event.key === " " && (event.target as HTMLElement | null)?.closest?.("button, a, summary")) {
         // On a button, Space presses that button.
-      } else if (["ArrowRight", "PageDown", " "].includes(event.key)) {
+      } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        // Arrows follow the page: in a right-to-left book the next page is on the left.
+        event.preventDefault();
+        turnToward(event.key === "ArrowLeft" ? "left" : "right");
+      } else if (["PageDown", " "].includes(event.key)) {
         event.preventDefault();
         turn(event.key === " " && event.shiftKey ? -1 : 1);
-      } else if (["ArrowLeft", "PageUp"].includes(event.key)) {
+      } else if (event.key === "PageUp") {
         event.preventDefault();
         turn(-1);
       }
@@ -237,11 +270,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           // With a highlight's bar up, a tap on the page only puts it away.
           setActiveId(null);
         } else if (across < 0.25) {
-          nav.goLeft(false, () => {});
-          setChrome(false);
+          turnToward("left");
         } else if (across > 0.75) {
-          nav.goRight(false, () => {});
-          setChrome(false);
+          turnToward("right");
         } else {
           setChrome((shown) => !shown);
         }
@@ -254,6 +285,19 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         tidyHeadings(frame.document);
         frame.addEventListener("keydown", onKey);
+        if (direction.vertical) {
+          // A mouse wheel turns up and down; a vertical book runs sideways.
+          const towards = direction.vertical === "rl" ? -1 : 1;
+          frame.addEventListener(
+            "wheel",
+            (event) => {
+              if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+              event.preventDefault();
+              frame.document.scrollingElement?.scrollBy({ left: towards * event.deltaY, behavior: "auto" });
+            },
+            { passive: false },
+          );
+        }
         for (const other of frames.current) if (other.closed) frames.current.delete(other);
         frames.current.add(frame);
         frame.document.addEventListener("selectionchange", () => {
@@ -374,7 +418,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       void Promise.resolve(nav.destroy()).catch(() => {});
       void getSync().push();
     };
-  }, [book, edition.id, fixedLayout, start, total, turn]);
+  }, [book, direction, edition.id, fixedLayout, start, total, turn, turnToward]);
 
   // ---------------------------------------------------------- preferences
   useEffect(() => {
@@ -619,9 +663,15 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         <span>{total > 0 ? `${percent}%` : ""}</span>
       </footer>
 
-      <div className="reader-bar bottom glass" data-visible={chrome && !marking.current} inert={!chrome || marking.current}>
+      <div
+        className="reader-bar bottom glass"
+        data-visible={chrome && !marking.current}
+        inert={!chrome || marking.current}
+        // In a right-to-left book the bar runs the same way as the pages: next is on the left.
+        dir={direction.rightToLeft ? "rtl" : undefined}
+      >
         <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
-          ‹
+          {direction.rightToLeft ? "›" : "‹"}
         </button>
         <div className="reader-progress">
           <input
@@ -639,13 +689,13 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           />
           <p>
             <span>{chapterTitle}</span>
-            <span>
+            <span dir="ltr">
               {scrub ?? position} of {total} · {scrub ? Math.round(((scrub - 1) / Math.max(1, total)) * 100) : percent}%
             </span>
           </p>
         </div>
         <button className="button small" onClick={() => turn(1)} aria-label="Next page">
-          ›
+          {direction.rightToLeft ? "‹" : "›"}
         </button>
       </div>
 
@@ -681,7 +731,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           }}
         />
       )}
-      {panel === "settings" && <SettingsPanel kind="epub" onClose={() => setPanel(null)} />}
+      {panel === "settings" && <SettingsPanel kind={fixedLayout ? "fixed" : "epub"} sideways={direction.vertical !== null} onClose={() => setPanel(null)} />}
       {panel === "search" && (
         <SearchPanel
           search={searchIn}

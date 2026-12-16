@@ -266,6 +266,20 @@ worker: the plain build needs `Promise.try`, `Map.getOrInsert` and
 then sets the oldest browser that works is the stylesheets (`color-mix`:
 Safari 16.2; `:has`: Firefox 121); nothing older was tried.
 
+**First run and lining up.** `src/library/FirstRun.tsx`: a library with no
+books says where books come from (administrators get Add books and a scan of
+the library folder; others are told who adds them), and an account with no
+place, list or rating on any device gets a short welcome until it is
+dismissed (`books.welcomed.<account>` in localStorage; it waits for the first
+pull, `SyncEngine.known`, so a returning reader on a new browser does not see
+it). No heading there may contain the word "Library" (see the tests' rule).
+`src/settings/Align.tsx` is the administrators' "Read and listen" card: every
+EPUB with an audiobook of the same title, whether a map exists
+(`aligned_with`), the newest job for the pair from `/api/alignments/jobs`,
+and buttons to queue, retry and cancel. The server does not know whether an
+aligner exists, so `settings/alignment.ts` infers it: work left unclaimed for
+90 seconds (the aligner asks every 30) with nothing running means none is.
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole

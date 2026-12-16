@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import type { AlignmentJob, Edition, Work } from "../api/types";
+import { alignerSeems, pairsOf, stateOf, UNCLAIMED_MS } from "./alignment";
+
+const NOW = 1_800_000_000_000;
+const edition = (id: string, kind: Edition["kind"], aligned: string[] = []) => ({ id, kind, aligned_with: aligned }) as Edition;
+const work = (title: string, editions: Edition[]) => ({ id: title, title, sort_title: title.toLowerCase(), editions }) as Work;
+const job = (status: AlignmentJob["status"], over: Partial<AlignmentJob> = {}): AlignmentJob => ({
+  id: "j",
+  ebook_edition_id: "e",
+  audio_edition_id: "a",
+  status,
+  progress: 0,
+  message: null,
+  worker: null,
+  created_at: NOW - 10_000,
+  started_at: null,
+  heartbeat_at: null,
+  finished_at: null,
+  ...over,
+});
+
+describe("pairs", () => {
+  it("are every EPUB with every audiobook of the same title, and nothing else", () => {
+    const works = [
+      work("Zebra", [edition("e2", "epub"), edition("a2", "audio"), edition("a3", "audio")]),
+      work("Apple", [edition("e", "epub"), edition("a", "audio"), edition("p", "pdf")]),
+      work("Only text", [edition("x", "epub")]),
+      work("Only a PDF and sound", [edition("y", "pdf"), edition("z", "audio")]),
+    ];
+    expect(pairsOf(works).map((pair) => `${pair.ebook.id}+${pair.audio.id}`)).toEqual(["e+a", "e2+a2", "e2+a3"]);
+  });
+});
+
+describe("where a pair stands", () => {
+  const pair = (aligned = false) => pairsOf([work("Book", [edition("e", "epub", aligned ? ["a"] : []), edition("a", "audio")])])[0]!;
+
+  it("goes by the map when there is one, and by the newest job otherwise", () => {
+    expect(stateOf(pair(), [], NOW).kind).toBe("none");
+    expect(stateOf(pair(true), [], NOW).kind).toBe("ready");
+    expect(stateOf(pair(true), [job("failed")], NOW).kind).toBe("ready");
+    expect(stateOf(pair(), [job("failed", { created_at: NOW - 5000 }), job("done", { created_at: NOW - 9000 })], NOW).kind).toBe("failed");
+    // Being made again shows as that, even with an older map in place.
+    expect(stateOf(pair(true), [job("running", { started_at: NOW - 1000 })], NOW).kind).toBe("running");
+    expect(stateOf(pair(), [job("queued", { ebook_edition_id: "other" })], NOW).kind).toBe("none");
+  });
+
+  it("notices a job nobody takes, and a worker gone quiet", () => {
+    expect(stateOf(pair(), [job("queued")], NOW)).toMatchObject({ kind: "waiting", unclaimed: false });
+    expect(stateOf(pair(), [job("queued", { created_at: NOW - UNCLAIMED_MS - 1 })], NOW)).toMatchObject({ kind: "waiting", unclaimed: true });
+    expect(stateOf(pair(), [job("running", { started_at: NOW - 3_600_000, heartbeat_at: NOW - 60_000 })], NOW)).toMatchObject({ silent: false });
+    expect(stateOf(pair(), [job("running", { started_at: NOW - 3_600_000, heartbeat_at: NOW - 20 * 60_000 })], NOW)).toMatchObject({ silent: true });
+  });
+});
+
+describe("whether an aligner is running", () => {
+  it("is told from the jobs alone", () => {
+    expect(alignerSeems([], NOW)).toBe("unknown");
+    expect(alignerSeems([job("queued")], NOW)).toBe("unknown");
+    expect(alignerSeems([job("queued", { created_at: NOW - 5 * 60_000 })], NOW)).toBe("missing");
+    expect(alignerSeems([job("queued", { created_at: NOW - 5 * 60_000 }), job("running", { heartbeat_at: NOW - 30_000 })], NOW)).toBe("working");
+    expect(alignerSeems([job("queued", { created_at: NOW - 5 * 60_000 }), job("running", { heartbeat_at: NOW - 60 * 60_000 })], NOW)).toBe("missing");
+  });
+});

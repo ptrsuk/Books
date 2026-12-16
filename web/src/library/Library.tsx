@@ -2,7 +2,8 @@ import { getSync } from "../sync";
 import { inOrder, nextInSeries, numberLabel, openSeries, seriesIn } from "./series";
 import { droppedFiles } from "./dropped";
 import type { Picked } from "./import";
-import { useSession } from "../session";
+import { accountKey, useSession } from "../session";
+import { EmptyLibrary, Welcome, welcomed } from "./FirstRun";
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { BookStatus, EditionKind, Work } from "../api/types";
 import { useKept } from "../offline";
@@ -153,7 +154,13 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
   );
 
   // Administrators can add books: with the + button, or by dropping files on the library.
-  const admin = useSession()?.user.is_admin ?? false;
+  const session = useSession();
+  const admin = session?.user.is_admin ?? false;
+  // Someone who has not started anything, on any device, gets a few lines of welcome.
+  const account = session ? accountKey(session) : "";
+  const [greeted, setGreeted] = useState(() => welcomed(account));
+  const known = useStore(getSync().known);
+  const newcomer = !greeted && known && library.works.length > 0 && Object.keys(progress).length === 0 && Object.keys(states).length === 0;
   const [adding, setAdding] = useState<Picked<File>[] | null>(null);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
@@ -252,6 +259,8 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             </button>
           </div>
         )}
+
+        {newcomer && !search && <Welcome name={session!.user.display_name || session!.user.username} account={account} onDone={() => setGreeted(true)} />}
 
         {continuing.length > 0 && !search && (
           <section aria-label="Continue" className="home-continue">
@@ -423,6 +432,8 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
               Try again
             </button>
           </div>
+        ) : library.works.length === 0 && !library.error ? (
+          <EmptyLibrary admin={admin} onAdd={() => setAdding([])} />
         ) : shown.length === 0 ? (
           <div className="empty">
             <h2>

@@ -1,4 +1,5 @@
 import type {
+  AlignmentJob,
   Annotation,
   BookState,
   Collection,
@@ -283,6 +284,12 @@ export class Api {
   startScan = (force = false) => this.request<void>("POST", `/library/scan${force ? "?force=true" : ""}`);
   /** Administrators: books that cannot be used as they are. */
   problems = () => this.request<{ problems: LibraryProblem[] }>("GET", "/library/problems");
+  /** Administrators: the work of lining books up with their audiobooks. */
+  alignmentJobs = () => this.request<{ jobs: AlignmentJob[] }>("GET", "/alignments/jobs");
+  /** Queues one pair, or every pair that has no map yet. */
+  queueAlignment = (pair: { ebook_edition_id: string; audio_edition_id: string } | { missing: true }) =>
+    this.request<{ jobs: AlignmentJob[] }>("POST", "/alignments/jobs", pair);
+  removeAlignmentJob = (id: string) => this.request<void>("DELETE", `/alignments/jobs/${id}`);
   users = () => this.request<UserRow[]>("GET", "/users");
   addUser = (username: string, password: string, isAdmin: boolean) =>
     this.request<unknown>("POST", "/users", { username, password, is_admin: isAdmin });

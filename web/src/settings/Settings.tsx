@@ -1,4 +1,5 @@
 import { LibraryCard, UsersCard } from "./Admin";
+import { AlignCard } from "./Align";
 import { ConnectCard } from "./Connect";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
@@ -140,6 +141,8 @@ export function Settings() {
           <ConnectCard />
 
           <LibraryCard />
+
+          <AlignCard />
 
           <UsersCard />
         </div>

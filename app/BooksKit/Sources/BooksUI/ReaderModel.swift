@@ -153,6 +153,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private(set) var annotations: [AnnotationRow] = []
     /// The highlight or note being edited in the sheet.
     var editing: AnnotationRow?
+    /// A highlight or note removed a moment ago, offered back for a few seconds.
+    private(set) var justRemoved: AnnotationRow?
+    @ObservationIgnored private var undoTask: Task<Void, Never>?
+    static let undoSeconds = 8
     private(set) var searchHits: [SearchHit] = []
     private(set) var isSearching = false
     private(set) var searchedFor = ""
@@ -633,6 +637,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         var gone = row
         gone.deleted = true
         _ = saveAnnotation(gone)
+        // A bookmark's button is its own undo; a highlight or note is offered back.
+        guard row.kind != AnnotationRow.bookmark else { return }
+        justRemoved = row
+        undoTask?.cancel()
+        undoTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.undoSeconds))
+            if !Task.isCancelled { self?.justRemoved = nil }
+        }
+    }
+
+    /// Puts back the highlight or note that was removed a moment ago.
+    func undoRemove() {
+        guard let row = justRemoved else { return }
+        undoTask?.cancel()
+        justRemoved = nil
+        _ = saveAnnotation(row)
     }
 
     func go(to row: AnnotationRow) {

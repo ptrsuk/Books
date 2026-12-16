@@ -42,6 +42,10 @@ public final class AppModel {
     /// The newest position that arrived from another device, for whichever
     /// screen has that book open to offer a jump.
     public private(set) var incomingProgress: ProgressRow?
+    /// Decides when a move by another device is put to the reader.
+    @ObservationIgnored private var jumpOffers = JumpOfferGate()
+    /// False while the app is in the background: offers wait until it is looked at.
+    @ObservationIgnored private var inSight = true
 
     public enum TabID: Hashable { case home, library, downloads, settings }
 
@@ -88,7 +92,10 @@ public final class AppModel {
         set {
             let changed = newValue?.id != window.reading?.id
             window.reading = newValue
-            if changed { incomingProgress = nil }
+            if changed {
+                incomingProgress = nil
+                jumpOffers.forgetHeld()
+            }
         }
     }
     public var showPlayer: Bool {
@@ -371,13 +378,13 @@ public final class AppModel {
             if player.book?.edition.id == row.editionID, let position = AudioLocator.positionMs(row.locator) {
                 guard abs(position - player.positionMs) > 15_000 else { break }
                 if player.isPlaying || player.isWaiting {
-                    incomingProgress = row
+                    offerJump(row)
                 } else {
                     // Paused here, played on elsewhere: follow quietly.
                     player.seekWithoutSaving(to: position)
                 }
             } else if reading?.edition.id == row.editionID {
-                incomingProgress = row
+                offerJump(row)
             }
         case .libraryChanged:
             Task { await refreshLibrary() }
@@ -388,8 +395,29 @@ public final class AppModel {
         }
     }
 
+    /// Asks about a move by another device, unless the reader said no to that
+    /// device a short while ago or is not looking. An offer already up simply
+    /// goes to the newest place.
+    private func offerJump(_ row: ProgressRow) {
+        if jumpOffers.offer(row, active: inSight) == .ask { incomingProgress = row }
+    }
+
     public func clearIncomingProgress() {
         incomingProgress = nil
+    }
+
+    /// "Stay here": that device is not asked about again for a quarter of an hour.
+    public func declineIncomingProgress() {
+        jumpOffers.decline(device: incomingProgress?.deviceID)
+        incomingProgress = nil
+    }
+
+    /// The app came into or went out of sight.
+    public func setInSight(_ value: Bool) {
+        inSight = value
+        guard value, let row = jumpOffers.takeHeld() else { return }
+        let open = reading?.edition.id == row.editionID || player.book?.edition.id == row.editionID
+        if open { incomingProgress = row }
     }
 
     /// Stores the user's place and sends it to the server shortly after.

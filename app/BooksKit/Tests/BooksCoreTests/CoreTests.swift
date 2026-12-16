@@ -271,3 +271,30 @@ import AVFoundation
     #expect(player.silenceSavedMs > 1500, "saved \(player.silenceSavedMs) ms")
 }
 #endif
+
+@Test func aJumpOfferListensToStayHereAndWaitsWhileOutOfSight() {
+    var gate = JumpOfferGate()
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    func row(_ device: String, _ percent: Double) -> ProgressRow {
+        ProgressRow(editionID: "e", locator: .null, percent: percent, finished: false, updatedAt: 1, deviceID: device)
+    }
+    #expect(gate.offer(row("phone", 0.5), active: true, now: start) == .ask)
+    gate.decline(device: "phone", now: start)
+    #expect(gate.offer(row("phone", 0.6), active: true, now: start + 60) == .declined)
+    // Another device is still listened to.
+    #expect(gate.offer(row("kobo", 0.6), active: true, now: start + 60) == .ask)
+    #expect(gate.offer(row("phone", 0.7), active: true, now: start + JumpOfferGate.quietAfterNo + 1) == .ask)
+
+    // Out of sight: the newest move waits and is handed over once.
+    #expect(gate.offer(row("kobo", 0.7), active: false, now: start) == .hidden)
+    #expect(gate.offer(row("kobo", 0.8), active: false, now: start) == .hidden)
+    #expect(gate.takeHeld(now: start)?.percent == 0.8)
+    #expect(gate.takeHeld(now: start) == nil)
+    // A move that waited is dropped if its device was told no meanwhile.
+    #expect(gate.offer(row("kobo", 0.9), active: false, now: start) == .hidden)
+    gate.decline(device: "kobo", now: start)
+    #expect(gate.takeHeld(now: start + 1) == nil)
+
+    #expect(JumpOfferGate.detail(ahead: true, listening: true) == "You listened further on another device.")
+    #expect(JumpOfferGate.detail(ahead: false, listening: false) == "Another device is at an earlier place.")
+}

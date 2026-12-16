@@ -44,7 +44,10 @@ public struct RootView: View {
             case .active:
                 if let window { model.focus(window) }
                 model.refresh()
-            case .background: model.flush()
+                model.setInSight(true)
+            case .background:
+                model.flush()
+                model.setInSight(false)
             default: break
             }
         }

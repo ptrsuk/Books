@@ -47,6 +47,9 @@ struct ReaderScreen: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let reader { UndoRemovedBar(reader: reader).padding(.bottom, 70) }
+        }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
         .preferredColorScheme(reader.map { $0.settings.theme == .auto || $0.isPDF ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
@@ -88,15 +91,15 @@ struct ReaderScreen: View {
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
         }
-        .alert("Jump to where you got to on another device?", isPresented: jumpBinding) {
+        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
             Button("Jump") {
                 if let row = model.incomingProgress { reader?.jump(to: row) }
                 model.clearIncomingProgress()
             }
-            Button("Stay here", role: .cancel) { model.clearIncomingProgress() }
+            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
         } message: {
             if let row = model.incomingProgress {
-                Text("Another device is \(Int((row.percent * 100).rounded()))% through this book.")
+                Text("\(JumpOfferGate.detail(ahead: row.percent > (reader?.percent ?? 0), listening: false)) It is \(Int((row.percent * 100).rounded()))% through this book.")
             }
         }
     }
@@ -229,6 +232,7 @@ private struct ContentsList: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { UndoRemovedBar(reader: reader).padding(.bottom, 8) }
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Picker("Show", selection: $pane) {
@@ -327,6 +331,26 @@ private struct ContentsList: View {
 
     private func percentText(_ row: AnnotationRow) -> String {
         row.bookFraction.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
+    }
+}
+
+/// "Highlight removed. Undo", shown for a few seconds after a removal.
+private struct UndoRemovedBar: View {
+    let reader: ReaderModel
+
+    var body: some View {
+        if let row = reader.justRemoved {
+            HStack(spacing: 14) {
+                Text(row.kind == AnnotationRow.note ? "Note removed" : "Highlight removed")
+                Button("Undo") { reader.undoRemove() }.fontWeight(.semibold)
+            }
+            .font(.callout)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+            .onAppear { AccessibilityNotification.Announcement("Removed. Undo is available.").post() }
+        }
     }
 }
 

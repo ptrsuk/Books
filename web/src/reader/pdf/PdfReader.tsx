@@ -3,9 +3,10 @@ import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
+import { OfferGate, offerDetail } from "../../sync/offers";
 import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
 import { BookmarkIcon } from "../../ui/icons";
-import { dismissToastsWithKey, showToast } from "../../ui/toasts";
+import { showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
 import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { resolveTheme, useReaderPrefs } from "../prefs";
@@ -268,23 +269,19 @@ export function PdfReader({ work, edition, start, data }: Props) {
 
   // ------------------------------------------------- another device moved
   useEffect(() => {
-    const key = `remote-${edition.id}`;
+    const gate = new OfferGate(`remote-${edition.id}`);
     const stop = getSync().onRemote(edition.id, (row) => {
       const target = pageFromLocator(row, total);
       if (!target || row.finished || target === pageRef.current) return;
-      showToast(
-        {
-          title: `Jump to page ${target}?`,
-          detail: "You read further on another device.",
-          action: { label: "Jump", run: () => scrollToPage(target) },
-          dismissLabel: "Stay here",
-        },
-        { key },
-      );
+      gate.offer(row.device_id, {
+        title: `Jump to page ${target}?`,
+        detail: offerDetail(target > pageRef.current, "read"),
+        jump: () => scrollToPage(target),
+      });
     });
     return () => {
       stop();
-      dismissToastsWithKey(key);
+      gate.close();
     };
   }, [edition.id, total, scrollToPage]);
 
@@ -396,7 +393,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
   };
 
   const toggleBookmark = () => {
-    if (bookmark) return deleteAnnotation(bookmark);
+    if (bookmark) return deleteAnnotation(bookmark, true);
     createAnnotation({
       edition_id: edition.id,
       kind: "bookmark",

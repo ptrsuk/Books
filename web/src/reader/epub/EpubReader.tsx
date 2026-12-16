@@ -10,11 +10,12 @@ import { Locator } from "@readium/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getSync, useAnnotations } from "../../sync";
+import { OfferGate, offerDetail } from "../../sync/offers";
 import { alignmentFor, toAudio, type Alignment } from "../../align";
 import { listenFrom } from "../../player/player";
 import { navigate } from "../../router";
 import { BookmarkIcon, HeadphonesIcon } from "../../ui/icons";
-import { dismissToastsWithKey, showToast } from "../../ui/toasts";
+import { showToast } from "../../ui/toasts";
 import {
   changeAnnotation,
   createAnnotation,
@@ -35,6 +36,7 @@ import type { OpenBook } from "./book";
 import { splitFragment } from "./paths";
 import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
 import { directionOf, stripStep } from "./direction";
+import { lastCaretOnScreen } from "./caret";
 import { pageShown, steadyFrames } from "./frames";
 import { fractionFor, progressionFor } from "./place";
 import { searchBook, type Hit } from "./search";
@@ -93,6 +95,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [noteId, setNoteId] = useState<string | null>(null);
   const active = annotations.find((annotation) => annotation.id === activeId);
   const noted = annotations.find((annotation) => annotation.id === noteId);
+  /** Reads the selection in a frame again, after it has been stretched (set where the navigator is made). */
+  const retake = useRef<(frame: Window, href: string) => void>(() => {});
   /** True while the bar for a selection or a highlight is up. */
   const marking = useRef(false);
   marking.current = selected !== null || active !== undefined;
@@ -280,6 +284,28 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       return true;
     };
 
+    /** Makes what is selected in a chapter frame the text the highlight bar acts on. */
+    const takeSelection = (frame: Window, href: string) => {
+      const range = frame.getSelection()?.rangeCount ? frame.getSelection()!.getRangeAt(0) : null;
+      const quote = range && quoteFromRange(range);
+      if (!quote) return;
+      const link = book.publication.readingOrder.findWithHref(splitFragment(href)[0]);
+      setActiveId(null);
+      setSelected({
+        frame,
+        locator: quoteLocator(
+          quote,
+          {
+            href: splitFragment(href)[0],
+            type: link?.type ?? "application/xhtml+xml",
+            title: chapterTitleRef.current || undefined,
+          },
+          book.positions.map((position) => ({ href: position.href, locations: position.locations })),
+        ),
+      });
+    };
+    retake.current = takeSelection;
+
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
@@ -315,24 +341,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             return false;
           }
         });
-        const range = frame?.getSelection()?.rangeCount ? frame.getSelection()!.getRangeAt(0) : null;
-        const quote = range && quoteFromRange(range);
-        const href = selection.locator?.href ?? nav.currentLocator.href;
-        if (!frame || !quote) return;
-        const link = book.publication.readingOrder.findWithHref(splitFragment(href)[0]);
-        setActiveId(null);
-        setSelected({
-          frame,
-          locator: quoteLocator(
-            quote,
-            {
-              href: splitFragment(href)[0],
-              type: link?.type ?? "application/xhtml+xml",
-              title: chapterTitleRef.current || undefined,
-            },
-            book.positions.map((position) => ({ href: position.href, locations: position.locations })),
-          ),
-        });
+        if (frame) takeSelection(frame, selection.locator?.href ?? nav.currentLocator.href);
       },
       positionChanged: (next) => {
         if (!alive) return;
@@ -490,7 +499,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
   // ------------------------------------------------- another device moved
   useEffect(() => {
-    const key = `remote-${edition.id}`;
+    const gate = new OfferGate(`remote-${edition.id}`);
     const stop = getSync().onRemote(edition.id, (row) => {
       const target = Locator.deserialize(row.locator);
       const here = navigator.current?.currentLocator.locations;
@@ -502,27 +511,20 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           ? Math.abs(target.locations.position - here.position) > 1
           : Math.abs(row.percent - (here.totalProgression ?? 0)) > 0.005;
       if (!apart) return;
-      showToast(
-        {
-          title: `Jump to ${Math.round(row.percent * 100)}%?`,
-          detail: "You read further on another device.",
-          action: {
-            label: "Jump",
-            run: () => {
-              adopting.current = true;
-              const settle = () => window.setTimeout(() => (adopting.current = false), 400);
-              if (navigator.current) navigator.current.go(target, false, settle);
-              else settle();
-            },
-          },
-          dismissLabel: "Stay here",
+      gate.offer(row.device_id, {
+        title: `Jump to ${Math.round(row.percent * 100)}%?`,
+        detail: offerDetail(row.percent >= (here.totalProgression ?? 0), "read"),
+        jump: () => {
+          adopting.current = true;
+          const settle = () => window.setTimeout(() => (adopting.current = false), 400);
+          if (navigator.current) navigator.current.go(target, false, settle);
+          else settle();
         },
-        { key },
-      );
+      });
     });
     return () => {
       stop();
-      dismissToastsWithKey(key);
+      gate.close();
     };
   }, [edition.id]);
 
@@ -558,7 +560,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     return at.href === currentHref && at.locations?.position === locator?.locations.position;
   });
   const toggleBookmark = () => {
-    if (bookmark) return deleteAnnotation(bookmark);
+    if (bookmark) return deleteAnnotation(bookmark, true);
     const here = navigator.current?.currentLocator ?? locator;
     if (!here) return;
     createAnnotation({
@@ -751,6 +753,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         <MarkBar
           onColor={highlight}
           onNote={() => setNoteId(highlight("yellow"))}
+          onExtend={prefs.scroll || direction.vertical ? undefined : extendSelection}
           onCopy={() => {
             selected.frame.document.execCommand("copy");
             selected.frame.getSelection()?.removeAllRanges();
@@ -782,6 +785,39 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       )}
     </div>
   );
+
+  /**
+   * A drag cannot leave the page it started on, so a passage that runs over
+   * the page is taken in two steps: select its beginning, then this turns the
+   * page and stretches the selection to the foot of the new one, where its end
+   * can be pulled back to the right word.
+   */
+  function extendSelection() {
+    const nav = navigator.current;
+    const frame = selected?.frame;
+    const strip = frame?.document.scrollingElement;
+    const selection = frame?.getSelection();
+    if (!nav || !frame || !strip || !selection || selection.rangeCount === 0 || !selected) return;
+    const range = selection.getRangeAt(0);
+    const from = { node: range.startContainer, offset: range.startOffset };
+    const href = (selected.locator as { href: string }).href;
+    const before = strip.scrollLeft;
+    if (Math.abs(before) + frame.innerWidth >= strip.scrollWidth - 2) {
+      showToast({ title: "This is the chapter's last page", detail: "A highlight cannot run from one chapter into the next." });
+      return;
+    }
+    nav.goForward(false, () => {});
+    const started = Date.now();
+    const settle = () => {
+      if (frame.closed) return;
+      if (strip.scrollLeft === before && Date.now() - started < 1500) return void window.setTimeout(settle, 30);
+      const end = lastCaretOnScreen(frame);
+      if (!end) return;
+      frame.getSelection()?.setBaseAndExtent(from.node, from.offset, end.node, end.offset);
+      retake.current(frame, href);
+    };
+    window.setTimeout(settle, 30);
+  }
 
   function commitScrub() {
     if (scrub === null) return;

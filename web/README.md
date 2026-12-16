@@ -84,6 +84,18 @@ To try a build the way it is deployed, run the server with
   PDF.js and outlines the result on its page. Scanned pages with no text
   have nothing to find (`src/reader/pdf/search.ts`).
 
+- **Changing marks.** A highlight's colour and note are changed from its bar
+  in the book or from the Highlights and notes screen; deleting one offers
+  Undo for eight seconds (`deleteAnnotation` in `src/reader/annotations.ts`).
+  A drag cannot leave the page it started on, so the selection bar has
+  "Continue onto the next page": it turns the page and stretches the
+  selection to the foot of the new one (`src/reader/epub/caret.ts`). A
+  highlight cannot run from one chapter into the next.
+- **Another device moved.** `src/sync/offers.ts` decides when to ask "Jump
+  to 70%?": once per move while an offer is up (its button goes to the
+  newest place), not again for fifteen minutes from a device that was told
+  "Stay here", and only when the page is in sight.
+
 - **Awkward EPUBs.** A right-to-left book turns leftwards: arrows, edge taps
   and the bottom bar follow the page. A book in vertical lines is shown by
   Readium as one sideways strip per chapter; the reader moves it a screenful

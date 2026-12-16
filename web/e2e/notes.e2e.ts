@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { check, keepsFocus } from "./axe";
 import { bookReady, expectInBook, signIn, test, userFor } from "./helpers";
 
 // Marks made "on another device" are pushed straight to the server, so the
@@ -80,6 +81,7 @@ test("highlights and notes from every book are listed, filtered, and open the bo
     await expect(river$.getByText("Remember the herons")).toBeVisible();
     await expect(river$.getByText("Chapter 2. Upper Reaches").first()).toBeVisible();
     await expect(notes$.getByText("Page 2")).toBeVisible();
+    await check(page, "highlights and notes, with marks");
 
     // By colour: the blue highlight goes, and so does the bookmark, which has no colour.
     await page.getByRole("button", { name: "Pink" }).click();
@@ -104,6 +106,31 @@ test("highlights and notes from every book are listed, filtered, and open the bo
     await page.getByRole("searchbox", { name: "Search highlights and notes" }).fill("no such words anywhere");
     await expect(page.getByText("Nothing matches.")).toBeVisible();
     await page.getByRole("searchbox", { name: "Search highlights and notes" }).fill("herons");
+
+    // The note and its colour can be changed here, and a deleted mark brought back.
+    await river$.getByRole("button", { name: "Edit note" }).click();
+    const editor = page.getByRole("dialog", { name: "Note" });
+    await expect(editor.getByRole("textbox", { name: "Note" })).toBeFocused();
+    await check(page, "note editor");
+    await keepsFocus(page, editor, "the note editor");
+    // Escape puts it away and gives the keyboard back to the button that opened it.
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0);
+    await expect(river$.getByRole("button", { name: "Edit note" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await editor.getByRole("button", { name: "Green" }).click();
+    await editor.getByRole("textbox", { name: "Note" }).fill("Remember the herons at dusk");
+    await editor.getByRole("button", { name: "Save" }).click();
+    await expect(river$.getByText("Remember the herons at dusk")).toBeVisible();
+    await page.getByRole("group", { name: "Colour" }).getByRole("button", { name: "Pink" }).click();
+    await expect(page.getByText("Nothing matches.")).toBeVisible();
+    await page.getByRole("group", { name: "Colour" }).getByRole("button", { name: "Green" }).click();
+    await expect(page.locator(".notes-mark")).toHaveCount(1);
+    await page.getByRole("button", { name: "Any colour" }).click();
+    await river$.getByRole("button", { name: "Delete highlight" }).click();
+    await expect(page.locator(".notes-mark")).toHaveCount(0);
+    await page.locator(".toast", { hasText: "Highlight and its note deleted" }).getByRole("button", { name: "Undo" }).click();
+    await expect(river$.getByText("Remember the herons at dusk")).toBeVisible();
 
     // Picking one opens the book there.
     await page.locator(".notes-mark").click();

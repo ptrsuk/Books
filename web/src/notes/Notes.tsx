@@ -1,13 +1,36 @@
-import { useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import {
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
 import type { Annotation } from "../api/types";
 import { Cover } from "../library/Cover";
 import { useLibrary } from "../library/data";
 import { listenFrom } from "../player/player";
-import { COLORS, quoteOf, tint } from "../reader/annotations";
+import { COLORS, deleteAnnotation, quoteOf, tint } from "../reader/annotations";
+import { NoteEditor } from "../reader/Chrome";
 import { goBack, navigate } from "../router";
 import { getSync } from "../sync";
-import { BackIcon, BookmarkIcon, SearchIcon } from "../ui/icons";
-import { byBook, gather, markedBooks, matches, NO_FILTER, openAt, placeLabel, type Filter, type KindFilter, type Marked } from "./index";
+import {
+  BackIcon,
+  BookmarkIcon,
+  NoteIcon,
+  SearchIcon,
+  TrashIcon,
+} from "../ui/icons";
+import {
+  byBook,
+  gather,
+  markedBooks,
+  matches,
+  NO_FILTER,
+  openAt,
+  placeLabel,
+  type Filter,
+  type KindFilter,
+  type Marked,
+} from "./index";
 import "./notes.css";
 
 const KINDS: { id: KindFilter; label: string }[] = [
@@ -33,31 +56,57 @@ function open(marked: Marked) {
   navigate({ name: "read", editionId: edition.id });
 }
 
-const day = (time: number) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (time: number) =>
+  new Date(time).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 
-/** Every highlight, note and bookmark in every book. Looking only: changes are made in the book. */
+/** Every highlight, note and bookmark in every book, to read, recolour, annotate or delete. */
 export function Notes() {
   const sync = getSync();
-  const all = useSyncExternalStore(sync.annotations.subscribe, sync.annotations.get);
+  const all = useSyncExternalStore(
+    sync.annotations.subscribe,
+    sync.annotations.get,
+  );
   const { works } = useLibrary();
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [limit, setLimit] = useState(PAGE);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = editingId
+    ? (all[editingId] as Annotation | undefined)
+    : undefined;
   const change = (part: Partial<Filter>) => {
     setFilter((now) => ({ ...now, ...part }));
     setLimit(PAGE);
   };
 
-  const marked = useMemo(() => gather(Object.values(all) as Annotation[], works), [all, works]);
+  const marked = useMemo(
+    () => gather(Object.values(all) as Annotation[], works),
+    [all, works],
+  );
   const books = useMemo(() => markedBooks(marked), [marked]);
-  const found = useMemo(() => marked.filter((each) => matches(each, filter)), [marked, filter]);
+  const found = useMemo(
+    () => marked.filter((each) => matches(each, filter)),
+    [marked, filter],
+  );
   const groups = useMemo(() => byBook(found), [found]);
-  const filtered = filter.query.trim() !== "" || filter.kind !== "all" || filter.color !== null || filter.workId !== null;
+  const filtered =
+    filter.query.trim() !== "" ||
+    filter.kind !== "all" ||
+    filter.color !== null ||
+    filter.workId !== null;
 
   let room = limit;
   return (
     <>
       <header className="topbar glass" style={{ paddingLeft: 8 }}>
-        <button className="icon-button" aria-label="Back to the library" onClick={goBack}>
+        <button
+          className="icon-button"
+          aria-label="Back to the library"
+          onClick={goBack}
+        >
           <BackIcon />
         </button>
         <h1>Highlights and notes</h1>
@@ -70,8 +119,9 @@ export function Notes() {
                 <div className="label">
                   Nothing marked yet
                   <small>
-                    Select some text in a book to highlight it or add a note, or use the bookmark button at the top of the page.
-                    Everything you mark, on any device, is gathered here.
+                    Select some text in a book to highlight it or add a note, or
+                    use the bookmark button at the top of the page. Everything
+                    you mark, on any device, is gathered here.
                   </small>
                 </div>
               </div>
@@ -91,14 +141,26 @@ export function Notes() {
                 </label>
                 <div className="segmented" role="group" aria-label="Kind">
                   {KINDS.map((kind) => (
-                    <button key={kind.id} aria-pressed={filter.kind === kind.id} onClick={() => change({ kind: kind.id })}>
+                    <button
+                      key={kind.id}
+                      aria-pressed={filter.kind === kind.id}
+                      onClick={() => change({ kind: kind.id })}
+                    >
                       {kind.label}
                     </button>
                   ))}
                 </div>
                 <div className="notes-narrow">
-                  <div className="notes-colors" role="group" aria-label="Colour">
-                    <button className="notes-any" aria-pressed={filter.color === null} onClick={() => change({ color: null })}>
+                  <div
+                    className="notes-colors"
+                    role="group"
+                    aria-label="Colour"
+                  >
+                    <button
+                      className="notes-any"
+                      aria-pressed={filter.color === null}
+                      onClick={() => change({ color: null })}
+                    >
                       Any colour
                     </button>
                     {COLORS.map((color) => (
@@ -109,11 +171,21 @@ export function Notes() {
                         title={color[0]!.toUpperCase() + color.slice(1)}
                         aria-pressed={filter.color === color}
                         style={{ "--tint": tint(color) } as CSSProperties}
-                        onClick={() => change({ color: filter.color === color ? null : color })}
+                        onClick={() =>
+                          change({
+                            color: filter.color === color ? null : color,
+                          })
+                        }
                       />
                     ))}
                   </div>
-                  <select aria-label="Book" value={filter.workId ?? ""} onChange={(event) => change({ workId: event.target.value || null })}>
+                  <select
+                    aria-label="Book"
+                    value={filter.workId ?? ""}
+                    onChange={(event) =>
+                      change({ workId: event.target.value || null })
+                    }
+                  >
                     <option value="">Every book</option>
                     {books.map((work) => (
                       <option key={work.id} value={work.id}>
@@ -143,7 +215,13 @@ export function Notes() {
                 const shown = group.marks.slice(0, room);
                 room -= shown.length;
                 return (
-                  <section className="card notes-book" key={group.key} aria-label={group.work?.title ?? "A book no longer in the library"}>
+                  <section
+                    className="card notes-book"
+                    key={group.key}
+                    aria-label={
+                      group.work?.title ?? "A book no longer in the library"
+                    }
+                  >
                     <header>
                       {group.work && (
                         <span className="notes-cover" aria-hidden="true">
@@ -151,23 +229,69 @@ export function Notes() {
                         </span>
                       )}
                       <div>
-                        <h3>{group.work?.title ?? "A book no longer in the library"}</h3>
-                        {group.work && group.work.authors.length > 0 && <small>{group.work.authors.join(", ")}</small>}
+                        <h3>
+                          {group.work?.title ??
+                            "A book no longer in the library"}
+                        </h3>
+                        {group.work && group.work.authors.length > 0 && (
+                          <small>{group.work.authors.join(", ")}</small>
+                        )}
                       </div>
                       <span className="notes-total">{group.marks.length}</span>
                     </header>
                     <ul>
-                      {shown.map((each) => (
-                        <li key={each.annotation.id}>
-                          <Mark marked={each} />
-                        </li>
-                      ))}
+                      {shown.map((each) => {
+                        // Said after the button's name, so a row of identical buttons can be told apart by ear.
+                        const about =
+                          quoteOf(each.annotation).slice(0, 60) ||
+                          placeLabel(each);
+                        return (
+                          <li key={each.annotation.id}>
+                            <Mark marked={each} />
+                            <span className="notes-actions">
+                              {each.annotation.kind !== "bookmark" && (
+                                <button
+                                  className="icon-button"
+                                  aria-label={`${each.annotation.text ? "Edit note" : "Add a note"}${about ? `: ${about}` : ""}`}
+                                  title={
+                                    each.annotation.text
+                                      ? "Edit note or colour"
+                                      : "Add a note or change colour"
+                                  }
+                                  onClick={() =>
+                                    setEditingId(each.annotation.id)
+                                  }
+                                >
+                                  <NoteIcon />
+                                </button>
+                              )}
+                              <button
+                                className="icon-button"
+                                aria-label={`${each.annotation.kind === "bookmark" ? "Remove bookmark" : "Delete highlight"}${about ? `: ${about}` : ""}`}
+                                title={
+                                  each.annotation.kind === "bookmark"
+                                    ? "Remove bookmark"
+                                    : "Delete highlight"
+                                }
+                                onClick={() =>
+                                  deleteAnnotation(each.annotation)
+                                }
+                              >
+                                <TrashIcon />
+                              </button>
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </section>
                 );
               })}
               {found.length > limit && (
-                <button className="button notes-more" onClick={() => setLimit(limit + PAGE)}>
+                <button
+                  className="button notes-more"
+                  onClick={() => setLimit(limit + PAGE)}
+                >
                   Show more
                 </button>
               )}
@@ -175,6 +299,9 @@ export function Notes() {
           )}
         </div>
       </main>
+      {editing && !editing.deleted && (
+        <NoteEditor annotation={editing} onClose={() => setEditingId(null)} />
+      )}
     </>
   );
 }
@@ -190,14 +317,21 @@ function Mark({ marked }: { marked: Marked }) {
           <BookmarkIcon filled /> Bookmark
         </span>
       ) : quote ? (
-        <q style={{ "--tint": tint(annotation.color) } as CSSProperties}>{quote}</q>
+        <q style={{ "--tint": tint(annotation.color) } as CSSProperties}>
+          {quote}
+        </q>
       ) : (
-        <span className="notes-swatch" style={{ "--tint": tint(annotation.color) } as CSSProperties}>
+        <span
+          className="notes-swatch"
+          style={{ "--tint": tint(annotation.color) } as CSSProperties}
+        >
           {edition?.kind === "pdf" ? "Highlight on the page" : "Highlight"}
         </span>
       )}
       {annotation.text && <span className="notes-note">{annotation.text}</span>}
-      <small>{[where, day(annotation.created_at)].filter(Boolean).join(" · ")}</small>
+      <small>
+        {[where, day(annotation.created_at)].filter(Boolean).join(" · ")}
+      </small>
     </>
   );
   return edition ? (

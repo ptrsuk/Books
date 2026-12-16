@@ -17,10 +17,14 @@ export function focusable(box: HTMLElement): HTMLElement[] {
  */
 export function useDialogFocus<T extends HTMLElement>() {
   const box = useRef<T>(null);
+  // Noted while the panel is being drawn: a field in it that takes the focus
+  // by itself has already taken it by the time the effect below runs.
+  const opener = useRef<HTMLElement | null | undefined>(undefined);
+  if (opener.current === undefined) opener.current = document.activeElement as HTMLElement | null;
   useEffect(() => {
     const panel = box.current;
     if (!panel) return;
-    const before = document.activeElement as HTMLElement | null;
+    const before = opener.current;
     if (!panel.contains(document.activeElement)) {
       if (!panel.hasAttribute("tabindex")) panel.tabIndex = -1;
       panel.focus({ preventScroll: true });

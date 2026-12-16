@@ -72,6 +72,41 @@ test("highlights text, lists it and deletes it", async ({ page }) => {
   }
 });
 
+test("a highlight can run over the page, changes colour, and comes back when its deletion is undone", async ({ page }) => {
+  await goToChapter(page, /Chapter 3\./);
+  await page.waitForTimeout(800);
+  await selectWords(page);
+  const bar = page.getByRole("toolbar", { name: "Selected text" });
+  await expect(bar).toBeVisible();
+  // A drag stops at the edge of the page; this carries the selection on to the foot of the next one.
+  await bar.getByRole("button", { name: "Continue onto the next page" }).click();
+  await expect(page.locator(".reader-foot")).toContainText("Chapter 3.");
+  await expect(bar).toBeVisible();
+  await page.waitForTimeout(600);
+  await bar.getByRole("button", { name: "Highlight blue" }).click();
+  await expect(page.getByRole("toolbar")).toHaveCount(0);
+
+  await showBars(page);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("button", { name: "Highlights" }).click();
+  const marks = page.locator(".marks li");
+  await expect(marks).toHaveCount(1);
+  // More than a page of words: the paragraphs on the first page from the selection on, and all of the next.
+  const quote = await marks.first().locator("q").innerText();
+  expect(quote.split(/\s+/).length).toBeGreaterThan(120);
+
+  // Deleting offers to put it back for a few seconds.
+  await marks.first().getByRole("button", { name: "Delete highlight" }).click();
+  await expect(marks).toHaveCount(0);
+  const toast = page.locator(".toast", { hasText: "Highlight deleted" });
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await expect(marks).toHaveCount(1);
+  await expect(toast).toHaveCount(0);
+
+  await marks.first().getByRole("button", { name: "Delete highlight" }).click();
+  await expect(marks).toHaveCount(0);
+});
+
 test("finds a phrase in the book and goes to it", async ({ page }) => {
   await showBars(page);
   await page.getByRole("button", { name: "Search in this book" }).click();

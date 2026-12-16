@@ -1,0 +1,56 @@
+import type { AlignmentJob, Edition, Work } from "../api/types";
+
+/** A book and an audiobook of the same title: what can be lined up for switching between reading and listening. */
+export interface Pair {
+  work: Work;
+  ebook: Edition;
+  audio: Edition;
+}
+
+export function pairsOf(works: Work[]): Pair[] {
+  const pairs: Pair[] = [];
+  for (const work of works) {
+    const audio = work.editions.filter((edition) => edition.kind === "audio");
+    for (const ebook of work.editions.filter((edition) => edition.kind === "epub")) {
+      for (const recording of audio) pairs.push({ work, ebook, audio: recording });
+    }
+  }
+  return pairs.sort((a, b) => a.work.sort_title.localeCompare(b.work.sort_title));
+}
+
+/** A job nobody has taken for this long means no aligner is running (one asks for work every few seconds). */
+export const UNCLAIMED_MS = 90_000;
+/** The server hands a running job to another worker after this much silence. */
+export const SILENT_MS = 15 * 60_000;
+
+export type PairState =
+  | { kind: "ready" }
+  | { kind: "none" }
+  | { kind: "waiting"; job: AlignmentJob; unclaimed: boolean }
+  | { kind: "running"; job: AlignmentJob; silent: boolean }
+  | { kind: "failed"; job: AlignmentJob };
+
+/** Where one pair stands, from the library's word on maps and the newest job for the pair. */
+export function stateOf(pair: Pair, jobs: AlignmentJob[], now: number): PairState {
+  const job = jobs
+    .filter((entry) => entry.ebook_edition_id === pair.ebook.id && entry.audio_edition_id === pair.audio.id)
+    .sort((a, b) => b.created_at - a.created_at)[0];
+  if (job?.status === "queued") return { kind: "waiting", job, unclaimed: now - job.created_at > UNCLAIMED_MS };
+  if (job?.status === "running") return { kind: "running", job, silent: now - (job.heartbeat_at ?? job.started_at ?? job.created_at) > SILENT_MS };
+  // A map is what counts: it may have been made by hand, or before the jobs were cleared.
+  if (pair.ebook.aligned_with?.includes(pair.audio.id)) return { kind: "ready" };
+  if (job?.status === "failed") return { kind: "failed", job };
+  return { kind: "none" };
+}
+
+/**
+ * Whether an aligner is at work, as far as the jobs show: the server does not
+ * know of one until it asks for work.
+ */
+export function alignerSeems(jobs: AlignmentJob[], now: number): "working" | "missing" | "unknown" {
+  const alive = jobs.some((job) => job.status === "running" && now - (job.heartbeat_at ?? job.started_at ?? job.created_at) <= SILENT_MS);
+  if (alive) return "working";
+  const waiting = jobs.filter((job) => job.status === "queued");
+  if (waiting.some((job) => now - job.created_at > UNCLAIMED_MS)) return "missing";
+  return "unknown";
+}

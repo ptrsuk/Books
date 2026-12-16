@@ -1333,3 +1333,17 @@ a {
   font-weight: 600;
   text-decoration: underline;
 }
+
+/* ------------------------------------------------- read and listen (admin) */
+
+.align-progress {
+  display: block;
+  width: min(100%, 320px);
+  height: 6px;
+  margin-top: 8px;
+  accent-color: var(--accent);
+}
+.row .label code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

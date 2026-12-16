@@ -72,6 +72,8 @@ export interface Edition {
   published: string | null;
   identifier: string | null;
   has_cover: boolean;
+  /** Editions of the other form (audiobook for a book, and the reverse) this one has a read-and-listen map with. */
+  aligned_with?: string[];
   added_at: number;
   updated_at: number;
   tracks?: Track[];
@@ -272,4 +274,20 @@ export interface LibraryProblem {
 /** `GET /api/users` (administrators). */
 export interface UserRow extends User {
   created_at: number;
+}
+
+/** One request to line up a book with its audiobook, as the aligner works through it (docs/api.md, "Alignment jobs"). */
+export interface AlignmentJob {
+  id: string;
+  ebook_edition_id: string;
+  audio_edition_id: string;
+  status: "queued" | "running" | "done" | "failed";
+  /** 0 to 1. */
+  progress: number;
+  message: string | null;
+  worker: string | null;
+  created_at: number;
+  started_at: number | null;
+  heartbeat_at: number | null;
+  finished_at: number | null;
 }

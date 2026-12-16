@@ -98,6 +98,8 @@ export class SyncEngine {
   readonly status = new Store<SyncStatus>("idle");
   /** True while the server refuses this device's changes because its clock is more than a day ahead. */
   readonly clockAhead = new Store(false);
+  /** True once this browser knows what the server holds for the account: after its first pull, now or on an earlier visit. */
+  readonly known = new Store(false);
   readonly libraryVersion: Store<number>;
 
   private saved: Saved;
@@ -116,6 +118,7 @@ export class SyncEngine {
     private readonly storageKey: string,
   ) {
     this.saved = load(storageKey);
+    this.known.set(this.saved.seq > 0 || this.saved.history !== undefined);
     this.progress = new Store(this.saved.progress);
     this.annotations = new Store(this.saved.annotations);
     this.collections = new Store(this.saved.collections);
@@ -553,6 +556,7 @@ export class SyncEngine {
         for (const row of remote) this.announce(row);
         if (!page.has_more) break;
       }
+      this.known.set(true);
       this.status.set("idle");
     } catch (error) {
       this.failed(error);

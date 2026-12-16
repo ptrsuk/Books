@@ -39,6 +39,13 @@ struct SettingsView: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                #if os(iOS)
+                NavigationLink {
+                    AllNotesView()
+                } label: {
+                    Label("Highlights and notes", systemImage: "highlighter")
+                }
+                #endif
             }
             Section {
                 LabeledContent("Last synced") {

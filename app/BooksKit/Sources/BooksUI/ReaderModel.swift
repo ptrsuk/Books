@@ -129,6 +129,41 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// A PDF has fixed pages: no typefaces to choose and no highlights yet.
     var isPDF: Bool { pdf != nil }
+
+    // MARK: PDF pages
+
+    /// Two pages side by side, as in the printed book (the cover stands alone).
+    var pdfSpread = UserDefaults.standard.bool(forKey: "reader.pdfSpread") {
+        didSet {
+            guard pdfSpread != oldValue else { return }
+            UserDefaults.standard.set(pdfSpread, forKey: "reader.pdfSpread")
+            pdf?.submitPreferences(pdfPreferences)
+        }
+    }
+
+    private var pdfPreferences: PDFPreferences {
+        PDFPreferences(offsetFirstPage: true, scroll: true, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
+    }
+
+    var pdfPageCount: Int { pdf?.pdfView?.document?.pageCount ?? 0 }
+
+    /// The page in view, counted from 0.
+    var pdfPageIndex: Int? {
+        guard let view = pdf?.pdfView, let page = view.currentPage else { return nil }
+        return view.document?.index(for: page)
+    }
+
+    func pdfThumbnail(page index: Int, width: CGFloat) -> UIImage? {
+        guard let page = pdf?.pdfView?.document?.page(at: index) else { return nil }
+        let box = page.bounds(for: .cropBox)
+        let height = box.width > 0 ? width * box.height / box.width : width * 1.4
+        return page.thumbnail(of: CGSize(width: width, height: height), for: .cropBox)
+    }
+
+    func goToPDFPage(_ index: Int) {
+        guard let view = pdf?.pdfView, let page = view.document?.page(at: index) else { return }
+        view.go(to: page)
+    }
     /// The chapter file and how far through it the page on screen is.
     var place: (href: String, progression: Double)? {
         guard !isPDF, let locator = location, let progression = locator.locations.progression else { return nil }
@@ -312,7 +347,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     publication: publication,
                     initialLocation: start,
                     config: .init(
-                        preferences: PDFPreferences(scroll: true, scrollAxis: .vertical),
+                        preferences: pdfPreferences,
                         editingActions: EditingAction.defaultActions + [
                             EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
                             EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),

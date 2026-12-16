@@ -497,6 +497,32 @@ public final class AppModel {
         return saved
     }
 
+    /// Everything marked in every book, straight from this device's copy (so it works offline).
+    public func allAnnotations() -> [AnnotationRow] {
+        (try? db?.allAnnotations()) ?? []
+    }
+
+    /// A mark to go to once its book has opened (set by the all-highlights screen).
+    @ObservationIgnored private var pendingMark: AnnotationRow?
+
+    /// Opens the book a mark belongs to, at the mark.
+    public func open(mark: AnnotationRow) {
+        for work in snapshot.works {
+            if let edition = work.editions.first(where: { $0.id == mark.editionID }) {
+                pendingMark = mark
+                openBook(work, edition)
+                return
+            }
+        }
+        alertMessage = "That book is no longer in the library."
+    }
+
+    func takePendingMark(editionID: String) -> AnnotationRow? {
+        guard let mark = pendingMark, mark.editionID == editionID else { return nil }
+        pendingMark = nil
+        return mark
+    }
+
     /// Bookmarks the moment the audiobook is at. Returns false if there is
     /// already a bookmark within a few seconds of it.
     @discardableResult

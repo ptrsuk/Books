@@ -502,6 +502,16 @@ public final class AppDatabase: Sendable {
             .values(in: writer)
     }
 
+    /// Every bookmark, highlight and note held, in every book, oldest first.
+    public func allAnnotations() throws -> [AnnotationRow] {
+        let decoder = JSONDecoder()
+        return try writer.read { db in
+            try StoredAnnotation.filter(sql: "NOT deleted").fetchAll(db)
+                .compactMap { try? decoder.decode(AnnotationRow.self, from: Data($0.json.utf8)) }
+                .sorted { $0.createdAt < $1.createdAt }
+        }
+    }
+
     private static func store(_ db: Database, _ row: AnnotationRow, dirty: Bool) throws {
         try StoredAnnotation(id: row.id, editionID: row.editionID, updatedAt: row.updatedAt,
                              deleted: row.deleted, dirty: dirty,

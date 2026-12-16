@@ -206,13 +206,10 @@ async fn ready(
         if library == "ok" && entries == 0 && present > 0 {
             library = "empty";
         }
-        let probe = config.config_dir.join(".ready");
-        let data = match std::fs::write(&probe, b"") {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&probe);
-                "ok"
-            }
-            Err(_) => "not writable",
+        let data = if writable(&config.config_dir) {
+            "ok"
+        } else {
+            "not writable"
         };
         (library, data)
     })
@@ -367,6 +364,76 @@ pub fn build_app(state: AppState) -> Router {
 /// backups are left exactly as they are: they are compressed already, and
 /// their `Range`, `Content-Length` and `ETag` answers must describe the file
 /// on disk, which is what makes downloads resumable.
+/// Whether the server may create files in `dir`, asked without writing
+/// anything: the container's health check calls this every half minute, and
+/// a write that often would keep a disk that holds the data folder from
+/// ever spinning down.
+#[cfg(unix)]
+pub fn writable(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a valid NUL-terminated string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+pub fn writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".ready");
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+/// The kind of filesystem `path` is on, from the text of
+/// `/proc/self/mountinfo`: the type of the longest mount point that holds it.
+pub fn filesystem_kind(mountinfo: &str, path: &std::path::Path) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    for line in mountinfo.lines() {
+        let Some((before, after)) = line.split_once(" - ") else {
+            continue;
+        };
+        let (Some(mount), Some(kind)) = (before.split(' ').nth(4), after.split(' ').next()) else {
+            continue;
+        };
+        // Spaces in a mount point are written as \040.
+        let mount = mount.replace("\\040", " ");
+        if path.starts_with(&mount) && best.as_ref().is_none_or(|(len, _)| mount.len() >= *len) {
+            best = Some((mount.len(), kind.to_string()));
+        }
+    }
+    best.map(|(_, kind)| kind)
+}
+
+/// Why a database should not live on this kind of filesystem, if it should
+/// not. SQLite relies on file locks and shared memory that union, FUSE and
+/// network filesystems have a record of getting wrong.
+pub fn unsafe_for_a_database(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    kind.starts_with("fuse")
+        || kind.starts_with("nfs")
+        || matches!(kind.as_str(), "cifs" | "smb3" | "smbfs" | "9p" | "virtiofs")
+}
+
+/// Say so in the log, once at start, when the data folder is on a
+/// filesystem that databases are known to have trouble with.
+pub fn warn_about_data_folder(config_dir: &std::path::Path) {
+    let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return;
+    };
+    let dir = std::fs::canonicalize(config_dir).unwrap_or_else(|_| config_dir.to_path_buf());
+    if let Some(kind) = filesystem_kind(&mountinfo, &dir).filter(|k| unsafe_for_a_database(k)) {
+        tracing::warn!(
+            filesystem = %kind,
+            "the data folder {} is on a {kind} filesystem. Databases can lock up or be damaged \
+             there. Prefer a folder on a local disk; on Unraid, /mnt/cache/appdata/... (or the \
+             pool's own path) instead of /mnt/user/appdata/... See docs/install-unraid.md.",
+            config_dir.display()
+        );
+    }
+}
+
 #[derive(Clone, Copy)]
 struct WorthCompressing;
 
@@ -423,7 +490,7 @@ fn worth_compressing(status: axum::http::StatusCode, headers: &axum::http::Heade
 
 #[cfg(test)]
 mod tests {
-    use super::{stamp, worth_compressing};
+    use super::{filesystem_kind, stamp, unsafe_for_a_database, worth_compressing};
     use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 
     #[test]
@@ -470,5 +537,28 @@ mod tests {
         assert_eq!(stamp(1_797_337_370_043, true), "2026-12-15-122250");
         assert_eq!(stamp(1_798_761_599_000, true), "2026-12-31-235959");
         assert_eq!(stamp(1_798_761_600_000, false), "2027-01-01");
+    }
+
+    #[test]
+    fn the_data_folders_filesystem_is_found() {
+        let mounts = "\
+22 1 0:20 / / rw,relatime - overlay overlay rw,lowerdir=/a
+30 22 0:45 / /config rw,noatime - fuse.shfs shfs rw,user_id=0
+31 22 8:1 /appdata/books /cache\\040config rw - btrfs /dev/sdb1 rw
+32 22 0:50 / /library ro - fuse.shfs shfs rw
+33 30 8:2 / /config/backups rw - xfs /dev/sdc1 rw";
+        let kind = |p: &str| filesystem_kind(mounts, std::path::Path::new(p));
+        assert_eq!(kind("/config").as_deref(), Some("fuse.shfs"));
+        assert_eq!(kind("/config/books.db").as_deref(), Some("fuse.shfs"));
+        assert_eq!(kind("/config/backups/x.db").as_deref(), Some("xfs"));
+        assert_eq!(kind("/cache config").as_deref(), Some("btrfs"));
+        assert_eq!(kind("/var/lib").as_deref(), Some("overlay"));
+        assert_eq!(filesystem_kind("", std::path::Path::new("/config")), None);
+        for bad in ["fuse.shfs", "fuse", "fuse.mergerfs", "nfs4", "cifs", "9p"] {
+            assert!(unsafe_for_a_database(bad), "{bad}");
+        }
+        for fine in ["ext4", "xfs", "btrfs", "zfs", "overlay", "tmpfs", "apfs"] {
+            assert!(!unsafe_for_a_database(fine), "{fine}");
+        }
     }
 }

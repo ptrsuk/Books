@@ -538,8 +538,10 @@ public struct PullResponse: Codable, Sendable {
     public var seq: Int64
     public var hasMore: Bool
     public var libraryVersion: Int64
+    /// Renewed when the server is restored from a backup. Absent on older servers.
+    public var history: String?
     enum CodingKeys: String, CodingKey {
-        case progress, annotations, collections, ink, states, seq
+        case progress, annotations, collections, ink, states, seq, history
         case hasMore = "has_more"
         case libraryVersion = "library_version"
     }
@@ -551,8 +553,9 @@ public struct LiveMessage: Codable, Sendable {
     public var seq: Int64?
     public var libraryVersion: Int64?
     public var deviceID: String?
+    public var history: String?
     enum CodingKeys: String, CodingKey {
-        case type, seq
+        case type, seq, history
         case libraryVersion = "library_version"
         case deviceID = "device_id"
     }

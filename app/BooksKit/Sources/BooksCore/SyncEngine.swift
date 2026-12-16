@@ -25,6 +25,9 @@ public actor SyncEngine {
     private var running = false
     private var runAgain = false
     private var liveTask: Task<Void, Never>?
+    /// The server refused rows because this device's clock is over a day ahead.
+    private var clockAhead = false
+    public static let clockAheadMessage = "This device's date looks wrong. It is more than a day ahead of the server's, so your place and highlights from here are waiting. They will be sent once the date is right."
 
     public init(api: APIClient, db: AppDatabase, deviceID: String) {
         self.api = api
@@ -46,8 +49,9 @@ public actor SyncEngine {
             runAgain = false
             do {
                 try await pushWaiting()
-                try await pullAll()
-                emit.yield(.finished(error: nil))
+                // After a restore, everything held here is offered once the pull has been merged.
+                if try await pullAll() { runAgain = true }
+                emit.yield(.finished(error: clockAhead ? Self.clockAheadMessage : nil))
             } catch is CancellationError {
                 return
             } catch let error as APIError {
@@ -62,6 +66,11 @@ public actor SyncEngine {
     }
 
     private func pushWaiting() async throws {
+        try db.redateWaiting()
+        clockAhead = false
+        func misdated<Row>(_ result: PushResult<Row>?) -> Bool {
+            result?.status == .rejected && result?.reason == "clock_too_far_ahead"
+        }
         while true {
             let waiting = try db.dirtyProgress(limit: 500)
             let notes = try db.dirtyAnnotations(limit: 500)
@@ -74,12 +83,18 @@ public actor SyncEngine {
             let response = try await api.push(progress: waiting, annotations: notes, collections: shelves, ink: drawings,
                                               sessions: sessions, states: states)
             let stateVerdicts = Dictionary((response.states ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            for row in states { try db.settlePushedState(sent: row, current: stateVerdicts[row.workID]?.current) }
+            // A row refused for its date stays in the queue: it goes once the clock is right.
+            var refused = false
+            for row in states {
+                if misdated(stateVerdicts[row.workID]) { refused = true; continue }
+                try db.settlePushedState(sent: row, current: stateVerdicts[row.workID]?.current)
+            }
             // Sent is settled, whatever the verdict: the same session is saved again as it grows.
             for row in sessions { try db.settlePushedSession(sent: row) }
             let sent = Dictionary(waiting.map { ($0.editionID, $0) }, uniquingKeysWith: { a, _ in a })
             for result in response.progress {
                 guard let row = sent[result.id] else { continue }
+                if misdated(result) { refused = true; continue }
                 let replaced = try db.settlePushedProgress(sent: row, status: result.status, current: result.current)
                 if replaced, let current = result.current, current.deviceID != deviceID {
                     emit.yield(.remoteProgress(current))
@@ -94,27 +109,46 @@ public actor SyncEngine {
             // would not change the answer.
             let judged = Dictionary(response.annotations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for row in notes {
+                if misdated(judged[row.id]) { refused = true; continue }
                 try db.settlePushedAnnotation(sent: row, current: judged[row.id]?.current)
             }
             let shelfVerdicts = Dictionary((response.collections ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for row in shelves {
+                if misdated(shelfVerdicts[row.id]) { refused = true; continue }
                 try db.settlePushedCollection(sent: row, current: shelfVerdicts[row.id]?.current)
             }
             let inkVerdicts = Dictionary((response.ink ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for upload in drawings {
+                if misdated(inkVerdicts[upload.row.key]) { refused = true; continue }
                 try db.settlePushedInk(sent: upload.row, current: inkVerdicts[upload.row.key]?.current)
+            }
+            if refused {
+                // The same rows would be offered again at once: wait for the next sync.
+                clockAhead = true
+                return
             }
             if waiting.count < 500, notes.count < 500, shelves.count < 500, drawings.count < 8, sessions.count < 200, states.count < 500 { return }
         }
     }
 
-    private func pullAll() async throws {
+    /// Returns true if the server turned out to have been restored from a
+    /// backup, in which case every row held here is now waiting to be sent.
+    private func pullAll() async throws -> Bool {
+        var restored = false
         while true {
             let since = try db.int(.syncSeq)
             let page = try await api.pull(since: since)
+            // See "After a restore" in docs/api.md.
+            let known = try db.string(.syncHistory)
+            let renewed = page.history != nil && known != nil && page.history != known
+            if since > 0, renewed || page.seq < since {
+                try db.startAgainAfterRestore(history: page.history)
+                restored = true
+                continue
+            }
             let applied = try db.applyPulled(progress: page.progress, annotations: page.annotations,
                                              collections: page.collections ?? [], ink: page.ink ?? [],
-                                             states: page.states ?? [], seq: page.seq)
+                                             states: page.states ?? [], seq: page.seq, history: page.history)
             for row in applied where row.deviceID != deviceID {
                 emit.yield(.remoteProgress(row))
             }
@@ -124,6 +158,7 @@ public actor SyncEngine {
             if !page.hasMore { break }
         }
         try await fetchInk()
+        return restored
     }
 
     /// Downloads drawings the server said have changed.
@@ -199,7 +234,9 @@ public actor SyncEngine {
                 switch live.type {
                 case "hello":
                     let mine = (try? db.int(.syncSeq)) ?? 0
-                    if (live.seq ?? 0) > mine { await syncNow() }
+                    let known = try? db.string(.syncHistory)
+                    let renewed = live.history != nil && known != nil && live.history != known
+                    if (live.seq ?? 0) > mine || renewed { await syncNow() }
                     if let version = live.libraryVersion, version != ((try? db.int(.libraryVersion)) ?? 0) {
                         emit.yield(.libraryChanged)
                     }

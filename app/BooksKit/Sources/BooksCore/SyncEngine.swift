@@ -29,10 +29,14 @@ public actor SyncEngine {
     private var clockAhead = false
     public static let clockAheadMessage = "This device's date looks wrong. It is more than a day ahead of the server's, so your place and highlights from here are waiting. They will be sent once the date is right."
 
-    public init(api: APIClient, db: AppDatabase, deviceID: String) {
+    private let now: @Sendable () -> Date
+
+    /// - Parameter now: this device's clock; tests set it wrong on purpose.
+    public init(api: APIClient, db: AppDatabase, deviceID: String, now: @escaping @Sendable () -> Date = { Date() }) {
         self.api = api
         self.db = db
         self.deviceID = deviceID
+        self.now = now
         (events, emit) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .bufferingNewest(100))
     }
 
@@ -66,7 +70,7 @@ public actor SyncEngine {
     }
 
     private func pushWaiting() async throws {
-        try db.redateWaiting()
+        try db.redateWaiting(now: now())
         clockAhead = false
         func misdated<Row>(_ result: PushResult<Row>?) -> Bool {
             result?.status == .rejected && result?.reason == "clock_too_far_ahead"

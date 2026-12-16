@@ -352,6 +352,10 @@ public final class AppDatabase: Sendable {
         try writer.read { db in try Self.value(db, key) }
     }
 
+    public func setString(_ key: Key, _ value: String) throws {
+        try writer.write { db in try Self.setValue(db, key, value) }
+    }
+
     static func value(_ db: Database, _ key: Key) throws -> String? {
         try String.fetchOne(db, sql: "SELECT value FROM kv WHERE key = ?", arguments: [key.rawValue])
     }

@@ -234,6 +234,70 @@ struct LiveServerTests {
         await pad.signOut()
     }
 
+    @Test func aHighlightMadeUnderAWrongClockWaitsAndThenGoes() async throws {
+        let phone = try await TestDevice(name: "test-clock-phone")
+        let edition = try #require(try await phone.api.works().works.compactMap { $0.edition(.epub) }.first)
+        let locator = try #require(JSON(text: #"{"href":"OEBPS/ch2.xhtml","type":"application/xhtml+xml","locations":{"progression":0.4}}"#))
+        // This device believes it is three days from now.
+        let wrong: @Sendable () -> Date = { Date().addingTimeInterval(3 * 86_400) }
+        let made = try phone.db.saveLocalAnnotation(
+            AnnotationRow(editionID: edition.id, kind: AnnotationRow.highlight, locator: locator, createdAt: wrong().millis, updatedAt: wrong().millis),
+            deviceID: phone.deviceID, now: wrong())
+        let misled = SyncEngine(api: phone.api, db: phone.db, deviceID: phone.deviceID, now: wrong)
+        let said = Task { () -> String? in
+            for await event in misled.events { if case .finished(let error) = event { return error } }
+            return nil
+        }
+        await misled.syncNow()
+        #expect(await said.value == SyncEngine.clockAheadMessage)
+        // Refused, and kept for later.
+        #expect(try phone.db.dirtyAnnotations().map(\.id) == [made.id])
+
+        // The clock is put right: the highlight is dated now and goes.
+        await phone.sync.syncNow()
+        #expect(try phone.db.dirtyAnnotations().isEmpty)
+        let pad = try await TestDevice(name: "test-clock-pad")
+        await pad.sync.syncNow()
+        let onPad = try #require(try pad.db.annotations(editionID: edition.id).first { $0.id == made.id })
+        #expect(abs(onPad.updatedAt - Date().millis) < 60_000)
+
+        var gone = onPad
+        gone.deleted = true
+        try pad.db.saveLocalAnnotation(gone, deviceID: pad.deviceID)
+        await pad.sync.syncNow()
+        await phone.signOut()
+        await pad.signOut()
+    }
+
+    @Test func aChangedHistoryMakesTheDeviceOfferEverythingAgain() async throws {
+        let phone = try await TestDevice(name: "test-restore-phone")
+        let edition = try #require(try await phone.api.works().works.compactMap { $0.edition(.epub) }.first)
+        let locator = try #require(JSON(text: #"{"href":"OEBPS/ch2.xhtml","type":"application/xhtml+xml","locations":{"progression":0.5}}"#))
+        let now = Date().millis
+        var made = try phone.db.saveLocalAnnotation(
+            AnnotationRow(editionID: edition.id, kind: AnnotationRow.highlight, locator: locator, createdAt: now, updatedAt: now),
+            deviceID: phone.deviceID)
+        await phone.sync.syncNow()
+        let history = try #require(try phone.db.string(.syncHistory))
+        let seq = try phone.db.int(.syncSeq)
+        #expect(seq > 0)
+        #expect(try phone.db.waitingCount() == 0)
+
+        // As if the server had been restored since: the history this device knows is another one.
+        try phone.db.setString(.syncHistory, "an-earlier-history")
+        await phone.sync.syncNow()
+        #expect(try phone.db.string(.syncHistory) == history)
+        #expect(try phone.db.int(.syncSeq) >= seq)
+        // Everything was offered again and the server, which has it all, said so.
+        #expect(try phone.db.waitingCount() == 0)
+        #expect(try phone.db.annotations(editionID: edition.id).contains { $0.id == made.id })
+
+        made.deleted = true
+        try phone.db.saveLocalAnnotation(made, deviceID: phone.deviceID)
+        await phone.sync.syncNow()
+        await phone.signOut()
+    }
+
     @Test func aShelfAndItsChangesReachTheOtherDevice() async throws {
         let phone = try await TestDevice(name: "test-shelf-phone")
         let pad = try await TestDevice(name: "test-shelf-pad")

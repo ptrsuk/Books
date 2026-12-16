@@ -1,7 +1,7 @@
 import { ApiError, type Api } from "../api/client";
 import type { Annotation, BookState, Collection, InkRow, LocatorJson, ProgressRow, PushResult, SessionRow } from "../api/types";
 import { Store } from "../store";
-import { decide } from "./merge";
+import { decide, MAX_FUTURE_MS } from "./merge";
 
 // Reading and listening positions, offline first: every change is written
 // here and queued, pushed when the server is reachable, and everything that
@@ -53,6 +53,39 @@ export type RemoteListener = (row: ProgressRow) => void;
 
 const PUSH_DELAY_MS = 1500;
 const PUSH_LIMIT = 2000;
+/**
+ * The server refuses rows dated more than a day ahead of it. A row held here
+ * that is dated about that far into this device's own future was written
+ * while its clock was wrong, and the clock has since been put right.
+ * (A row a little ahead is normal: a device never dates a change before the
+ * row it replaces, so one whose clock runs slow writes just past the last.)
+ */
+const FUTURE_SLACK_MS = MAX_FUTURE_MS - 5 * 60_000;
+
+/** The kinds of row that are kept whole and merged by `updated_at`, each with its queue of unsent changes. */
+const TABLES = [
+  ["progress", "queue"],
+  ["annotations", "annotationQueue"],
+  ["collections", "collectionQueue"],
+  ["states", "stateQueue"],
+] as const;
+type Dated = { updated_at: number };
+type Tables = Record<string, Record<string, Dated>>;
+
+/** A row the server would not take because this device's clock is more than a day ahead. It waits; see `redate`. */
+const misdated = (result: { status: string; reason?: string }) => result.status === "rejected" && result.reason === "clock_too_far_ahead";
+
+/**
+ * The time to hold a local row to when a pulled row is weighed against it.
+ * A row that is not waiting to be sent and is dated in this device's own
+ * future never reached the server (it was written under a wrong clock), so
+ * it does not stand in the way of what the server holds.
+ */
+function standing(local: Dated | undefined, queued: Dated | undefined, now: number): number | undefined {
+  if (!local) return undefined;
+  if (!queued && local.updated_at > now + FUTURE_SLACK_MS) return undefined;
+  return local.updated_at;
+}
 
 export class SyncEngine {
   readonly progress: Store<Record<string, ProgressRow>>;
@@ -61,6 +94,8 @@ export class SyncEngine {
   readonly states: Store<Record<string, BookState>>;
   readonly ink: Store<Record<string, InkRow>>;
   readonly status = new Store<SyncStatus>("idle");
+  /** True while the server refuses this device's changes because its clock is more than a day ahead. */
+  readonly clockAhead = new Store(false);
   readonly libraryVersion: Store<number>;
 
   private saved: Saved;
@@ -93,6 +128,7 @@ export class SyncEngine {
     window.addEventListener("online", this.onReturn);
     window.addEventListener("pagehide", this.onLeave);
     document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("storage", this.onStorage);
     void this.sync();
     this.connect();
   }
@@ -102,11 +138,55 @@ export class SyncEngine {
     window.removeEventListener("online", this.onReturn);
     window.removeEventListener("pagehide", this.onLeave);
     document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("storage", this.onStorage);
     window.clearTimeout(this.pushTimer);
     window.clearTimeout(this.socketTimer);
     this.socket?.close();
     this.socket = null;
   }
+
+  /**
+   * Another tab of this browser saved its copy. Both tabs write the same
+   * place, whole, so without this the last one to write would wipe out the
+   * other's unsent changes. Each row is kept in its newer state.
+   */
+  private onStorage = (event: StorageEvent) => {
+    if (event.key !== this.storageKey || !event.newValue) return;
+    let theirs: Saved;
+    try {
+      theirs = { ...EMPTY, ...(JSON.parse(event.newValue) as Partial<Saved>) };
+    } catch {
+      return;
+    }
+    const mine = this.saved as unknown as Tables;
+    const other = theirs as unknown as Tables;
+    let gained = false;
+    let theyLack = false;
+    for (const name of [...TABLES.flat(), "sessionQueue"]) {
+      const merged = { ...mine[name] };
+      for (const [id, row] of Object.entries(other[name] ?? {})) {
+        if (!merged[id] || row.updated_at > merged[id].updated_at) {
+          merged[id] = row;
+          gained = true;
+        }
+      }
+      for (const [id, row] of Object.entries(merged)) {
+        const there = other[name]?.[id];
+        if (!there || row.updated_at > there.updated_at) theyLack = true;
+      }
+      mine[name] = merged;
+    }
+    // Their handwriting list and place in the server's history go with whichever tab has pulled further.
+    if (theirs.seq > this.saved.seq) {
+      this.saved.seq = theirs.seq;
+      this.saved.ink = theirs.ink;
+      this.saved.libraryVersion = theirs.libraryVersion;
+      gained = true;
+    }
+    if (theyLack) this.commit();
+    else if (gained) this.show();
+    if (Object.keys(this.saved.queue).length + Object.keys(this.saved.annotationQueue).length > 0) this.schedulePush();
+  };
 
   private onReturn = () => {
     void this.sync();
@@ -249,24 +329,63 @@ export class SyncEngine {
     return this.pushing;
   }
 
+  private queued(): number {
+    const saved = this.saved;
+    return [saved.queue, saved.annotationQueue, saved.collectionQueue, saved.sessionQueue, saved.stateQueue].reduce(
+      (count, queue) => count + Object.keys(queue).length,
+      0,
+    );
+  }
+
+  /**
+   * Unsent rows dated in this device's own future were written while its
+   * clock was wrong, and the server refuses anything more than a day ahead.
+   * Now that the clock says otherwise they are dated now, so they can go.
+   */
+  private redate() {
+    const now = Date.now();
+    const tables = this.saved as unknown as Tables;
+    let changed = false;
+    for (const [store, queue] of TABLES) {
+      for (const [id, row] of Object.entries(tables[queue]!)) {
+        if (row.updated_at <= now + FUTURE_SLACK_MS) continue;
+        const fixed = { ...row, updated_at: now };
+        tables[queue] = { ...tables[queue], [id]: fixed };
+        tables[store] = { ...tables[store], [id]: fixed };
+        changed = true;
+      }
+    }
+    if (changed) this.commit();
+  }
+
   private async doPush() {
     window.clearTimeout(this.pushTimer);
-    const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
-    const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
-    const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
-    const sessions = Object.values(this.saved.sessionQueue).slice(0, PUSH_LIMIT);
-    const states = Object.values(this.saved.stateQueue).slice(0, PUSH_LIMIT);
-    if (rows.length + notes.length + shelves.length + sessions.length + states.length === 0) return;
-    this.status.set("syncing");
-    try {
-      const response = await this.api.push(rows, notes, shelves, sessions, states);
-      this.settle(rows, response.progress, notes, response.annotations ?? []);
-      this.settleCollections(shelves, response.collections ?? []);
-      this.settleSessions(sessions);
-      this.settleStates(states, response.states);
-      this.status.set("idle");
-    } catch (error) {
-      this.failed(error);
+    this.redate();
+    // The server takes 2000 rows at a time; a long spell offline can leave more than that.
+    for (let waiting = this.queued(); waiting > 0; ) {
+      const rows = Object.values(this.saved.queue).slice(0, PUSH_LIMIT);
+      const notes = Object.values(this.saved.annotationQueue).slice(0, PUSH_LIMIT);
+      const shelves = Object.values(this.saved.collectionQueue).slice(0, PUSH_LIMIT);
+      const sessions = Object.values(this.saved.sessionQueue).slice(0, PUSH_LIMIT);
+      const states = Object.values(this.saved.stateQueue).slice(0, PUSH_LIMIT);
+      this.status.set("syncing");
+      try {
+        const response = await this.api.push(rows, notes, shelves, sessions, states);
+        const refused = [response.progress, response.annotations, response.collections, response.states].some((list) => list?.some(misdated));
+        this.clockAhead.set(refused);
+        this.settle(rows, response.progress, notes, response.annotations ?? []);
+        this.settleCollections(shelves, response.collections ?? []);
+        this.settleSessions(sessions);
+        this.settleStates(states, response.states);
+        this.status.set("idle");
+      } catch (error) {
+        this.failed(error);
+        return;
+      }
+      // Go round again only while that made the queue shorter: rows the server will not take yet stay in it.
+      const left = this.queued();
+      if (left >= waiting) return;
+      waiting = left;
     }
   }
 
@@ -282,7 +401,9 @@ export class SyncEngine {
     const remote: ProgressRow[] = [];
     for (const result of results) {
       const pushed = sent.find((row) => row.edition_id === result.id);
-      // Whatever the verdict, retrying will not change it. Leave the queue
+      // A wrong clock is the one verdict that can change: the row waits for the clock to be put right.
+      if (misdated(result)) continue;
+      // Whatever else the verdict, retrying will not change it. Leave the queue
       // alone only if the user has moved on since this row was sent.
       if (pushed && queue[result.id]?.updated_at === pushed.updated_at) delete queue[result.id];
       if (result.status !== "stale" || !result.current) continue;
@@ -300,6 +421,7 @@ export class SyncEngine {
     const annotations = { ...this.saved.annotations };
     for (const result of noteResults) {
       const pushed = sentNotes.find((row) => row.id === result.id);
+      if (misdated(result)) continue;
       if (pushed && noteQueue[result.id]?.updated_at === pushed.updated_at) delete noteQueue[result.id];
       if (result.status !== "stale" || !result.current) continue;
       const local = annotations[result.id];
@@ -317,6 +439,7 @@ export class SyncEngine {
     const collections = { ...this.saved.collections };
     for (const result of results) {
       const pushed = sent.find((row) => row.id === result.id);
+      if (misdated(result)) continue;
       if (pushed && queue[result.id]?.updated_at === pushed.updated_at) delete queue[result.id];
       if (result.status !== "stale" || !result.current) continue;
       const local = collections[result.id];
@@ -347,6 +470,7 @@ export class SyncEngine {
     const states = { ...this.saved.states };
     for (const result of results) {
       const pushed = sent.find((row) => row.work_id === result.id);
+      if (misdated(result)) continue;
       if (pushed && queue[result.id]?.updated_at === pushed.updated_at) delete queue[result.id];
       if (result.status !== "stale" || !result.current) continue;
       const local = states[result.id];
@@ -368,12 +492,21 @@ export class SyncEngine {
     this.status.set("syncing");
     try {
       for (;;) {
-        const page = await this.api.pull(this.saved.seq);
+        const since = this.saved.seq;
+        const page = await this.api.pull(since);
+        if (page.seq < since) {
+          // The server knows less history than this browser has seen: it was
+          // restored from an older copy, or set up afresh. Start again from
+          // its beginning, and offer it everything held here.
+          this.startOver();
+          continue;
+        }
+        const now = Date.now();
         const progress = { ...this.saved.progress };
         const remote: ProgressRow[] = [];
         for (const row of page.progress) {
           const local = progress[row.edition_id];
-          if (decide(local?.updated_at, row.updated_at, Date.now()).result !== "applied") continue;
+          if (decide(standing(local, this.saved.queue[row.edition_id], now), row.updated_at, now).result !== "applied") continue;
           progress[row.edition_id] = row;
           if (row.device_id !== this.deviceId) remote.push(row);
         }
@@ -381,7 +514,7 @@ export class SyncEngine {
         const annotations = { ...this.saved.annotations };
         for (const row of page.annotations ?? []) {
           const local = annotations[row.id];
-          if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") {
+          if (decide(standing(local, this.saved.annotationQueue[row.id], now), row.updated_at, now).result === "applied") {
             annotations[row.id] = row;
           }
         }
@@ -389,13 +522,13 @@ export class SyncEngine {
         const collections = { ...this.saved.collections };
         for (const row of page.collections ?? []) {
           const local = collections[row.id];
-          if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") collections[row.id] = row;
+          if (decide(standing(local, this.saved.collectionQueue[row.id], now), row.updated_at, now).result === "applied") collections[row.id] = row;
         }
         this.saved.collections = collections;
         const states = { ...this.saved.states };
         for (const row of page.states ?? []) {
           const local = states[row.work_id];
-          if (decide(local?.updated_at, row.updated_at, Date.now()).result === "applied") states[row.work_id] = row;
+          if (decide(standing(local, this.saved.stateQueue[row.work_id], now), row.updated_at, now).result === "applied") states[row.work_id] = row;
         }
         this.saved.states = states;
         if (page.ink?.length) {
@@ -418,6 +551,22 @@ export class SyncEngine {
     } catch (error) {
       this.failed(error);
     }
+    // What a restored server was offered goes once the pull has said what it holds.
+    if (this.restarted) {
+      this.restarted = false;
+      void this.push();
+    }
+  }
+
+  private restarted = false;
+
+  /** Forgets how far the server's history had been read and queues every row held here to be offered again. */
+  private startOver() {
+    const tables = this.saved as unknown as Tables;
+    for (const [store, queue] of TABLES) tables[queue] = { ...tables[store], ...tables[queue] };
+    this.saved.seq = 0;
+    this.restarted = true;
+    this.commit();
   }
 
   private failed(error: unknown) {
@@ -431,17 +580,22 @@ export class SyncEngine {
   }
 
   private commit() {
+    this.show();
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.saved));
+    } catch {
+      // Storage full or blocked: positions still sync while the tab is open.
+    }
+  }
+
+  /** Tells the page what is held now, without saving it. */
+  private show() {
     this.progress.set(this.saved.progress);
     this.annotations.set(this.saved.annotations);
     this.collections.set(this.saved.collections);
     this.states.set(this.saved.states);
     this.ink.set(this.saved.ink);
     this.libraryVersion.set(this.saved.libraryVersion);
-    try {
-      localStorage.setItem(this.storageKey, JSON.stringify(this.saved));
-    } catch {
-      // Storage full or blocked: positions still sync while the tab is open.
-    }
   }
 
   // ------------------------------------------------------------ WebSocket
@@ -468,7 +622,8 @@ export class SyncEngine {
         return;
       }
       if (message.type === "hello") {
-        if ((message.seq ?? 0) > this.saved.seq) void this.pull();
+        // Ahead of this browser: something to fetch. Behind it: a restored server, which the pull deals with.
+        if ((message.seq ?? this.saved.seq) !== this.saved.seq) void this.pull();
         this.noteLibrary(message.library_version);
       } else if (message.type === "changes") {
         if (message.device_id !== this.deviceId) void this.pull();

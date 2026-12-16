@@ -240,6 +240,21 @@ To try a build the way it is deployed, run the server with
   build copies that one file in beside `web/` (`server/Dockerfile`,
   `.dockerignore`).
 
+**Sync when things go wrong.** `src/sync/engine.ts` holds four rules beyond
+last-write-wins, each with a case in `src/sync/engine.edge.test.ts`:
+
+- *A device whose date is more than a day ahead.* The server refuses its rows
+  (`clock_too_far_ahead`). They stay queued, the reader says once that the
+  device's date looks wrong, and when the clock is right again they are dated
+  now and sent (`e2e/sync.e2e.ts` does this against the real server).
+- *A server restored from a backup, or set up afresh.* Its history is shorter
+  than the browser has seen (`seq` goes backwards), so the browser reads from
+  the start again and offers every row it holds; the usual merge decides.
+- *Two tabs.* Both write the same saved copy; a `storage` event merges the
+  other tab's copy row by row instead of letting the last writer win.
+- *More than 2000 unsent changes.* They go in batches until the queue stops
+  shrinking.
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole

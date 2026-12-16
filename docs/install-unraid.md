@@ -175,6 +175,21 @@ stopped until the next pair. More: [alignment.md](alignment.md).
   (Docker page, container icon, **Logs**) names every file and folder the
   server was not allowed to open. Unraid's **Tools**, **New Permissions**
   on the share puts that right.
+- **Restoring a backup**: stop the container on the **Docker** page, then
+  in the terminal (with the file you want, and your own paths if you changed
+  them):
+
+  ```sh
+  docker run --rm -e PUID=99 -e PGID=100 -v /mnt/user/appdata/books-server:/config ghcr.io/ptrsuk/books-server:edge books-server restore /config/backups/books-2026-12-15.db
+  ```
+
+  It says what the backup holds and where it kept the database it
+  replaced. Start the container again.
+- **The container stops straight after an update or a "force update"**
+  with a log line about a newer version of the server: the image you now
+  have is older than the one that last ran. Build or fetch the newer one
+  again and nothing is lost. More:
+  [deployment.md](deployment.md#updates-and-going-back-to-an-older-version).
 - **Forgot the password**: Docker page, container icon, **Console**, then
   `books-server reset-password YOUR_NAME`.
 

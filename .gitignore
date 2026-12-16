@@ -7,3 +7,4 @@ target/
 
 # Python
 __pycache__/
+.image-build/

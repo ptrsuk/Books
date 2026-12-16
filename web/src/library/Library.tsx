@@ -178,7 +178,11 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      void droppedFiles(event.dataTransfer!).then((found) => setAdding((now) => now ?? found));
+      void droppedFiles(event.dataTransfer!).then(
+        (found) => setAdding((now) => now ?? found),
+        // What was dropped could not be read: open the sheet for choosing instead.
+        () => setAdding((now) => now ?? []),
+      );
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragleave", leave);

@@ -38,11 +38,15 @@ export function SearchPanel({ search, state, onState, onPick, onClose }: Props) 
     // Wait for a pause in typing before reading the whole book.
     const timer = window.setTimeout(() => {
       setBusy(true);
-      void search(query, stop.signal, (hits) => keep.current({ query, hits })).then((hits) => {
-        if (stop.signal.aborted) return;
-        keep.current({ query, hits });
-        setBusy(false);
-      });
+      search(query, stop.signal, (hits) => keep.current({ query, hits })).then(
+        (hits) => {
+          if (stop.signal.aborted) return;
+          keep.current({ query, hits });
+          setBusy(false);
+        },
+        // A page that could not be read: show what was found so far, not a spinner for ever.
+        () => stop.signal.aborted || setBusy(false),
+      );
     }, 250);
     return () => {
       window.clearTimeout(timer);

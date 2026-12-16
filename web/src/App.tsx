@@ -35,8 +35,12 @@ export function App() {
     return (
       <>
         <div className="backdrop" />
-        <SignIn />
-        <Toasts />
+        <Screen>
+          <SignIn />
+        </Screen>
+        <Screen kind="quiet">
+          <Toasts />
+        </Screen>
       </>
     );
   }
@@ -65,11 +69,17 @@ export function App() {
           <Notes />
         </Screen>
       ) : (
-        <Library openWorkId={route.name === "work" ? route.workId : null} />
+        <Screen key="library">
+          <Library openWorkId={route.name === "work" ? route.workId : null} />
+        </Screen>
       )}
-      {route.name !== "read" && route.name !== "listen" && <MiniPlayer />}
-      <ShortcutHelp />
-      <Toasts />
+      <Screen kind="quiet">{route.name !== "read" && route.name !== "listen" && <MiniPlayer />}</Screen>
+      <Screen kind="quiet">
+        <ShortcutHelp />
+      </Screen>
+      <Screen kind="quiet">
+        <Toasts />
+      </Screen>
     </>
   );
 }

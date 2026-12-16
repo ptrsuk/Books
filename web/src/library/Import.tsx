@@ -147,7 +147,7 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
             event.preventDefault();
             event.stopPropagation();
             setOver(false);
-            void droppedFiles(event.dataTransfer).then(add);
+            void droppedFiles(event.dataTransfer).then(add, () => {});
           }}
         >
           <p>Drop EPUB, PDF or audiobook files here, or a whole folder.</p>

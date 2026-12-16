@@ -31,10 +31,6 @@ export function useAllProgress(): Record<string, ProgressRow> {
   return useSyncExternalStore(sync.progress.subscribe, sync.progress.get);
 }
 
-export function useProgress(editionId: string): ProgressRow | undefined {
-  return useAllProgress()[editionId];
-}
-
 /** An edition's highlights, notes and bookmarks, in reading order. */
 export function useAnnotations(editionId: string): Annotation[] {
   const sync = getSync();

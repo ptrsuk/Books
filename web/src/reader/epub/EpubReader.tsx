@@ -371,7 +371,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       navigator.current = null;
       window.clearTimeout(pendingTap.current);
       frames.current.clear();
-      void nav.destroy();
+      void Promise.resolve(nav.destroy()).catch(() => {});
       void getSync().push();
     };
   }, [book, edition.id, fixedLayout, start, total, turn]);
@@ -382,7 +382,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     for (const frame of frames.current) {
       if (!frame.closed) void installFontsInFrame(frame.document, readium.fontFamily);
     }
-    void navigator.current?.submitPreferences(new EpubPreferences(readium));
+    void navigator.current?.submitPreferences(new EpubPreferences(readium)).catch(() => {});
   }, [readium, ready]);
 
   // ----------------------------------------------------------- highlights

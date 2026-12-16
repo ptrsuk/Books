@@ -123,7 +123,9 @@ It needs Python 3.11 or newer and nothing else. What is in it:
 
 On your home network plain `http://` is fine. Away from home you want the
 connection encrypted, and for the web reader to work offline a browser
-insists on HTTPS as well. Three ways, easiest first.
+insists on HTTPS as well. Three ways, easiest first. If all you want is an
+`https://` address for the web reader, [https.md](https.md) has the same
+two routes as numbered steps, and what to do afterwards.
 
 ### Tailscale
 

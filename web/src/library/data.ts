@@ -129,17 +129,6 @@ export function latestProgress(work: Work, progress: Record<string, ProgressRow>
 
 export const kindLabel: Record<EditionKind, string> = { epub: "Book", pdf: "PDF", audio: "Audiobook" };
 
-/** The edition to open when a work is tapped: the one last used, else text first. */
-export function preferredEdition(work: Work, progress: Record<string, ProgressRow>): Edition | undefined {
-  const last = latestProgress(work, progress);
-  if (last) {
-    const edition = work.editions.find((e) => e.id === last.edition_id);
-    if (edition) return edition;
-  }
-  const order: EditionKind[] = ["epub", "pdf", "audio"];
-  return [...work.editions].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0];
-}
-
 export function formatDuration(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   const hours = Math.floor(minutes / 60);

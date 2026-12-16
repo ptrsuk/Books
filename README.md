@@ -51,6 +51,7 @@ ten-step [first evening](docs/tonight.md) checklist.
 ## Documentation
 
 - [Install guide](docs/install.md): from nothing to reading.
+- [An HTTPS address](docs/https.md): step by step with Tailscale Serve or Caddy, for offline reading in a browser.
 - [Deployment reference](docs/deployment.md): every setting, library layout, sign-in options, backups and restoring, large libraries.
 - [Security](docs/security.md): how a library is kept private, and the known limits.
 - [HTTP API](docs/api.md): everything the apps use; enough to write another client.

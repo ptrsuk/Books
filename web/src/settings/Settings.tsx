@@ -7,7 +7,7 @@ import { setAppearance, useAppearance, type Appearance } from "../appearance";
 import { goBack } from "../router";
 import { formatSize } from "../library/data";
 import { closeOffline, getOffline, useKept } from "../offline";
-import { cautions, checkKept, room, surroundings, usePersisted, type Room } from "../offline/space";
+import { cautions, checkKept, HTTPS_GUIDE, room, surroundings, usePersisted, type Room } from "../offline/space";
 import { getApi, signOut, useSession } from "../session";
 import { install, useInstallState } from "./install";
 import { BackIcon } from "../ui/icons";
@@ -239,7 +239,7 @@ function InstallCard() {
       : "In Safari, tap Share, then Add to Home Screen. This address is plain HTTP, so it will open in Safari and need the server in reach; from an HTTPS address it opens in its own window and works offline.",
     "mac-safari": "In Safari, choose File, then Add to Dock.",
     insecure:
-      "Browsers only install apps from an HTTPS address, and this one is plain HTTP. Open the reader through HTTPS (a reverse proxy, or Tailscale Serve; see the server's install guide) to add it to your home screen and use it offline.",
+      "Browsers only install apps from an HTTPS address, and this one is plain HTTP. Open the reader through HTTPS to add it to your home screen and use it offline.",
   };
   return (
     <section className="card">
@@ -247,10 +247,20 @@ function InstallCard() {
       <div className="row">
         <div className="label">
           Use Books like an app
-          <small>{how[state.kind]}</small>
+          <small>
+            {how[state.kind]}
+            {!window.isSecureContext && (
+              <>
+                {" "}
+                <a href={HTTPS_GUIDE} target="_blank" rel="noreferrer">
+                  How to get an HTTPS address
+                </a>
+              </>
+            )}
+          </small>
         </div>
         {state.kind === "ready" && (
-          <button className="button small" onClick={() => void install()}>
+          <button className="button small" onClick={() => void install().catch(() => {})}>
             Install
           </button>
         )}
@@ -285,7 +295,7 @@ function Downloads() {
           </small>
         </div>
         {kept.length > 0 && (
-          <button className="button small danger" onClick={() => void getOffline().removeAll()}>
+          <button className="button small danger" onClick={() => void getOffline().removeAll().catch(() => showToast({ title: "It could not be removed", detail: "The browser's storage did not answer. Try again." }))}>
             Remove all
           </button>
         )}
@@ -294,7 +304,17 @@ function Downloads() {
         <div className="row caution" key={warning.key} role="note">
           <div className="label">
             {warning.title}
-            <small>{warning.detail}</small>
+            <small>
+              {warning.detail}
+              {warning.guide && (
+                <>
+                  {" "}
+                  <a href={warning.guide.url} target="_blank" rel="noreferrer">
+                    {warning.guide.label}
+                  </a>
+                </>
+              )}
+            </small>
           </div>
         </div>
       ))}

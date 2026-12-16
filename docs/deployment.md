@@ -227,6 +227,8 @@ Things to know:
 
 ## HTTPS
 
+Step by step, for someone who only wants the address: [https.md](https.md).
+
 ### Tailscale
 
 [`deploy/docker-compose.tailscale.yml`](../deploy/docker-compose.tailscale.yml)

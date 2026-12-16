@@ -27,10 +27,15 @@ const isSafari = (env: Surroundings) =>
 const isIos = (env: Surroundings) =>
   /iPhone|iPad|iPod/.test(env.userAgent) || (/Macintosh/.test(env.userAgent) && env.touchPoints > 1);
 
+/** The step-by-step guide to an HTTPS address, in the project's documentation. */
+export const HTTPS_GUIDE = "https://github.com/ptrsuk/Books/blob/main/docs/https.md";
+
 export interface Caution {
   key: "no-offline-app" | "week" | "may-clear";
   title: string;
   detail: string;
+  /** Where to read how to put it right. */
+  guide?: { label: string; url: string };
 }
 
 /**
@@ -45,7 +50,8 @@ export function cautions(env: Surroundings, persisted: boolean | null): Caution[
       key: "no-offline-app",
       title: "Downloads need the server to be in reach here",
       detail:
-        "This address is plain HTTP, and browsers only keep an app for offline use from HTTPS. Downloaded books open without the server only while this page stays open. To read with no connection at all, and to install Books as an app, open it through an HTTPS address: a reverse proxy, or Tailscale Serve (see the server's install guide).",
+        "This address is plain HTTP, and browsers only keep an app for offline use from HTTPS. Downloaded books open without the server only while this page stays open. To read with no connection at all, and to install Books as an app, open it through an HTTPS address: Tailscale Serve, or a reverse proxy.",
+      guide: { label: "How to get an HTTPS address", url: HTTPS_GUIDE },
     });
   }
   // Every browser on an iPhone or iPad is Safari underneath, and follows its rule.

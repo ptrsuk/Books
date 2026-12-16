@@ -57,7 +57,6 @@ export const playerPrefs = persistentStore("books.player", {
 
 const state = new Store<PlayerState>(IDLE);
 export const usePlayer = () => useStore(state);
-export const getPlayer = () => state.get();
 export const usePlayerPrefs = () => useStore(playerPrefs);
 
 const audio = new Audio();

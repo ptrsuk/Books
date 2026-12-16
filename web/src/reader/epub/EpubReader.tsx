@@ -161,6 +161,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const readiumRef = useRef(readium);
   readiumRef.current = readium;
 
+  const waitingTurn = useRef<number | undefined>(undefined);
   const turn = useCallback(
     (way: 1 | -1) => {
       const nav = navigator.current;
@@ -181,8 +182,22 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           }
         }
       }
-      if (way > 0) nav.goForward(false, () => {});
-      else nav.goBackward(false, () => {});
+      // Readium drops a turn asked for before the last one has been answered, which a
+      // quick second press in a long chapter (or on a slow phone) can be. It waits its turn instead.
+      // Only one turn waits at a time, so a key held down does not run on after it is let go.
+      const go = (waits: number) => {
+        if (navigator.current !== nav) return;
+        const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+        if (busy && waits > 0) {
+          window.clearTimeout(waitingTurn.current);
+          waitingTurn.current = window.setTimeout(() => go(waits - 1), 25);
+          return;
+        }
+        if (way > 0) nav.goForward(false, () => {});
+        else nav.goBackward(false, () => {});
+      };
+      window.clearTimeout(waitingTurn.current);
+      go(40);
     },
     [direction, frameOnScreen],
   );

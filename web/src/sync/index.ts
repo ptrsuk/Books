@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { Annotation, BookState, Collection, InkRow, ProgressRow } from "../api/types";
 import { accountKey, getApi, getSession } from "../session";
+import { showToast } from "../ui/toasts";
 import { SyncEngine } from "./engine";
 
 let engine: SyncEngine | null = null;
@@ -15,6 +16,18 @@ export function getSync(): SyncEngine {
     engine?.stop();
     engine = new SyncEngine(getApi(), session.deviceId, `books.sync.${accountKey(session)}`);
     engineKey = key;
+    // Said once each time it starts happening; the changes themselves wait and are sent when the clock is right.
+    const started = engine;
+    started.clockAhead.subscribe(() => {
+      if (!started.clockAhead.get()) return;
+      showToast(
+        {
+          title: "This device's date looks wrong",
+          detail: "It is more than a day ahead of the server's, so your place and highlights from here are waiting. They will be sent once the date is right.",
+        },
+        { key: "clock-ahead", seconds: 15 },
+      );
+    });
     engine.start();
   }
   return engine;

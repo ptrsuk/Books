@@ -18,6 +18,8 @@ class Server {
   progress = new Map<string, ProgressRow & { seq: number }>();
   annotations = new Map<string, Annotation & { seq: number }>();
   seq = 0;
+  /** As the real server: a name for this run of numbers, renewed by a restore. Undefined plays an older server. */
+  history: string | undefined = "first";
   /** The server's own clock, which is always right. */
   now = START;
   reachable = true;
@@ -57,6 +59,7 @@ class Server {
           progress: after(this.progress) as ProgressRow[],
           annotations: after(this.annotations) as Annotation[],
           seq: this.seq,
+          history: this.history,
           has_more: false,
           library_version: 1,
         };
@@ -288,6 +291,51 @@ describe("a server put back from an older copy", () => {
     await tablet.sync();
     expect(tablet.annotations.get().new?.text).toBe("made after the backup");
     expect(tablet.get("book")?.percent).toBe(0.7);
+  });
+
+  it("notices a restore that another device has already written to", async () => {
+    const phone = device("phone");
+    phone.saveAnnotation(highlight("old"));
+    await phone.sync();
+    const backup = { annotations: new Map(server.annotations), seq: server.seq };
+    tick(HOUR);
+    phone.saveAnnotation(highlight("new", "made after the backup"));
+    phone.saveAnnotation({ ...phone.annotations.get().old!, deleted: true });
+    await phone.sync();
+
+    // Restored: the numbering jumps far ahead and the history has a new name.
+    server.annotations = backup.annotations;
+    server.seq = backup.seq + 1_000_000;
+    server.history = "second";
+    // A tablet writes first, so the phone's number is no longer ahead of the server's.
+    tick(HOUR);
+    const tablet = device("tablet");
+    tablet.saveAnnotation(highlight("tablet"));
+    await tablet.sync();
+    expect(server.seq).toBeGreaterThan(1_000_000);
+
+    await phone.sync();
+    expect(server.annotations.get("new")?.text).toBe("made after the backup");
+    // What the phone had deleted since the backup is deleted again, not brought back.
+    expect(server.annotations.get("old")?.deleted).toBe(true);
+    expect(phone.annotations.get().tablet).toBeDefined();
+    // Once is enough: the next sync sends nothing.
+    const pushes = server.pushes;
+    await phone.sync();
+    expect(server.pushes).toBe(pushes);
+  });
+
+  it("takes up a history's name without starting over, from a server that has just learnt to give one", async () => {
+    server.history = undefined;
+    const phone = device("phone");
+    phone.setProgress("book", { n: 1 }, 0.2);
+    await phone.sync();
+    const before = server.pushes;
+    server.history = "first";
+    tick(HOUR);
+    await phone.sync();
+    await phone.sync();
+    expect(server.pushes).toBe(before);
   });
 
   it("does not start over when the server is merely up to date", async () => {

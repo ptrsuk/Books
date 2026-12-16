@@ -1217,6 +1217,7 @@ a {
   margin: 4px 0;
   font-size: 14px;
   overflow-wrap: anywhere;
+  -webkit-user-select: all;
   user-select: all;
   color: var(--text);
 }

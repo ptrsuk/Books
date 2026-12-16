@@ -28,6 +28,8 @@ interface Saved {
   sessionQueue: Record<string, SessionRow>;
   /** The last sequence number pulled. */
   seq: number;
+  /** The server's name for the run of sequence numbers `seq` belongs to (docs/api.md, "After a restore"). */
+  history?: string;
   libraryVersion: number;
 }
 
@@ -494,13 +496,17 @@ export class SyncEngine {
       for (;;) {
         const since = this.saved.seq;
         const page = await this.api.pull(since);
-        if (page.seq < since) {
-          // The server knows less history than this browser has seen: it was
-          // restored from an older copy, or set up afresh. Start again from
-          // its beginning, and offer it everything held here.
-          this.startOver();
+        const renewed = page.history !== undefined && this.saved.history !== undefined && page.history !== this.saved.history;
+        if (renewed || page.seq < since) {
+          // The server was restored from an older copy, or set up afresh: its
+          // history has a new name, or (a server too old to name it) knows
+          // less than this browser has seen. Start again from its beginning,
+          // and offer it everything held here, deletions included.
+          this.startOver(page.history);
           continue;
         }
+        // The first answer from a server that names its history: nothing to compare it with yet.
+        if (page.history !== undefined) this.saved.history = page.history;
         const now = Date.now();
         const progress = { ...this.saved.progress };
         const remote: ProgressRow[] = [];
@@ -561,10 +567,11 @@ export class SyncEngine {
   private restarted = false;
 
   /** Forgets how far the server's history had been read and queues every row held here to be offered again. */
-  private startOver() {
+  private startOver(history?: string) {
     const tables = this.saved as unknown as Tables;
     for (const [store, queue] of TABLES) tables[queue] = { ...tables[store], ...tables[queue] };
     this.saved.seq = 0;
+    if (history !== undefined) this.saved.history = history;
     this.restarted = true;
     this.commit();
   }
@@ -615,15 +622,17 @@ export class SyncEngine {
       this.socketRetry = 0;
     };
     socket.onmessage = (event) => {
-      let message: { type?: string; seq?: number; device_id?: string | null; library_version?: number };
+      let message: { type?: string; seq?: number; history?: string; device_id?: string | null; library_version?: number };
       try {
         message = JSON.parse(String(event.data));
       } catch {
         return;
       }
       if (message.type === "hello") {
-        // Ahead of this browser: something to fetch. Behind it: a restored server, which the pull deals with.
-        if ((message.seq ?? this.saved.seq) !== this.saved.seq) void this.pull();
+        // Ahead of this browser: something to fetch. Behind it, or a history
+        // of another name: a restored server, which the pull deals with.
+        const renewed = message.history !== undefined && this.saved.history !== undefined && message.history !== this.saved.history;
+        if (renewed || (message.seq ?? this.saved.seq) !== this.saved.seq) void this.pull();
         this.noteLibrary(message.library_version);
       } else if (message.type === "changes") {
         if (message.device_id !== this.deviceId) void this.pull();

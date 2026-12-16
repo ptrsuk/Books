@@ -17,6 +17,9 @@ import type { Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
 import { searchPdf } from "./search";
 
+/** PDF.js's worker, shared by every PDF opened in this page. */
+let pdfWorker: Worker | undefined;
+
 interface Props {
   work: Work;
   edition: Edition;
@@ -65,11 +68,14 @@ export function PdfReader({ work, edition, start, data }: Props) {
     let task: ReturnType<typeof import("pdfjs-dist").getDocument> | null = null;
     (async () => {
       try {
-        const lib = await import("pdfjs-dist");
-        lib.GlobalWorkerOptions.workerSrc = new URL(
-          "pdfjs-dist/build/pdf.worker.min.mjs",
-          import.meta.url,
-        ).toString();
+        // The "legacy" build carries its own stand-ins for the newest language features
+        // (Promise.try, Map.getOrInsert, Math.sumPrecise), which the plain build expects the
+        // browser to have: without them a PDF would not open in a Safari or Firefox a year or two old.
+        await import("./older");
+        const lib = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as typeof import("pdfjs-dist");
+        // One worker for the page's life, started from our own file so the stand-ins load there too.
+        pdfWorker ??= new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+        lib.GlobalWorkerOptions.workerPort = pdfWorker;
         const api = getApi();
         // The server answers range requests, so pages show before the whole
         // file has arrived.

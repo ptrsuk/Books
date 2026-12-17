@@ -92,6 +92,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [selected, setSelected] = useState<{ locator: LocatorJson; frame: Window } | null>(null);
   /** The highlight that was tapped. */
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeNow = useRef(activeId);
+  activeNow.current = activeId;
   const [noteId, setNoteId] = useState<string | null>(null);
   const active = annotations.find((annotation) => annotation.id === activeId);
   const noted = annotations.find((annotation) => annotation.id === noteId);
@@ -162,6 +164,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   readiumRef.current = readium;
 
   const waitingTurn = useRef<number | undefined>(undefined);
+  const shakingUntil = useRef(0);
   const turn = useCallback(
     (way: 1 | -1) => {
       const nav = navigator.current;
@@ -187,14 +190,19 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       // Only one turn waits at a time, so a key held down does not run on after it is let go.
       const go = (waits: number) => {
         if (navigator.current !== nav) return;
-        const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+        const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true || performance.now() < shakingUntil.current;
         if (busy && waits > 0) {
           window.clearTimeout(waitingTurn.current);
           waitingTurn.current = window.setTimeout(() => go(waits - 1), 25);
           return;
         }
-        if (way > 0) nav.goForward(false, () => {});
-        else nav.goBackward(false, () => {});
+        // At either end of the book Readium shakes the page for 150 ms and then puts it back
+        // where it was, which would undo a turn made meanwhile.
+        const answered = (moved: boolean) => {
+          if (!moved) shakingUntil.current = performance.now() + 200;
+        };
+        if (way > 0) nav.goForward(false, answered);
+        else nav.goBackward(false, answered);
       };
       window.clearTimeout(waitingTurn.current);
       go(40);
@@ -502,6 +510,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       onDecorationActivated: (event) => {
         window.clearTimeout(pendingTap.current);
         setSelected(null);
+        if (activeNow.current === event.decoration.id) {
+          // A second tap on the highlight whose bar is up puts the bar away and
+          // shows the reader's own: on a page that is all one highlight there
+          // is nowhere else to tap for them.
+          setActiveId(null);
+          setChrome(true);
+          return false;
+        }
         setActiveId(event.decoration.id);
         // Not reported as handled: Readium would then swallow the next tap
         // on the page, since the tap that chose this highlight came first.

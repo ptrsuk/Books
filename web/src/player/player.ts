@@ -8,6 +8,7 @@ import { listeningChanged } from "../stats";
 import { getSync } from "../sync";
 import { OfferGate, offerDetail } from "../sync/offers";
 import { showToast } from "../ui/toasts";
+import { createAnnotation } from "../reader/annotations";
 
 // One audiobook plays at a time, on one <audio> element that outlives the
 // player screen, so listening carries on while browsing the library.
@@ -54,7 +55,26 @@ export const playerPrefs = persistentStore("books.player", {
   back: 15,
   forward: 30,
   skipSilence: false,
+  /** Go back a few seconds when playing again after a pause. */
+  rewind: true,
 });
+
+/**
+ * How far to go back when playing again after resting this long: the last
+ * words before a pause are the ones lost, and the longer the pause, the more.
+ */
+export function rewindFor(restedMs: number): number {
+  if (restedMs >= 60 * 60_000) return 30_000;
+  if (restedMs >= 10 * 60_000) return 15_000;
+  if (restedMs >= 60_000) return 5_000;
+  return 0;
+}
+/** When the audiobook was last left: paused here, or its saved place written (on any device). */
+let restingSince: number | null = null;
+
+export function setRewind(on: boolean) {
+  playerPrefs.set((prefs) => ({ ...prefs, rewind: on }));
+}
 
 const state = new Store<PlayerState>(IDLE);
 export const usePlayer = () => useStore(state);
@@ -264,6 +284,7 @@ async function load(editionId: string, autoplay: boolean): Promise<void> {
     const durationMs = total || edition.duration_ms || 0;
     const sync = getSync();
     const positionMs = locatorPosition(sync.get(editionId), durationMs);
+    restingSince = positionMs > 0 ? (sync.get(editionId)?.updated_at ?? null) : null;
 
     patch({
       status: "ready",
@@ -283,7 +304,8 @@ async function load(editionId: string, autoplay: boolean): Promise<void> {
     stopRemote = sync.onRemote(editionId, onRemoteProgress);
   } catch (error) {
     if (token !== loadToken) return;
-    patch({ ...IDLE, status: "error", error: error instanceof Error ? error.message : "Could not load." });
+    const gone = (error as { status?: unknown } | null)?.status === 404;
+    patch({ ...IDLE, status: "error", error: gone ? "This audiobook is no longer in the library." : error instanceof Error ? error.message : "Could not load." });
   }
 }
 
@@ -334,6 +356,16 @@ function start() {
 
 export function play() {
   if (state.get().status !== "ready") return;
+  const rested = restingSince;
+  restingSince = null;
+  if (rested !== null && playerPrefs.get().rewind !== false) {
+    const back = rewindFor(Date.now() - rested);
+    const current = state.get();
+    // Not back past the start of the chapter: that would announce it again.
+    const floor = current.chapters[currentChapterIndex(current)]?.startMs ?? 0;
+    const target = Math.max(floor, current.positionMs - back);
+    if (back > 0 && target < current.positionMs) seek(target, { save: false });
+  }
   start();
 }
 
@@ -350,11 +382,29 @@ export function seek(positionMs: number, options: { save?: boolean } = {}) {
   const current = state.get();
   if (current.status !== "ready") return;
   const target = Math.min(Math.max(0, positionMs), Math.max(0, current.durationMs - 500));
+  // A place that was chosen is played from exactly.
+  restingSince = null;
   const at = locate(target);
   patch({ positionMs: target });
   setTrack(at.track, at.offsetMs, current.playing);
   if (options.save !== false) save(true);
   updatePositionState();
+}
+
+/** Marks this moment, to come back to. Null when nothing is loaded. */
+export function bookmarkHere(): { id: string; positionMs: number } | null {
+  const current = state.get();
+  if (current.status !== "ready" || !current.edition) return null;
+  const at = locate(current.positionMs);
+  const locator: AudioLocator & { title?: string } = {
+    type: "audio",
+    position_ms: Math.round(current.positionMs),
+    track: at.track,
+    track_position_ms: Math.round(at.offsetMs),
+  };
+  const chapter = current.chapters[currentChapterIndex(current)]?.title;
+  if (chapter) locator.title = chapter;
+  return { id: createAnnotation({ edition_id: current.edition.id, kind: "bookmark", locator: { ...locator } }), positionMs: current.positionMs };
 }
 
 export const skip = (seconds: number) => seek(state.get().positionMs + seconds * 1000);
@@ -493,6 +543,7 @@ audio.addEventListener("pause", () => {
   // Moving to the next file pauses for a moment; that is not the user pausing.
   if (audio.ended) return;
   patch({ playing: false, buffering: false });
+  restingSince = Date.now();
   listeningChanged(null);
   save(true);
   void getSync().push();

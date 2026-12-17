@@ -24,7 +24,8 @@ const LISTENING: Keys = [
   ["Space", "Play or pause"],
   ["←  →", "Skip back or forward"],
   ["[  ]", "Previous or next chapter"],
-  ["C", "Chapters"],
+  ["C", "Chapters and bookmarks"],
+  ["B", "Bookmark this moment"],
   ["Esc", "Close what is open"],
 ];
 

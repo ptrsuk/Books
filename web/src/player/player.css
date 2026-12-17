@@ -437,3 +437,28 @@ input[type="range"]::-moz-range-thumb {
     height: 46px;
   }
 }
+
+/* Bookmarked moments, above the chapters. */
+.panel-heading {
+  font: 650 13px/1 var(--font);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+  margin: 14px 4px 6px;
+}
+.bookmark-list {
+  overflow: visible;
+}
+.bookmark-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bookmark-list li > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.bookmark-list li > .icon-button {
+  width: auto;
+  flex: none;
+}

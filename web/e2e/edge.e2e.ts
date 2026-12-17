@@ -123,7 +123,8 @@ test("a book in vertical lines moves a screen at a time through a chapter", asyn
   // On through the chapter to its end, and only then into the next one.
   let turns = 1;
   while ((await foot(page).innerText()).includes("第一章")) {
-    expect(turns, "the first chapter should end within a dozen screens").toBeLessThan(12);
+    // Each turn moves more than half a screen, so the chapter ends within twice its length in screens.
+    expect(turns, "the first chapter should end within twice its length in screens").toBeLessThan(Math.ceil((2 * strip.length) / strip.view) + 3);
     const before = await moved(page);
     await page.keyboard.press("PageDown");
     turns += 1;
@@ -146,7 +147,8 @@ test("a book in vertical lines moves a screen at a time through a chapter", asyn
   await expect.poll(() => moved(page)).toBeGreaterThan(once);
 
   // A mouse wheel turns downwards; here that carries the page sideways.
-  if (!test.info().project.name.startsWith("phone")) {
+  // (There is no mouse wheel on a phone or tablet.)
+  if (!test.info().project.use.hasTouch) {
     const before = await moved(page);
     const view = page.viewportSize()!;
     await page.mouse.move(view.width / 2, view.height / 2);

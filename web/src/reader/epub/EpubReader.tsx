@@ -39,6 +39,8 @@ import { directionOf, stripStep } from "./direction";
 import { lastCaretOnScreen } from "./caret";
 import { pageShown, steadyFrames } from "./frames";
 import { fractionFor, progressionFor } from "./place";
+import { pagesAway } from "./reveal";
+import { fitTables } from "./repair";
 import { searchBook, type Hit } from "./search";
 
 interface Props {
@@ -164,6 +166,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   readiumRef.current = readium;
 
   const waitingTurn = useRef<number | undefined>(undefined);
+  const settling = useRef<number | undefined>(undefined);
   const shakingUntil = useRef(0);
   const turn = useCallback(
     (way: 1 | -1) => {
@@ -333,6 +336,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       frameLoaded: (frame) => {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         tidyHeadings(frame.document);
+        if (!fixedLayout) {
+          // Now, and again once Readium has set its columns and the fonts have arrived.
+          fitTables(frame);
+          window.setTimeout(() => !frame.closed && fitTables(frame), 400);
+          frame.addEventListener("resize", () => fitTables(frame));
+        }
         frame.addEventListener("keydown", onKey);
         if (direction.vertical) {
           // A mouse wheel turns up and down; a vertical book runs sideways.
@@ -623,6 +632,38 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     }
     nav.go(target, false, () => {});
   };
+  /**
+   * After a move to words found by searching: once the chapter is on show, looks for
+   * the words themselves and turns to their page if the move stopped short of it.
+   */
+  const settleOn = (target: Locator, before: string, match: string) => {
+    const nav = navigator.current;
+    if (!nav || fixedLayout) return;
+    window.clearTimeout(settling.current);
+    const look = (tries: number, steady: number) => {
+      if (navigator.current !== nav || tries <= 0) return;
+      const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+      const there = !busy && splitFragment(nav.currentLocator?.href ?? "")[0] === splitFragment(target.href)[0];
+      // Twice in a row: the chapter's frame is on show a moment before it has been scrolled to its place.
+      if (!there || steady < 1) {
+        settling.current = window.setTimeout(() => look(tries - 1, there ? steady + 1 : 0), 150);
+        return;
+      }
+      const frame = frameOnScreen();
+      const chapter = chapterOnScreen();
+      if (!frame || !chapter?.paged || direction.vertical) return;
+      const away = pagesAway(frame, before, match);
+      const scrollable = chapter.total - chapter.view;
+      if (!away || !(scrollable > 0)) return;
+      const wanted = Math.min(scrollable, Math.max(0, Math.abs(frame.scrollX) + away * chapter.view));
+      const corrected = Locator.deserialize({
+        ...target.serialize(),
+        locations: { ...target.serialize().locations, progression: Math.max(1e-6, wanted / scrollable) },
+      });
+      if (corrected) goTo(corrected);
+    };
+    settling.current = window.setTimeout(() => look(40, 0), 150);
+  };
   const goToAnnotation = (annotation: Annotation) => {
     const target = Locator.deserialize(annotation.locator);
     if (target) goTo(target);
@@ -774,7 +815,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           onClose={() => setPanel(null)}
           onPick={(hit) => {
             const target = Locator.deserialize(hit.locator);
-            if (target) goTo(target);
+            if (target) {
+              goTo(target);
+              settleOn(target, hit.before, hit.match);
+            }
             setShownHit(hit);
             setPanel(null);
             setChrome(false);

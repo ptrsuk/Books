@@ -15,8 +15,7 @@ export const REPAIR_CSS = [
   // Nothing is wider than the column it sits in (taller, in a vertical book).
   `${BLOCKS}{max-inline-size:100%!important;box-sizing:border-box!important}`,
   "pre{white-space:pre-wrap!important;overflow-wrap:anywhere!important}",
-  // Safari does not hold a table to max-inline-size, only to the older max-width.
-  "table{overflow-wrap:anywhere;max-width:100%!important}",
+  "table{overflow-wrap:anywhere}",
 ].join("\n");
 
 /** Adds the repairs to a chapter, last in its head so they follow the book's own styles. */
@@ -35,4 +34,26 @@ export function addRepairs(doc: Document): void {
   style.setAttribute("data-books-repair", "");
   style.textContent = REPAIR_CSS;
   head.append(style);
+}
+
+/**
+ * Safari lets a table given a width in pixels stay wider than its column, whatever
+ * the rules above say. Once a chapter is laid out, a table that still runs past the
+ * column is told to be as wide as the column instead; one whose cells cannot be
+ * squeezed that far scrolls sideways inside it, so no text is cut off.
+ */
+export function fitTables(frame: Window): void {
+  const doc = frame.document;
+  const root = doc.documentElement;
+  if (!root || frame.getComputedStyle(root).writingMode.startsWith("vertical")) return;
+  const column = parseFloat(frame.getComputedStyle(root).columnWidth) || frame.innerWidth;
+  if (!(column > 0)) return;
+  for (const table of doc.querySelectorAll<HTMLElement>("table")) {
+    if (table.getBoundingClientRect().width <= column + 1) continue;
+    table.style.setProperty("width", "100%", "important");
+    table.style.setProperty("min-width", "0", "important");
+    if (table.getBoundingClientRect().width <= column + 1) continue;
+    table.style.setProperty("display", "block", "important");
+    table.style.setProperty("overflow-x", "auto", "important");
+  }
 }

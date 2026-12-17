@@ -183,29 +183,33 @@ test("a chapter as long as a novel opens, turns and can be searched to its last 
   const hits = page.locator(".search-panel .mark");
   await expect(hits).toHaveCount(1, { timeout: 30_000 });
   await hits.first().click();
-  // What the page measures, for the log, should the words not come into view.
-  for (const wait of [1500, 4000]) {
-    await page.waitForTimeout(wait);
-    const seen = await Promise.all(
-      (await shown(page)).map((frame) =>
-        frame.evaluate(() => {
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let box: DOMRect | null = null;
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            const at = (node as Text).data.indexOf("very last line");
-            if (at < 0) continue;
-            const range = document.createRange();
-            range.setStart(node, at);
-            range.setEnd(node, at + 14);
-            box = range.getBoundingClientRect();
-          }
-          return { scrollX: window.scrollX, view: window.innerWidth, length: document.scrollingElement!.scrollWidth, left: box?.left, top: box?.top };
-        }),
-      ),
-    );
-    console.log(`long chapter, ${wait} ms after picking the result:`, JSON.stringify(seen), await foot(page).innerText());
-  }
-  await expectInBook(page, "The very last line of the enormous chapter.");
+  // Measured inside the chapter itself: asking from outside for a place in three megabytes
+  // of text takes Safari longer than the helper used elsewhere allows.
+  await expect
+    .poll(
+      async () => {
+        const seen = await Promise.all(
+          (await shown(page)).map((frame) =>
+            frame.evaluate(() => {
+              const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+              for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                const at = (node as Text).data.indexOf("The very last line");
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(node, at);
+                range.setEnd(node, at + 18);
+                const box = range.getBoundingClientRect();
+                return box.left >= 0 && box.left < window.innerWidth && box.top >= 0 && box.top < window.innerHeight;
+              }
+              return false;
+            }),
+          ),
+        );
+        return seen.includes(true);
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
   await page.keyboard.press("Escape");
 
   // The last page of the chapter really is the last: the next turn leaves it.

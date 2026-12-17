@@ -1477,7 +1477,10 @@ pub fn routes() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(MAX_COVER_BYTES)),
         )
         .route("/works/{id}/lookup", axum::routing::post(look_up_work))
-        .route("/editions/{id}", get(get_edition))
+        .route(
+            "/editions/{id}",
+            get(get_edition).delete(crate::upload::remove_edition),
+        )
         .route("/editions/{id}/cover", get(edition_cover))
         .route("/editions/{id}/file", get(edition_file))
         .route("/editions/{id}/tracks/{index}", get(edition_track))

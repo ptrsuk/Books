@@ -482,7 +482,17 @@ async fn the_library_stays_whole_however_it_is_tidied() {
         assert_eq!(library.broken().await, None, "before any step");
         let mut done: Vec<String> = Vec::new();
         for step in 0..steps {
-            let (what, status) = library.step(&mut rng).await;
+            // Now and then a full scan is under way while the step is made.
+            let (what, status) = if rng.below(4) == 0 {
+                let (step, scanned) = tokio::join!(
+                    library.step(&mut rng),
+                    books_server::scanner::scan(&library.server.state, true)
+                );
+                scanned.unwrap();
+                (format!("{} (during a scan)", step.0), step.1)
+            } else {
+                library.step(&mut rng).await
+            };
             done.push(what);
             let wrong = if status.is_server_error() {
                 Some(format!("the server answered {status}"))

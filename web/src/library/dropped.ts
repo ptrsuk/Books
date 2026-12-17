@@ -7,11 +7,19 @@ import type { Picked } from "./import";
 export async function droppedFiles(transfer: DataTransfer): Promise<Picked<File>[]> {
   type Entry = { isFile: boolean; isDirectory: boolean; fullPath: string; file(ok: (file: File) => void, no: (error: unknown) => void): void; createReader(): { readEntries(ok: (entries: Entry[]) => void, no: (error: unknown) => void): void } };
   const entries: Entry[] = [];
+  // The plain list of files is taken at once as well: it is what there is when a browser
+  // gives no entries, or gives entries it then will not read.
+  const loose = new Map<string, File>();
+  for (const file of transfer.files) loose.set(file.name, file);
   for (const item of transfer.items) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file && !loose.has(file.name)) loose.set(file.name, file);
     const entry = (item as unknown as { webkitGetAsEntry?: () => unknown }).webkitGetAsEntry?.();
     if (entry) entries.push(entry as Entry);
   }
-  if (entries.length === 0) return [...transfer.files].map((file) => ({ file, name: file.name }));
+  const plain = (): Picked<File>[] => [...loose.values()].map((file) => ({ file, name: file.name }));
+  if (entries.length === 0) return plain();
   const found: Picked<File>[] = [];
   const walk = async (entry: Entry): Promise<void> => {
     if (entry.isFile) {
@@ -27,6 +35,10 @@ export async function droppedFiles(transfer: DataTransfer): Promise<Picked<File>
       }
     }
   };
-  for (const entry of entries) await walk(entry);
-  return found;
+  try {
+    for (const entry of entries) await walk(entry);
+  } catch {
+    return plain();
+  }
+  return found.length > 0 ? found : plain();
 }

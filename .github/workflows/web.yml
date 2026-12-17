@@ -37,9 +37,21 @@ jobs:
         run: npx vite build
 
   browsers:
-    name: Browsers
+    # One job for each browser and size: together they take over an hour, which
+    # is longer than one job may run, and side by side they take about a quarter of one.
+    name: Browsers (${{ matrix.project }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: chromium, browser: chromium }
+          - { project: firefox, browser: firefox }
+          - { project: webkit, browser: webkit }
+          - { project: phone-chromium, browser: chromium }
+          - { project: phone-webkit, browser: webkit }
+          - { project: tablet-webkit, browser: webkit }
     env:
       CARGO_TERM_COLOR: always
       # Keep in step with PDFIUM_VERSION in server.yml and server/Dockerfile.
@@ -72,7 +84,7 @@ jobs:
         working-directory: web
         run: |
           npm ci
-          npx playwright install --with-deps chromium firefox webkit
+          npx playwright install --with-deps ${{ matrix.browser }}
           sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio
       # Firefox will not play audio at all on a machine with no sound output.
       - name: Start a silent sound output
@@ -82,11 +94,11 @@ jobs:
         run: npx vite build
       - name: Browser tests
         working-directory: web
-        run: npm run e2e
+        run: npm run e2e -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: browser-test-report
+          name: browser-test-report-${{ matrix.project }}
           path: |
             web/playwright-report
             web/test-results

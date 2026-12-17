@@ -122,8 +122,11 @@ test("a highlight can run over the page, changes colour, and comes back when its
   await expect(marks).toHaveCount(1);
   await expect(toast).toHaveCount(0);
 
+  // The test ends here, so it waits for the server to hear of the deletion: the next test starts in a fresh browser.
+  const told = page.waitForResponse((answer) => answer.url().includes("/api/sync/push") && answer.ok());
   await marks.first().getByRole("button", { name: "Delete highlight" }).click();
   await expect(marks).toHaveCount(0);
+  await told;
 });
 
 test("finds a phrase in the book and goes to it", async ({ page }) => {

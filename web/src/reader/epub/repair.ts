@@ -15,7 +15,8 @@ export const REPAIR_CSS = [
   // Nothing is wider than the column it sits in (taller, in a vertical book).
   `${BLOCKS}{max-inline-size:100%!important;box-sizing:border-box!important}`,
   "pre{white-space:pre-wrap!important;overflow-wrap:anywhere!important}",
-  "table{overflow-wrap:anywhere}",
+  // Safari does not hold a table to max-inline-size, only to the older max-width.
+  "table{overflow-wrap:anywhere;max-width:100%!important}",
 ].join("\n");
 
 /** Adds the repairs to a chapter, last in its head so they follow the book's own styles. */

@@ -592,7 +592,8 @@ audio.addEventListener("error", () => {
         audio.playbackRate = playerPrefs.get().rate;
         audio.load();
         if (playing) start();
-      });
+      })
+      .catch(() => {});
     return;
   }
   patch({

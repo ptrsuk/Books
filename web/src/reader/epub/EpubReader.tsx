@@ -678,8 +678,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           if (event.target !== event.currentTarget) return;
           const box = event.currentTarget.getBoundingClientRect();
           const x = (event.clientX - box.left) / box.width;
-          if (x < 0.25) turn(-1);
-          else if (x > 0.75) turn(1);
+          // By side, as on the page itself: in a right-to-left book the left margin goes on.
+          if (x < 0.25) turnToward("left");
+          else if (x > 0.75) turnToward("right");
           else setChrome((shown) => !shown);
         }}
       >

@@ -15,6 +15,15 @@ export function steadyFrames(container: HTMLElement): () => void {
       if (!inside || inside === window) return;
       inside.requestAnimationFrame = (callback) => window.requestAnimationFrame(callback);
       inside.cancelAnimationFrame = (handle) => window.cancelAnimationFrame(handle);
+      // Firefox answers null when asked for the styles of a frame it is not drawing, and Readium,
+      // measuring a chapter it has just hidden, then throws. An empty answer does no harm there.
+      const marked = inside as Window & { booksSteady?: boolean };
+      if (!marked.booksSteady) {
+        marked.booksSteady = true;
+        const styles = inside.getComputedStyle.bind(inside);
+        const none = document.createElement("div").style;
+        inside.getComputedStyle = (element, pseudo) => (styles(element, pseudo) as CSSStyleDeclaration | null) ?? none;
+      }
     } catch {
       // A frame that is going away; there is nothing to keep steady.
     }

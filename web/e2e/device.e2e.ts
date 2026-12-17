@@ -80,7 +80,7 @@ test.describe("with the browser's answers changed", () => {
     await expect(sheet.getByRole("button", { name: /^Download to this device/ })).toBeVisible();
 
     await page.goto("/#/settings");
-    await expect(page.getByRole("region", { name: "Downloads" }).getByRole("note")).toContainText("may clear downloads");
+    await expect(page.getByRole("region", { name: "Downloads" }).getByRole("note")).toContainText(/may clear downloads|clears downloads after a week/);
   });
 
   test("a download whose connection drops is tidied away and can be tried again", async ({ page }) => {

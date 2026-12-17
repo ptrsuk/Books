@@ -66,6 +66,7 @@ test("playing again after a long pause starts a few seconds earlier", async ({ p
   const at = async () => Number(await whole.inputValue());
   // Well into the chapter, so there is room to go back.
   await page.getByRole("button", { name: /^Forward \d+ seconds$/ }).click();
+  await expect.poll(at).toBeGreaterThan(20_000);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   const started = await at();

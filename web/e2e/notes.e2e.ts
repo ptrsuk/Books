@@ -100,6 +100,18 @@ test("highlights and notes from every book are listed, filtered, and open the bo
     await expect(river$.locator(".notes-mark")).toHaveCount(2);
     await page.getByRole("button", { name: "Show everything" }).click();
 
+    // With marks to show, the filters still fit the narrowest phone (the 320-point walk only sees this screen empty).
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 320, height: 568 });
+    const off = await page.evaluate(() =>
+      [...document.querySelectorAll(".notes-filters button, .notes-filters select, .notes-filters input")]
+        .map((control) => ({ name: control.textContent, box: control.getBoundingClientRect() }))
+        .filter(({ box }) => box.width > 0 && (box.left < -0.5 || box.right > window.innerWidth + 0.5))
+        .map(({ name, box }) => `${name} (${Math.round(box.left)} to ${Math.round(box.right)})`),
+    );
+    expect(off, "filters off the edge at 320 points").toEqual([]);
+    await page.setViewportSize(size);
+
     // By words, in the note as well as the quote.
     await page.getByRole("searchbox", { name: "Search highlights and notes" }).fill("herons");
     await expect(page.locator(".notes-mark")).toHaveCount(1);

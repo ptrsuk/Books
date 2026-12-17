@@ -13,6 +13,13 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
+/* Four names in a row: on the narrowest phones they fit only when drawn a little tighter. */
+@media (max-width: 380px) {
+  .notes .segmented button {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+}
 .notes-narrow {
   display: flex;
   align-items: center;

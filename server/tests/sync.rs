@@ -672,7 +672,7 @@ async fn after_a_restore_a_device_can_offer_everything_it_holds() {
     let session = |id: &str, at: i64| {
         json!({
             "id": id, "edition_id": f.epub, "kind": "read", "started_at": at,
-            "duration_ms": 60_000, "day": "2026-12-15", "updated_at": at,
+            "duration_ms": 60_000, "day": books_server::stamp(at, false), "updated_at": at,
         })
     };
     let first_session = "44444444-0b7d-4c1a-9a51-2f0d6f0c9b11";

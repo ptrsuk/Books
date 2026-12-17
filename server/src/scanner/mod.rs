@@ -619,6 +619,10 @@ async fn apply(
         Some((work_id,)) => work_id,
         None => find_or_create_work(&mut tx, &p, &edition_id, now).await?,
     };
+    let before: Option<(String,)> = sqlx::query_as("SELECT work_id FROM edition WHERE id = ?")
+        .bind(&edition_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     let narrators = serde_json::to_string(&p.meta.narrators).unwrap_or_else(|_| "[]".into());
     sqlx::query(
         "INSERT INTO edition (id, work_id, kind, path, file_hash, size, mtime, mime, duration_ms,
@@ -658,6 +662,18 @@ async fn apply(
     .bind(p.meta.pages)
     .execute(&mut *tx)
     .await?;
+    // A file whose details changed can belong to another work now. If it
+    // was the old work's only book, what people filed under that work
+    // (shelves, ratings, collections) follows the book.
+    if let Some((before,)) = before.filter(|(before,)| *before != work_id) {
+        let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM edition WHERE work_id = ?")
+            .bind(&before)
+            .fetch_one(&mut *tx)
+            .await?;
+        if left == 0 {
+            absorb(&mut tx, &work_id, &before, now, false).await?;
+        }
+    }
     // The picture may have changed with the file, so apps should ask again;
     // not when someone chose the work's cover, which no file changes.
     sqlx::query(

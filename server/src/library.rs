@@ -1183,6 +1183,18 @@ async fn move_edition(
         .bind(&id)
         .execute(&mut *tx)
         .await?;
+    // If that was the old work's only book, the work goes; what people
+    // filed under it (shelves, ratings, collections) goes with the book
+    // rather than being lost.
+    if old_work_id != target {
+        let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM edition WHERE work_id = ?")
+            .bind(&old_work_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if left == 0 {
+            crate::scanner::absorb(&mut tx, &target, &old_work_id, now, true).await?;
+        }
+    }
     tx.commit().await?;
     crate::scanner::tidy(&state).await?;
     library_changed(&state).await?;

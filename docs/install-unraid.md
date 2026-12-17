@@ -171,9 +171,9 @@ stopped until the next pair. More: [alignment.md](alignment.md).
   template (`99` and `100`, Unraid's `nobody` and `users`), with the same
   permissions as the library folder itself, so they can be read and tidied
   over the network like everything else in the share.
-- **A book is in the share but not in the library**: the container's log
-  (Docker page, container icon, **Logs**) names every file and folder the
-  server was not allowed to open. Unraid's **Tools**, **New Permissions**
+- **A book is in the share but not in the library**: files the server was
+  not allowed to open are listed in the web reader's **Settings**, under the library scan, and the container's log (Docker page, container icon,
+  **Logs**) names folders it could not look inside. Unraid's **Tools**, **New Permissions**
   on the share puts that right.
 - **Restoring a backup**: stop the container on the **Docker** page, then
   in the terminal (with the file you want, and your own paths if you changed

@@ -321,7 +321,7 @@ struct Prepared {
 }
 
 /// Blocking: read one candidate's metadata and fingerprint.
-fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prepared> {
+fn prepare(mut candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prepared> {
     let meta = match candidate.kind {
         Kind::Epub => extract::extract_epub(&candidate.path),
         Kind::Pdf => extract::extract_pdf(&candidate.path, pdfium.as_deref()),
@@ -365,8 +365,27 @@ fn prepare(candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prep
         people.dedup();
     }
     let hash = match candidate.kind {
-        Kind::Audio => extract::quick_hash_many(&candidate.tracks)?,
-        _ => extract::quick_hash(&candidate.path)?,
+        Kind::Audio => extract::quick_hash_many(&candidate.tracks),
+        _ => extract::quick_hash(&candidate.path),
+    };
+    let hash = match hash {
+        Ok(hash) => hash,
+        // A file that is there but may not be opened (another owner, no
+        // permission for the server's user) is listed as a problem, where
+        // an administrator will see it, rather than only in the log.
+        Err(e) if candidate.path.exists() => {
+            tracing::warn!("{e:#}");
+            problem = Some("unreadable");
+            // No modification time matches this, so every scan tries the
+            // file again and takes it up once it can be read.
+            candidate.mtime = -1;
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            hasher.update(b"unreadable\0");
+            hasher.update(candidate.path.to_string_lossy().as_bytes());
+            hex::encode(hasher.finalize())
+        }
+        Err(e) => return Err(e),
     };
     let (path_title, path_author) =
         naming::from_path(&candidate.root, &candidate.path, candidate.is_folder);

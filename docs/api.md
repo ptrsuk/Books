@@ -217,7 +217,8 @@ answers stays the same. If it changes between pages, start again.
 - Edition ids are stable across moves and renames of the files.
 - `pages` is the number of pages of a PDF, `null` for other kinds.
 - `problem` is `null` for a usable book. `"unreadable"`: the file is empty,
-  cut short or not what its name says (also an audiobook none of whose files
+  cut short, not what its name says, or the server is not allowed to open
+  it (also an audiobook none of whose files
   can be read; its `duration_ms` is then `null` or 0 and it may have no
   tracks). `"damaged"`: some tracks of an audiobook cannot be read. Show
   such an edition as unavailable instead of offering to open or download

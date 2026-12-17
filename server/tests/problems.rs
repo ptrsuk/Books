@@ -134,3 +134,57 @@ async fn unusable_files_are_listed_and_marked() {
     let list = server.get("/api/library/problems", &token).await.json();
     assert_eq!(list["problems"].as_array().unwrap().len(), 7);
 }
+
+/// A file the server's user may not open is still a book someone put in the
+/// library: it is listed, marked, and taken up once it can be read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_the_server_may_not_open_is_a_listed_problem() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = TestServer::new().await;
+    let admin = server.setup_admin().await;
+    let book = server
+        .library()
+        .join("Ann Author/Locked Away/Locked Away.epub");
+    write_epub(&book, "A Title Nobody Can Read", "Ann Author");
+    fs::set_permissions(&book, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&book).is_ok() {
+        // The administrator of the machine can open anything, so there is
+        // nothing to see when the tests run as that user.
+        eprintln!("skipped: running as a user that permissions do not stop");
+        return;
+    }
+
+    let summary = server.scan().await;
+    assert_eq!((summary.added, summary.errors), (1, 0), "{summary:?}");
+    let found = problems_by_title(&server, &admin).await;
+    assert_eq!(
+        found,
+        [(
+            "Locked Away".to_string(),
+            "epub".to_string(),
+            Value::from("unreadable")
+        )]
+    );
+    let listed = server.get("/api/library/problems", &admin).await.json();
+    assert_eq!(listed["problems"][0]["problem"], "unreadable");
+    assert!(listed["problems"][0]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("Locked Away.epub"));
+    let id = listed["problems"][0]["edition_id"].clone();
+
+    // Scanning again neither doubles it nor gives up on it.
+    let again = server.scan().await;
+    assert_eq!((again.added, again.errors), (0, 0), "{again:?}");
+
+    // Permissions are put right: the same book, now readable.
+    fs::set_permissions(&book, fs::Permissions::from_mode(0o644)).unwrap();
+    server.scan().await;
+    let listed = server.get("/api/library/problems", &admin).await.json();
+    assert_eq!(listed["problems"], serde_json::json!([]));
+    let works = server.get("/api/works", &admin).await.json();
+    assert_eq!(works["works"].as_array().unwrap().len(), 1, "{works}");
+    assert_eq!(works["works"][0]["title"], "A Title Nobody Can Read");
+    assert_eq!(works["works"][0]["editions"][0]["id"], id);
+}

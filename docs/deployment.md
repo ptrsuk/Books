@@ -340,9 +340,12 @@ open); the other figures do not depend on file size.
   its reading positions and notes; delete that folder yourself when you
   are sure. With `UPLOADS_ENABLED=false` the apps can neither add nor
   remove.
-- **Files the server may not read.** A file or folder that the server's
-  user (`PUID`/`PGID` in Docker) cannot open is named in the log at each
-  scan and left out of the library.
+- **Files the server may not read.** A file that the server's user
+  (`PUID`/`PGID` in Docker) cannot open is listed among the library's
+  problems (Settings in the web reader, or the admin page) under its file
+  name, and is taken up properly by the first scan after its permissions
+  are put right. A folder it cannot open is named in the log at each scan;
+  what is inside cannot be listed.
 
 ## Backups
 

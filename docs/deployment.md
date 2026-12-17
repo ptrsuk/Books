@@ -38,7 +38,7 @@ All settings are environment variables and all are optional.
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | off | Single sign-on through an OpenID Connect provider (see below). |
 | `SCAN_INTERVAL_HOURS` | `24` | Hours between full scans. `0` turns periodic scans off. |
 | `WATCH_LIBRARY` | `true` | Rescan shortly after files change. Network shares often do not report changes; the periodic scan covers those. |
-| `UPLOADS_ENABLED` | `true` | Let administrators add books through the apps, the API and the admin page. Files go into the first library folder, which must be writable by the user the server runs as (`PUID`/`PGID`); when it is mounted read-only an upload is refused with a message that says so, and nothing else is affected. |
+| `UPLOADS_ENABLED` | `true` | Let administrators add books through the apps, the API and the admin page, and remove them (removed files are moved aside, not deleted). Files go into the first library folder, which must be writable by the user the server runs as (`PUID`/`PGID`); when it is mounted read-only an upload is refused with a message that says so, and nothing else is affected. |
 | `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
 | `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |
@@ -334,6 +334,12 @@ open); the other figures do not depend on file size.
   it once it is a day old. What an upload creates gets the permissions of
   the library folder (files without the execute bits), whatever the
   server's own files in `/config` have.
+- **Removing a book in the apps** never deletes it: an administrator's
+  "remove from library" moves the file to `.removed/<date-time>/` at the
+  top of the library folder it was in. Move it back and it returns with
+  its reading positions and notes; delete that folder yourself when you
+  are sure. With `UPLOADS_ENABLED=false` the apps can neither add nor
+  remove.
 - **Files the server may not read.** A file or folder that the server's
   user (`PUID`/`PGID` in Docker) cannot open is named in the log at each
   scan and left out of the library.

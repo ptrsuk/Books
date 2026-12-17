@@ -507,6 +507,29 @@ scan starts shortly after.
 - `413` (`too_large`) if the file is bigger than the server's `UPLOAD_MAX_MB`
   (8 GB unless changed).
 
+### `DELETE /api/editions/{id}`
+
+Take a book out of the library (administrators). Offer it wherever
+`/api/info` says `"uploads": true`; with `UPLOADS_ENABLED=false`, or a
+library folder the server cannot write to, the answer is `403` with a
+message that says which.
+
+Nothing is deleted. The file moves to `.removed/<date-time>/` inside its
+library folder, under the path it had, where scans pass it by. For an
+audiobook in several files only those files move; an ebook, cover or
+metadata file in the same folder stays. `200`:
+
+```json
+{ "moved_to": ".removed/2026-12-17-123456", "files": 1 }
+```
+
+The edition leaves `/api/works` at once (`library_version` changes); a work
+with no other edition goes with it. Reading positions, notes, shelves and
+collections are kept on the server, and the book returns with all of them,
+under the same ids, when someone moves the file back and a scan runs. Apps
+should say so when asking for confirmation ("moved to the server's removed
+folder, not deleted"), and need do nothing with their own rows.
+
 ### `GET /api/library/scan`, `POST /api/library/scan`
 `GET`: `{"running", "last_started_at", "last_finished_at", "last_error",
 "last_summary"}`. `POST` (administrators): start a scan now, `202`. Add

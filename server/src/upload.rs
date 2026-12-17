@@ -117,13 +117,26 @@ fn too_large(limit: u64) -> ApiError {
 #[cfg(unix)]
 fn share_like_the_library(root: &Path, folders: &[PathBuf], file: &Path) {
     use std::os::unix::fs::PermissionsExt;
+    share_folders_like_the_library(root, folders);
+    let Ok(meta) = std::fs::metadata(root) else {
+        return;
+    };
+    let mode = meta.permissions().mode() & 0o666;
+    if let Err(e) = std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)) {
+        tracing::warn!("permissions of {}: {e}", file.display());
+    }
+}
+
+/// The folder half of [`share_like_the_library`].
+#[cfg(unix)]
+fn share_folders_like_the_library(root: &Path, folders: &[PathBuf]) {
+    use std::os::unix::fs::PermissionsExt;
     let Ok(meta) = std::fs::metadata(root) else {
         return;
     };
     // The set-group-id bit comes along, so that a share which hands its
     // group to everything inside it keeps doing so below the new folders.
     let folder_mode = meta.permissions().mode() & 0o2777;
-    let mode = folder_mode & 0o777;
     for folder in folders {
         if let Err(e) =
             std::fs::set_permissions(folder, std::fs::Permissions::from_mode(folder_mode))
@@ -131,13 +144,13 @@ fn share_like_the_library(root: &Path, folders: &[PathBuf], file: &Path) {
             tracing::warn!("permissions of {}: {e}", folder.display());
         }
     }
-    if let Err(e) = std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode & 0o666)) {
-        tracing::warn!("permissions of {}: {e}", file.display());
-    }
 }
 
 #[cfg(not(unix))]
 fn share_like_the_library(_root: &Path, _folders: &[PathBuf], _file: &Path) {}
+
+#[cfg(not(unix))]
+fn share_folders_like_the_library(_root: &Path, _folders: &[PathBuf]) {}
 
 /// The name an upload is written under until it is complete.
 pub const PARTIAL_PREFIX: &str = ".upload-";
@@ -262,6 +275,127 @@ async fn upload(
             size,
         }),
     ))
+}
+
+/// Where removed books are kept, inside the library folder they came from.
+/// The name is hidden, so scans pass it by.
+pub const REMOVED_DIR: &str = ".removed";
+
+#[derive(Serialize)]
+pub(crate) struct RemovedOut {
+    /// Where the files are now, relative to the library folder.
+    moved_to: String,
+    files: usize,
+}
+
+/// Take a book out of the library (administrators). Nothing is deleted: its
+/// file moves to `.removed/<date and time>/` in the same library folder,
+/// under the same path, where scans no longer see it. Reading positions and
+/// notes are kept, and come back with the book if the file is put back.
+pub(crate) async fn remove_edition(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult<Json<RemovedOut>> {
+    let (path,): (String,) = sqlx::query_as("SELECT path FROM edition WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if !state.config.uploads_enabled {
+        return Err(ApiError::Forbidden(
+            "changing the library is turned off on this server (UPLOADS_ENABLED=false)".into(),
+        ));
+    }
+    let path = PathBuf::from(path);
+    let root = state
+        .config
+        .library_dirs
+        .iter()
+        .find(|root| path.starts_with(root) && path != **root)
+        .ok_or_else(|| {
+            ApiError::Conflict("this book's file is not inside a library folder".into())
+        })?
+        .clone();
+    // A book in several files is those files, not everything in its folder:
+    // an ebook or another book's files may share it.
+    let tracks: Vec<(String,)> =
+        sqlx::query_as("SELECT path FROM audio_track WHERE edition_id = ? ORDER BY idx")
+            .bind(&id)
+            .fetch_all(&state.db)
+            .await?;
+    let files: Vec<PathBuf> = if path.is_dir() {
+        tracks
+            .into_iter()
+            .map(|(track,)| PathBuf::from(track))
+            .filter(|track| track.starts_with(&path))
+            .collect()
+    } else {
+        vec![path.clone()]
+    };
+    let now = crate::now_ms();
+    let kept = PathBuf::from(REMOVED_DIR).join(crate::stamp(now, true));
+    let moved_root = root.clone();
+    let moved_kept = kept.clone();
+    let moved = tokio::task::spawn_blocking(move || move_aside(&moved_root, &moved_kept, &files))
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))??;
+
+    sqlx::query("UPDATE edition SET missing_since = ?, updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(now)
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+    crate::scanner::tidy(&state).await?;
+    let version = crate::db::bump_library_version(&state.db).await?;
+    let _ = state.events.send(crate::Event::Library { version });
+    tracing::info!(
+        "removed from the library: {} ({moved} files, kept in {})",
+        path.display(),
+        root.join(&kept).display()
+    );
+    Ok(Json(RemovedOut {
+        moved_to: kept.to_string_lossy().replace('\\', "/"),
+        files: moved,
+    }))
+}
+
+/// Move `files` from under `root` to the same places under `root/kept`.
+/// Files that are already gone are passed over.
+fn move_aside(root: &Path, kept: &Path, files: &[PathBuf]) -> ApiResult<usize> {
+    let refused = |e: std::io::Error, what: &str| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied
+            || e.kind() == std::io::ErrorKind::ReadOnlyFilesystem
+        {
+            ApiError::Forbidden(READ_ONLY.into())
+        } else {
+            ApiError::Internal(anyhow::anyhow!("{what}: {e}"))
+        }
+    };
+    let mut moved = 0;
+    for file in files {
+        let Ok(relative) = file.strip_prefix(root) else {
+            continue;
+        };
+        if !file.exists() {
+            continue;
+        }
+        let dest = root.join(kept).join(relative);
+        let dir = dest.parent().unwrap_or(root);
+        let mut made: Vec<PathBuf> = dir
+            .ancestors()
+            .take_while(|d| d.starts_with(root) && *d != root && !d.exists())
+            .map(Path::to_path_buf)
+            .collect();
+        made.reverse();
+        std::fs::create_dir_all(dir)
+            .map_err(|e| refused(e, "creating the folder for removed books"))?;
+        share_folders_like_the_library(root, &made);
+        std::fs::rename(file, &dest).map_err(|e| refused(e, "moving the file"))?;
+        moved += 1;
+    }
+    Ok(moved)
 }
 
 pub fn routes() -> Router<AppState> {

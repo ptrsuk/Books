@@ -102,8 +102,9 @@ struct AllNotesView: View {
             for edition in work.editions { names[edition.id] = (work.title, work.authorLine) }
         }
         func inReadingOrder(_ a: AnnotationRow, _ b: AnnotationRow) -> Bool {
-            let x: Double = a.bookFraction ?? 2
-            let y: Double = b.bookFraction ?? 2
+            // Marks in one book are all of one sort, so the two scales never meet.
+            let x: Double = a.audioMs.map(Double.init) ?? a.bookFraction ?? 2
+            let y: Double = b.audioMs.map(Double.init) ?? b.bookFraction ?? 2
             return x == y ? a.createdAt < b.createdAt : x < y
         }
         func newest(_ book: MarkedBook) -> Millis { book.marks.map(\.updatedAt).max() ?? 0 }
@@ -123,8 +124,7 @@ struct AllNotesView: View {
             out += "\n## \(book.title)\n"
             if !book.author.isEmpty { out += "*\(book.author)*\n" }
             for mark in book.marks {
-                let place = [mark.chapterTitle, mark.bookFraction.map { "\(Int(($0 * 100).rounded()))%" }]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                let place = mark.placeText(separator: ", ")
                 out += "\n"
                 if mark.kind == AnnotationRow.bookmark {
                     out += "- Bookmark\(place.isEmpty ? "" : " (\(place))")\n"
@@ -133,7 +133,7 @@ struct AllNotesView: View {
                 if let quote = mark.quote, !quote.isEmpty {
                     out += quote.split(separator: "\n").map { "> \($0)" }.joined(separator: "\n") + "\n"
                 }
-                if let note = mark.text, !note.isEmpty { out += "\n\(note)\n" }
+                if let note = mark.noteText { out += "\n\(note)\n" }
                 if !place.isEmpty { out += "\n\(place)\n" }
             }
         }
@@ -153,11 +153,15 @@ private struct MarkRow: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(mark.quote ?? (mark.kind == AnnotationRow.bookmark ? "Bookmark" : "Highlight")).font(.callout).lineLimit(4)
-                if let note = mark.text, !note.isEmpty {
-                    Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                if let note = mark.noteText {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "note.text")
+                        Text(note).lineLimit(3)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 }
-                let place = [mark.chapterTitle, mark.bookFraction.map { "\(Int(($0 * 100).rounded()))%" }]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let place = mark.placeText(separator: " · ")
                 if !place.isEmpty { Text(place).font(.caption).foregroundStyle(.tertiary) }
             }
         }

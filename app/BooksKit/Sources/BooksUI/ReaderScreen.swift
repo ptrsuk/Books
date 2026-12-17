@@ -243,14 +243,18 @@ private struct ContentsList: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) { UndoRemovedBar(reader: reader).padding(.bottom, 8) }
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("Show", selection: $pane) {
-                        ForEach(panes, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 360)
+            .safeAreaInset(edge: .top) {
+                Picker("Show", selection: $pane) {
+                    ForEach(panes, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 480)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+            }
+            .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }

@@ -287,6 +287,15 @@ and buttons to queue, retry and cancel. The server does not know whether an
 aligner exists, so `settings/alignment.ts` infers it: work left unclaimed for
 90 seconds (the aligner asks every 30) with nothing running means none is.
 
+**Audiobook bookmarks and going back after a pause.** A bookmark in the
+player (button or B) is an annotation of kind `bookmark` whose locator is the
+audio locator plus the chapter's `title`; they are listed above the chapters
+and on `#/notes`. `rewindFor` in `player/player.ts`: playing again after a
+rest of 1 minute goes back 5 seconds, 10 minutes 15, an hour 30, never past
+the chapter's start, and not after a place was chosen by hand. The rest is
+measured from the pause, or from when the saved place was written when the
+book is opened. It can be turned off under the speed button.
+
 ## Not here yet
 
 The server's home shelves and search endpoints are not used (the whole
@@ -300,3 +309,12 @@ folder anywhere on it. Files go to the server's library folder through
 `UPLOADS_ENABLED=true`; when that is off the sheet says so. Loose books get a
 folder each, several loose audio files become one audiobook, and a dropped
 folder keeps its own layout (`library/import.ts`).
+
+## Removing books
+
+Where adding is allowed, "Edit details" on a book's sheet also offers
+"Remove from library" for each edition (`DELETE /api/editions/{id}`). The
+server moves the file to `.removed/<date-time>/` in the library folder and
+deletes nothing; the sheet says so before asking "Yes, remove it". Places and
+notes stay on the server and return with the book if the file is moved back.
+A copy kept on the device for reading offline is dropped.

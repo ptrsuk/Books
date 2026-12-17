@@ -279,6 +279,8 @@ export class Api {
   /** Administrators: attach an edition to another work, or to a new one of its own (`null`). */
   moveEdition = (editionId: string, workId: string | null) =>
     this.request<Work>("PUT", `/editions/${editionId}/work`, { work_id: workId });
+  /** Administrators: take a book's file out of the library. The server moves it aside; nothing is deleted. */
+  removeEdition = (editionId: string) => this.request<{ moved_to: string; files: number }>("DELETE", `/editions/${editionId}`);
   edition = (id: string) => this.request<Edition>("GET", `/editions/${id}`);
   scanStatus = () => this.request<ScanStatus>("GET", "/library/scan");
   startScan = (force = false) => this.request<void>("POST", `/library/scan${force ? "?force=true" : ""}`);

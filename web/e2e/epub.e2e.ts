@@ -86,7 +86,26 @@ test("a highlight can run over the page, changes colour, and comes back when its
   await bar.getByRole("button", { name: "Highlight blue" }).click();
   await expect(page.getByRole("toolbar")).toHaveCount(0);
 
-  await showBars(page);
+  // On a phone the page is now one highlight from top to bottom. A tap on it brings its
+  // bar; a second tap brings the reader's, which there is nowhere else to tap for.
+  // (On a wide screen the middle is the gap between two columns, and one tap does.)
+  const size = page.viewportSize()!;
+  const top = page.locator(".reader-bar.top");
+  if ((await top.getAttribute("data-visible")) === "true") await page.keyboard.press("m");
+  await expect(top).toHaveAttribute("data-visible", "false");
+  await page.mouse.click(size.width / 2, size.height / 2);
+  const own = page.getByRole("toolbar", { name: "Highlight" });
+  const onHighlight = await own.waitFor({ timeout: 1500 }).then(
+    () => true,
+    () => false,
+  );
+  if (onHighlight) {
+    await page.waitForTimeout(300);
+    await page.mouse.click(size.width / 2, size.height / 2);
+    await expect(top).toHaveAttribute("data-visible", "true");
+    await expect(page.getByRole("toolbar")).toHaveCount(0);
+  } else await showBars(page);
+
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByRole("button", { name: "Highlights" }).click();
   const marks = page.locator(".marks li");
@@ -103,8 +122,11 @@ test("a highlight can run over the page, changes colour, and comes back when its
   await expect(marks).toHaveCount(1);
   await expect(toast).toHaveCount(0);
 
+  // The test ends here, so it waits for the server to hear of the deletion: the next test starts in a fresh browser.
+  const told = page.waitForResponse((answer) => answer.url().includes("/api/sync/push") && answer.ok());
   await marks.first().getByRole("button", { name: "Delete highlight" }).click();
   await expect(marks).toHaveCount(0);
+  await told;
 });
 
 test("finds a phrase in the book and goes to it", async ({ page }) => {

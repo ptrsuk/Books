@@ -39,6 +39,8 @@ import { directionOf, stripStep } from "./direction";
 import { lastCaretOnScreen } from "./caret";
 import { pageShown, steadyFrames } from "./frames";
 import { fractionFor, progressionFor } from "./place";
+import { pagesAway } from "./reveal";
+import { fitTables } from "./repair";
 import { searchBook, type Hit } from "./search";
 
 interface Props {
@@ -92,6 +94,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [selected, setSelected] = useState<{ locator: LocatorJson; frame: Window } | null>(null);
   /** The highlight that was tapped. */
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeNow = useRef(activeId);
+  activeNow.current = activeId;
   const [noteId, setNoteId] = useState<string | null>(null);
   const active = annotations.find((annotation) => annotation.id === activeId);
   const noted = annotations.find((annotation) => annotation.id === noteId);
@@ -162,6 +166,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   readiumRef.current = readium;
 
   const waitingTurn = useRef<number | undefined>(undefined);
+  const settling = useRef<number | undefined>(undefined);
+  const shakingUntil = useRef(0);
   const turn = useCallback(
     (way: 1 | -1) => {
       const nav = navigator.current;
@@ -187,14 +193,19 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       // Only one turn waits at a time, so a key held down does not run on after it is let go.
       const go = (waits: number) => {
         if (navigator.current !== nav) return;
-        const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+        const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true || performance.now() < shakingUntil.current;
         if (busy && waits > 0) {
           window.clearTimeout(waitingTurn.current);
           waitingTurn.current = window.setTimeout(() => go(waits - 1), 25);
           return;
         }
-        if (way > 0) nav.goForward(false, () => {});
-        else nav.goBackward(false, () => {});
+        // At either end of the book Readium shakes the page for 150 ms and then puts it back
+        // where it was, which would undo a turn made meanwhile.
+        const answered = (moved: boolean) => {
+          if (!moved) shakingUntil.current = performance.now() + 200;
+        };
+        if (way > 0) nav.goForward(false, answered);
+        else nav.goBackward(false, answered);
       };
       window.clearTimeout(waitingTurn.current);
       go(40);
@@ -325,6 +336,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       frameLoaded: (frame) => {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         tidyHeadings(frame.document);
+        if (!fixedLayout) {
+          // Now, and again once Readium has set its columns and the fonts have arrived.
+          fitTables(frame);
+          window.setTimeout(() => !frame.closed && fitTables(frame), 400);
+          frame.addEventListener("resize", () => fitTables(frame));
+        }
         frame.addEventListener("keydown", onKey);
         if (direction.vertical) {
           // A mouse wheel turns up and down; a vertical book runs sideways.
@@ -502,6 +519,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       onDecorationActivated: (event) => {
         window.clearTimeout(pendingTap.current);
         setSelected(null);
+        if (activeNow.current === event.decoration.id) {
+          // A second tap on the highlight whose bar is up puts the bar away and
+          // shows the reader's own: on a page that is all one highlight there
+          // is nowhere else to tap for them.
+          setActiveId(null);
+          setChrome(true);
+          return false;
+        }
         setActiveId(event.decoration.id);
         // Not reported as handled: Readium would then swallow the next tap
         // on the page, since the tap that chose this highlight came first.
@@ -607,6 +632,38 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     }
     nav.go(target, false, () => {});
   };
+  /**
+   * After a move to words found by searching: once the chapter is on show, looks for
+   * the words themselves and turns to their page if the move stopped short of it.
+   */
+  const settleOn = (target: Locator, before: string, match: string) => {
+    const nav = navigator.current;
+    if (!nav || fixedLayout) return;
+    window.clearTimeout(settling.current);
+    const look = (tries: number, steady: number) => {
+      if (navigator.current !== nav || tries <= 0) return;
+      const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
+      const there = !busy && splitFragment(nav.currentLocator?.href ?? "")[0] === splitFragment(target.href)[0];
+      // Twice in a row: the chapter's frame is on show a moment before it has been scrolled to its place.
+      if (!there || steady < 1) {
+        settling.current = window.setTimeout(() => look(tries - 1, there ? steady + 1 : 0), 150);
+        return;
+      }
+      const frame = frameOnScreen();
+      const chapter = chapterOnScreen();
+      if (!frame || !chapter?.paged || direction.vertical) return;
+      const away = pagesAway(frame, before, match);
+      const scrollable = chapter.total - chapter.view;
+      if (!away || !(scrollable > 0)) return;
+      const wanted = Math.min(scrollable, Math.max(0, Math.abs(frame.scrollX) + away * chapter.view));
+      const corrected = Locator.deserialize({
+        ...target.serialize(),
+        locations: { ...target.serialize().locations, progression: Math.max(1e-6, wanted / scrollable) },
+      });
+      if (corrected) goTo(corrected);
+    };
+    settling.current = window.setTimeout(() => look(40, 0), 150);
+  };
   const goToAnnotation = (annotation: Annotation) => {
     const target = Locator.deserialize(annotation.locator);
     if (target) goTo(target);
@@ -662,8 +719,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           if (event.target !== event.currentTarget) return;
           const box = event.currentTarget.getBoundingClientRect();
           const x = (event.clientX - box.left) / box.width;
-          if (x < 0.25) turn(-1);
-          else if (x > 0.75) turn(1);
+          // By side, as on the page itself: in a right-to-left book the left margin goes on.
+          if (x < 0.25) turnToward("left");
+          else if (x > 0.75) turnToward("right");
           else setChrome((shown) => !shown);
         }}
       >
@@ -757,7 +815,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           onClose={() => setPanel(null)}
           onPick={(hit) => {
             const target = Locator.deserialize(hit.locator);
-            if (target) goTo(target);
+            if (target) {
+              goTo(target);
+              settleOn(target, hit.before, hit.match);
+            }
             setShownHit(hit);
             setPanel(null);
             setChrome(false);

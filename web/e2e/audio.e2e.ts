@@ -56,7 +56,9 @@ test("skip silence hurries through a long pause and still plays the sound", asyn
   await page.getByRole("button", { name: "Play", exact: true }).click();
   // Three seconds of tone, then 24 of silence: at the ordinary speed the clock
   // would read about 0:12 after twelve seconds. Hurried, it is past the pause's end.
-  await expect.poll(async () => seconds(await clock.textContent()), { timeout: 14_000 }).toBeGreaterThan(24);
+  // (Twenty seconds allowed: Safari on a slow machine takes a few to start, and unhurried
+  // the clock would still be short of 0:24 by then.)
+  await expect.poll(async () => seconds(await clock.textContent()), { timeout: 20_000 }).toBeGreaterThan(24);
 });
 
 test("playing runs on from one file of an audiobook into the next", async ({ page }) => {

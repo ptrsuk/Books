@@ -6,8 +6,13 @@ import { formatClock, formatDuration } from "../library/data";
 import { goBack, navigate } from "../router";
 import { getApi } from "../session";
 import { showToast } from "../ui/toasts";
+import { getSync, useAnnotations } from "../sync";
+import { deleteAnnotation } from "../reader/annotations";
+import type { Annotation } from "../api/types";
 import {
   BookIcon,
+  BookmarkIcon,
+  TrashIcon,
   ChevronDownIcon,
   ListIcon,
   MoonIcon,
@@ -19,6 +24,7 @@ import {
   SpeakerIcon,
 } from "../ui/icons";
 import {
+  bookmarkHere,
   currentChapterIndex,
   loadAudiobook,
   nextChapter,
@@ -26,6 +32,7 @@ import {
   previousChapter,
   seek,
   setRate,
+  setRewind,
   canSkipSilence,
   setSkipSilence,
   setSleepTimer,
@@ -94,6 +101,7 @@ export default function Player({ editionId }: { editionId: string }) {
       else if (event.metaKey || event.ctrlKey || event.altKey) return;
       else if (event.key === "[") previousChapter();
       else if (event.key === "]") nextChapter();
+      else if (event.key.toLowerCase() === "b") addBookmark();
       else if (event.key.toLowerCase() === "c") setPanel((shown) => (shown === "chapters" ? null : "chapters"));
     };
     window.addEventListener("keydown", onKey);
@@ -252,6 +260,9 @@ export default function Player({ editionId }: { editionId: string }) {
               <ListIcon width={17} height={17} />
               Chapters
             </button>
+            <button className="button small" aria-label="Bookmark this moment" title="Bookmark this moment" onClick={addBookmark}>
+              <BookmarkIcon width={17} height={17} />
+            </button>
             <label className="volume">
               <SpeakerIcon width={18} height={18} />
               <span className="visually-hidden">Volume</span>
@@ -296,6 +307,13 @@ export default function Player({ editionId }: { editionId: string }) {
               </small>
             </span>
           </label>
+          <label className="toggle-row">
+            <input type="checkbox" checked={prefs.rewind !== false} onChange={(event) => setRewind(event.target.checked)} />
+            <span>
+              Go back a little after a pause
+              <small>Playing again after a minute or more starts 5 to 30 seconds earlier, so you do not lose the thread.</small>
+            </span>
+          </label>
         </Panel>
       )}
       {panel === "sleep" && (
@@ -321,6 +339,13 @@ export default function Player({ editionId }: { editionId: string }) {
       )}
       {panel === "chapters" && (
         <Panel title="Chapters" onClose={() => setPanel(null)}>
+          <BookmarkList
+            editionId={editionId}
+            onPick={(positionMs) => {
+              seek(positionMs);
+              setPanel(null);
+            }}
+          />
           <ChapterList
             current={chapterIndex}
             onPick={(startMs) => {
@@ -343,6 +368,65 @@ export default function Player({ editionId }: { editionId: string }) {
     action();
     setPanel(null);
   }
+}
+
+function addBookmark() {
+  const made = bookmarkHere();
+  if (!made) return;
+  showToast(
+    {
+      title: `Bookmarked at ${formatClock(made.positionMs)}`,
+      detail: "Bookmarks are listed with the chapters, and with your highlights and notes.",
+      dismissLabel: "OK",
+      action: {
+        label: "Undo",
+        run: () => {
+          const mark = getSync().annotations.get()[made.id];
+          if (mark) deleteAnnotation(mark, true);
+        },
+      },
+    },
+    { key: "audio-bookmark", seconds: 6 },
+  );
+}
+
+const audioPlace = (annotation: Annotation) => {
+  const ms = (annotation.locator as { position_ms?: unknown }).position_ms;
+  return typeof ms === "number" ? ms : null;
+};
+
+/** The moments bookmarked in this audiobook, above its chapters. Nothing when there are none. */
+function BookmarkList({ editionId, onPick }: { editionId: string; onPick: (positionMs: number) => void }) {
+  const marks = useAnnotations(editionId)
+    .filter((annotation) => annotation.kind === "bookmark" && audioPlace(annotation) !== null)
+    .sort((a, b) => audioPlace(a)! - audioPlace(b)!);
+  if (marks.length === 0) return null;
+  return (
+    <>
+      <h3 className="panel-heading">Bookmarks</h3>
+      <ul className="chapter-list bookmark-list">
+        {marks.map((mark) => {
+          const at = formatClock(audioPlace(mark)!);
+          const chapter = (mark.locator as { title?: unknown }).title;
+          return (
+            <li key={mark.id}>
+              <button onClick={() => onPick(audioPlace(mark)!)}>
+                <span>
+                  <span className="visually-hidden">Bookmark in </span>
+                  {typeof chapter === "string" ? chapter : "the audiobook"}
+                </span>
+                <small>{at}</small>
+              </button>
+              <button className="icon-button" aria-label={`Remove the bookmark at ${at}`} title="Remove bookmark" onClick={() => deleteAnnotation(mark)}>
+                <TrashIcon width={18} height={18} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <h3 className="panel-heading">Chapters</h3>
+    </>
+  );
 }
 
 function ChapterList({ current, onPick }: { current: number; onPick: (startMs: number) => void }) {

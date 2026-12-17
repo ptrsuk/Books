@@ -513,3 +513,10 @@
   color: var(--text-2);
   font-size: 15px;
 }
+
+.edit-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}

@@ -121,6 +121,16 @@ async function keptFile(path, range) {
       return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${head.size}` } });
     }
   }
+  // The first piece asked for is looked at before answering, so a file the browser has
+  // cleared is refused outright. (An answer that fails part-way shows up in Safari and
+  // Firefox as an error in the page, or as a player that never starts.)
+  const pieceKey = (index) => `${edition}/${part}#${String(index).padStart(6, "0")}`;
+  try {
+    if (!(await settled(db.transaction("files").objectStore("files").count(pieceKey(Math.floor(start / head.pieceSize)))))) throw new Error("gone");
+  } catch {
+    db.close();
+    return missing();
+  }
   let at = start;
   const body = new ReadableStream({
     async pull(controller) {
@@ -131,7 +141,7 @@ async function keptFile(path, range) {
       const index = Math.floor(at / head.pieceSize);
       let piece;
       try {
-        piece = await read(`${edition}/${part}#${String(index).padStart(6, "0")}`);
+        piece = await read(pieceKey(index));
       } catch {
         piece = undefined;
       }

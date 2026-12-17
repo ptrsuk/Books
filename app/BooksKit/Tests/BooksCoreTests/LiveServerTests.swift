@@ -612,4 +612,30 @@ struct LiveServerTests {
         }
         #expect(sawUnauthorized)
     }
+
+    /// Needs uploads on (UPLOADS_ENABLED=true) and an administrator.
+    @Test func aBookTakenOutOfTheLibraryIsGoneFromTheList() async throws {
+        let device = try await TestDevice(name: "test-remove")
+        guard try await device.api.info().uploads == true else { await device.signOut(); return }
+        let before = try await device.api.works().works
+        let source = try #require(before.compactMap { $0.edition(.epub) }.first)
+        let (bytes, _) = try await URLSession.shared.data(for: device.api.fileRequest(editionID: source.id))
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).epub")
+        try bytes.write(to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        _ = try await device.api.upload(file: copy, to: "Removal test/\(copy.lastPathComponent)")
+
+        let known = Set(before.flatMap { $0.editions.map(\.id) })
+        var added: String?
+        for _ in 0..<100 where added == nil {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            added = try await device.api.works().works.flatMap { $0.editions.map(\.id) }.first { !known.contains($0) }
+        }
+        let id = try #require(added)
+        try await device.api.removeEdition(id: id)
+        let after = try await device.api.works().works.flatMap { $0.editions.map(\.id) }
+        #expect(!after.contains(id))
+        #expect(after.contains(source.id))
+        await device.signOut()
+    }
 }

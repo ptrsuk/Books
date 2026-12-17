@@ -234,6 +234,12 @@ public final class APIClient: Sendable {
         try decode(Work.self, await send("PUT", "/editions/\(id)/work", body: EditionHome(workID: workID)))
     }
 
+    /// Takes a book out of the library (administrators, uploads on). The
+    /// server moves the file to its removed folder; nothing is deleted.
+    public func removeEdition(id: String) async throws {
+        _ = try await send("DELETE", "/editions/\(id)")
+    }
+
     public func work(id: String) async throws -> Work {
         try decode(Work.self, await send("GET", "/works/\(id)"))
     }

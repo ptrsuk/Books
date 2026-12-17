@@ -156,6 +156,18 @@ public final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unche
                     }
                 }
             }
+            // Downloads are left out of device backups, so after a restore the
+            // record says "done" and the file is gone: fetch it again.
+            for part in summary.parts where part.state == .done {
+                let file = files.file(editionID: part.editionID, fileName: part.fileName)
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try? db.updateDownloadPart(editionID: part.editionID, part: part.part) {
+                        $0.state = .failed
+                        $0.bytesDone = 0
+                        $0.error = "No longer on this device"
+                    }
+                }
+            }
         }
     }
 

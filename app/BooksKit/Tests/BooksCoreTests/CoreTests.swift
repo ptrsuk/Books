@@ -271,3 +271,80 @@ import AVFoundation
     #expect(player.silenceSavedMs > 1500, "saved \(player.silenceSavedMs) ms")
 }
 #endif
+
+@Test func aJumpOfferListensToStayHereAndWaitsWhileOutOfSight() {
+    var gate = JumpOfferGate()
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    func row(_ device: String, _ percent: Double) -> ProgressRow {
+        ProgressRow(editionID: "e", locator: .null, percent: percent, finished: false, updatedAt: 1, deviceID: device)
+    }
+    #expect(gate.offer(row("phone", 0.5), active: true, now: start) == .ask)
+    gate.decline(device: "phone", now: start)
+    #expect(gate.offer(row("phone", 0.6), active: true, now: start + 60) == .declined)
+    // Another device is still listened to.
+    #expect(gate.offer(row("kobo", 0.6), active: true, now: start + 60) == .ask)
+    #expect(gate.offer(row("phone", 0.7), active: true, now: start + JumpOfferGate.quietAfterNo + 1) == .ask)
+
+    // Out of sight: the newest move waits and is handed over once.
+    #expect(gate.offer(row("kobo", 0.7), active: false, now: start) == .hidden)
+    #expect(gate.offer(row("kobo", 0.8), active: false, now: start) == .hidden)
+    #expect(gate.takeHeld(now: start)?.percent == 0.8)
+    #expect(gate.takeHeld(now: start) == nil)
+    // A move that waited is dropped if its device was told no meanwhile.
+    #expect(gate.offer(row("kobo", 0.9), active: false, now: start) == .hidden)
+    gate.decline(device: "kobo", now: start)
+    #expect(gate.takeHeld(now: start + 1) == nil)
+
+    #expect(JumpOfferGate.detail(ahead: true, listening: true) == "You listened further on another device.")
+    #expect(JumpOfferGate.detail(ahead: false, listening: false) == "Another device is at an earlier place.")
+}
+
+@Test func rowsWrittenUnderAWrongClockAreDatedAgainOnceItIsRight() throws {
+    let db = try AppDatabase(path: nil)
+    let day: Int64 = 86_400_000
+    let now = Date(millis: 1_700_000_000_000)
+    let wrong = Date(millis: now.millis + 3 * day)
+    // Written while the clock was three days ahead.
+    try db.recordLocalProgress(editionID: "e1", locator: .object([:]), percent: 0.4, finished: false, deviceID: "me", now: wrong)
+    let note = try db.saveLocalAnnotation(AnnotationRow(editionID: "e1", kind: AnnotationRow.highlight, locator: .object([:]), createdAt: 1, updatedAt: 1), deviceID: "me", now: wrong)
+    // While the clock is still wrong there is nothing to tell them by.
+    #expect(try db.redateWaiting(now: wrong) == 0)
+    // Once it is right they are dated now, and still waiting to be sent.
+    #expect(try db.redateWaiting(now: now) == 2)
+    #expect(try db.dirtyProgress().map(\.updatedAt) == [now.millis])
+    #expect(try db.dirtyAnnotations().map(\.updatedAt) == [now.millis])
+    #expect(try db.dirtyAnnotations().first?.id == note.id)
+    #expect(try db.redateWaiting(now: now) == 0)
+}
+
+@Test func aSettledRowFromTheFutureDoesNotBlockTheServers() throws {
+    let db = try AppDatabase(path: nil)
+    let now = Date(millis: 1_700_000_000_000)
+    let future = now.millis + 3 * 86_400_000
+    // Not waiting, yet dated in this device's future: it never reached the server.
+    let ghost = ProgressRow(editionID: "e1", locator: .object([:]), percent: 0.9, finished: false, updatedAt: future, deviceID: "me")
+    _ = try db.applyPulled(progress: [ghost], annotations: [], seq: 1, now: Date(millis: future))
+    let real = ProgressRow(editionID: "e1", locator: .object([:]), percent: 0.3, finished: false, updatedAt: now.millis - 1000, deviceID: "ipad")
+    #expect(try db.applyPulled(progress: [real], annotations: [], seq: 2, now: now) == [real])
+    #expect(MergeRule.standing(updatedAt: future, waiting: true, now: now.millis) == future)
+}
+
+@Test func afterARestoreEverythingHeldIsOfferedAgain() throws {
+    let db = try AppDatabase(path: nil)
+    let mine = try db.recordLocalProgress(editionID: "e1", locator: .object([:]), percent: 0.5, finished: false, deviceID: "me", now: Date(millis: 5000))
+    try db.settlePushedProgress(sent: mine, status: .applied, current: mine)
+    var note = try db.saveLocalAnnotation(AnnotationRow(editionID: "e1", kind: AnnotationRow.highlight, locator: .object([:]), createdAt: 1, updatedAt: 1), deviceID: "me", now: Date(millis: 5000))
+    note.deleted = true
+    note = try db.saveLocalAnnotation(note, deviceID: "me", now: Date(millis: 6000))
+    try db.settlePushedAnnotation(sent: note, current: nil)
+    _ = try db.applyPulled(progress: [], annotations: [], seq: 40, history: "a")
+    #expect(try db.dirtyProgress().isEmpty)
+    #expect(try db.dirtyAnnotations().isEmpty)
+
+    try db.startAgainAfterRestore(history: "b")
+    #expect(try db.int(.syncSeq) == 0)
+    #expect(try db.string(.syncHistory) == "b")
+    #expect(try db.dirtyProgress().map(\.editionID) == ["e1"])
+    // The deletion is held and offered too, or the backup's copy would return.
+    #expect(try db.dirtyAnnotations().map(\.deleted) == [true])
+}

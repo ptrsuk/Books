@@ -19,6 +19,19 @@ public enum MergeRule {
         return incomingUpdatedAt > stored ? .applied : .stale
     }
 
+    /// A row dated later than this was written under a wrong clock.
+    public static func futureLimit(now: Millis) -> Millis { now + maxFutureMs - 5 * 60_000 }
+
+    /// The time to hold a local row to when a pulled row is weighed against
+    /// it. A row that is not waiting to be sent and is dated in this device's
+    /// own future never reached the server, so it does not stand in the way
+    /// of what the server holds.
+    public static func standing(updatedAt: Millis?, waiting: Bool, now: Millis) -> Millis? {
+        guard let updatedAt else { return nil }
+        if !waiting, updatedAt > futureLimit(now: now) { return nil }
+        return updatedAt
+    }
+
     /// The ordering part of the rule, for rows the server has already
     /// accepted (its clock check is done): does `incoming` replace `stored`?
     public static func wins(incoming: Millis, over stored: Millis?) -> Bool {

@@ -47,6 +47,9 @@ struct ReaderScreen: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let reader { UndoRemovedBar(reader: reader).padding(.bottom, 70) }
+        }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
         .preferredColorScheme(reader.map { $0.settings.theme == .auto || $0.isPDF ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
@@ -63,6 +66,7 @@ struct ReaderScreen: View {
             created.systemIsDark = colorScheme == .dark
             reader = created
             await created.open(savedProgress: model.progress(reading.edition))
+            if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
         .onDisappear {
@@ -88,15 +92,15 @@ struct ReaderScreen: View {
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
         }
-        .alert("Jump to where you got to on another device?", isPresented: jumpBinding) {
+        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
             Button("Jump") {
                 if let row = model.incomingProgress { reader?.jump(to: row) }
                 model.clearIncomingProgress()
             }
-            Button("Stay here", role: .cancel) { model.clearIncomingProgress() }
+            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
         } message: {
             if let row = model.incomingProgress {
-                Text("Another device is \(Int((row.percent * 100).rounded()))% through this book.")
+                Text("\(JumpOfferGate.detail(ahead: row.percent > (reader?.percent ?? 0), listening: false)) It is \(Int((row.percent * 100).rounded()))% through this book.")
             }
         }
     }
@@ -150,6 +154,12 @@ struct ReaderScreen: View {
                         .accessibilityLabel("Listen from here")
                     }
                     if reader.isPDF {
+                        Button { reader.pdfSpread.toggle() } label: {
+                            Image(systemName: reader.pdfSpread ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                                .frame(width: 28, height: 28)
+                        }
+                        .accessibilityLabel("Two pages side by side")
+                        .accessibilityAddTraits(reader.pdfSpread ? .isSelected : [])
                         Button { reader.isDrawing.toggle() } label: {
                             Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                                 .frame(width: 28, height: 28)
@@ -208,7 +218,9 @@ extension AnnotationRow: Identifiable {}
 
 /// Contents, bookmarks and highlights: the three ways to find a place.
 private struct ContentsList: View {
-    enum Pane: String, CaseIterable { case contents = "Contents", bookmarks = "Bookmarks", highlights = "Highlights" }
+    enum Pane: String, CaseIterable { case pages = "Pages", contents = "Contents", bookmarks = "Bookmarks", highlights = "Highlights" }
+    /// Page thumbnails are for PDFs only.
+    private var panes: [Pane] { Pane.allCases.filter { $0 != .pages || reader.isPDF } }
 
     let reader: ReaderModel
     @Environment(\.dismiss) private var dismiss
@@ -216,29 +228,66 @@ private struct ContentsList: View {
 
     init(reader: ReaderModel) {
         self.reader = reader
-        _pane = State(initialValue: reader.contents.isEmpty ? .bookmarks : .contents)
+        _pane = State(initialValue: !reader.contents.isEmpty ? .contents : reader.isPDF ? .pages : .bookmarks)
     }
 
     var body: some View {
         NavigationStack {
             Group {
                 switch pane {
+                case .pages: pages
                 case .contents: contents
                 case .bookmarks: bookmarks
                 case .highlights: highlights
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("Show", selection: $pane) {
-                        ForEach(Pane.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 360)
+            .safeAreaInset(edge: .bottom) { UndoRemovedBar(reader: reader).padding(.bottom, 8) }
+            .safeAreaInset(edge: .top) {
+                Picker("Show", selection: $pane) {
+                    ForEach(panes, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 480)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+            }
+            .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    private var pages: some View {
+        let current = reader.pdfPageIndex
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14)], spacing: 16) {
+                    ForEach(0..<reader.pdfPageCount, id: \.self) { index in
+                        Button {
+                            reader.goToPDFPage(index)
+                            dismiss()
+                        } label: {
+                            VStack(spacing: 6) {
+                                PageThumbnail(reader: reader, index: index)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .strokeBorder(index == current ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), lineWidth: index == current ? 3 : 1)
+                                    }
+                                Text("\(index + 1)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .id(index)
+                        .accessibilityLabel("Page \(index + 1)")
+                        .accessibilityAddTraits(index == current ? .isSelected : [])
+                    }
+                }
+                .padding()
+            }
+            .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
         }
     }
 
@@ -327,6 +376,46 @@ private struct ContentsList: View {
 
     private func percentText(_ row: AnnotationRow) -> String {
         row.bookFraction.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
+    }
+}
+
+/// One PDF page, drawn small when it comes into view.
+private struct PageThumbnail: View {
+    let reader: ReaderModel
+    let index: Int
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Rectangle().fill(.quaternary).aspectRatio(0.71, contentMode: .fit)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .task { if image == nil { image = reader.pdfThumbnail(page: index, width: 280) } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// "Highlight removed. Undo", shown for a few seconds after a removal.
+private struct UndoRemovedBar: View {
+    let reader: ReaderModel
+
+    var body: some View {
+        if let row = reader.justRemoved {
+            HStack(spacing: 14) {
+                Text(row.kind == AnnotationRow.note ? "Note removed" : "Highlight removed")
+                Button("Undo") { reader.undoRemove() }.fontWeight(.semibold)
+            }
+            .font(.callout)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+            .onAppear { AccessibilityNotification.Announcement("Removed. Undo is available.").post() }
+        }
     }
 }
 

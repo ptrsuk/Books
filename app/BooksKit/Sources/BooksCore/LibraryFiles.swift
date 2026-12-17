@@ -9,13 +9,22 @@ public struct LibraryFiles: Sendable {
         self.root = root
     }
 
-    /// Application Support/Books: backed up with the device, never shown in Files.
+    /// Application Support/Books: never shown in Files. The database is backed
+    /// up with the device; downloaded books and covers are not, because the
+    /// server has them and they would fill an iCloud backup.
     public static func standard() throws -> LibraryFiles {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         let root = support.appendingPathComponent("Books", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return LibraryFiles(root: root)
+        let files = LibraryFiles(root: root)
+        for var folder in [files.downloadsFolder, files.coversFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
+        }
+        return files
     }
 
     public var databasePath: String { root.appendingPathComponent("books.sqlite").path }

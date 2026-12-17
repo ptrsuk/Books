@@ -155,17 +155,17 @@ struct PlayerView: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 620)
         #endif
-        .alert("Jump to where you got to on another device?", isPresented: jumpBinding) {
+        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
             Button("Jump") {
                 if let row = model.incomingProgress, let position = AudioLocator.positionMs(row.locator) {
                     player.seek(to: position)
                 }
                 model.clearIncomingProgress()
             }
-            Button("Stay here", role: .cancel) { model.clearIncomingProgress() }
+            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
         } message: {
             if let row = model.incomingProgress, let position = AudioLocator.positionMs(row.locator) {
-                Text("Another device is at \(position.clockText), \(Int((row.percent * 100).rounded()))% through.")
+                Text("\(JumpOfferGate.detail(ahead: position > player.positionMs, listening: true)) It is at \(position.clockText), \(Int((row.percent * 100).rounded()))% through.")
             }
         }
     }

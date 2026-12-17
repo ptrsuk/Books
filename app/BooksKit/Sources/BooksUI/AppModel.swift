@@ -42,6 +42,10 @@ public final class AppModel {
     /// The newest position that arrived from another device, for whichever
     /// screen has that book open to offer a jump.
     public private(set) var incomingProgress: ProgressRow?
+    /// Decides when a move by another device is put to the reader.
+    @ObservationIgnored private var jumpOffers = JumpOfferGate()
+    /// False while the app is in the background: offers wait until it is looked at.
+    @ObservationIgnored private var inSight = true
 
     public enum TabID: Hashable { case home, library, downloads, settings }
 
@@ -88,7 +92,10 @@ public final class AppModel {
         set {
             let changed = newValue?.id != window.reading?.id
             window.reading = newValue
-            if changed { incomingProgress = nil }
+            if changed {
+                incomingProgress = nil
+                jumpOffers.forgetHeld()
+            }
         }
     }
     public var showPlayer: Bool {
@@ -258,22 +265,45 @@ public final class AppModel {
     // MARK: Signing in and out
 
     /// Finds the server behind what the user typed.
+    ///
+    /// The HTTPS and plain HTTP forms are tried at the same time, each with a
+    /// short time limit: asking a plain HTTP server for HTTPS can hang until
+    /// the limit, and one after the other that looked like loading for ever.
     public func findServer(_ typed: String) async throws -> (URL, ServerInfo) {
         let candidates = APIClient.candidateURLs(for: typed)
         guard !candidates.isEmpty else { throw APIError.unreachable("That does not look like a server address.") }
-        var lastError: Error = APIError.unreachable("")
-        for url in candidates {
-            do {
-                let info = try await APIClient(baseURL: url, tokens: InMemoryTokenStore()).info()
-                guard info.apiVersion == 1 else {
-                    throw APIError.unexpected("This app needs a server with API version 1; this one has version \(info.apiVersion).")
+        let session = APIClient.makeSession(timeout: 8)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withThrowingTaskGroup(of: Result<(URL, ServerInfo), Error>.self) { group in
+            for url in candidates {
+                group.addTask {
+                    do {
+                        let info = try await APIClient(baseURL: url, tokens: InMemoryTokenStore(), session: session).info()
+                        guard info.apiVersion == 1 else {
+                            throw APIError.unexpected("This app needs a server with API version 1; this one has version \(info.apiVersion).")
+                        }
+                        return .success((url, info))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
-                return (url, info)
-            } catch {
-                lastError = error
             }
+            var failures: [Error] = []
+            for try await result in group {
+                switch result {
+                case .success(let found):
+                    group.cancelAll()
+                    return found
+                case .failure(let error):
+                    failures.append(error)
+                }
+            }
+            // A wrong version is more use to the reader than "can't reach".
+            if let wrongVersion = failures.first(where: { if case APIError.unexpected = $0 { return true } else { return false } }) {
+                throw wrongVersion
+            }
+            throw APIError.unreachable("Nothing answered at \(typed.trimmingCharacters(in: .whitespacesAndNewlines)). Check the address and port, that this device is on the same network as the server, and that Books is allowed under Settings, Privacy & Security, Local Network.")
         }
-        throw lastError
     }
 
     /// Signs in (pass nil for both to try the proxy sign-in) and opens the library.
@@ -371,13 +401,13 @@ public final class AppModel {
             if player.book?.edition.id == row.editionID, let position = AudioLocator.positionMs(row.locator) {
                 guard abs(position - player.positionMs) > 15_000 else { break }
                 if player.isPlaying || player.isWaiting {
-                    incomingProgress = row
+                    offerJump(row)
                 } else {
                     // Paused here, played on elsewhere: follow quietly.
                     player.seekWithoutSaving(to: position)
                 }
             } else if reading?.edition.id == row.editionID {
-                incomingProgress = row
+                offerJump(row)
             }
         case .libraryChanged:
             Task { await refreshLibrary() }
@@ -388,8 +418,29 @@ public final class AppModel {
         }
     }
 
+    /// Asks about a move by another device, unless the reader said no to that
+    /// device a short while ago or is not looking. An offer already up simply
+    /// goes to the newest place.
+    private func offerJump(_ row: ProgressRow) {
+        if jumpOffers.offer(row, active: inSight) == .ask { incomingProgress = row }
+    }
+
     public func clearIncomingProgress() {
         incomingProgress = nil
+    }
+
+    /// "Stay here": that device is not asked about again for a quarter of an hour.
+    public func declineIncomingProgress() {
+        jumpOffers.decline(device: incomingProgress?.deviceID)
+        incomingProgress = nil
+    }
+
+    /// The app came into or went out of sight.
+    public func setInSight(_ value: Bool) {
+        inSight = value
+        guard value, let row = jumpOffers.takeHeld() else { return }
+        let open = reading?.edition.id == row.editionID || player.book?.edition.id == row.editionID
+        if open { incomingProgress = row }
     }
 
     /// Stores the user's place and sends it to the server shortly after.
@@ -467,6 +518,32 @@ public final class AppModel {
         let saved = try? db.saveLocalAnnotation(annotation, deviceID: session.deviceID)
         schedulePush()
         return saved
+    }
+
+    /// Everything marked in every book, straight from this device's copy (so it works offline).
+    public func allAnnotations() -> [AnnotationRow] {
+        (try? db?.allAnnotations()) ?? []
+    }
+
+    /// A mark to go to once its book has opened (set by the all-highlights screen).
+    @ObservationIgnored private var pendingMark: AnnotationRow?
+
+    /// Opens the book a mark belongs to, at the mark.
+    public func open(mark: AnnotationRow) {
+        for work in snapshot.works {
+            if let edition = work.editions.first(where: { $0.id == mark.editionID }) {
+                pendingMark = mark
+                openBook(work, edition)
+                return
+            }
+        }
+        alertMessage = "That book is no longer in the library."
+    }
+
+    func takePendingMark(editionID: String) -> AnnotationRow? {
+        guard let mark = pendingMark, mark.editionID == editionID else { return nil }
+        pendingMark = nil
+        return mark
     }
 
     /// Bookmarks the moment the audiobook is at. Returns false if there is

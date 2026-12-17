@@ -345,6 +345,15 @@ public final class AppDatabase: Sendable {
         case syncSeq = "sync_seq"
         case libraryVersion = "library_version"
         case lastSyncAt = "last_sync_at"
+        case syncHistory = "sync_history"
+    }
+
+    public func string(_ key: Key) throws -> String? {
+        try writer.read { db in try Self.value(db, key) }
+    }
+
+    public func setString(_ key: Key, _ value: String) throws {
+        try writer.write { db in try Self.setValue(db, key, value) }
     }
 
     static func value(_ db: Database, _ key: Key) throws -> String? {
@@ -493,6 +502,16 @@ public final class AppDatabase: Sendable {
             .values(in: writer)
     }
 
+    /// Every bookmark, highlight and note held, in every book, oldest first.
+    public func allAnnotations() throws -> [AnnotationRow] {
+        let decoder = JSONDecoder()
+        return try writer.read { db in
+            try StoredAnnotation.filter(sql: "NOT deleted").fetchAll(db)
+                .compactMap { try? decoder.decode(AnnotationRow.self, from: Data($0.json.utf8)) }
+                .sorted { $0.createdAt < $1.createdAt }
+        }
+    }
+
     private static func store(_ db: Database, _ row: AnnotationRow, dirty: Bool) throws {
         try StoredAnnotation(id: row.id, editionID: row.editionID, updatedAt: row.updatedAt,
                              deleted: row.deleted, dirty: dirty,
@@ -539,20 +558,22 @@ public final class AppDatabase: Sendable {
     /// that replaced what was stored.
     public func applyPulled(progress: [ProgressRow], annotations: [AnnotationRow],
                             collections: [CollectionRow] = [], ink: [InkRow] = [],
-                            states: [StateRow] = [], seq: Int64) throws -> [ProgressRow] {
+                            states: [StateRow] = [], seq: Int64, history: String? = nil,
+                            now: Date = Date()) throws -> [ProgressRow] {
         let encoder = JSONEncoder()
+        let now = now.millis
         return try writer.write { db in
             var applied: [ProgressRow] = []
             for row in progress {
                 let stored = try StoredProgress.fetchOne(db, key: row.editionID)
-                if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
+                if MergeRule.wins(incoming: row.updatedAt, over: MergeRule.standing(updatedAt: stored?.updatedAt, waiting: stored?.dirty ?? false, now: now)) {
                     try StoredProgress(row, dirty: false).save(db)
                     applied.append(row)
                 }
             }
             for row in annotations {
                 let stored = try StoredAnnotation.fetchOne(db, key: row.id)
-                if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
+                if MergeRule.wins(incoming: row.updatedAt, over: MergeRule.standing(updatedAt: stored?.updatedAt, waiting: stored?.dirty ?? false, now: now)) {
                     try StoredAnnotation(id: row.id, editionID: row.editionID, updatedAt: row.updatedAt,
                                          deleted: row.deleted, dirty: false,
                                          json: String(decoding: try encoder.encode(row), as: UTF8.self)).save(db)
@@ -560,25 +581,82 @@ public final class AppDatabase: Sendable {
             }
             for row in collections {
                 let stored = try StoredCollection.fetchOne(db, key: row.id)
-                if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
+                if MergeRule.wins(incoming: row.updatedAt, over: MergeRule.standing(updatedAt: stored?.updatedAt, waiting: stored?.dirty ?? false, now: now)) {
                     try StoredCollection(row, dirty: false).save(db)
                 }
             }
             for row in ink {
                 let stored = try StoredInk.fetchOne(db, key: ["edition_id": row.editionID, "page": row.page])
-                if MergeRule.wins(incoming: row.updatedAt, over: stored?.updatedAt) {
+                if MergeRule.wins(incoming: row.updatedAt, over: MergeRule.standing(updatedAt: stored?.updatedAt, waiting: stored?.dirty ?? false, now: now)) {
                     // Keep the old drawing on screen until the new one arrives.
                     try StoredInk(editionID: row.editionID, page: row.page, updatedAt: row.updatedAt, deleted: row.deleted,
                                   dirty: false, needsFetch: !row.deleted, data: row.deleted ? nil : stored?.data, preview: nil).save(db)
                 }
             }
             for row in states {
-                let stored = try Int64.fetchOne(db, sql: "SELECT updated_at FROM state WHERE work_id = ?", arguments: [row.workID])
-                if MergeRule.wins(incoming: row.updatedAt, over: stored) { try Self.writeState(db, row, dirty: false) }
+                let stored = try Row.fetchOne(db, sql: "SELECT updated_at, dirty FROM state WHERE work_id = ?", arguments: [row.workID])
+                let standing = MergeRule.standing(updatedAt: stored?["updated_at"], waiting: stored?["dirty"] ?? false, now: now)
+                if MergeRule.wins(incoming: row.updatedAt, over: standing) { try Self.writeState(db, row, dirty: false) }
             }
             try Self.setValue(db, .syncSeq, String(seq))
+            if let history { try Self.setValue(db, .syncHistory, history) }
             try Self.setValue(db, .lastSyncAt, String(Date().millis))
             return applied
+        }
+    }
+
+    // MARK: A restored server, and a wrong clock
+
+    /// The server was restored from a backup: pull from the start again and
+    /// offer it every row held here, deleted ones included, so that what was
+    /// read, marked and removed since the backup comes back. Drawings still
+    /// to be fetched are left out: their bytes here are the old ones.
+    public func startAgainAfterRestore(history: String?) throws {
+        try writer.write { db in
+            try Self.setValue(db, .syncSeq, "0")
+            if let history { try Self.setValue(db, .syncHistory, history) }
+            for table in ["progress", "annotation", "collection", "state"] {
+                try db.execute(sql: "UPDATE \(table) SET dirty = 1")
+            }
+            try db.execute(sql: "UPDATE ink SET dirty = 1 WHERE NOT needs_fetch AND (data IS NOT NULL OR deleted)")
+        }
+    }
+
+    /// Unsent rows dated in this device's own future were written while its
+    /// clock was wrong, and the server refuses anything more than a day
+    /// ahead. Now that the clock says otherwise they are dated now, so they
+    /// can go. Returns how many rows were dated again.
+    @discardableResult
+    public func redateWaiting(now: Date = Date()) throws -> Int {
+        let now = now.millis
+        let limit = MergeRule.futureLimit(now: now)
+        return try writer.write { db in
+            var count = 0
+            for var stored in try StoredProgress.filter(sql: "dirty AND updated_at > ?", arguments: [limit]).fetchAll(db) {
+                stored.updatedAt = now
+                try stored.update(db)
+                count += 1
+            }
+            let decoder = JSONDecoder()
+            for stored in try StoredAnnotation.filter(sql: "dirty AND updated_at > ?", arguments: [limit]).fetchAll(db) {
+                guard var row = try? decoder.decode(AnnotationRow.self, from: Data(stored.json.utf8)) else { continue }
+                row.updatedAt = now
+                try Self.store(db, row, dirty: true)
+                count += 1
+            }
+            for stored in try StoredCollection.filter(sql: "dirty AND updated_at > ?", arguments: [limit]).fetchAll(db) {
+                guard var row = stored.row else { continue }
+                row.updatedAt = now
+                try StoredCollection(row, dirty: true).save(db)
+                count += 1
+            }
+            for var row in try Self.states(db, where: "dirty AND updated_at > \(limit)") {
+                row.updatedAt = now
+                try Self.writeState(db, row, dirty: true)
+                count += 1
+            }
+            try db.execute(sql: "UPDATE ink SET updated_at = ? WHERE dirty AND updated_at > ?", arguments: [now, limit])
+            return count + db.changesCount
         }
     }
 

@@ -183,6 +183,28 @@ test("a chapter as long as a novel opens, turns and can be searched to its last 
   const hits = page.locator(".search-panel .mark");
   await expect(hits).toHaveCount(1, { timeout: 30_000 });
   await hits.first().click();
+  // What the page measures, for the log, should the words not come into view.
+  for (const wait of [1500, 4000]) {
+    await page.waitForTimeout(wait);
+    const seen = await Promise.all(
+      (await shown(page)).map((frame) =>
+        frame.evaluate(() => {
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let box: DOMRect | null = null;
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const at = (node as Text).data.indexOf("very last line");
+            if (at < 0) continue;
+            const range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + 14);
+            box = range.getBoundingClientRect();
+          }
+          return { scrollX: window.scrollX, view: window.innerWidth, length: document.scrollingElement!.scrollWidth, left: box?.left, top: box?.top };
+        }),
+      ),
+    );
+    console.log(`long chapter, ${wait} ms after picking the result:`, JSON.stringify(seen), await foot(page).innerText());
+  }
   await expectInBook(page, "The very last line of the enormous chapter.");
   await page.keyboard.press("Escape");
 

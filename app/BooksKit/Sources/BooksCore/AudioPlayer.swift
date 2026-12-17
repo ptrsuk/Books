@@ -49,6 +49,37 @@ public final class AudioPlayer {
         }
     }
 
+    /// Go back a few seconds when playing again after a rest.
+    public var rewindAfterPause: Bool = UserDefaults.standard.object(forKey: "player.rewind") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(rewindAfterPause, forKey: "player.rewind") }
+    }
+
+    /// When the book was last left: paused here, or its place saved on any device.
+    @ObservationIgnored private var restingSince: Date?
+
+    /// How far to go back after resting this long. The last words before a
+    /// pause are the ones lost, and the longer the pause, the more. The web
+    /// reader uses the same steps.
+    public nonisolated static func rewindMs(afterRest seconds: TimeInterval) -> Int64 {
+        if seconds >= 3600 { return 30_000 }
+        if seconds >= 600 { return 15_000 }
+        if seconds >= 60 { return 5_000 }
+        return 0
+    }
+
+    /// Where playing again should start from `position`, having rested since
+    /// `rested`: a little earlier, but never before the chapter began.
+    public nonisolated static func resumePlace(from position: Int64, chapterStart: Int64, rested: TimeInterval) -> Int64 {
+        max(min(chapterStart, position), position - rewindMs(afterRest: rested))
+    }
+
+    private func placeAfterRest(_ position: Int64, now: Date = Date()) -> Int64 {
+        defer { restingSince = nil }
+        guard rewindAfterPause, let since = restingSince else { return position }
+        let start = chapters.last { ($0.startMs ?? 0) <= position }?.startMs ?? 0
+        return Self.resumePlace(from: position, chapterStart: start, rested: now.timeIntervalSince(since))
+    }
+
     /// Hurry through long pauses in the narration.
     public var skipSilence: Bool = UserDefaults.standard.bool(forKey: "player.skipSilence") {
         didSet {
@@ -224,7 +255,7 @@ public final class AudioPlayer {
     // MARK: Loading
 
     /// Loads a book at a position, replacing whatever was playing.
-    public func load(_ book: Book, at startMs: Int64, autoplay: Bool) {
+    public func load(_ book: Book, at startMs: Int64, autoplay: Bool, leftAt: Date? = nil) {
         if self.book != nil { saveProgress() }
         errorMessage = nil
         sleepTimer = nil
@@ -243,7 +274,9 @@ public final class AudioPlayer {
         configureSession()
         setUpRemoteCommands()
         // Opening a finished book starts it again rather than at its last second.
-        let start = startMs >= durationMs - 1000 ? 0 : startMs
+        var start = startMs >= durationMs - 1000 ? 0 : startMs
+        restingSince = start > 0 ? leftAt : nil
+        if autoplay { start = placeAfterRest(start) }
         wantsToPlay = autoplay
         move(to: start, thenPlay: autoplay)
     }
@@ -305,7 +338,13 @@ public final class AudioPlayer {
 
     public func play() {
         guard book != nil else { return }
-        if positionMs >= durationMs - 1000 { move(to: 0, thenPlay: false) }
+        if positionMs >= durationMs - 1000 {
+            restingSince = nil
+            move(to: 0, thenPlay: false)
+        } else {
+            let from = placeAfterRest(positionMs)
+            if from < positionMs { move(to: from, thenPlay: false) }
+        }
         errorMessage = nil
         wantsToPlay = true
         configureSession()
@@ -313,6 +352,7 @@ public final class AudioPlayer {
     }
 
     public func pause() {
+        if wantsToPlay { restingSince = Date() }
         wantsToPlay = false
         endHurry()
         player.pause()
@@ -324,12 +364,14 @@ public final class AudioPlayer {
     }
 
     public func seek(to positionMs: Int64) {
+        restingSince = nil // a place that was chosen is played from exactly
         move(to: positionMs, thenPlay: wantsToPlay)
         saveProgress()
     }
 
     /// Moves to a position that came from another device: nothing to save.
     public func seekWithoutSaving(to positionMs: Int64) {
+        restingSince = nil
         move(to: positionMs, thenPlay: false)
     }
 

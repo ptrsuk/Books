@@ -559,8 +559,8 @@ public final class AppModel {
         guard !taken else { return false }
         let now = Date().millis
         return saveAnnotation(AnnotationRow(editionID: book.edition.id, kind: AnnotationRow.bookmark,
-                                            locator: player.locator(at: position),
-                                            text: player.currentChapter?.title, createdAt: now, updatedAt: now)) != nil
+                                            locator: AudioLocator.naming(player.locator(at: position), chapter: player.currentChapter?.title),
+                                            createdAt: now, updatedAt: now)) != nil
     }
 
     /// Stores the drawing on one PDF page (nil wipes it) and sends it shortly after.
@@ -781,7 +781,8 @@ public final class AppModel {
             if start == 0, let saved, let duration = detail.durationMs {
                 start = Int64(saved.percent * Double(duration))
             }
-            player.load(.init(work: work, edition: detail), at: startAt ?? (saved?.finished == true ? 0 : start), autoplay: autoplay)
+            player.load(.init(work: work, edition: detail), at: startAt ?? (saved?.finished == true ? 0 : start), autoplay: autoplay,
+                        leftAt: startAt == nil ? saved.map { Date(timeIntervalSince1970: Double($0.updatedAt) / 1000) } : nil)
             showPlayer = true
             if let data = await covers?.data(workID: work.id, thumb: false) {
                 player.setArtwork(imageData: data)

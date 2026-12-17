@@ -348,3 +348,23 @@ import AVFoundation
     // The deletion is held and offered too, or the backup's copy would return.
     #expect(try db.dirtyAnnotations().map(\.deleted) == [true])
 }
+
+@Test func playingAgainAfterARestGoesBackALittle() {
+    #expect(AudioPlayer.rewindMs(afterRest: 30) == 0)
+    #expect(AudioPlayer.rewindMs(afterRest: 60) == 5_000)
+    #expect(AudioPlayer.rewindMs(afterRest: 600) == 15_000)
+    #expect(AudioPlayer.rewindMs(afterRest: 3600) == 30_000)
+    #expect(AudioPlayer.resumePlace(from: 100_000, chapterStart: 0, rested: 700) == 85_000)
+    // Never back past the start of the chapter.
+    #expect(AudioPlayer.resumePlace(from: 100_000, chapterStart: 96_000, rested: 4000) == 96_000)
+    #expect(AudioPlayer.resumePlace(from: 100_000, chapterStart: 0, rested: 5) == 100_000)
+}
+
+@Test func anAudioBookmarkNamesItsChapterInItsLocator() {
+    let plain = AudioLocator.make(positionMs: 61_000, track: 1, trackPositionMs: 1_000)
+    let named = AudioLocator.naming(plain, chapter: "Chapter 2")
+    #expect(AudioLocator.title(named) == "Chapter 2")
+    #expect(AudioLocator.positionMs(named) == 61_000)
+    #expect(AudioLocator.title(plain) == nil)
+    #expect(AudioLocator.naming(plain, chapter: nil) == plain)
+}

@@ -266,6 +266,7 @@ struct PlayerView: View {
                 }
             }
             Toggle("Skip silence", systemImage: "forward.frame", isOn: $player.skipSilence)
+            Toggle("Go back a little after a pause", systemImage: "gobackward", isOn: $player.rewindAfterPause)
             if player.skipSilence, player.silenceSavedMs >= 1000 {
                 Text("Saved \(player.silenceSavedMs / 1000) s so far")
             }
@@ -331,7 +332,7 @@ struct PlayerView: View {
                             } label: {
                                 HStack {
                                     Image(systemName: "bookmark.fill").foregroundStyle(.tint)
-                                    Text(row.text ?? "Bookmark")
+                                    Text(AudioLocator.title(row.locator) ?? row.text ?? "Bookmark")
                                     Spacer()
                                     Text((AudioLocator.positionMs(row.locator) ?? 0).clockText).monospacedDigit().foregroundStyle(.secondary)
                                 }

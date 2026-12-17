@@ -309,3 +309,12 @@ folder anywhere on it. Files go to the server's library folder through
 `UPLOADS_ENABLED=true`; when that is off the sheet says so. Loose books get a
 folder each, several loose audio files become one audiobook, and a dropped
 folder keeps its own layout (`library/import.ts`).
+
+## Removing books
+
+Where adding is allowed, "Edit details" on a book's sheet also offers
+"Remove from library" for each edition (`DELETE /api/editions/{id}`). The
+server moves the file to `.removed/<date-time>/` in the library folder and
+deletes nothing; the sheet says so before asking "Yes, remove it". Places and
+notes stay on the server and return with the book if the file is moved back.
+A copy kept on the device for reading offline is dropped.

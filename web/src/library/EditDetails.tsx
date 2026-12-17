@@ -1,7 +1,8 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Edition, Work } from "../api/types";
 import { getApi } from "../session";
 import { navigate } from "../router";
+import { getOffline } from "../offline";
 import { showToast } from "../ui/toasts";
 import { cachedWorks, kindLabel, refreshLibrary } from "./data";
 
@@ -98,6 +99,35 @@ export function EditDetails({ work, onDone }: { work: Work; onDone: () => void }
       navigate({ name: "work", workId: target.id }, { replace: true });
     }
   };
+  // Taking a book out is offered where adding one is: the server needs to be allowed to change the library folder.
+  const [removable, setRemovable] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getApi()
+      .info()
+      .then((info) => alive && setRemovable(info.uploads === true))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const remove = async (edition: Edition) => {
+    let where = "";
+    const done = await run(async () => {
+      where = (await getApi().removeEdition(edition.id)).moved_to;
+    }, "It was not removed");
+    setRemoving(null);
+    if (!done) return;
+    // A copy kept on this device would otherwise stay with no book to show it under.
+    void getOffline().remove(edition.id).catch(() => {});
+    showToast({
+      title: "Removed from the library",
+      detail: `Nothing was deleted: the file is in "${where}" in the library folder. Moving it back returns the book, with its place and notes.`,
+    });
+    onDone();
+  };
+
   const split = async (edition: Edition) => {
     if (await run(() => getApi().moveEdition(edition.id, null), "It was not split off")) {
       showToast({ title: "Split off", detail: `The ${kindLabel[edition.kind].toLowerCase()} is now a book of its own.` });
@@ -206,6 +236,42 @@ export function EditDetails({ work, onDone }: { work: Work; onDone: () => void }
                 <button className="button small" disabled={busy} onClick={() => void split(edition)}>
                   Make it a separate book
                 </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {removable && (
+        <section aria-label="Remove from library">
+          <h3>Remove from the library</h3>
+          <p className="edit-hint">
+            The file is moved to the server's removed folder, not deleted. Places, highlights and notes are kept, and the book returns with them if the file
+            is moved back.
+          </p>
+          <ul className="edit-rows">
+            {work.editions.map((edition) => (
+              <li key={edition.id}>
+                <span>{kindLabel[edition.kind]}</span>
+                {removing === edition.id ? (
+                  <span className="edit-confirm" role="group" aria-label={`Remove the ${kindLabel[edition.kind].toLowerCase()}?`}>
+                    <button className="button small danger" disabled={busy} autoFocus onClick={() => void remove(edition)}>
+                      Yes, remove it
+                    </button>
+                    <button className="button small" disabled={busy} onClick={() => setRemoving(null)}>
+                      Keep it
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    className="button small"
+                    disabled={busy}
+                    aria-label={work.editions.length > 1 ? `Remove from library: ${kindLabel[edition.kind]}` : undefined}
+                    onClick={() => setRemoving(edition.id)}
+                  >
+                    Remove from library
+                  </button>
+                )}
               </li>
             ))}
           </ul>

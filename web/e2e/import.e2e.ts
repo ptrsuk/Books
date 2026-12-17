@@ -210,3 +210,53 @@ test("books of a series are gathered, and the next one is offered once one is fi
   await sheet.getByRole("button", { name: "Waterways" }).click();
   await expect(page.getByRole("heading", { name: "Waterways" })).toBeVisible();
 });
+
+test("an administrator removes a book from the library, after being told that nothing is deleted", async ({ page }, info) => {
+  // A book of this test's own, so the others stay as they are.
+  const title = `Unwanted Book ${info.project.name}`;
+  await signInAsAdministrator(page);
+  await page.getByRole("button", { name: "Add books" }).click();
+  const adding = page.getByRole("dialog", { name: "Add books" });
+  await adding.getByLabel("Choose files").setInputFiles([
+    { name: `${title}.epub`, mimeType: "application/epub+zip", buffer: smallBook(title, `00000000-0000-4000-9000-${info.project.name.length.toString().padStart(12, "0")}`) },
+  ]);
+  await adding.getByRole("button", { name: "Add 1 file" }).click();
+  await expect(adding.getByRole("list", { name: "Progress" })).toContainText(/Added|Already in the library/);
+  await adding.getByRole("button", { name: "Done" }).click();
+  const tile = page.locator(".work", { hasText: title });
+  await expect(tile).toBeVisible({ timeout: 45_000 });
+
+  await tile.click();
+  const sheet = page.getByRole("dialog", { name: title });
+  await sheet.getByRole("button", { name: "Edit details" }).click();
+  const section = sheet.getByRole("region", { name: "Remove from library" });
+  await expect(section).toContainText("moved to the server's removed folder, not deleted");
+
+  // Asked once more, and "Keep it" changes nothing.
+  await section.getByRole("button", { name: "Remove from library" }).click();
+  await check(page, "remove from library, asking");
+  await section.getByRole("button", { name: "Keep it" }).click();
+  await expect(section.getByRole("button", { name: "Remove from library" })).toBeVisible();
+
+  await section.getByRole("button", { name: "Remove from library" }).click();
+  await section.getByRole("button", { name: "Yes, remove it" }).click();
+  await expect(page.locator(".toast", { hasText: "Removed from the library" })).toContainText(".removed/");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(tile).toHaveCount(0);
+});
+
+test.describe("on a server that may not change its library", () => {
+  test.use({ serviceWorkers: "block" });
+  test("removing a book is not offered", async ({ page }) => {
+    await page.route("**/api/info", async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({ json: { ...(await answer.json()), uploads: false } });
+    });
+    await signInAsAdministrator(page);
+    await page.locator(".work", { hasText: "A Long Walk" }).first().click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByRole("button", { name: "Edit details" }).click();
+    await expect(sheet.getByRole("region", { name: "Join with another book" })).toBeVisible();
+    await expect(sheet.getByRole("region", { name: "Remove from library" })).toHaveCount(0);
+  });
+});

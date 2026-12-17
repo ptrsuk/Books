@@ -172,12 +172,30 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
       });
     }
     return;
-  } else if (audio.readyState >= 1) {
-    audio.currentTime = offsetMs / 1000;
   } else {
     pendingSeekMs = offsetMs;
+    placePending();
   }
   if (play) start();
+}
+
+/**
+ * Moves the audio to the place that is waiting, if the browser can go there yet.
+ * Just after a file has loaded, Firefox and Safari know how long it is before they
+ * can move within it, and a place asked for then is quietly put back to the start:
+ * so it waits, and is tried again as more of the file arrives.
+ */
+function placePending(anyway = false) {
+  if (pendingSeekMs === null || audio.readyState < 1) return;
+  const wanted = pendingSeekMs / 1000;
+  let reachable = false;
+  for (let index = 0; index < audio.seekable.length; index += 1) {
+    if (wanted >= audio.seekable.start(index) - 0.5 && wanted <= audio.seekable.end(index) + 0.5) reachable = true;
+  }
+  // With the file ready to play and still no way there, it never will be: take what the browser does.
+  if (!reachable && audio.readyState < 3 && !anyway) return;
+  audio.currentTime = wanted;
+  pendingSeekMs = null;
 }
 
 let sourceToken = 0;
@@ -505,17 +523,18 @@ function save(force = false, finished = false) {
 
 audio.volume = playerPrefs.get().volume;
 
+for (const news of ["loadeddata", "canplay", "progress", "durationchange"]) audio.addEventListener(news, () => placePending());
+
 audio.addEventListener("loadedmetadata", () => {
-  if (pendingSeekMs !== null) {
-    audio.currentTime = pendingSeekMs / 1000;
-    pendingSeekMs = null;
-  }
+  placePending();
   // Browsers reset the rate when the source changes.
   audio.playbackRate = playerPrefs.get().rate;
 });
 
 audio.addEventListener("timeupdate", () => {
   const current = state.get();
+  // Sound is coming out and the place is still waiting: no more waiting.
+  if (pendingSeekMs !== null && !audio.paused && audio.readyState >= 1) placePending(true);
   if (current.status !== "ready" || pendingSeekMs !== null || trackIndex < 0) return;
   const positionMs = (trackStarts[trackIndex] ?? 0) + audio.currentTime * 1000;
   patch({ positionMs });

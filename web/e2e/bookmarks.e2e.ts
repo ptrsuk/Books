@@ -65,11 +65,8 @@ test("playing again after a long pause starts a few seconds earlier", async ({ p
   const whole = page.getByRole("slider", { name: "Position in this chapter" });
   const at = async () => Number(await whole.inputValue());
   // Well into the chapter, so there is room to go back.
-  // (Pressed again if the first press came before the audiobook was ready to move.)
-  await expect(async () => {
-    if ((await at()) < 20_000) await page.getByRole("button", { name: /^Forward \d+ seconds$/ }).click();
-    expect(await at()).toBeGreaterThan(20_000);
-  }).toPass({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Forward \d+ seconds$/ }).click();
+  await expect.poll(at).toBeGreaterThan(20_000);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   const started = await at();

@@ -532,6 +532,11 @@ public final class AppModel {
     public func open(mark: AnnotationRow) {
         for work in snapshot.works {
             if let edition = work.editions.first(where: { $0.id == mark.editionID }) {
+                if edition.kind == .audio {
+                    // A moment kept while listening: play from it.
+                    listen(work, edition, autoplay: false, startAt: AudioLocator.positionMs(mark.locator))
+                    return
+                }
                 pendingMark = mark
                 openBook(work, edition)
                 return
@@ -763,6 +768,7 @@ public final class AppModel {
     public func listen(_ work: Work, _ edition: Edition, autoplay: Bool = true, startAt: Int64? = nil) {
         if player.book?.edition.id == edition.id {
             showPlayer = true
+            if let startAt { player.seek(to: startAt) }
             if autoplay, !player.isPlaying { player.play() }
             return
         }

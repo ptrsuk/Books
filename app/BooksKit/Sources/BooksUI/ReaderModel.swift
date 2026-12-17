@@ -44,6 +44,20 @@ extension AnnotationRow {
     var chapterTitle: String? { locator["title"]?.stringValue }
     var bookFraction: Double? { locator["locations"]?["totalProgression"]?.doubleValue }
     var isBookmark: Bool { kind == AnnotationRow.bookmark }
+    /// The moment in an audiobook this mark is at, for a mark made while listening.
+    var audioMs: Int64? { AudioLocator.positionMs(locator) }
+    /// What the person wrote on the mark, if anything.
+    var noteText: String? {
+        guard let text, !text.isEmpty, !(audioMs != nil && isBookmark) else { return nil }
+        return text
+    }
+    /// Where the mark is, in words: its chapter, then how far through or the time.
+    func placeText(separator: String) -> String {
+        let far = audioMs.map(\.clockText) ?? bookFraction.map { "\(Int(($0 * 100).rounded()))%" }
+        // Older audiobook bookmarks kept the chapter where a note goes.
+        let chapter = chapterTitle ?? (audioMs != nil && isBookmark ? text : nil)
+        return [chapter, far].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: separator)
+    }
 }
 
 /// Wraps Readium's page view so the "Highlight" and "Add note" items of the

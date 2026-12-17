@@ -628,6 +628,19 @@ public enum AudioLocator {
         ])
     }
 
+    /// The chapter a bookmarked moment is in, when the bookmark says.
+    public static func title(_ locator: JSON) -> String? {
+        guard let title = locator["title"]?.stringValue, !title.isEmpty else { return nil }
+        return title
+    }
+
+    /// The same locator, naming the chapter it is in (bookmarks carry this).
+    public static func naming(_ locator: JSON, chapter: String?) -> JSON {
+        guard let chapter, !chapter.isEmpty, case .object(var fields) = locator else { return locator }
+        fields["title"] = .string(chapter)
+        return .object(fields)
+    }
+
     public static func positionMs(_ locator: JSON) -> Int64? {
         guard locator["type"]?.stringValue == "audio", let v = locator["position_ms"]?.doubleValue else { return nil }
         return Int64(v)

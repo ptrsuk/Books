@@ -9,6 +9,8 @@ struct WorkDetailView: View {
     @State private var namingShelf = false
     @State private var editing = false
     @State private var combining = false
+    @State private var canRemove = false
+    @State private var removing: Edition?
     @State private var newShelfName = ""
 
     var body: some View {
@@ -89,11 +91,36 @@ struct WorkDetailView: View {
                                     }
                                 }
                             }
+                            if canRemove {
+                                Divider()
+                                if work.editions.count > 1 {
+                                    Menu("Remove from library", systemImage: "trash") {
+                                        ForEach(work.editions) { edition in
+                                            Button(separateLabel(edition), role: .destructive) { removing = edition }
+                                        }
+                                    }
+                                } else if let only = work.editions.first {
+                                    Button("Remove from library", systemImage: "trash", role: .destructive) { removing = only }
+                                }
+                            }
                         } label: {
                             Label("Edit", systemImage: "ellipsis")
                         }
                     }
                 }
+            }
+            .task { canRemove = await model.canRemoveFromLibrary() }
+            .confirmationDialog("Remove from library?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { edition in
+                Button("Remove from library", role: .destructive) {
+                    let last = work.editions.count <= 1
+                    Task {
+                        if let problem = await model.removeFromLibrary(edition) { model.alertMessage = problem }
+                        else if last { dismiss() }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { edition in
+                Text("\(work.title) (\(separateLabel(edition))) is moved to the server's removed folder, not deleted. Moving the file back brings the book back with its reading place and notes.")
             }
             .sheet(isPresented: $editing) { EditDetailsSheet(work: work).environment(model) }
             .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).environment(model) }

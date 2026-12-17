@@ -96,6 +96,30 @@ extension AppModel {
         }
     }
 
+    /// Whether this person may take books out of the library: an
+    /// administrator, on a server that lets its library be changed.
+    func canRemoveFromLibrary() async -> Bool {
+        guard canEditLibrary, let api else { return false }
+        return (try? await api.info())?.uploads == true
+    }
+
+    /// Takes one edition out of the library. The server moves its file to
+    /// a removed folder; this device drops its own copy.
+    func removeFromLibrary(_ edition: Edition) async -> String? {
+        guard let api else { return "You are signed out." }
+        do {
+            try await api.removeEdition(id: edition.id)
+            removeDownload(edition)
+            await refreshLibrary()
+            return nil
+        } catch let error as APIError {
+            if case .server(403, _, _) = error { return error.errorDescription }
+            return Self.editMessage(for: error)
+        } catch {
+            return Self.editMessage(for: error)
+        }
+    }
+
     static func editMessage(for error: Error) -> String {
         guard let error = error as? APIError else { return error.localizedDescription }
         switch error {

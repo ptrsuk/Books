@@ -46,10 +46,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { project: chromium, browser: chromium }
+          - { project: chromium, browser: "" }
           - { project: firefox, browser: firefox }
           - { project: webkit, browser: webkit }
-          - { project: phone-chromium, browser: chromium }
+          - { project: phone-chromium, browser: "" }
           - { project: phone-webkit, browser: webkit }
           - { project: tablet-webkit, browser: webkit }
     env:
@@ -84,7 +84,8 @@ jobs:
         working-directory: web
         run: |
           npm ci
-          npx playwright install --with-deps ${{ matrix.browser }}
+          # Chromium always: the test library's covers and audio are made with it.
+          npx playwright install --with-deps chromium ${{ matrix.browser }}
           sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio
       # Firefox will not play audio at all on a machine with no sound output.
       - name: Start a silent sound output

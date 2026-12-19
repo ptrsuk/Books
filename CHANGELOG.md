@@ -102,7 +102,7 @@ Mac that you build and install yourself.
 - Highlights, notes, bookmarks, collections, shelves and ratings; drawing on
   PDF pages with Apple Pencil.
 - Switching between reading and listening at the same sentence.
-- Widgets, Siri and Shortcuts actions, CarPlay, and several windows on iPad
+- Siri and Shortcuts actions, CarPlay, and several windows on iPad
   and the Mac.
 - Reading stats, and a list of signed-in devices with sign-out.
 - The app is not in the App Store: you build it with Xcode and sign it with

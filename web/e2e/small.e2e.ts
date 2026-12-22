@@ -82,7 +82,7 @@ test("the readers' bars and the player's buttons fit a 320-point phone", async (
 
   await page.goto("/#/");
   await openTitle(page, "Field Notes", "Read");
-  await expect(page.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
   await fits(page, "PDF reader", ".reader-bar");
   for (const name of ["Contents", "Display settings"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
 

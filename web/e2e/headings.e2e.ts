@@ -40,16 +40,22 @@ const headingsShown = async (page: Page) => {
       .evaluate(() => {
         const holder = window.frameElement as HTMLElement | null;
         if (!holder || holder.style.visibility === "hidden") return null;
+        // Where its words are: the element itself also has the unseen room that keeps it on its page.
+        const first = (element: Element) => {
+          const words = document.createRange();
+          words.selectNodeContents(element);
+          return [...words.getClientRects()].find((box) => box.width > 0 && box.height > 0);
+        };
         const onScreen = (element: Element) => {
-          const box = element.getClientRects()[0];
+          const box = first(element);
           return Boolean(box && box.left >= -1 && box.left < innerWidth - 1);
         };
         return [...document.querySelectorAll("[data-heading]")].filter(onScreen).map((each) => ({
           text: each.textContent!,
-          top: each.getBoundingClientRect().top,
+          top: first(each)!.top,
           followed: onScreen(each.nextElementSibling!),
-          column: Math.round(each.getBoundingClientRect().left),
-          next: Math.round(each.nextElementSibling!.getClientRects()[0]!.left),
+          column: Math.floor(first(each)!.left / (innerWidth / 2)),
+          next: Math.floor(first(each.nextElementSibling!)!.left / (innerWidth / 2)),
         }));
       })
       .catch(() => null);
@@ -106,7 +112,7 @@ test("a PDF with no contents gets them from its headings, not from the header on
   });
   await signIn(page);
   await openTitle(page, "Field Notes", "Read");
-  await expect(page.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".page-jump")).toContainText("of 9");
   await showBars(page);
   await page.waitForTimeout(800);

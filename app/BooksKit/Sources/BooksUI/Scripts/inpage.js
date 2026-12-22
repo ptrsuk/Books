@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 8351b652119cb016
+// Sources: d35021546d70f988
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -220,7 +220,8 @@
 	}
 
 // src/reader/pagebreaks.ts
-/**
+	const HEADINGS = "h1,h2,h3,h4,h5,h6,hgroup,[data-heading]";
+	/**
 	* A long word in a big heading is hyphenated where the language allows,
 	* instead of being cut wherever the line ends ("Adventur / es").
 	*/
@@ -228,7 +229,7 @@
 		if (!doc.head || doc.head.querySelector("style[data-books-headings]")) return;
 		const style = doc.createElement("style");
 		style.setAttribute("data-books-headings", "");
-		style.textContent = "h1,h2,h3,h4,h5,h6,hgroup p{-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:6 3 3;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3}h1,h2,h3,h4,h5,h6,hgroup,[data-heading]{break-after:avoid;break-inside:avoid;-webkit-column-break-after:avoid;-webkit-column-break-inside:avoid}p,li,blockquote{orphans:2;widows:2}figure,img,svg,tr{break-inside:avoid;-webkit-column-break-inside:avoid}[data-new-page]{break-before:column;-webkit-column-break-before:always}";
+		style.textContent = `h1,h2,h3,h4,h5,h6,hgroup p{-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:6 3 3;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3}${HEADINGS}{break-after:avoid;break-inside:avoid;-webkit-column-break-after:avoid;-webkit-column-break-inside:avoid}:is(${HEADINGS})::after{content:"";display:block;block-size:5rem;margin-block-end:-5rem;visibility:hidden}:is(${HEADINGS}):has(+ :is(${HEADINGS}))::after{block-size:9rem;margin-block-end:-9rem}p,li,blockquote{orphans:2;widows:2}figure,img,svg,tr{break-inside:avoid;-webkit-column-break-inside:avoid}[data-new-page]{break-before:column;-webkit-column-break-before:always}@supports not ((break-before:column) or (-webkit-column-break-before:always)){[data-new-page]{break-inside:auto}[data-new-page]::before{content:"";display:block;block-size:80vh;margin-block-end:-80vh;break-inside:avoid;visibility:hidden}}`;
 		doc.head.append(style);
 	}
 

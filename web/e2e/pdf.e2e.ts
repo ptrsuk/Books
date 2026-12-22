@@ -4,7 +4,7 @@ import { openTitle, showBars, signIn, test, userFor } from "./helpers";
 test.beforeEach(async ({ page }) => {
   await signIn(page);
   await openTitle(page, "Field Notes", "Read");
-  await expect(page.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("shows the pages and jumps to one", async ({ page }) => {

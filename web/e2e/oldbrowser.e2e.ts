@@ -21,7 +21,7 @@ test("a PDF opens in a browser without the newest language features", async ({ p
   await signIn(page);
   expect(await page.evaluate(() => "try" in Promise || "getOrInsert" in Map.prototype)).toBe(false);
   await openTitle(page, "Field Notes", "Read");
-  await expect(page.locator(".pdf-page canvas").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".page-jump")).toContainText("of 14");
   await expect(page.locator('.pdf-page[data-page="1"] .textLayer')).toContainText("Section 1");
 });

@@ -1305,6 +1305,7 @@ public enum ReaderDebug {
     }
     public static func toggleBookmark() { current?.toggleBookmark() }
     public static var place: (href: String, progression: Double)? { current?.place }
+    public static var placeUntil: Double? { current?.placeUntil }
     public static func saveNow() { current?.saveNow() }
     public static var page: Int? { current?.page }
     public static var pageCount: Int? { current?.pageCount }

@@ -104,7 +104,8 @@ extension AppModel {
 
     // MARK: The switch
 
-    /// From the open book to its audiobook, at the first sentence of the page.
+    /// From the open book to its audiobook: where listening was left if that is
+    /// on this page, else at the page's first sentence.
     /// - Parameters:
     ///   - progression: how far through the chapter's text the page begins.
     ///   - until: the same for the foot of the page.
@@ -118,7 +119,8 @@ extension AppModel {
                 say("Can't find the place in the audiobook. Check the connection and try again.")
                 return
             }
-            guard let ms = pair.audioMs(at: BookPlace(href: href, progression: progression, percent: percent), until: until) else {
+            let heard = progress(other.edition).flatMap { $0.finished ? nil : AudioLocator.positionMs($0.locator) }
+            guard let ms = pair.audioMs(at: BookPlace(href: href, progression: progression, percent: percent), until: until, heard: heard) else {
                 say(Self.notInAudio)
                 return
             }

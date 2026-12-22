@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap } from "./map";
+import { firstOnPage, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap } from "./map";
 
 const map: AlignmentMap = {
   version: 1,
@@ -70,5 +70,19 @@ describe("alignment map", () => {
     expect(sentenceAt(map, 1_000)).toBeNull();
     // Two minutes past the last sentence there is nothing to point at.
     expect(sentenceAt(map, 1_500_000)).toBeNull();
+  });
+});
+
+describe("heardOnPage", () => {
+  const book: AlignmentMap = {
+    version: 1,
+    resources: [{ href: "ch1.xhtml", chars: 10000 }, { href: "ch2.xhtml", chars: 20000 }],
+    points: [[0, 0, 30_000], [0, 500, 60_000], [0, 9000, 600_000], [1, 200, 700_000]],
+  };
+  it("is true only for words on that page of that chapter", () => {
+    expect(heardOnPage(book, 65_000, "ch1.xhtml", 0, 0.1)).toBe(true);
+    expect(heardOnPage(book, 65_000, "ch1.xhtml", 0.1, 0.2)).toBe(false);
+    expect(heardOnPage(book, 610_000, "ch1.xhtml", 0, 0.1)).toBe(false);
+    expect(heardOnPage(book, 65_000, "ch2.xhtml", 0, 0.1)).toBe(false);
   });
 });

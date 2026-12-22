@@ -72,6 +72,14 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
         return Int64(found[2])
     }
 
+    /// Whether the words said at a moment are on a page. Then listening goes on
+    /// from that moment rather than hearing the page again from its top.
+    public func heardOnPage(ms: Int64, href: String, from: Double, to: Double) -> Bool {
+        guard let said = toBook(ms: ms), let index = resourceIndex(href), said.href == resources[index].href, let offset = said.offset else { return false }
+        let chars = resources[index].chars
+        return Double(offset) >= from * chars - 1 && Double(offset) < to * chars
+    }
+
     /// The sentence being spoken, or nil when the audio there is not in the book.
     public func toBook(ms: Int64) -> BookPlace? {
         let at = Double(ms)
@@ -224,8 +232,9 @@ public struct ReadListenPair: Sendable {
     public var isExact: Bool { map != nil }
 
     /// When the audiobook says what is at a place, or nil when it leaves this
-    /// part out. `until` is the foot of the page, when a page is meant.
-    public func audioMs(at place: BookPlace, until: Double? = nil) -> Int64? {
+    /// part out. `until` is the foot of the page, when a page is meant, and
+    /// `heard` where listening was left, which is gone on from if it is on that page.
+    public func audioMs(at place: BookPlace, until: Double? = nil, heard: Int64? = nil) -> Int64? {
         guard let map else {
             return RoughMatch.audio(anchors, href: place.href, progression: place.progression, percent: place.percent ?? 0, durationMs: durationMs)
         }
@@ -234,6 +243,7 @@ public struct ReadListenPair: Sendable {
         if let offset = place.offset, let index = map.resourceIndex(href), map.resources[index].chars > 0 {
             progression = Double(offset) / map.resources[index].chars
         }
+        if let until, let heard, map.heardOnPage(ms: heard, href: href, from: progression, to: until) { return heard }
         return until.flatMap { map.firstOnPage(href: href, from: progression, to: $0) } ?? map.toAudio(href: href, progression: progression)
     }
 

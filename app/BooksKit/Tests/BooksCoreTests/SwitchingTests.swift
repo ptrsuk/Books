@@ -29,6 +29,14 @@ private let map = AlignmentMap(
     #expect(pair.audioMs(at: BookPlace(href: "ch1.xhtml", progression: 0.1), until: 0.2) == 60_000)
 }
 
+@Test func goesOnFromTheWordsLastHeardWhenTheyAreOnThePage() {
+    let pair = ReadListenPair(bookID: "b", audioID: "a", map: map)
+    let page = BookPlace(href: "ch1.xhtml", progression: 0)
+    #expect(pair.audioMs(at: page, until: 0.1, heard: 65_000) == 65_000)
+    #expect(pair.audioMs(at: page, until: 0.1, heard: 610_000) == 30_000)
+    #expect(pair.audioMs(at: page, until: 0.1) == 30_000)
+}
+
 @Test func findsThePlaceInTheBookForATime() {
     #expect(map.toBook(ms: 61_000) == BookPlace(href: "ch1.xhtml", progression: 0.05, offset: 500))
     #expect(map.toBook(ms: 10_000) == BookPlace(href: "ch1.xhtml", progression: 0, offset: 0))

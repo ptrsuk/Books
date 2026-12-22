@@ -253,10 +253,12 @@ enum SelfTest {
                 note("pdf one second after reopening: \(ReaderDebug.percent)")
                 await pause(4)
                 let inkBefore = ReaderDebug.pagesWithInk
-                let drew = ReaderDebug.drawTestStroke(page: 4)
+                // On the page being shown: the others have no canvas while a PDF turns a page at a time.
+                let inkPage = (ReaderDebug.page ?? 1) - 1
+                let drew = ReaderDebug.drawTestStroke(page: inkPage)
                 await pause(1.5)
-                let stored = (try? model.db?.ink(editionID: edition.id, page: 4))??.count ?? 0
-                note("pdf ink: pages with ink before=\(inkBefore), drew on page 5=\(drew), stored bytes=\(stored), pages with ink now=\(ReaderDebug.pagesWithInk)")
+                let stored = (try? model.db?.ink(editionID: edition.id, page: inkPage))??.count ?? 0
+                note("pdf ink: pages with ink before=\(inkBefore), drew on page \(inkPage + 1)=\(drew), stored bytes=\(stored), pages with ink now=\(ReaderDebug.pagesWithInk)")
                 let marksBefore = ReaderDebug.highlightCount
                 let marked = marksBefore < 2 ? ReaderDebug.highlightPDF(pdfPhrase, color: "green") : true
                 await pause(1.5)
@@ -373,12 +375,12 @@ enum SelfTest {
                 check("the book opens from the audiobook, which stops", first != nil && !model.player.isPlaying)
                 if let place = ReaderDebug.place, let reading = model.reading {
                     ReaderDebug.saveNow()
-                    model.switchToListening(from: reading, href: place.href, progression: place.progression)
+                    model.switchToListening(from: reading, href: place.href, progression: place.progression, until: ReaderDebug.placeUntil)
                     _ = await wait("the audiobook to carry on", seconds: 15) { model.reading == nil && model.player.isPlaying }
                     let back = model.player.positionMs
                     note("listening left at \(moment), came back at \(back) of \(model.player.durationMs)")
-                    // The page's first sentence: at or before the words left, by no more than a page's worth.
-                    check("listening starts at the page that was open", model.player.isPlaying && back < moment + 8000 && moment - back < 300_000)
+                    // No page was turned, so it goes on from the words last heard.
+                    check("listening goes on where it was left", model.player.isPlaying && abs(back - moment) < 10_000)
                     await pause(1)
                     let second = await read("13-reader-after-switching-back")
                     check("switching there and back keeps the page", first != nil && second != nil && abs((first ?? 0) - (second ?? 0)) <= 1)

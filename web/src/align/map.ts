@@ -74,6 +74,18 @@ export function firstOnPage(map: AlignmentMap, href: string, from: number, to: n
   return point && point[0] === resource && point[1] < to * chars ? point[2] : null;
 }
 
+/**
+ * Whether the words said at a moment are on a page. Then listening goes on
+ * from that moment rather than hearing the page again from its top.
+ */
+export function heardOnPage(map: AlignmentMap, ms: number, href: string, from: number, to: number): boolean {
+  const said = toBook(map, ms);
+  const chars = map.resources.find((each) => each.href === href)?.chars ?? 0;
+  if (!said || said.href !== href) return false;
+  const offset = said.progression * chars;
+  return offset >= from * chars - 1 && offset < to * chars;
+}
+
 export interface BookPlace {
   href: string;
   /** How far through the chapter, 0 to 1. */

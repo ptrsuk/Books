@@ -102,6 +102,26 @@ test("Listen goes to the words on the page, and Read comes back to the same page
     await bookReady(page);
     await expect.poll(() => pageLabel(page)).toBe(before);
   }
+
+  // Back to listening with no page turned: on from the last words heard, not from the top of the page.
+  const seconds = async () => Number((await clock.textContent())!.split(":")[1]);
+  await showBars(page);
+  await page.getByRole("button", { name: "Listen from here" }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  const top = await seconds();
+  await expect.poll(seconds).toBeGreaterThan(top + 3);
+  await page.getByRole("button", { name: "Pause" }).click();
+  const left = await seconds();
+  await page.getByRole("button", { name: "Read from here" }).click();
+  await bookReady(page);
+  await showBars(page);
+  await page.getByRole("button", { name: "Listen from here" }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(seconds).toBeGreaterThanOrEqual(left);
+  expect(await seconds()).toBeLessThan(left + 3);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Read from here" }).click();
+  await bookReady(page);
   expect(points.length).toBeGreaterThan(resources.length * 150);
 
   // Switching does not pile up steps to go back through: the library is one step away.

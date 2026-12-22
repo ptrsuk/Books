@@ -6,7 +6,7 @@ import { navigate } from "../router";
 import { getApi } from "../session";
 import { getSync } from "../sync";
 import { showToast } from "../ui/toasts";
-import { alignmentFor, firstOnPage, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
+import { alignmentFor, firstOnPage, heardOnPage, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
 import { anchorsOf, roughAudio, roughBook, type Anchor } from "./estimate";
 
 // One book in two forms: which editions belong together, and how to get from
@@ -97,9 +97,14 @@ function sayAbout(pair: Pair) {
   );
 }
 
-/** From the page to the player, at the same words, playing. */
+/** From the page to the player, at the same words, playing: where listening was left if that is on this page, else its first sentence. */
 export function switchToListening(pair: Pair, place: ReadingPlace) {
-  const ms = audioPlace(pair, place);
+  const left = getSync().get(pair.audioId);
+  const heard = left && !left.finished ? (left.locator as { position_ms?: unknown }).position_ms : null;
+  const goOn =
+    pair.exact && typeof heard === "number" && place.until !== undefined &&
+    heardOnPage(pair.exact.map, heard, place.href, place.progression, place.until);
+  const ms = goOn ? (heard as number) : audioPlace(pair, place);
   if (ms === null) {
     showToast({ title: "No audio for this part", detail: "This part of the book is not in the audiobook." });
     return;

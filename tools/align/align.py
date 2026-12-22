@@ -365,6 +365,17 @@ def usable(map_: dict) -> bool:
     )
 
 
+def _likely(words: list[BookWord], heard: list[HeardWord], pairs) -> list[list[int]]:
+    """Places between the matches of another telling that are near enough for
+    a guess; none without numpy, which only the aligner has for sure."""
+    try:
+        import hints
+    except ImportError:
+        return []
+    found = hints.hints([w.norm for w in words], [w.norm for w in heard], pairs)
+    return [[words[b].resource, words[b].char, heard[a].ms] for b, a in found]
+
+
 def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
     words = book_words(resources)
     pairs = match([w.norm for w in words], [w.norm for w in heard])
@@ -389,6 +400,7 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
 
     sentences = len({(w.resource, w.sentence_start) for w in words})
     coverage = len(pairs) / max(1, len(heard))
+    likely = _likely(words, heard, pairs) if coverage < CLOSE else []
     return {
         "version": 1,
         # Another telling of the book (dramatised, abridged): right where it
@@ -399,6 +411,7 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
             for r in resources
         ],
         "points": points,
+        **({"hints": likely} if likely else {}),
         "stats": {
             "book_words": len(words),
             "heard_words": len(heard),

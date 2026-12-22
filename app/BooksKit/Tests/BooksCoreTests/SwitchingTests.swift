@@ -231,6 +231,14 @@ private let paged = AlignmentMap(
     #expect(pair.isInBook(ms: 12_000) && !pair.isInBook(ms: 160_000))
 }
 
+@Test func goesByAHintButMarksNothingByIt() {
+    var hinted = paged
+    hinted.hints = [[1, 500, 40_000]]
+    #expect(hinted.nearAudio(href: "page=2", progression: 0.5) == 40_000)
+    #expect(hinted.nearBook(ms: 40_000) == BookPlace(href: "page=2", progression: 0.5))
+    #expect(hinted.sentence(at: 40_000) == nil && hinted.toAudio(href: "page=2", progression: 0.5) == nil)
+}
+
 @Test func marksOnlyWhereABookAndAnotherTellingAgree() {
     #expect(paged.sentence(at: 12_000)?.text == Passage(href: "page=1", from: 100, to: 200))
     #expect(paged.sentence(at: 16_000)?.text == Passage(href: "page=1", from: 200, to: 420))

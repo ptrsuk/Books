@@ -29,18 +29,24 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
     /// The audiobook is another telling of the book (dramatised, shortened):
     /// long stretches of it are not in the text.
     public var loose: Bool?
+    /// Likely places between the points of a loose map, in the same form: for
+    /// a close guess, not for marking a sentence.
+    public var hints: [[Double]]?
 
-    public init(resources: [Resource], points: [[Double]], loose: Bool? = nil) {
+    public init(resources: [Resource], points: [[Double]], loose: Bool? = nil, hints: [[Double]]? = nil) {
         self.resources = resources
         self.points = points
         self.loose = loose
+        self.hints = hints
     }
 
     /// False for a map this app cannot read.
     public var isUsable: Bool { !resources.isEmpty && !points.isEmpty && points.allSatisfy { $0.count >= 3 } }
 
     /// The index of the last point for which `before` holds, or -1. Points are sorted.
-    fileprivate func lastWhere(_ before: ([Double]) -> Bool) -> Int {
+    fileprivate func lastWhere(_ before: ([Double]) -> Bool) -> Int { Self.last(in: points, where: before) }
+
+    private static func last(in points: [[Double]], where before: ([Double]) -> Bool) -> Int {
         var low = 0
         var high = points.count
         while low < high {
@@ -196,6 +202,12 @@ extension AlignmentMap {
         }
     }
 
+    /// The points, and the hints that agree with them, in order.
+    private var guides: [[Double]] {
+        guard let hints = hints?.filter({ $0.count >= 3 && resources.indices.contains(Int($0[0])) }), !hints.isEmpty else { return points }
+        return (points + hints).sorted { ($0[2], $0[0], $0[1]) < ($1[2], $1[0], $1[1]) }
+    }
+
     private static func share(_ value: Double, _ from: Double, _ to: Double) -> Double {
         to > from ? min(1, max(0, (value - from) / (to - from))) : 0
     }
@@ -206,9 +218,12 @@ extension AlignmentMap {
         let starts = starts
         let at = starts[resource] + min(1, max(0, progression)) * resources[resource].chars
         func place(_ point: [Double]) -> Double { starts[min(Int(point[0]), starts.count - 1)] + point[1] }
-        let index = lastWhere { place($0) <= at }
-        guard let before = point(index) else { return point(index + 1).map { Int64($0[2]) } }
-        guard let after = point(index + 1) else { return Int64(before[2]) }
+        let guides = guides
+        let index = Self.last(in: guides) { place($0) <= at }
+        guard index >= 0 else { return Int64(guides[0][2]) }
+        let before = guides[index]
+        guard index + 1 < guides.count else { return Int64(before[2]) }
+        let after = guides[index + 1]
         return Int64((before[2] + Self.share(at, place(before), place(after)) * (after[2] - before[2])).rounded())
     }
 
@@ -216,9 +231,10 @@ extension AlignmentMap {
     public func nearBook(ms: Int64) -> BookPlace? {
         guard isUsable else { return nil }
         let starts = starts
-        let index = lastWhere { $0[2] <= Double(ms) }
-        let before = point(index) ?? points[0]
-        let after = point(index + 1) ?? before
+        let guides = guides
+        let index = Self.last(in: guides) { $0[2] <= Double(ms) }
+        let before = guides[max(0, index)]
+        let after = index + 1 < guides.count ? guides[index + 1] : before
         guard resources.indices.contains(Int(before[0])), resources.indices.contains(Int(after[0])) else { return nil }
         let from = starts[Int(before[0])] + before[1]
         let at = from + Self.share(Double(ms), before[2], after[2]) * (starts[Int(after[0])] + after[1] - from)

@@ -110,8 +110,10 @@ match, and the job says so.
 word and the rest differently. Two unrelated books share no phrases that the
 matching keeps, so whatever is found is real. A map is kept from 4% of the
 narration on (and at least 20 sentences), and marked `loose` while under
-half. The apps are exact where the two agree, go to the nearest matched place
-in between, and say when they did.
+half. The apps are exact where the two agree, go to a likely place in between, and
+say when they did. Likely places come from `tools/align/hints.py`: a rewritten
+scene still shares its telling words (names, things) with the book, and the
+best way through both that pairs the most of them says about where it is.
 
 Tried on two radio dramas of 1938, a much freer telling than most audiobooks
 (old, noisy sound, music under the voices, scenes rewritten), against the
@@ -119,7 +121,10 @@ novels: *Dracula* (54 minutes) got 273 points and *Treasure Island* (68
 minutes) 499. Four fifths of the running time lies within a minute after a
 matched line, and the longest stretch without one is six minutes. The matched
 passages were read through and were the right ones. Matched against each
-other's novel, the two gave nothing.
+other's novel, the two gave nothing. To see how good the guesses are, each
+matched passage was hidden in turn and guessed: half the guesses were within
+91 words of it in *Dracula* and 34 in *Treasure Island* (217 and 79 by
+spreading the text evenly), a third of a page or less.
 
 ## How the matching works
 
@@ -202,6 +207,9 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
   `[start, x, y, width, height]` for each line, with the offset in the page's
   text where the line starts and its box as fractions of the page as shown,
   from the top left. That is how a sentence is marked on the page.
+- `hints`, at the top level of a loose map, are likely places between the
+  points, in the same form. They keep the order of the points. Use them for a
+  guess, not to mark a sentence.
 - `loose: true` at the top level means the audiobook is another telling of
   the book: the text up to the next point is then not all said before it.
 - Each point is `[resource index, character offset, audio milliseconds]`:

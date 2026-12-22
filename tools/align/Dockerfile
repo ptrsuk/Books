@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY align.py pdf.py worker.py ./
+COPY align.py hints.py pdf.py worker.py ./
 
 # Speech models are downloaded here on first use (75 MB to 1.5 GB each);
 # mount a volume to keep them.

@@ -128,6 +128,14 @@ describe("a PDF, and an audiobook that tells the book differently", () => {
     expect(nearBook(map, 0)).toEqual({ href: "page=1", progression: 0.1 });
   });
 
+  it("goes by a hint where there is one, but marks nothing by it", () => {
+    const hinted: AlignmentMap = { ...map, hints: [[1, 500, 40_000]] };
+    expect(nearAudio(hinted, "page=2", 0.5)).toBe(40_000);
+    expect(nearBook(hinted, 40_000)).toEqual({ href: "page=2", progression: 0.5 });
+    expect(sentenceAt(hinted, 40_000)).toBeNull();
+    expect(toAudio(hinted, "page=2", 0.5)).toBeNull();
+  });
+
   it("marks a sentence where the two agree, and nothing while they do not", () => {
     expect(sentenceAt(map, 12_000)).toMatchObject({ href: "page=1", from: 100, to: 200 });
     expect(sentenceAt(map, 16_000)).toMatchObject({ from: 200, to: 420 });

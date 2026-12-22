@@ -61,9 +61,11 @@ struct ReaderScreen: View {
                 case .ready:
                     if let host = reader.host {
                         NavigatorHost(controller: host)
-                            .ignoresSafeArea()
+                            // Moved before it is let out of the safe area: the other way round,
+                            // a page that has moved no longer reaches the top, and drops by that too.
                             .offset(y: drop(reader, safeTop: safeTop))
                             .animation(.easeInOut(duration: 0.2), value: reader.showControls)
+                            .ignoresSafeArea()
                             .overlay(alignment: .topTrailing) {
                                 if reader.bookmarkHere != nil {
                                     FoldedCorner().ignoresSafeArea().transition(.scale(scale: 0.2, anchor: .topTrailing).combined(with: .opacity))

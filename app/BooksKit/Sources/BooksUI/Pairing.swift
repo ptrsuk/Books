@@ -90,7 +90,7 @@ struct PairPrompt: View {
                     Text(first.reason + (model.suggestions.count > 1 ? ". \(model.suggestions.count - 1) more to look at." : "."))
                         .font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
-                        Button("Link them") {
+                        Button("Yes") {
                             act { if let problem = await model.link(ebook: first.ebook, audiobook: first.audiobook) { model.alertMessage = problem } }
                         }
                         .buttonStyle(.glassProminent)

@@ -88,6 +88,7 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   await bookReady(page);
   await goToChapter(page, /Chapter 3/);
   const clock = page.locator(".times span").first();
+  const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   for (const turns of [0, 3]) {
     for (let turn = 0; turn < turns; turn += 1) await turnOn(page);
     await expect.poll(() => pageLabel(page)).toMatch(/^Page \d+ of \d+$/);
@@ -95,8 +96,9 @@ test("Listen goes to the words on the page, and Read comes back to the same page
     await showBars(page);
     await page.getByRole("button", { name: "Listen from here" }).click();
     await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
-    if (turns === 0) await expect(clock).toHaveText(/^0:0[0-3]$/);
-    else await expect.poll(async () => Number((await clock.textContent())!.split(":")[1])).toBeGreaterThan(5);
+    // A second try finds the page listened to already, and goes on from there.
+    if (turns === 0 && test.info().retry === 0) await expect(clock).toHaveText(/^0:0[0-3]$/);
+    else await expect.poll(seconds).toBeGreaterThan(5);
     await page.getByRole("button", { name: "Pause" }).click();
     await page.getByRole("button", { name: "Read from here" }).click();
     await bookReady(page);
@@ -104,7 +106,6 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   }
 
   // Back to listening with no page turned: on from the last words heard, not from the top of the page.
-  const seconds = async () => Number((await clock.textContent())!.split(":")[1]);
   await showBars(page);
   await page.getByRole("button", { name: "Listen from here" }).click();
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
@@ -198,7 +199,7 @@ test("What did I miss? opens the book where the last minute began, with it marke
   await page.getByRole("button", { name: "Listen from here" }).click();
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   const clock = page.locator(".times span").first();
-  const seconds = async () => Number((await clock.textContent())!.split(":")[1]);
+  const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   await expect.poll(seconds).toBeGreaterThan(5);
   await page.getByRole("button", { name: "Pause" }).click();
   const left = await seconds();

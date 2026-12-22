@@ -566,6 +566,10 @@ everything that changed since the last sequence number it saw.
   the Readium Locator, with `href` as the resource's path from the root of the
   EPUB (`OEBPS/ch3.xhtml`) and, for reflowable EPUBs, positions counted the
   Readium way (one per 1024 bytes of each resource as stored in the archive).
+  `locations.textOffset` is optional: how many characters into the chapter's
+  text the page begins, with each run of white space or block break counted
+  as one (as `tools/align/align.py` counts). A client that knows it opens at
+  those words, whatever the size of its text, and falls back to `progression`.
   For a PDF, put the 1-based page in `locations.fragments` as `page=N` and in
   `locations.position`. For audio, use
   `{"type": "audio", "position_ms": <offset in the whole audiobook>, "track": <index>, "track_position_ms": <offset in that track>}`.
@@ -604,7 +608,9 @@ draws the same thing, clients follow these conventions:
   `{"highlight": "<the words>", "before": "<up to 48 characters before>", "after": "<up to 48 after>"}`.
   The quote is found again by its text, so it survives a change of font or
   screen. A `title` (the chapter's name) is there for lists.
-- A bookmark's locator is a progress locator, with a `title`.
+- A bookmark's locator is a progress locator, with a `title`, and for an EPUB
+  `locations.textOffset` and the page's first words in `text.highlight`. The
+  name a person gives it goes in the annotation's `text`.
 - A PDF highlight's locator is the PDF progress locator for its page
   (`href`, `locations.fragments: ["page=N"]`, `locations.position`), the
   marked words in `text.highlight`, and where to draw it in `rects`: a list

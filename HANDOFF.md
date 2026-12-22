@@ -3,7 +3,37 @@
 Written 19 Dec 2026 so work can carry on from a fresh start with no access
 to the earlier conversation. Everything below was checked against the files
 and GitHub on that date unless it is marked **(unsure)**. State is as of
-`main` at `9f073f6` (PR 120, 17 Dec 2026).
+`main` at `9f073f6` (PR 120, 17 Dec 2026), except where a later date is
+given.
+
+**22 Dec 2026: Books became Earmark**, with a new logo and look, EPUBs and
+PDFs in real pages, contents made from headings, bookmarks that stay with
+their words, and one Read and Listen switch. The name is changed wherever
+people see it. Kept as Books on purpose, so nothing installed breaks: the
+repository, the Docker image, Swift module and bundle names, `books://`
+links, `books.*` storage keys, `BOOKS_*` settings, and the `Books` device
+name KOReader sync uses. The name had only a light web search, not a
+trademark check. What to know before changing any of it:
+
+- Pages are counted from text (1500 characters each) so they agree on all
+  devices: `web/src/reader/epub/pages.ts` and `PageMap` in
+  `BooksCore/BookText.swift`. Offsets are counted as in
+  `tools/align/align.py`, in TypeScript (`sentence.ts`) and Swift
+  (`ChapterText`). Change one, change all.
+- `locations.textOffset` in a locator holds that offset (`docs/api.md`).
+- `app/BooksKit/Sources/BooksUI/Scripts/inpage.js` is generated from the web
+  reader's code by `node web/scripts/make-inpage.mjs`; a web unit test fails
+  if it is stale.
+- Heading rules: `web/src/reader/headings.ts` and `BooksCore/Headings.swift`.
+- The switch: `web/src/align/estimate.ts`; `BooksCore/Alignment.swift` and
+  `BooksUI/Switching.swift`. Highlighting the spoken words is web only.
+- The app's paged PDFs do not use PDFKit's page view controller: people
+  report that page overlays (the ink) misbehave under it.
+- With no Mac to hand: the App workflow takes a `selftest` option
+  (`gh workflow run app.yml --ref <branch> -f selftest=true`) that runs the
+  Mac app against a real server with the sample library and keeps its
+  pictures. The parts of `BooksCore` with no Apple frameworks also build in
+  the `swift:6.2` Docker image.
 
 ## 1. Goal, and what counts as done
 
@@ -206,6 +236,7 @@ run it automatically, it burned the free minutes once).
 ## 7. Branches and uncommitted work
 
 - `main` is the only branch that matters. No pull requests are open.
+- The Earmark work was done on branch `earmark`.
 - About 80 other branches exist on GitHub. All were checked on 19 Dec: each
   is either merged (most by squash, so git still shows them "ahead") or
   belongs to a closed PR (118, 119) whose change is not wanted. Nothing

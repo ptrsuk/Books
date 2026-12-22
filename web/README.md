@@ -1,6 +1,6 @@
-# Books web reader
+# Earmark web reader
 
-The browser client for the Books server: library, EPUB reader, PDF viewer and
+The browser client for the Earmark server: library, EPUB reader, PDF viewer and
 audiobook player, with reading and listening position synced to the server.
 TypeScript and React, built with Vite. EPUBs are rendered by the
 [Readium TS Toolkit](https://github.com/readium/ts-toolkit), the same engine
@@ -14,7 +14,7 @@ it and serves it at the server's own address; nothing else needs to run.
 
 ```sh
 npm ci
-npm run dev        # http://localhost:5173, API calls forwarded to a Books server
+npm run dev        # http://localhost:5173, API calls forwarded to an Earmark server
 ```
 
 The dev server forwards `/api` to `http://localhost:8080`. Point it at another
@@ -45,8 +45,8 @@ To try a build the way it is deployed, run the server with
 
 ## How it works
 
-- **Signing in.** The app first asks the address it was loaded from whether a
-  Books server lives there, and only asks for an address if not. Sign-in
+- **Signing in.** The app first asks the address it was loaded from whether an
+  Earmark server lives there, and only asks for an address if not. Sign-in
   returns a device token, kept in the browser's local storage and sent as a
   bearer token. On a fresh server the same screen creates the administrator.
 - **EPUB.** The file is downloaded once and unpacked in the page. The package
@@ -68,6 +68,24 @@ To try a build the way it is deployed, run the server with
   If another device moves the book you have open, you are asked before the
   page moves.
 
+- **Pages.** A page number is a count of the book's own text, one page per
+  1500 characters, so it is the same on every screen and in the app
+  (`src/reader/epub/pages.ts`). Offsets into a chapter are counted as the
+  aligner counts them (`src/reader/epub/sentence.ts`). A saved place and a
+  bookmark carry that offset, so they open at the same words at any size.
+  PDFs turn a page at a time too, or scroll.
+- **Headings.** `src/reader/headings.ts` tells headings from text by size,
+  weight, wording and what repeats on every page. They are kept with the text
+  that follows, chapters begin on a fresh page (`src/reader/pagebreaks.ts`),
+  and a book or PDF without a contents list gets one made from them.
+- **The app's copy.** The iPhone, iPad and Mac app runs the same rules inside
+  its EPUB pages. After changing `inpage.ts`, `headings.ts`, `pagebreaks.ts`
+  or `epub/sentence.ts`, run `node scripts/make-inpage.mjs`; a unit test fails
+  if the app's copy is out of date.
+- **Read and Listen.** One switch in both the reader and the player. With an
+  alignment map it goes to the same sentence. Without one it matches chapters
+  by name and goes to the same share of the chapter
+  (`src/align/estimate.ts`), and says that the place is a guess.
 - **Highlights, notes and bookmarks.** Selecting text in an EPUB offers five
   colours, a note and copy; tapping a highlight changes or deletes it. Both
   readers have a bookmark button, and the contents drawer lists bookmarks and

@@ -1,4 +1,6 @@
-# Books
+<img src="web/public/icon.svg" alt="" width="72">
+
+# Earmark
 
 A self-hosted reader for ebooks and audiobooks. One small server owns your
 library; the apps download books, work fully offline and keep your place,
@@ -10,9 +12,13 @@ highlights and notes in step between devices.
   you do offline syncs when you are back.
 - **Everything syncs**: reading and listening position, highlights, notes,
   bookmarks, collections and handwritten notes on PDF pages.
-- **One title, several forms**: an ebook and its audiobook are shown as one
-  title, and can be lined up so you can stop reading and carry on listening
-  at the same sentence.
+- **Real pages**: EPUBs and PDFs turn a page at a time. Page numbers and
+  bookmarks agree on every device, whatever the size of the text. Headings
+  stay with the text they head, and a book or PDF with no contents list gets
+  one from its headings.
+- **One book, read or heard**: an ebook and its audiobook are one title with
+  one Read and Listen switch. Lined up, the switch lands on the same
+  sentence; otherwise it goes to the best guess and says so.
 - **Yours**: no accounts with anyone else, no telemetry, nothing fetched
   from the internet. Your files stay where they are and are never changed.
 
@@ -60,13 +66,17 @@ ten-step [first evening](docs/tonight.md) checklist.
 
 ## Status
 
+Earmark was called Books until December 2026. The repository, the Docker image
+and the app's identifiers keep the old name, so nothing already installed
+breaks.
+
 In active development and not yet released. The server and the web reader
 are usable day to day; the Apple app is being built. Expect changes.
 
 ## Licence
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share
-Books for any purpose that is not commercial: personal use, study, hobby
+Earmark for any purpose that is not commercial: personal use, study, hobby
 projects, and use by charities, schools and public bodies are all allowed.
 Selling it, or running it as part of a for-profit product or service, is
 not. The source is open to read, but this is a source-available licence

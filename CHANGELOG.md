@@ -11,6 +11,10 @@ Nothing yet. Changes made after 0.1.0 go here.
 
 ## 0.1.0 (not yet released)
 
+Known as Books until December 2026, when it became **Earmark**, with a new
+logo and look. The repository, the Docker image and the app's identifiers
+keep the old name, so nothing already installed breaks.
+
 The first release: a server you run yourself for your ebooks and
 audiobooks, a web reader that comes with it, and an app for iPhone, iPad and
 Mac that you build and install yourself.
@@ -46,7 +50,7 @@ Mac that you build and install yourself.
 - Per-book lists of highlights and notes, with Markdown export.
 - An optional OPDS catalogue for e-readers and other reading apps.
 - Optional KOReader progress sync: KOReader devices keep their place with a
-  Books account, and with the Books apps for books in the library,
+  Earmark account, and with the Earmark apps for books in the library,
   matched by content or by file name.
 - Optional lookup of missing descriptions and covers at Open Library (off
   by default; it sends titles and authors to openlibrary.org).
@@ -88,9 +92,15 @@ Mac that you build and install yourself.
 - EPUB reader with typography controls, page colours, columns and three
   bundled fonts; PDF viewer; audiobook player with chapters, speed and a
   sleep timer.
+- EPUBs and PDFs in real pages, numbered the same on every device. Headings
+  stay with their text, chapters begin on a fresh page, and a book or PDF
+  with no contents list gets one from its headings.
 - Highlights, notes and bookmarks in EPUBs and PDFs, and search inside both.
+  Bookmarks can be named, stay with their words when the text changes size,
+  and show in the audiobook as well as the book.
 - Downloads for offline use.
-- Switching between reading and listening at the same sentence.
+- One Read and Listen switch in the reader, the player and the library: at
+  the same sentence for a lined-up pair, at a stated best guess otherwise.
 - Reading stats.
 - Sign-in with a password or, when the server offers it, single sign-on.
 
@@ -99,9 +109,11 @@ Mac that you build and install yourself.
 - Home screen, library with search, EPUB reader, PDF viewer and audiobook
   player, with downloads and offline use, synced with the server and the
   web reader.
-- Highlights, notes, bookmarks, collections, shelves and ratings; drawing on
-  PDF pages with Apple Pencil.
-- Switching between reading and listening at the same sentence.
+- EPUBs and PDFs in real pages with a page slider, and contents made from
+  headings where a book has none, as in the web reader.
+- Highlights, notes, named bookmarks, collections, shelves and ratings;
+  drawing on PDF pages with Apple Pencil.
+- One Read and Listen switch in the reader, the player and the library.
 - Siri and Shortcuts actions, CarPlay, and several windows on iPad
   and the Mac.
 - Reading stats, and a list of signed-in devices with sign-out.

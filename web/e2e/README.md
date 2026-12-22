@@ -1,6 +1,6 @@
 # Browser tests
 
-These drive the built web reader in real browsers against a real Books
+These drive the built web reader in real browsers against a real Earmark
 server: sign-in, the library and collections, reading an EPUB (contents,
 typography, highlights, search), a PDF (pages, search), both kinds of
 audiobook, and opening a downloaded book with the network off.

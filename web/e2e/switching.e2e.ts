@@ -151,8 +151,10 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
   const heard = new Set<string>();
   const pages = new Set<string>();
   let seen = 0;
-  const looks = 40;
-  for (let look = 0; look < looks; look += 1) {
+  let looks = 0;
+  // How much fits on a page depends on the machine's fonts: go on, within reason, until one has been turned.
+  while (looks < 40 || (pages.size < 2 && looks < 110)) {
+    looks += 1;
     await page.waitForTimeout(400);
     const now = await voice(page);
     if (now) {

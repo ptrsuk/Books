@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { openSheet, signIn, test, signInAsAdministrator } from "./helpers";
 
 // What goes wrong on a real phone on a home network and never in a test on a

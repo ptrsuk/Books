@@ -1,5 +1,5 @@
 import { check, keepsFocus } from "./axe";
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { signIn, test, signInAsAdministrator } from "./helpers";
 

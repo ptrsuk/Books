@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { signIn, test, signInAsAdministrator } from "./helpers";
 
 test("Settings gives the addresses for e-readers, ready to copy", async ({ page }) => {

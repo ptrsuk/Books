@@ -336,7 +336,23 @@ others fill in what it lacks (series, description, language). Each person's
 shelf, rating and collections follow, unless they already had a shelf or
 rating for the work that stays. Returns that work. `400` when `work_ids` is
 empty, names only the work itself, or names a work that does not exist. To
-undo, split an edition out again with `PUT /api/editions/{id}/work`.
+undo, split an edition out again with `PUT /api/editions/{id}/work`; an
+ebook and an audiobook parted that way are not joined again by a scan or
+suggested as a pair.
+
+### Books and audiobooks that belong together (administrators)
+
+A scan joins an ebook and an audiobook by itself when title and author
+agree. The likely ones it leaves alone are offered here.
+
+- `GET /api/pairs/suggestions`: `{"suggestions": [{"ebook", "audiobook",
+  "confidence", "reason"}]}`, the surest first. `ebook` and `audiobook` are
+  works as in `GET /api/works`, `confidence` runs from 0 to 1, and `reason`
+  is a short sentence without its full stop. To accept one, merge the
+  audiobook's work into the ebook's (`POST /api/works/{ebook}/merge`).
+- `POST /api/pairs/refuse` with `{"ebook_work_id", "audiobook_work_id"}`:
+  they are different books. `204`; the pair is not suggested again and no
+  scan joins it. Merging the two later takes the refusal back.
 
 ### Looking a work up online (administrators)
 
@@ -470,8 +486,11 @@ worker takes it from there. All of these need an administrator's token.
   every EPUB and audiobook of the same work that has no map yet. `201` with
   `{"jobs": [...]}`. A pair that is already waiting or running is not queued
   twice.
-- `GET /api/alignments/jobs`: `{"jobs": [...]}`, newest first.
-  `GET /api/alignments/jobs/{id}`: one job. `DELETE` removes it.
+- `GET /api/alignments/jobs`: `{"jobs": [...], "aligner_seen_at": ms}`,
+  newest first. `aligner_seen_at` is when an aligner last asked for work, or
+  `null` when none has since the server started.
+  `GET /api/alignments/jobs/{id}`: one job. `DELETE` removes it; a pair whose
+  unfinished job was removed is not taken up again until someone queues it.
 
 A job is `{"id", "ebook_edition_id", "audio_edition_id", "status",
 "progress", "message", "worker", "created_at", "started_at", "heartbeat_at",
@@ -483,7 +502,9 @@ For workers:
 
 - `POST /api/alignments/jobs/claim` with `{"worker": "a name"}`: the oldest
   waiting job, now `running`, or `204` when there is none. A running job
-  whose worker has been silent for 15 minutes is handed out again.
+  whose worker has been silent for 15 minutes is handed out again. With
+  `"auto": true` and nothing waiting, the server queues a pair that has never
+  been tried (books someone has begun first) and hands out that.
 - `POST /api/alignments/jobs/{id}/progress` with `{"progress", "message"}`:
   report at least every few minutes. `409` means the job is no longer yours
   (it was removed): stop.

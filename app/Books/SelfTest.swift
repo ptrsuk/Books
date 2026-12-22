@@ -104,7 +104,7 @@ enum SelfTest {
                 await pause(8)
             }
         }
-        _ = await wait("library") { !model.snapshot.works.isEmpty }
+        _ = await wait("library", seconds: 90) { !model.snapshot.works.isEmpty }
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
         if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
         await pause(2.5)
@@ -154,6 +154,7 @@ enum SelfTest {
 
                 // Go somewhere, close, reopen: it must come back to the same place.
                 ReaderDebug.go(fraction: 0.62)
+                _ = await wait("the book to go most of the way through", seconds: 25) { ReaderDebug.percent > 0.4 }
                 await pause(2.5)
                 let before = ReaderDebug.percent
                 model.reading = nil
@@ -404,11 +405,13 @@ enum SelfTest {
                     let second = await read("13-reader-after-switching-back")
                     check("switching there and back keeps the page", first != nil && second != nil && abs((first ?? 0) - (second ?? 0)) <= 1)
                 }
+                await readAlong(model, book: book)
             } else {
                 note("no lined-up pair on this server; switching not exercised")
             }
             model.reading = nil
             model.player.close()
+            await linking(model, work: work, book: book, audio: audio)
             await pause(1)
         }
 
@@ -501,6 +504,80 @@ enum SelfTest {
     }
 
     /// This process's memory in megabytes (the figure Activity Monitor shows).
+    /// The book read out by its audiobook, from the page that is open; then what was just heard, marked in the text.
+    private static func readAlong(_ model: AppModel, book: Edition) async {
+        guard let place = ReaderDebug.place, let reading = model.reading else { return check("a book is open to read along with", false) }
+        note("time left: \(ReaderDebug.timeLeft)")
+        check("the time left is shown", !ReaderDebug.timeLeft.isEmpty)
+        model.debugReadAlong(from: reading, href: place.href, progression: place.progression, until: ReaderDebug.placeUntil)
+        _ = await wait("the voice to start over the open book", seconds: 20) { model.player.isPlaying && ReaderDebug.spoken != nil }
+        check("the book stays open while it is read out", model.reading?.edition.id == book.id && ReaderDebug.isOpen)
+        await pause(3)
+        let marked = await ReaderDebug.washed("voice")
+        note("reading along: \"\(marked)\" at \(model.player.positionMs)")
+        check("the sentence being said is marked", !marked.isEmpty)
+        shot("14-reading-along")
+
+        // The voice goes far ahead: the pages go after it.
+        let before = ReaderDebug.page
+        model.player.seek(to: min(model.player.durationMs - 60_000, model.player.positionMs + 240_000))
+        let followed = await wait("the page to follow the voice", seconds: 25) { ReaderDebug.page != nil && ReaderDebug.page != before }
+        await pause(3)
+        let after = await ReaderDebug.washed("voice")
+        note("page \(before ?? 0) to \(ReaderDebug.page ?? 0), \"\(after)\"")
+        check("the page follows the voice", followed && ReaderDebug.following && !after.isEmpty)
+
+        // Turned away by the reader: it lets go, and comes back when asked.
+        let voicePage = ReaderDebug.page ?? 1
+        ReaderDebug.goToPage(max(1, voicePage > 12 ? voicePage - 10 : voicePage + 10))
+        _ = await wait("the pages to let go of the voice", seconds: 20) { !ReaderDebug.following }
+        await pause(6)
+        check("turning away leaves the reader where they went", !ReaderDebug.following && abs((ReaderDebug.page ?? 0) - voicePage) > 3)
+        shot("15-turned-away")
+        ReaderDebug.returnToVoice()
+        _ = await wait("the page to return to the voice", seconds: 20) { ReaderDebug.following && abs((ReaderDebug.page ?? 0) - voicePage) <= 2 }
+        check("one tap returns to the voice", ReaderDebug.following && abs((ReaderDebug.page ?? 0) - voicePage) <= 2)
+
+        // What was heard in the last two minutes.
+        model.reading = nil
+        await pause(1.5)
+        model.showPlayer = true
+        await pause(1.5)
+        shot("16-player-lined-up")
+        model.debugMissed(minutes: 2)
+        _ = await wait("the missed part to be shown", seconds: 25) { ReaderDebug.isOpen && ReaderDebug.missedCount > 0 }
+        await pause(5)
+        let missed = await ReaderDebug.washed("missed")
+        note("missed: \(ReaderDebug.missedCount) passages, \"\(missed.prefix(80))\"")
+        check("what was missed is marked in the text, and the voice waits", !missed.isEmpty && !model.player.isPlaying)
+        shot("17-missed")
+    }
+
+    /// Unlinks the audiobook, then links it again by hand.
+    private static func linking(_ model: AppModel, work: Work, book: Edition, audio: Edition) async {
+        if let problem = await model.debugSeparate(audio) { return check("the audiobook is unlinked (\(problem))", false) }
+        func title(of edition: Edition) -> Work? { model.snapshot.works.first { $0.editions.contains { $0.id == edition.id } } }
+        _ = await wait("the audiobook to be its own title") { title(of: audio) != nil && title(of: audio)?.id != title(of: book)?.id }
+        guard let ebook = title(of: book), let audiobook = title(of: audio), ebook.id != audiobook.id else {
+            return check("the audiobook is unlinked", false)
+        }
+        check("the likely audiobook is offered first", model.debugLinkable(with: ebook).first?.id == audiobook.id)
+        model.tab = .home
+        model.debugSuggest(ebook: ebook, audiobook: audiobook)
+        await pause(1.5)
+        shot("18-home-question")
+        model.tab = .library
+        model.libraryPath = [ebook.id]
+        await pause(1.5)
+        shot("19-link-on-book-page")
+        let problem = await model.debugLink(ebook: ebook, audiobook: audiobook)
+        _ = await wait("the two to be one title again") { title(of: audio)?.id == title(of: book)?.id }
+        check("a book and its audiobook are linked by hand", problem == nil && title(of: audio)?.id == ebook.id)
+        await pause(2)
+        shot("20-linked")
+        model.libraryPath = []
+    }
+
     private static func memoryMB() -> Int {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)

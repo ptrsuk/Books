@@ -40,6 +40,7 @@ struct WorkDetailView: View {
                             EditionCard(work: work, edition: edition)
                         }
                     }
+                    if model.canEditLibrary { PairingCard(work: work, onLinked: { gone in if gone { dismiss() } }) }
                     if let description = work.description, !description.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(plain(description))

@@ -996,3 +996,16 @@
 .reader-bar[dir="rtl"] input[type="range"]::-webkit-slider-runnable-track {
   background: linear-gradient(270deg, var(--accent) var(--fill), var(--fill-strong) var(--fill));
 }
+
+/* "What did I miss?": what is marked, and the way back to listening. */
+.missed-bar {
+  padding-left: 18px;
+  gap: 10px;
+  font-size: 14px;
+  white-space: nowrap;
+  max-width: calc(100% - 20px);
+}
+.missed-bar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

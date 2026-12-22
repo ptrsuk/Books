@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: d35021546d70f988
+// Sources: 06f5ae6480853b2b
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -233,6 +233,32 @@
 		doc.head.append(style);
 	}
 
+// src/reader/wash.ts
+/** The kinds of passage that are washed with colour without touching the page. */
+	const COLOURS = {
+		/** The sentence being read out. */
+		voice: "rgba(245,184,61,.38)",
+		/** What was said while the listener's mind was elsewhere. */
+		missed: "rgba(74,163,150,.26)"
+	};
+	/** Washes a passage, or takes the wash away; in browsers that can mark text without changing the page. */
+	function markPassage(frame, kind, range) {
+		if (frame.closed) return;
+		const inside = frame;
+		const marks = inside.CSS?.highlights;
+		if (!marks || !inside.Highlight) return;
+		const name = `earmark-${kind}`;
+		if (!range) return marks.delete(name);
+		const { head } = frame.document;
+		if (head && !head.querySelector(`style[data-wash="${kind}"]`)) {
+			const style = frame.document.createElement("style");
+			style.setAttribute("data-wash", kind);
+			style.textContent = `::highlight(${name}){background-color:${COLOURS[kind]}}`;
+			head.append(style);
+		}
+		marks.set(name, new inside.Highlight(range));
+	}
+
 // src/reader/inpage.ts
 	const root = document.documentElement;
 	const style = () => getComputedStyle(root);
@@ -272,6 +298,24 @@
 				});
 			}
 			return true;
+		},
+		/** Washes a passage with colour: the sentence being read out, or what was missed. `to` at or before `from` takes it away. */
+		wash(kind, from, to) {
+			markPassage(window, kind, to > from ? offsetRange(document, from, to) : null);
+		},
+		/** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
+		away(offset) {
+			if (vertical() || !document.body) return "";
+			const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+			if (!box) return "";
+			if (scrolls()) return JSON.stringify({
+				away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0,
+				at: Math.round(scrollY)
+			});
+			return JSON.stringify({
+				away: Math.floor((box.left + 1) / innerWidth),
+				at: Math.round(scrollX)
+			});
 		}
 	} });
 	tidyHeadings(document);

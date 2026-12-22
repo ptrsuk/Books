@@ -563,6 +563,39 @@ public struct LiveMessage: Codable, Sendable {
 
 // MARK: Locators
 
+/// A book and an audiobook, now two titles, that the server takes for one.
+public struct PairSuggestion: Codable, Equatable, Identifiable, Sendable {
+    public var ebook: Work
+    public var audiobook: Work
+    /// 0 to 1.
+    public var confidence: Double
+    /// Why, as a sentence without its full stop.
+    public var reason: String
+    public var id: String { "\(ebook.id)-\(audiobook.id)" }
+}
+
+/// The queue of the aligner, which lines books up with their audiobooks.
+public struct AlignmentJobs: Codable, Equatable, Sendable {
+    public struct Job: Codable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var ebookEditionID: String
+        public var audioEditionID: String
+        /// `queued`, `running`, `done` or `failed`.
+        public var status: String
+        public var progress: Double
+        public var message: String?
+        enum CodingKeys: String, CodingKey {
+            case id, status, progress, message
+            case ebookEditionID = "ebook_edition_id"
+            case audioEditionID = "audio_edition_id"
+        }
+    }
+    public var jobs: [Job]
+    /// When an aligner last asked for work; nil when none has.
+    public var alignerSeenAt: Millis?
+    enum CodingKeys: String, CodingKey { case jobs; case alignerSeenAt = "aligner_seen_at" }
+}
+
 /// A stored map between an ebook and an audiobook of the same work.
 public struct AlignmentSummary: Codable, Equatable, Sendable {
     public var ebookEditionID: String

@@ -283,3 +283,59 @@ async fn failed_removed_and_abandoned_jobs() {
         .await;
     assert_eq!(query.status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn an_aligner_finds_its_own_work_and_respects_a_no() {
+    let f = fixture().await;
+    let s = &f.server;
+    let claim = |auto: bool| {
+        s.post(
+            "/api/alignments/jobs/claim",
+            Some(&f.admin),
+            json!({ "worker": "nas", "auto": auto }),
+        )
+    };
+    let seen = |v: Value| v["aligner_seen_at"].clone();
+    let before = s.get("/api/alignments/jobs", &f.admin).await.json();
+    assert_eq!(seen(before), Value::Null);
+
+    // One that was not told to look for work waits to be asked.
+    assert_eq!(claim(false).await.status, StatusCode::NO_CONTENT);
+    let after = s.get("/api/alignments/jobs", &f.admin).await.json();
+    assert!(seen(after).is_i64());
+
+    let job = claim(true).await.json();
+    assert_eq!(job["ebook_edition_id"], json!(f.epub));
+    assert_eq!(job["audio_edition_id"], json!(f.audio));
+    assert_eq!(job["status"], "running");
+    // It is taken: there is nothing else to do.
+    assert_eq!(claim(true).await.status, StatusCode::NO_CONTENT);
+
+    // A failure is not tried over and over.
+    let finish = format!(
+        "/api/alignments/jobs/{}/finish",
+        job["id"].as_str().unwrap()
+    );
+    s.post(&finish, Some(&f.admin), json!({ "error": "another book" }))
+        .await;
+    assert_eq!(claim(true).await.status, StatusCode::NO_CONTENT);
+
+    // Asked for by name and then cancelled: left alone.
+    let pair = json!({ "ebook_edition_id": f.epub, "audio_edition_id": f.audio });
+    let queued = s
+        .post("/api/alignments/jobs", Some(&f.admin), pair.clone())
+        .await
+        .json();
+    let id = queued["jobs"][0]["id"].as_str().unwrap().to_string();
+    s.call(
+        Method::DELETE,
+        &format!("/api/alignments/jobs/{id}"),
+        Some(&f.admin),
+        None,
+    )
+    .await;
+    assert_eq!(claim(true).await.status, StatusCode::NO_CONTENT);
+    // Asking again lifts that.
+    s.post("/api/alignments/jobs", Some(&f.admin), pair).await;
+    assert_eq!(claim(true).await.status, StatusCode::OK);
+}

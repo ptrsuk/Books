@@ -3,28 +3,9 @@ import type { AlignmentJob } from "../api/types";
 import { getApi, useSession } from "../session";
 import { refreshLibrary, useLibrary } from "../library/data";
 import { showToast } from "../ui/toasts";
-import { alignerSeems, pairsOf, stateOf, type Pair, type PairState } from "./alignment";
+import { alignerSeems, describeState, pairsOf, stateOf, type Pair } from "./alignment";
 
 const failed = (title: string) => (error: unknown) => showToast({ title, detail: error instanceof Error ? error.message : undefined });
-const percent = (fraction: number) => `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
-
-/** What to say under a pair's title. */
-function describe(state: PairState): string {
-  switch (state.kind) {
-    case "ready":
-      return "Ready: you can switch between reading and listening at the same sentence.";
-    case "none":
-      return "Not lined up yet.";
-    case "waiting":
-      return state.unclaimed ? "Waiting, and nothing has taken it up." : "Waiting for the aligner.";
-    case "running":
-      return state.silent
-        ? `Stopped at ${percent(state.job.progress)}: the aligner has gone quiet. It is handed out again when one asks for work.`
-        : `Listening to the audiobook: ${percent(state.job.progress)}${state.job.message ? ` (${state.job.message})` : ""}`;
-    case "failed":
-      return `Did not work: ${state.job.message ?? "no reason given"}`;
-  }
-}
 
 /**
  * Administrators: which books have an audiobook, whether the two are lined up
@@ -34,6 +15,7 @@ export function AlignCard() {
   const admin = useSession()!.user.is_admin;
   const library = useLibrary();
   const [jobs, setJobs] = useState<AlignmentJob[] | null>(null);
+  const [seen, setSeen] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const load = useCallback(() => {
     if (!admin) return;
@@ -42,6 +24,7 @@ export function AlignCard() {
       .then(
         (found) => {
           setJobs(found.jobs);
+          setSeen(found.aligner_seen_at ?? null);
           setNow(Date.now());
         },
         // A server from before alignment jobs: the card says nothing can be queued.
@@ -65,7 +48,7 @@ export function AlignCard() {
   if (!admin || jobs === null) return null;
   const states = pairs.map((pair) => ({ pair, state: stateOf(pair, jobs, now) }));
   const undone = states.filter(({ state }) => state.kind === "none" || state.kind === "failed").length;
-  const aligner = alignerSeems(jobs, now);
+  const aligner = alignerSeems(jobs, now, seen);
 
   const queue = (pair: Pair) =>
     getApi()
@@ -90,8 +73,8 @@ export function AlignCard() {
             : `${pairs.length} ${pairs.length === 1 ? "book has" : "books have"} an audiobook, ${states.filter(({ state }) => state.kind === "ready").length} lined up`}
           <small>
             {pairs.length === 0
-              ? "When a title has both, the two can be lined up so that you can stop reading and carry on listening from the same sentence. If a book and its audiobook show as two titles, join them from the book's page (Edit details)."
-              : "Lining up is done once per book by the aligner, a separate program beside the server. It takes about a tenth of the audiobook's length."}
+              ? "When a title has both, the two can be lined up so that you can stop reading and carry on listening from the same sentence. If a book and its audiobook show as two titles, link them from the book's page."
+              : "Lining up is done once per book by the aligner, a separate program beside the server. It finds new pairs by itself and takes about a tenth of the audiobook's length."}
           </small>
         </div>
         {undone > 0 && (
@@ -119,7 +102,7 @@ export function AlignCard() {
         <div className="row" key={`${pair.ebook.id}:${pair.audio.id}`}>
           <div className="label">
             {pair.work.title}
-            <small>{describe(state)}</small>
+            <small>{describeState(state)}</small>
             {state.kind === "running" && !state.silent && (
               <progress className="align-progress" max={1} value={state.job.progress} aria-label={`Lining up ${pair.work.title}`} />
             )}

@@ -16,6 +16,8 @@ Settings (environment variables):
   ALIGN_MODEL_DIR   where models are kept (default ./models)
   ALIGN_THREADS     CPU threads to use (default: all)
   ALIGN_POLL_SECONDS  how often to look for work (default 30)
+  ALIGN_AUTO        set to 0 to line up only the books somebody asks for; by
+                    default every book with an audiobook is taken up
   ALIGN_ONCE        set to 1 to stop when the queue is empty
   PUID, PGID        when started as root (as in the container), the user and
                     group to work as and to own the models (default 1000)
@@ -366,6 +368,8 @@ def main() -> int:
     threads = int(os.environ.get("ALIGN_THREADS", "0")) or os.cpu_count() or 2
     once = os.environ.get("ALIGN_ONCE") == "1"
     poll = int(os.environ.get("ALIGN_POLL_SECONDS", "30"))
+    # Take up every book that has an audiobook, without being asked for each.
+    auto = os.environ.get("ALIGN_AUTO", "1") != "0"
     name = socket.gethostname()
     listener = None
     log(f"aligner started: server {server.base}, model {model}, {threads} threads")
@@ -378,7 +382,7 @@ def main() -> int:
         log("could not fetch the speech model yet:", error, "(it is tried again with the first book)")
     while True:
         try:
-            job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name})
+            job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name, "auto": auto})
         except (urllib.error.URLError, OSError) as error:
             log("cannot reach the server:", error)
             job = None

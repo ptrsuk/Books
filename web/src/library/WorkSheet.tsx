@@ -13,6 +13,7 @@ import { BookIcon, CheckIcon, CloseIcon, DownloadIcon, HeadphonesIcon } from "..
 import { showToast } from "../ui/toasts";
 import { Cover } from "./Cover";
 import { formatDuration, formatSize, kindLabel } from "./data";
+import { WorkPairing } from "./Pairs";
 import { WorkShelves } from "./Shelves";
 import { WorkStanding } from "./Standing";
 
@@ -196,6 +197,7 @@ export function WorkSheet({ work }: { work: Work }) {
             </div>
           </div>
         </div>
+        {admin && <WorkPairing key={work.id} work={work} />}
         <WorkStanding work={work} />
         <WorkShelves work={work} />
         <TimeSpent workId={work.id} />

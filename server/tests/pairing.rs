@@ -248,3 +248,126 @@ async fn pairing_can_be_turned_off() {
         ["Emma: A Novel: epub", "Emma: audio"]
     );
 }
+
+async fn suggested(server: &TestServer, token: &str) -> Vec<Value> {
+    let reply = server.get("/api/pairs/suggestions", token).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    reply.json()["suggestions"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_likely_pair_is_suggested_and_joined_or_refused() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    let root = server.library();
+    write_epub(
+        &root.join("e/empire.epub"),
+        "The Final Empire",
+        "Brandon Sanderson",
+    );
+    write_audiobook(
+        &root.join("a/Mistborn 1"),
+        "Mistborn: The Final Empire",
+        "Brandon Sanderson",
+    );
+    write_epub(&root.join("e/persuasion.epub"), "Persuasion", "Jane Austen");
+    write_audiobook(&root.join("a/Persuasion"), "Persuasion", "J Austin");
+    write_epub(
+        &root.join("e/pride.epub"),
+        "Pride and Prejudice",
+        "Jane Austen",
+    );
+    write_audiobook(
+        &root.join("a/Pride"),
+        "Pride and Prejudice",
+        "Rosamund Pike",
+    );
+    assert_eq!(server.scan().await.paired, 0);
+
+    let list = suggested(&server, &token).await;
+    let names: Vec<(&str, &str)> = list
+        .iter()
+        .map(|s| {
+            (
+                s["ebook"]["title"].as_str().unwrap(),
+                s["audiobook"]["title"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("The Final Empire", "Mistborn: The Final Empire"),
+            ("Pride and Prejudice", "Pride and Prejudice"),
+        ]
+    );
+    assert!(list[0]["reason"].as_str().unwrap().contains("same author"));
+
+    // Yes: joined, and not asked about again.
+    let (ebook, audio) = (&list[0]["ebook"]["id"], &list[0]["audiobook"]["id"]);
+    let path = format!("/api/works/{}/merge", ebook.as_str().unwrap());
+    let joined = server
+        .post(&path, Some(&token), json!({ "work_ids": [audio] }))
+        .await;
+    assert_eq!(joined.status, StatusCode::OK);
+    // No: remembered.
+    let no = json!({
+        "ebook_work_id": list[1]["ebook"]["id"],
+        "audiobook_work_id": list[1]["audiobook"]["id"],
+    });
+    let wrong_way = json!({
+        "ebook_work_id": list[1]["audiobook"]["id"],
+        "audiobook_work_id": list[1]["ebook"]["id"],
+    });
+    let reply = server
+        .post("/api/pairs/refuse", Some(&token), wrong_way)
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let reply = server.post("/api/pairs/refuse", Some(&token), no).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    assert!(suggested(&server, &token).await.is_empty());
+    scanner::scan(&server.state, true).await.unwrap();
+    assert!(suggested(&server, &token).await.is_empty());
+
+    // Taken apart again by hand: that is a no as well.
+    let editions = joined.json()["editions"].as_array().unwrap().clone();
+    let audio = editions.iter().find(|e| e["kind"] == "audio").unwrap();
+    let path = format!("/api/editions/{}/work", audio["id"].as_str().unwrap());
+    let reply = server
+        .call(
+            Method::PUT,
+            &path,
+            Some(&token),
+            Some(json!({ "work_id": null })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(suggested(&server, &token).await.is_empty());
+    assert_eq!(server.scan().await.paired, 0);
+}
+
+#[tokio::test]
+async fn a_scan_does_not_join_what_somebody_said_is_two_books() {
+    let server = TestServer::new().await;
+    let token = server.setup_admin().await;
+    let root = server.library();
+    write_epub(&root.join("e/dune.epub"), "Dune", "Frank Herbert");
+    server.scan().await;
+    write_audiobook(&root.join("a/Dune"), "Dune (dramatised)", "");
+    server.scan().await;
+    let list = suggested(&server, &token).await;
+    assert_eq!(list.len(), 1, "{list:?}");
+    let no = json!({
+        "ebook_work_id": list[0]["ebook"]["id"],
+        "audiobook_work_id": list[0]["audiobook"]["id"],
+    });
+    server.post("/api/pairs/refuse", Some(&token), no).await;
+    // The file is corrected so that a scan would now be sure.
+    fs::write(
+        root.join("a/Dune/metadata.json"),
+        json!({ "title": "Dune", "authors": ["Frank Herbert"] }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(scanner::scan(&server.state, true).await.unwrap().paired, 0);
+    assert_eq!(shelf(&server, &token).await.len(), 2);
+}

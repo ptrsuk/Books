@@ -419,9 +419,17 @@ public final class AppModel {
     }
 
     func refreshLibrary() async {
-        guard let api, let db, !isRefreshingLibrary else { return }
+        guard let api, let db else { return }
+        // Asked for while one is under way: that one may already be out of date.
+        guard !isRefreshingLibrary else { refreshLibraryAgain = true; return }
         isRefreshingLibrary = true
-        defer { isRefreshingLibrary = false }
+        defer {
+            isRefreshingLibrary = false
+            if refreshLibraryAgain {
+                refreshLibraryAgain = false
+                Task { await refreshLibrary() }
+            }
+        }
         do {
             let response = try await api.works()
             let previous = (try? db.int(.libraryVersion)) ?? 0
@@ -430,9 +438,16 @@ public final class AppModel {
         } catch let error as APIError where error.isUnauthorized {
             sessionExpired()
         } catch {
-            // Offline: the stored list stays.
+            // Offline: the stored list stays. With nothing stored yet there is
+            // an empty screen to fill, so ask again shortly.
+            if snapshot.works.isEmpty, !isOffline, phase == .signedIn {
+                try? await Task.sleep(for: .seconds(4))
+                if self.api === api { refreshLibraryAgain = true }
+            }
         }
+        await loadSuggestions()
     }
+    @ObservationIgnored private var refreshLibraryAgain = false
 
     private func handle(_ event: SyncEngine.Event) {
         switch event {
@@ -544,7 +559,8 @@ public final class AppModel {
 
     public func saveProgress(editionID: String, locator: JSON, percent: Double, finished: Bool) {
         // A saved place in a book is a page turn: the reader is reading.
-        if reading?.edition.id == editionID { noteActivity(editionID: editionID, kind: "read") }
+        // While the audiobook reads it out, that time is already counted as listening.
+        if reading?.edition.id == editionID, !isReadingAlong { noteActivity(editionID: editionID, kind: "read") }
         guard let db, let session else { return }
         _ = try? db.recordLocalProgress(editionID: editionID, locator: locator, percent: percent,
                                         finished: finished, deviceID: session.deviceID)
@@ -807,9 +823,10 @@ public final class AppModel {
     }
 
     /// Opens the player on an audiobook, continuing from the saved position.
-    public func listen(_ work: Work, _ edition: Edition, autoplay: Bool = true, startAt: Int64? = nil) {
+    /// - Parameter show: false to play on over the open book.
+    public func listen(_ work: Work, _ edition: Edition, autoplay: Bool = true, startAt: Int64? = nil, show: Bool = true) {
         if player.book?.edition.id == edition.id {
-            showPlayer = true
+            if show { showPlayer = true }
             if let startAt { player.seek(to: startAt) }
             if autoplay, !player.isPlaying { player.play() }
             return
@@ -832,7 +849,7 @@ public final class AppModel {
             }
             player.load(.init(work: work, edition: detail), at: startAt ?? (saved?.finished == true ? 0 : start), autoplay: autoplay,
                         leftAt: startAt == nil ? saved.map { Date(timeIntervalSince1970: Double($0.updatedAt) / 1000) } : nil)
-            showPlayer = true
+            if show { showPlayer = true }
             if let data = await covers?.data(workID: work.id, thumb: false) {
                 player.setArtwork(imageData: data)
             }
@@ -850,6 +867,10 @@ public final class AppModel {
     public internal(set) var isSwitching = false
     /// How the titles used since the app started line up, by book and audiobook.
     @ObservationIgnored var pairs: [String: ReadListenPair] = [:]
+    @ObservationIgnored /// The minutes asked about with "What did I miss?", for the book about to open.
+    @ObservationIgnored var startMissed: [String: Missed] = [:]
+    /// Books and audiobooks the server takes for one, for administrators to confirm.
+    public internal(set) var suggestions: [PairSuggestion] = []
     @ObservationIgnored var startPlaces: [String: BookPlace] = [:]
 
     /// Asks the server once whether this edition can be switched with another.

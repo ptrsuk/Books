@@ -23,7 +23,7 @@ use crate::{
 
 // ------------------------------------------------------------------- shapes
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkOut {
     pub id: String,
     pub title: String,
@@ -886,6 +886,8 @@ async fn delete_alignment(
     if done.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    // Taken away on purpose: not made again until somebody asks.
+    crate::align::skip(&state.db, &ebook, &audio).await?;
     crate::enrich::announce(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1187,6 +1189,28 @@ async fn move_edition(
     // filed under it (shelves, ratings, collections) goes with the book
     // rather than being lost.
     if old_work_id != target {
+        // Taken apart by hand: no scan and no suggestion puts them together
+        // again.
+        type Kept = (String, bool, bool);
+        let apart: Vec<Kept> = sqlx::query_as(
+            "SELECT id, kind = 'audio', id = ? FROM edition WHERE work_id = ? OR id = ?",
+        )
+        .bind(&id)
+        .bind(&old_work_id)
+        .bind(&id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let of = |audio: bool| -> Vec<String> {
+            // One side is the edition that left, the other what it left behind.
+            let moved_is_audio = apart.iter().any(|(_, a, moved)| *moved && *a);
+            apart
+                .iter()
+                .filter(|(_, a, moved)| *a == audio && *moved == (audio == moved_is_audio))
+                .map(|(id, ..)| id.clone())
+                .collect()
+        };
+        crate::pairs::refuse(&mut *tx, &of(false), &of(true), now).await?;
+        crate::pairs::forget_refusals(&mut *tx, &target).await?;
         let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM edition WHERE work_id = ?")
             .bind(&old_work_id)
             .fetch_one(&mut *tx)
@@ -1372,6 +1396,7 @@ async fn merge_works(
     for other in &others {
         crate::scanner::absorb(&mut tx, &id, other, now, true).await?;
     }
+    crate::pairs::forget_refusals(&mut *tx, &id).await?;
     sqlx::query("UPDATE work SET cover_version = ?, updated_at = ? WHERE id = ?")
         .bind(now)
         .bind(now)

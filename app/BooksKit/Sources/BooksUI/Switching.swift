@@ -131,8 +131,80 @@ extension AppModel {
         }
     }
 
+    /// Whether the two forms are lined up sentence by sentence, as far as is known here.
+    func isLinedUp(_ edition: Edition) -> Bool {
+        guard let other = counterpart(of: edition)?.edition else { return false }
+        return edition.kind == .audio ? isListed(other, edition) : isListed(edition, other)
+    }
+
+    private func isListed(_ book: Edition, _ audio: Edition) -> Bool {
+        book.alignedWith?.contains(audio.id) == true || alignedWith[book.id] == audio.id || pairs["\(book.id)-\(audio.id)"]?.isExact == true
+    }
+
+    /// Whether the open book is being read out by its audiobook.
+    var isReadingAlong: Bool {
+        guard player.isPlaying, let open = reading?.edition, let playing = player.book?.edition else { return false }
+        return counterpart(of: open)?.edition.id == playing.id
+    }
+
+    /// Plays the audiobook over the open book, from the page on the screen.
+    func readAlong(from reading: Reading, href: String?, progression: Double, until: Double?) {
+        guard !isSwitching, let other = counterpart(of: reading.edition) else { return }
+        isSwitching = true
+        Task {
+            defer { isSwitching = false }
+            guard let pair = await pair(for: reading.edition), pair.isExact else {
+                say("This book and its audiobook have not been lined up yet.")
+                return
+            }
+            let heard = progress(other.edition).flatMap { $0.finished ? nil : AudioLocator.positionMs($0.locator) }
+            guard let ms = pair.audioMs(at: BookPlace(href: href, progression: progression), until: until, heard: heard) else {
+                say(Self.notInAudio)
+                return
+            }
+            listen(other.work, other.edition, startAt: ms, show: false)
+        }
+    }
+
+    /// "What did I miss?": the last minutes of listening, and where in the book they are.
+    struct Missed {
+        var passages: [Passage]
+        var minutes: Int
+        /// Where listening was left, to go on from.
+        var endMs: Int64
+    }
+
+    /// Opens the book where the last few minutes began, with what was said since marked.
+    func showMissed(minutes: Int) {
+        guard !isSwitching, let book = player.book, let other = counterpart(of: book.edition) else { return }
+        let end = player.positionMs
+        isSwitching = true
+        Task {
+            defer { isSwitching = false }
+            let start = max(0, end - Int64(minutes) * 60_000)
+            guard let pair = await pair(for: book.edition), let passages = pair.map?.heard(from: start, to: end), let first = passages.first else {
+                say(Self.notInBook)
+                return
+            }
+            player.pause()
+            showPlayer = false
+            startMissed[other.edition.id] = Missed(passages: passages, minutes: max(1, Int(((end - start) + 30_000) / 60_000)), endMs: end)
+            let chars = pair.map?.resourceIndex(first.href).map { pair.map!.resources[$0].chars } ?? 0
+            open(other.work, other.edition, at: BookPlace(href: first.href, progression: chars > 0 ? min(1, Double(first.from) / chars) : 0, offset: first.from,
+                                                          percent: pair.durationMs > 0 ? min(1, Double(start) / Double(pair.durationMs)) : nil))
+        }
+    }
+
+    /// Back to listening from where it was left before looking something up.
+    func keepListening(_ missed: Missed, from reading: Reading) {
+        guard let other = counterpart(of: reading.edition) else { return }
+        self.reading = nil
+        listen(other.work, other.edition, startAt: missed.endMs)
+    }
+
     /// From the audiobook that is loaded to its book, at the sentence being spoken.
-    public func switchToReading() {
+    /// - Parameter playingOn: the voice goes on over the book, which follows it.
+    public func switchToReading(playingOn: Bool = false) {
         guard !isSwitching, let book = player.book, let other = counterpart(of: book.edition) else { return }
         let ms = player.positionMs
         isSwitching = true
@@ -146,7 +218,7 @@ extension AppModel {
                 say(Self.notInBook)
                 return
             }
-            player.pause()
+            if !playingOn { player.pause() } else if !player.isPlaying { player.play() }
             showPlayer = false
             open(other.work, other.edition, at: place)
             if !pair.isExact { say(Self.aboutHere) }

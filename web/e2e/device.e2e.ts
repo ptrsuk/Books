@@ -1,17 +1,9 @@
 import { expect, type Page } from "@playwright/test";
-import { openSheet, signIn, test } from "./helpers";
+import { openSheet, signIn, test, signInAsAdministrator } from "./helpers";
 
 // What goes wrong on a real phone on a home network and never in a test on a
 // laptop: a plain-HTTP address, a server that does not answer, a full disk,
 // a connection that drops in the middle.
-
-async function signInAsAdministrator(page: Page) {
-  await page.goto("/");
-  await page.getByLabel("User name").fill("reader");
-  await page.getByLabel("Password").fill("correct-horse");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
-}
 
 test.describe("with the browser's answers changed", () => {
   // See library.e2e.ts: WebKit hides a controlled page's requests from Playwright.

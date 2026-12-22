@@ -1,13 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { signIn, test } from "./helpers";
-
-async function signInAsAdministrator(page: Page) {
-  await page.goto("/");
-  await page.getByLabel("User name").fill("reader");
-  await page.getByLabel("Password").fill("correct-horse");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
-}
+import { signIn, test, signInAsAdministrator } from "./helpers";
 
 test("Settings gives the addresses for e-readers, ready to copy", async ({ page }) => {
   await signIn(page);

@@ -23,6 +23,11 @@
   /* Readium sets the width to fit its columns. */
   max-width: 100%;
   margin: 0 auto;
+  transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+/* The page moves down so its first line is not under the top bar. */
+.reader[data-chrome="true"] .reader-container {
+  transform: translateY(38px);
 }
 /* Readium creates one frame per chapter and leaves their size to the host. */
 .reader-container .readium-navigator-iframe {
@@ -110,6 +115,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .reader-progress p {
   display: flex;
@@ -348,6 +354,10 @@
   margin: 0 4px;
 }
 @media (max-width: 420px) {
+  .reader-progress p {
+    gap: 8px;
+    font-size: 11px;
+  }
   .ink {
     width: 26px;
     height: 26px;

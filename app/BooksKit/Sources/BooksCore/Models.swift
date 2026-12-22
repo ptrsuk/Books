@@ -572,6 +572,13 @@ public struct PairSuggestion: Codable, Equatable, Identifiable, Sendable {
     /// Why, as a sentence without its full stop.
     public var reason: String
     public var id: String { "\(ebook.id)-\(audiobook.id)" }
+
+    public init(ebook: Work, audiobook: Work, confidence: Double, reason: String) {
+        self.ebook = ebook
+        self.audiobook = audiobook
+        self.confidence = confidence
+        self.reason = reason
+    }
 }
 
 /// The queue of the aligner, which lines books up with their audiobooks.

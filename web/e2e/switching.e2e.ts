@@ -217,7 +217,7 @@ test("What did I miss? opens the book where the last minute began, with it marke
           })
           .catch(() => ""),
       ),
-    ).then((all) => all.find(Boolean) ?? "");
+    ).then((all) => all.join(" ").trim()); // The last minute can begin in the chapter before.
   // Older Firefox cannot mark text without changing the page.
   if (browserName !== "firefox") await expect.poll(marked).toMatch(/^Chapter 3|^3|^The Long|^\S/);
   if (browserName !== "firefox") expect((await marked()).length).toBeGreaterThan(300);

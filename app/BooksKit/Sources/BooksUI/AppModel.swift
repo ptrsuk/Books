@@ -343,7 +343,7 @@ public final class AppModel {
             if let wrongVersion = failures.first(where: { if case APIError.unexpected = $0 { return true } else { return false } }) {
                 throw wrongVersion
             }
-            throw APIError.unreachable("Nothing answered at \(typed.trimmingCharacters(in: .whitespacesAndNewlines)). Check the address and port, that this device is on the same network as the server, and that Books is allowed under Settings, Privacy & Security, Local Network.")
+            throw APIError.unreachable("Nothing answered at \(typed.trimmingCharacters(in: .whitespacesAndNewlines)). Check the address and port, that this device is on the same network as the server, and that Earmark is allowed under Settings, Privacy & Security, Local Network.")
         }
     }
 

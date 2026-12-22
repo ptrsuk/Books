@@ -89,12 +89,20 @@ enum SelfTest {
         await pause(1.5)
         shot("01-connect")
         guard let server = env["BOOKS_SELFTEST_SERVER"] else { return finish() }
-        do {
-            let (url, _) = try await model.findServer(server)
-            try await model.signIn(server: url, username: env["BOOKS_SELFTEST_USER"], password: env["BOOKS_SELFTEST_PASSWORD"])
-        } catch {
-            note("sign-in failed: \(error.localizedDescription)")
-            return finish()
+        // A simulator that has only just started may have no network for a moment.
+        for attempt in 1...8 {
+            do {
+                let (url, _) = try await model.findServer(server)
+                try await model.signIn(server: url, username: env["BOOKS_SELFTEST_USER"], password: env["BOOKS_SELFTEST_PASSWORD"])
+                break
+            } catch {
+                note("sign-in failed: \(error.localizedDescription) [\(error)]")
+                if attempt == 8 {
+                    check("the app signs in", false)
+                    return finish()
+                }
+                await pause(8)
+            }
         }
         _ = await wait("library") { !model.snapshot.works.isEmpty }
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }

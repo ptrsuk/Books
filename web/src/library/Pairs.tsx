@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AlignmentJob, Edition, PairSuggestion, Work } from "../api/types";
+import type { AlignmentJobs, Edition, PairSuggestion, Work } from "../api/types";
 import { navigate } from "../router";
 import { getApi, getSession } from "../session";
-import { alignerSeems, describeState, pairsOf, stateOf } from "../settings/alignment";
+import { alignerOf, describeState, pairsOf, stateOf } from "../settings/alignment";
 import { Store, useStore } from "../store";
 import { showToast } from "../ui/toasts";
 import { Cover } from "./Cover";
@@ -180,8 +180,7 @@ function Unlinked({ work }: { work: Work }) {
 }
 
 function Linked({ work }: { work: Work }) {
-  const [jobs, setJobs] = useState<AlignmentJob[] | null>(null);
-  const [seen, setSeen] = useState<number | null>(null);
+  const [answer, setAnswer] = useState<AlignmentJobs | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
@@ -190,16 +189,16 @@ function Linked({ work }: { work: Work }) {
       .alignmentJobs()
       .then(
         (found) => {
-          setJobs(found.jobs);
-          setSeen(found.aligner_seen_at ?? null);
+          setAnswer(found);
           setNow(Date.now());
         },
-        () => setJobs((held) => held ?? []),
+        () => setAnswer((held) => held ?? { jobs: [] }),
       );
   }, []);
   useEffect(load, [load]);
-  const states = pairsOf([work]).map((pair) => ({ pair, state: stateOf(pair, jobs ?? [], now) }));
-  const active = states.some(({ state }) => state.kind === "waiting" || state.kind === "running");
+  const states = pairsOf([work]).map((pair) => ({ pair, state: stateOf(pair, answer?.jobs ?? [], now) }));
+  // The built-in aligner takes a newly linked pair up by itself, within half a minute.
+  const active = states.some(({ state }) => state.kind === "waiting" || state.kind === "running" || (state.kind === "none" && !!answer?.aligner));
   useEffect(() => {
     if (!active) return;
     const timer = window.setInterval(load, 5000);
@@ -208,7 +207,8 @@ function Linked({ work }: { work: Work }) {
       void refreshLibrary();
     };
   }, [active, load]);
-  if (jobs === null) return null;
+  if (answer === null) return null;
+  const aligner = alignerOf(answer, now);
 
   const recordings = work.editions.filter((edition) => edition.kind === "audio");
   const unlink = async (audio: Edition) => {
@@ -232,9 +232,9 @@ function Linked({ work }: { work: Work }) {
         {states.map(({ pair, state }) => (
           <li key={`${pair.ebook.id}:${pair.audio.id}`}>
             <span>
-              {describeState(state)}
-              {state.kind === "none" && alignerSeems(jobs, now, seen) !== "working" && (
-                <small>Lining up is done by the aligner, a separate program beside the server. Settings says how to start it.</small>
+              {describeState(state, aligner)}
+              {state.kind === "none" && !aligner.builtIn && aligner.seems !== "working" && (
+                <small>The server's Docker image does this by itself, unless that was turned off.</small>
               )}
               {state.kind === "running" && !state.silent && (
                 <progress className="align-progress" max={1} value={state.job.progress} aria-label="Lining up" />

@@ -477,8 +477,8 @@ gives the maps' formats and sizes.
 
 ### Alignment jobs
 
-Maps are made by the aligner, an optional worker that runs beside the server
-(see [alignment.md](alignment.md)). Administrators queue the work; the
+Maps are made by the aligner, a worker that the server runs itself, or that
+runs on another computer (see [alignment.md](alignment.md)). Administrators queue the work; the
 worker takes it from there. All of these need an administrator's token.
 
 - `POST /api/alignments/jobs` with `{"ebook_edition_id", "audio_edition_id"}`
@@ -486,9 +486,12 @@ worker takes it from there. All of these need an administrator's token.
   every EPUB and audiobook of the same work that has no map yet. `201` with
   `{"jobs": [...]}`. A pair that is already waiting or running is not queued
   twice.
-- `GET /api/alignments/jobs`: `{"jobs": [...], "aligner_seen_at": ms}`,
+- `GET /api/alignments/jobs`: `{"jobs": [...], "aligner_seen_at": ms,
+  "aligner": {"preparing": false, "problem": null}}`,
   newest first. `aligner_seen_at` is when an aligner last asked for work, or
-  `null` when none has since the server started.
+  `null` when none has since the server started. `aligner` is the one built
+  into the server (`null` when it is off): `preparing` while it fetches its
+  speech model, `problem` a sentence when it cannot work for now.
   `GET /api/alignments/jobs/{id}`: one job. `DELETE` removes it; a pair whose
   unfinished job was removed is not taken up again until someone queues it.
 

@@ -2,9 +2,9 @@
 //! worker picks up, and the lookups the apps use to jump from a place in the
 //! book to the matching time in the audiobook and back.
 //!
-//! The server never listens to audio itself. A separate, optional worker
-//! (`tools/align`) claims jobs, transcribes, and stores a `books-align-1`
-//! map; see `docs/alignment.md`.
+//! The listening is done by a worker (`tools/align`) that claims jobs,
+//! transcribes, and stores a `books-align-1` map: the one this server starts
+//! itself (`aligner`), or any other pointed at it. See `docs/alignment.md`.
 
 use std::sync::atomic::Ordering;
 
@@ -17,6 +17,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    aligner,
     auth::{AdminUser, AuthUser},
     error::{ApiError, ApiResult},
     new_id, now_ms, AppState,
@@ -75,6 +76,8 @@ struct Queued {
     /// When an aligner last asked for work or reported on it; `null` when
     /// none has since the server started.
     aligner_seen_at: Option<i64>,
+    /// The aligner built into this server; `null` when it is off.
+    aligner: Option<aligner::Status>,
 }
 
 impl Queued {
@@ -83,11 +86,17 @@ impl Queued {
         Self {
             jobs,
             aligner_seen_at: (seen > 0).then_some(seen),
+            aligner: state
+                .config
+                .aligner
+                .as_ref()
+                .map(|_| state.aligner.status()),
         }
     }
 }
 
-fn aligner_seen(state: &AppState) {
+/// An aligner is there: it asked for work, or this server's own is ready.
+pub(crate) fn seen(state: &AppState) {
     state.aligner_seen_at.store(now_ms(), Ordering::Relaxed);
 }
 
@@ -190,6 +199,7 @@ async fn create_jobs(
     for (ebook, audio) in pairs {
         jobs.push(queue(&state, &ebook, &audio).await?);
     }
+    state.aligner.wake();
     Ok((StatusCode::CREATED, Json(Queued::new(&state, jobs))))
 }
 
@@ -266,13 +276,69 @@ const UNTRIED: &str = "SELECT e.id, a.id FROM edition e
               MAX(e.added_at, a.added_at) DESC, e.id, a.id
      LIMIT 1";
 
+/// Whether a worker asking now would be given something to do.
+pub(crate) async fn has_work(state: &AppState, auto: bool) -> sqlx::Result<bool> {
+    // Before there is an administrator nobody could sign in to do it.
+    let admin = "SELECT 1 FROM user WHERE is_admin = 1 LIMIT 1";
+    if sqlx::query(admin)
+        .fetch_optional(&state.db)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let waiting = sqlx::query(
+        "SELECT 1 FROM align_job
+         WHERE status = 'queued'
+            OR (status = 'running' AND COALESCE(heartbeat_at, started_at, 0) < ?)
+         LIMIT 1",
+    )
+    .bind(now_ms() - STALE_AFTER_MS)
+    .fetch_optional(&state.db)
+    .await?;
+    if waiting.is_some() || !auto {
+        return Ok(waiting.is_some());
+    }
+    Ok(sqlx::query(UNTRIED)
+        .fetch_optional(&state.db)
+        .await?
+        .is_some())
+}
+
+/// Put back what `worker` was doing when it was cut off.
+pub(crate) async fn requeue(state: &AppState, worker: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE align_job SET status = 'queued', worker = NULL, progress = 0,
+                              message = 'the server was restarted; queued again'
+         WHERE status = 'running' AND worker = ?",
+    )
+    .bind(worker)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+/// Give up what `worker` was doing, because it ended without a word.
+pub(crate) async fn fail_running(state: &AppState, worker: &str, why: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE align_job SET status = 'failed', message = ?, finished_at = ?
+         WHERE status = 'running' AND worker = ?",
+    )
+    .bind(why)
+    .bind(now_ms())
+    .bind(worker)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
 /// Hand the oldest waiting job to a worker. `204` when there is none.
 async fn claim_job(
     State(state): State<AppState>,
     _admin: AdminUser,
     body: Option<Json<ClaimIn>>,
 ) -> ApiResult<Result<Json<Job>, StatusCode>> {
-    aligner_seen(&state);
+    seen(&state);
     let ClaimIn { worker, auto } = body.map(|b| b.0).unwrap_or_default();
     let worker = worker
         .map(|w| w.trim().chars().take(64).collect::<String>())
@@ -353,7 +419,7 @@ async fn job_progress(
     if !body.progress.is_finite() {
         return Err(ApiError::bad_request("progress must be a number"));
     }
-    aligner_seen(&state);
+    seen(&state);
     let done = sqlx::query(
         "UPDATE align_job SET progress = ?, message = ?, heartbeat_at = ?
          WHERE id = ? AND status = 'running'",

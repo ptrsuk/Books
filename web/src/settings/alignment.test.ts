@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AlignmentJob, Edition, Work } from "../api/types";
-import { alignerSeems, pairsOf, stateOf, UNCLAIMED_MS } from "./alignment";
+import { alignerOf, alignerSeems, describeState, pairsOf, stateOf, UNCLAIMED_MS } from "./alignment";
 
 const NOW = 1_800_000_000_000;
 const edition = (id: string, kind: Edition["kind"], aligned: string[] = []) => ({ id, kind, aligned_with: aligned }) as Edition;
@@ -60,5 +60,20 @@ describe("whether an aligner is running", () => {
     expect(alignerSeems([job("queued", { created_at: NOW - 5 * 60_000 })], NOW)).toBe("missing");
     expect(alignerSeems([job("queued", { created_at: NOW - 5 * 60_000 }), job("running", { heartbeat_at: NOW - 30_000 })], NOW)).toBe("working");
     expect(alignerSeems([job("queued", { created_at: NOW - 5 * 60_000 }), job("running", { heartbeat_at: NOW - 60 * 60_000 })], NOW)).toBe("missing");
+  });
+});
+
+describe("what a waiting pair is waiting for", () => {
+  const old = { kind: "waiting", job: job("queued", { created_at: NOW - 60 * 60_000 }), unclaimed: true } as const;
+  const said = (answer: Parameters<typeof alignerOf>[0]) => describeState(old, alignerOf(answer, NOW));
+
+  it("is its turn while an aligner is there, however long that takes", () => {
+    expect(said({ jobs: [old.job], aligner_seen_at: NOW - 5000 })).toBe("Waiting for its turn.");
+    expect(said({ jobs: [old.job] })).toBe("Waiting, and nothing has taken it up.");
+  });
+
+  it("is the download, or another try, when the built-in one says so", () => {
+    expect(said({ jobs: [old.job], aligner: { preparing: true, problem: null } })).toContain("downloading");
+    expect(said({ jobs: [old.job], aligner: { preparing: false, problem: "no internet" } })).toContain("try again by itself");
   });
 });

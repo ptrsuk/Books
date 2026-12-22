@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AlignmentJob } from "../api/types";
+import type { AlignmentJob, AlignmentJobs } from "../api/types";
 import { getApi, useSession } from "../session";
 import { refreshLibrary, useLibrary } from "../library/data";
 import { showToast } from "../ui/toasts";
-import { alignerSeems, describeState, pairsOf, stateOf, type Pair } from "./alignment";
+import { alignerOf, describeState, pairsOf, stateOf, type Pair } from "./alignment";
 
 const failed = (title: string) => (error: unknown) => showToast({ title, detail: error instanceof Error ? error.message : undefined });
 
@@ -14,8 +14,7 @@ const failed = (title: string) => (error: unknown) => showToast({ title, detail:
 export function AlignCard() {
   const admin = useSession()!.user.is_admin;
   const library = useLibrary();
-  const [jobs, setJobs] = useState<AlignmentJob[] | null>(null);
-  const [seen, setSeen] = useState<number | null>(null);
+  const [answer, setAnswer] = useState<AlignmentJobs | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const load = useCallback(() => {
     if (!admin) return;
@@ -23,18 +22,18 @@ export function AlignCard() {
       .alignmentJobs()
       .then(
         (found) => {
-          setJobs(found.jobs);
-          setSeen(found.aligner_seen_at ?? null);
+          setAnswer(found);
           setNow(Date.now());
         },
         // A server from before alignment jobs: the card says nothing can be queued.
-        () => setJobs((held) => held ?? []),
+        () => setAnswer((held) => held ?? { jobs: [] }),
       );
   }, [admin]);
   useEffect(load, [load]);
 
   const pairs = useMemo(() => pairsOf(library.works), [library.works]);
-  const busy = (jobs ?? []).some((job) => job.status === "queued" || job.status === "running");
+  const jobs = answer?.jobs ?? [];
+  const busy = jobs.some((job) => job.status === "queued" || job.status === "running");
   // While there is work, watch it; a finished map shows in the library's list.
   useEffect(() => {
     if (!busy) return;
@@ -45,10 +44,10 @@ export function AlignCard() {
     };
   }, [busy, load]);
 
-  if (!admin || jobs === null) return null;
+  if (!admin || answer === null) return null;
   const states = pairs.map((pair) => ({ pair, state: stateOf(pair, jobs, now) }));
   const undone = states.filter(({ state }) => state.kind === "none" || state.kind === "failed").length;
-  const aligner = alignerSeems(jobs, now, seen);
+  const aligner = alignerOf(answer, now);
 
   const queue = (pair: Pair) =>
     getApi()
@@ -74,7 +73,7 @@ export function AlignCard() {
           <small>
             {pairs.length === 0
               ? "When a title has both, the two can be lined up so that you can stop reading and carry on listening from the same sentence. If a book and its audiobook show as two titles, link them from the book's page."
-              : "Lining up is done once per book by the aligner, a separate program beside the server. It finds new pairs by itself and takes about a tenth of the audiobook's length."}
+              : "The server listens to each audiobook once to line it up with its book. New pairs are found by themselves, and one takes roughly a tenth of the audiobook's length or more, depending on the computer."}
           </small>
         </div>
         {undone > 0 && (
@@ -85,15 +84,24 @@ export function AlignCard() {
           </div>
         )}
       </div>
-      {aligner === "missing" && (
+      {aligner.builtIn?.problem && (
         <div className="row" role="status">
           <div className="label">
-            The aligner does not seem to be running
+            Lining up has stopped for now
             <small>
-              Work has been waiting for more than a minute and nothing has asked for it. The aligner is optional and is started
-              separately: with Docker Compose, fill in an administrator's name and password under <code>aligner</code> and run{" "}
-              <code>docker compose --profile align up -d</code>; on Unraid, add the books-aligner container. The first start
-              downloads a speech model of about 200 MB before any work begins. Queued work waits until then.
+              The server says: {aligner.builtIn.problem}. It tries again by itself; lining up any book tries again now.
+            </small>
+          </div>
+        </div>
+      )}
+      {!aligner.builtIn && aligner.seems === "missing" && (
+        <div className="row" role="status">
+          <div className="label">
+            Nothing is lining books up
+            <small>
+              Work has been waiting for more than a minute and nothing has asked for it. The server's Docker image does this by
+              itself unless <code>ALIGN</code> is set to <code>false</code>. Turn that back on, or update the server if it is an
+              older one. Queued work waits until then.
             </small>
           </div>
         </div>
@@ -102,7 +110,7 @@ export function AlignCard() {
         <div className="row" key={`${pair.ebook.id}:${pair.audio.id}`}>
           <div className="label">
             {pair.work.title}
-            <small>{describeState(state)}</small>
+            <small>{describeState(state, aligner)}</small>
             {state.kind === "running" && !state.silent && (
               <progress className="align-progress" max={1} value={state.job.progress} aria-label={`Lining up ${pair.work.title}`} />
             )}

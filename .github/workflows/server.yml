@@ -16,6 +16,8 @@ on:
       - "shared/**"
       # The image carries the web reader.
       - "web/**"
+      # And the aligner.
+      - "tools/align/**"
       - ".github/workflows/server.yml"
   # A change to the web reader alone does not run the server's tests on a
   # pull request: the image is rebuilt with it once it is on main.

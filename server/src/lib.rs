@@ -3,6 +3,7 @@
 pub mod abs;
 pub mod admin;
 pub mod align;
+pub mod aligner;
 pub mod auth;
 pub mod backup;
 pub mod config;
@@ -131,6 +132,8 @@ pub struct Inner {
     pub kosync_names: kosync::NameIndex,
     /// When an aligner last asked for work (0: not since the server started).
     pub aligner_seen_at: std::sync::atomic::AtomicI64,
+    /// The worker this server runs itself, see `aligner`.
+    pub aligner: aligner::BuiltIn,
     /// Optional metadata lookups at Open Library.
     pub lookup: enrich::LookupState,
 }
@@ -160,6 +163,7 @@ impl AppState {
             lookup: enrich::LookupState::default(),
             kosync_names: kosync::NameIndex::default(),
             aligner_seen_at: Default::default(),
+            aligner: Default::default(),
         }))
     }
 }

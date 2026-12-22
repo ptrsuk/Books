@@ -43,9 +43,10 @@ Mac that you build and install yourself.
   streaks, from sessions the apps sync.
 - Full-text search of the library by title, author, series, narrator and
   description.
-- Read and listen in step: alignment maps, a job queue for the optional
-  aligner container, and an API to jump between text and audio. The aligner
-  takes up new pairs by itself.
+- Read and listen in step: alignment maps, a job queue, and an API to jump
+  between text and audio. The aligner that listens to the audiobooks is part
+  of the server's image, takes up new pairs by itself and runs only while
+  there is one; it can also run on another computer.
 - Resumable downloads (`Range`, `ETag`, `If-Range`), per-track fingerprints,
   and `304 Not Modified` for library pages and book details.
   Book files and tracks tell browsers to check before reusing a kept copy,

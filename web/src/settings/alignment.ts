@@ -1,4 +1,4 @@
-import type { AlignmentJob, Edition, Work } from "../api/types";
+import type { AlignmentJob, AlignmentJobs, BuiltInAligner, Edition, Work } from "../api/types";
 
 /** A book and an audiobook of the same title: what can be lined up for switching between reading and listening. */
 export interface Pair {
@@ -45,15 +45,17 @@ export function stateOf(pair: Pair, jobs: AlignmentJob[], now: number): PairStat
 
 const percent = (fraction: number) => `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
 
-/** What to say under a pair's title. */
-export function describeState(state: PairState): string {
+/** What to say under a pair's title; `aligner` is what is known of the one that does the work. */
+export function describeState(state: PairState, aligner?: Aligner): string {
   switch (state.kind) {
     case "ready":
       return "Ready: you can switch between reading and listening at the same sentence.";
     case "none":
       return "Not lined up yet.";
     case "waiting":
-      return state.unclaimed ? "Waiting, and nothing has taken it up." : "Waiting for the aligner.";
+      if (aligner?.builtIn?.preparing) return "Waiting: the server is downloading what it needs to listen, about 200 MB. That happens once.";
+      if (aligner?.builtIn?.problem) return "Waiting: the server will try again by itself.";
+      return state.unclaimed && aligner?.seems !== "working" ? "Waiting, and nothing has taken it up." : "Waiting for its turn.";
     case "running":
       return state.silent
         ? `Stopped at ${percent(state.job.progress)}: the aligner has gone quiet. It is handed out again when one asks for work.`
@@ -62,6 +64,18 @@ export function describeState(state: PairState): string {
       return `Did not work: ${state.job.message ?? "no reason given"}`;
   }
 }
+
+/** The aligner, as far as the server's answer tells. */
+export interface Aligner {
+  seems: "working" | "missing" | "unknown";
+  /** The one built into the server; null when it is off, or on a server from before it had one. */
+  builtIn: BuiltInAligner | null;
+}
+
+export const alignerOf = (answer: AlignmentJobs, now: number): Aligner => ({
+  seems: alignerSeems(answer.jobs, now, answer.aligner_seen_at ?? null),
+  builtIn: answer.aligner ?? null,
+});
 
 /** An aligner asks for work every half minute, or reports on what it is doing. */
 const SEEN_MS = 3 * 60_000;

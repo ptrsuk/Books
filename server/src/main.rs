@@ -1,7 +1,9 @@
 use std::net::SocketAddr;
 
 use anyhow::Context;
-use books_server::{auth, backup, build_app, config::Config, db, enrich, scanner, AppState};
+use books_server::{
+    aligner, auth, backup, build_app, config::Config, db, enrich, scanner, AppState,
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -82,6 +84,8 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("binding {addr}"))?;
     tracing::info!("listening on http://{addr}{}", state.config.base_path);
+    // After the port is open: the worker it starts is a client of this server.
+    tokio::spawn(aligner::background_loop(state.clone()));
     axum::serve(
         listener,
         build_app(state).into_make_service_with_connect_info::<SocketAddr>(),

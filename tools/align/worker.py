@@ -18,7 +18,9 @@ Settings (environment variables):
   ALIGN_POLL_SECONDS  how often to look for work (default 30)
   ALIGN_AUTO        set to 0 to line up only the books somebody asks for; by
                     default every book with an audiobook is taken up
-  ALIGN_ONCE        set to 1 to stop when the queue is empty
+  ALIGN_ONCE        set to 1 to stop when the queue is empty (and with exit
+                    code 3 when the speech model cannot be fetched)
+  ALIGN_NAME        what to be called beside a job (default: the machine's name)
   PUID, PGID        when started as root (as in the container), the user and
                     group to work as and to own the models (default 1000)
 """
@@ -40,6 +42,8 @@ import align
 
 MODELS_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 SAMPLE_RATE = 16000
+# Exit code for "no speech model"; the server's `aligner.rs` knows it.
+NO_MODEL = 3
 
 
 def log(*parts):
@@ -370,7 +374,7 @@ def main() -> int:
     poll = int(os.environ.get("ALIGN_POLL_SECONDS", "30"))
     # Take up every book that has an audiobook, without being asked for each.
     auto = os.environ.get("ALIGN_AUTO", "1") != "0"
-    name = socket.gethostname()
+    name = os.environ.get("ALIGN_NAME") or socket.gethostname()
     listener = None
     log(f"aligner started: server {server.base}, model {model}, {threads} threads")
     # Fetched now rather than with the first book, so that a machine that
@@ -379,6 +383,10 @@ def main() -> int:
         ensure_model(model, folder)
         log("speech model ready; waiting for books to line up")
     except Exception as error:
+        if once:
+            # Better to leave the books waiting than to fail each of them.
+            log("could not fetch the speech model:", error)
+            return NO_MODEL
         log("could not fetch the speech model yet:", error, "(it is tried again with the first book)")
     while True:
         try:

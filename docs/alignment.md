@@ -12,32 +12,53 @@ the last few minutes ("What did I miss?").
 
 ## Setting it up
 
-The listening is done by the **aligner**, a separate program, so that the
-server itself stays small and so that the heavy work can run on whichever
-machine is fastest. It is optional; without it nothing changes.
+The listening is done by the **aligner**. It is part of the server's Docker
+image: there is nothing to add, sign in to or fill in.
 
-1. Start the aligner. With Docker Compose it is already in the reference
-   file: fill in an administrator's name and password under `aligner`, then
-   `docker compose --profile align up -d`. On Unraid there is a template
-   for it ([install-unraid.md](install-unraid.md#reading-and-listening-to-the-same-book-optional)).
-   It can equally run on another computer, pointed at the server's address
-   (see below).
-2. See that the book and its audiobook are one title. The server joins them
+1. See that the book and its audiobook are one title. The server joins them
    when title and author agree. When it is only fairly sure, it asks
    administrators on the library page (Home in the app): "Are these the same
    book?". Any two can also be linked, or unlinked, from the book's own page.
-3. The aligner downloads its speech model when it first starts (base.en is
-   about 200 MB; its log says `speech model ready` when it has it), then
-   takes up every such pair by itself, books you have begun first. Progress
-   shows on the book's page and on the admin page, where you can also queue
-   a pair again or cancel one.
+2. The server starts on such pairs by itself within half a minute, books you
+   have begun first. The first time, it downloads a speech model from GitHub
+   (about 200 MB, kept in `/config/aligner`). Progress shows on the book's
+   page and under Settings, where you can also queue a pair again or cancel
+   one.
+
+The aligner runs only while there is a book to line up; in between it uses
+no processor time or memory. While it runs it uses half the processor's
+cores, four at most (more do not make it faster), at low priority, so that
+everything else goes first. It needs about 600 MB of memory then.
 
 How long it takes: on four cores of a cloud machine, Whisper `tiny.en`
 transcribed 24 minutes of narration in 94 seconds and `base.en` in 163
 seconds, so roughly a tenth of a book's running time. A 10-hour audiobook
 is about an hour of work, once. A NAS with a weaker CPU will take longer.
 
-### Settings of the aligner
+### Settings
+
+All optional, on the server's container:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ALIGN` | `true` | `false` turns the built-in aligner off. |
+| `ALIGN_MODEL` | `base.en` | `tiny.en`, `base.en`, `small.en`, `medium.en` for English; `tiny`, `base`, `small`, `medium` for other languages. Bigger is slower and a little more exact. |
+| `ALIGN_THREADS` | half the cores, at most 4 | CPU threads to use. |
+| `ALIGN_AUTO` | `true` | `false` to line up only the books someone asks for. |
+
+Without Docker the server has no aligner until `ALIGN_WORKER` names
+`tools/align/worker.py`, with `pip install -r tools/align/requirements.txt`
+done for the `python3` on the path (or the one in `ALIGN_PYTHON`).
+
+### On another computer
+
+If the server's machine is slow, a faster one can do the listening. Set
+`ALIGN=false` on the server, or leave it on to have both work, each on its
+own book. On the other computer run the `ghcr.io/ptrsuk/books-aligner:edge`
+image (`docker compose --profile align up -d` with the reference file), or
+without Docker: `pip install -r tools/align/requirements.txt`, then
+`BOOKS_SERVER=... BOOKS_TOKEN=... python3 tools/align/worker.py`, on Linux,
+macOS or Windows. Its settings:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -49,15 +70,12 @@ is about an hour of work, once. A NAS with a weaker CPU will take longer.
 | `ALIGN_POLL_SECONDS` | `30` | How often to look for work. |
 | `ALIGN_AUTO` | `1` | `0` to line up only the books someone asks for. |
 | `ALIGN_ONCE` | | Set to `1` to stop when the queue is empty. |
+| `ALIGN_NAME` | the machine's name | What the job list calls it. |
 | `PUID`, `PGID` | `1000` | In the container: the user and group that work and own the models folder. |
 
-The aligner waits for a server that is not up yet, tries a broken download
-again, and keeps its sign-in beside the models so that restarts do not add
-devices to the account.
-
-Without Docker: `pip install -r tools/align/requirements.txt`, then
-`BOOKS_SERVER=... BOOKS_TOKEN=... python3 tools/align/worker.py`. This works
-on Linux, macOS and Windows; models come from the
+It waits for a server that is not up yet, tries a broken download again, and
+keeps its sign-in beside the models so that restarts do not add devices to
+the account. Models come from the
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) project's releases on
 GitHub.
 

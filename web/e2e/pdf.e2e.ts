@@ -227,6 +227,8 @@ test.describe("with an audiobook", () => {
     await jump.fill("3");
     await jump.press("Enter");
     await showBars(page);
+    // Everything in the bar is inside it, also on a phone.
+    expect(await page.locator(".reader-bar.top").evaluate((bar) => bar.scrollWidth - bar.clientWidth)).toBeLessThanOrEqual(0);
     await page.getByRole("button", { name: "Read aloud from this page" }).click();
     await expect(page.locator('.pdf-page[data-page="3"] .pdf-wash[data-kind="voice"]')).toBeInViewport({ timeout: 15_000 });
     // The voice goes on to the next page, and the book with it.

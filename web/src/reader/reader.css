@@ -862,6 +862,14 @@
   .reader-bar.top[data-paired="true"] > .icon-button:first-child {
     margin-right: 0;
   }
+  /* How many pages there are is said at the foot; a PDF's bar has no room for it here as well. */
+  .reader-bar.top[data-paired="true"] .page-jump .of {
+    display: none;
+  }
+  .reader-bar.top[data-paired="true"] .page-jump input {
+    width: 42px;
+    padding-inline: 4px;
+  }
   .reader-bar .mode-switch button {
     padding: 0 10px;
   }
@@ -1007,6 +1015,9 @@
   padding-bottom: 110px;
 }
 
+.reader[data-chrome="true"] .reader-foot.over {
+  visibility: hidden;
+}
 .reader-bar.glass {
   background: var(--glass-strong);
 }

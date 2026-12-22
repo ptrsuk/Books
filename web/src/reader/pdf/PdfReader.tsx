@@ -583,7 +583,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
                 event.currentTarget.value = String(pageRef.current);
               }}
             />
-            of {total}
+            <span className="of">of {total}</span>
           </label>
         )}
         {total > 0 && (

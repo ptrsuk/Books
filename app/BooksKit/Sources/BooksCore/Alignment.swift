@@ -190,7 +190,10 @@ extension AlignmentMap {
     /// How many characters of the book come before each resource.
     private var starts: [Double] {
         var total = 0.0
-        return resources.map { defer { total += $0.chars }; return total }
+        return resources.map { each in
+            defer { total += each.chars }
+            return total
+        }
     }
 
     private static func share(_ value: Double, _ from: Double, _ to: Double) -> Double {

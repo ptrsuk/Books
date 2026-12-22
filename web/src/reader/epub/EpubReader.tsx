@@ -93,6 +93,22 @@ interface Placed {
 /** How long after a move its page can take to be laid out and measured. */
 const SETTLES_MS = 2500;
 
+/** Characters: a small page, for a place whose page is not on the screen yet. */
+const ABOUT_A_PAGE = 800;
+
+/** Text with a part that is left out where there is little room. */
+function Roomy({ text, extra }: { text: string; extra: string }) {
+  const at = text.indexOf(extra);
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className="roomy">{extra}</span>
+      {text.slice(at + extra.length)}
+    </>
+  );
+}
+
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
@@ -248,11 +264,22 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     return () => document.removeEventListener("visibilitychange", hidden);
   }, []);
 
+  /**
+   * The words a move is on its way to. For a moment a chapter shows an earlier
+   * page than the one asked for; that is not the place being read.
+   */
+  const bound = useRef<{ href: string; offset: number } | null>(null);
+
   /** The top of the page on screen, as a place in the text. */
   const readingPlace = (): ReadingPlace | null => {
     look.current();
     const here = navigator.current?.currentLocator;
     if (!here) return null;
+    const going = bound.current;
+    const length = going ? book.size(going.href) : 0;
+    if (going && length > 0) {
+      return { href: going.href, progression: going.offset / length, until: Math.min(1, (going.offset + ABOUT_A_PAGE) / length), percent: here.locations.totalProgression ?? 0 };
+    }
     const href = splitFragment(here.href)[0];
     const percent = here.locations.totalProgression ?? 0;
     const frame = frameOnScreen();
@@ -303,6 +330,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const shakingUntil = useRef(0);
   const turn = useCallback(
     (way: 1 | -1) => {
+      bound.current = null;
       const nav = navigator.current;
       if (!nav) return;
       readingActivity();
@@ -839,6 +867,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const goTo = (target: Locator, waits = 20) => {
     const nav = navigator.current;
     if (!nav) return;
+    if (waits === 20) bound.current = null;
     // Readium keeps this to itself; if a later version drops it, the move is simply made at once.
     const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
     if (busy && waits > 0) {
@@ -851,12 +880,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
    * After a move: once the chapter is on show, asks how far off (in pixels, along
    * the way the text runs) the wanted words are, and moves there if the move stopped short.
    */
-  const settleOn = (target: Locator, distance: (frame: Window, chapter: { view: number; paged: boolean }) => number | null, already = false) => {
+  const settleOn = (target: Locator, distance: (frame: Window, chapter: { view: number; paged: boolean }) => number | null, already = false, words: { href: string; offset: number } | null = null) => {
     const nav = navigator.current;
     if (!nav || fixedLayout) return;
+    bound.current = words;
     window.clearTimeout(settling.current);
     const look = (tries: number, steady: number) => {
-      if (navigator.current !== nav || tries <= 0) return;
+      if (navigator.current !== nav) return;
+      if (tries <= 0) return void (bound.current = null);
       const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
       const there = !busy && splitFragment(nav.currentLocator?.href ?? "")[0] === splitFragment(target.href)[0];
       // Twice in a row: the chapter's frame is on show a moment before it has been scrolled to its place.
@@ -866,10 +897,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       }
       const frame = frameOnScreen();
       const chapter = chapterOnScreen();
-      if (!frame || !chapter || direction.vertical) return;
+      if (!frame || !chapter || direction.vertical) return void (bound.current = null);
       const away = distance(frame, chapter);
       const scrollable = chapter.total - chapter.view;
-      if (!away || !(scrollable > 0)) return;
+      if (!away || !(scrollable > 0)) return void (bound.current = null);
       const now = chapter.paged ? Math.abs(frame.scrollX) : frame.scrollY;
       const wanted = Math.min(scrollable, Math.max(0, now + away));
       const corrected = Locator.deserialize({
@@ -878,6 +909,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         text: undefined,
       });
       if (corrected) goTo(corrected);
+      bound.current = words;
+      settling.current = window.setTimeout(() => (bound.current = null), 500);
     };
     if (already) look(40, 1);
     else settling.current = window.setTimeout(() => look(40, 0), 150);
@@ -904,7 +937,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     if (!target) return;
     const already = splitFragment(navigator.current?.currentLocator?.href ?? "")[0] === href;
     if (!already) goTo(target);
-    settleOn(target, distanceTo(offset), already);
+    settleOn(target, distanceTo(offset), already, { href, offset });
   };
 
   /** Marks the sentence being spoken, and turns to its page when the voice gets there. */
@@ -1112,11 +1145,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           />
           <p>
             <span dir="ltr">{pageLabel || `${percent}%`}</span>
-            <span dir="ltr">{scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : leftLabel || `${percent}%`}</span>
+            <span dir="ltr">{scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : leftLabel ? <Roomy text={leftLabel} extra="pages " /> : `${percent}%`}</span>
           </p>
           {!scrub && (bookTime || chapterTime) && (
             <p className="time-left">
-              <span dir="ltr">{bookTime}</span>
+              <span dir="ltr">{bookTime && <Roomy text={bookTime} extra=" in book" />}</span>
               <span dir="ltr">{chapterTime}</span>
             </p>
           )}

@@ -26,7 +26,7 @@ struct DownloadsView: View {
                     ForEach(rows, id: \.edition.id) { row in
                         NavigationLink(value: row.work.id) {
                             HStack(spacing: 12) {
-                                CoverView(work: row.work).frame(width: 44)
+                                CoverView(work: row.work, tiny: true).frame(width: 44)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(row.work.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     Text(status(row.edition, row.download)).font(.caption).foregroundStyle(row.download.hasFailed ? .red : .secondary)
@@ -56,7 +56,7 @@ struct DownloadsView: View {
     }
 
     private func status(_ edition: Edition, _ download: DownloadSummary) -> String {
-        let kind = edition.kind == .audio ? "Audiobook" : "Ebook"
+        let kind = edition.kind == .audio ? "Audiobook" : edition.kind == .pdf ? "PDF" : "Ebook"
         if download.isComplete { return "\(kind) · \(download.bytesDone.byteText)" }
         if download.hasFailed { return "\(kind) · Failed: \(download.firstError ?? "unknown error")" }
         return "\(kind) · \(download.bytesDone.byteText) of \(download.bytesTotal.byteText)"

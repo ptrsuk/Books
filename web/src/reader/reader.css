@@ -659,6 +659,12 @@
   display: none;
 }
 
+@media (max-width: 430px) {
+  .reader-progress .roomy {
+    display: none;
+  }
+}
+
 /* Small phones: the PDF bar's five controls and page box must all fit. */
 @media (max-width: 400px) {
   .reader-bar {
@@ -668,6 +674,13 @@
   .reader-bar .icon-button {
     width: 40px;
     height: 44px;
+  }
+  .reader-bar.bottom {
+    gap: 8px;
+    padding: 0 8px;
+  }
+  .reader-progress p {
+    gap: 8px;
   }
   .page-jump {
     gap: 4px;

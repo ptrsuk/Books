@@ -338,12 +338,17 @@ public final class AudioPlayer {
 
     public func play() {
         guard book != nil else { return }
+        // A timer that ran out during a pause has nothing left to stop.
+        if case .until(let date) = sleepTimer, Date() >= date { sleepTimer = nil }
+        // An item that failed (the connection went) never plays again: it is asked for anew.
+        let broken = errorMessage != nil || player.currentItem?.status == .failed
+        if broken { player.replaceCurrentItem(with: nil) }
         if positionMs >= durationMs - 1000 {
             restingSince = nil
             move(to: 0, thenPlay: false)
         } else {
             let from = placeAfterRest(positionMs)
-            if from < positionMs { move(to: from, thenPlay: false) }
+            if from < positionMs || broken { move(to: from, thenPlay: false) }
         }
         errorMessage = nil
         wantsToPlay = true
@@ -416,6 +421,9 @@ public final class AudioPlayer {
         let chapterBefore = currentChapterIndex
         positionMs = min(offsets[trackIndex] + Int64(seconds * 1000), max(durationMs, 1))
 
+        // The lock screen names the chapter and counts within it.
+        if currentChapterIndex != chapterBefore { updateNowPlaying() }
+
         switch sleepTimer {
         case .until(let date) where Date() >= date:
             sleepTimer = nil
@@ -440,9 +448,11 @@ public final class AudioPlayer {
     private func trackEnded(_ item: AVPlayerItem?) {
         guard book != nil, item === player.currentItem else { return }
         if trackIndex + 1 < tracks.count {
-            if sleepTimer == .endOfChapter, (book?.edition.chapters ?? []).isEmpty {
-                // Tracks are the chapters here: stop at the boundary.
+            let next = offsets[trackIndex + 1]
+            if sleepTimer == .endOfChapter, chapters.contains(where: { abs(($0.startMs ?? Int64.min / 2) - next) < 1500 }) {
+                // A chapter ends with its file: stop at the boundary.
                 sleepTimer = nil
+                restingSince = Date()
                 wantsToPlay = false
                 move(to: offsets[trackIndex + 1], thenPlay: false)
                 saveProgress()

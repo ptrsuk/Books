@@ -234,6 +234,39 @@ import AVFoundation
     #expect(Array(heard.all.prefix(2)) == [true, false])
 }
 
+/// Chapters that are files of their own, listed by the server: "End of
+/// chapter" stops where one file ends, and a timer that ran out during a
+/// pause does not stop the next play.
+@MainActor @Test func theSleepTimerStopsWhereAFileEndsAndNotAfterAPause() async throws {
+    let say = URL(fileURLWithPath: "/usr/bin/say")
+    guard FileManager.default.isExecutableFile(atPath: say.path) else { return }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("chapter-\(UUID().uuidString).m4a")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let process = Process()
+    process.executableURL = say
+    process.arguments = ["-o", file.path, "--data-format=aac", "One two three four five six seven eight."]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { return }
+    let length = Int(try await AVURLAsset(url: file).load(.duration).seconds * 1000)
+
+    let json = #"{"id":"w","title":"Test","authors":[],"editions":[{"id":"e","work_id":"w","kind":"audio","duration_ms":\#(length * 2),"tracks":[{"index":0,"duration_ms":\#(length)},{"index":1,"duration_ms":\#(length)}],"chapters":[{"index":0,"title":"One","level":0,"start_ms":0},{"index":1,"title":"Two","level":0,"start_ms":\#(length)}]}]}"#
+    let work = try JSONDecoder().decode(Work.self, from: Data(json.utf8))
+    let player = AudioPlayer()
+    player.volume = 0
+    player.assetSource = { _, _ in AVURLAsset(url: file) }
+    player.load(.init(work: work, edition: work.editions[0]), at: 0, autoplay: false)
+    player.setSleepTimer(.until(Date(timeIntervalSinceNow: -5)))
+    player.play()
+    #expect(player.sleepTimer == nil)
+    player.setSleepTimer(.endOfChapter)
+    for _ in 0..<150 where player.sleepTimer != nil { try await Task.sleep(nanoseconds: 100_000_000) }
+    try await Task.sleep(nanoseconds: 800_000_000)
+    #expect(player.sleepTimer == nil && !player.isPlaying)
+    #expect(abs(player.positionMs - Int64(length)) < 300, "stopped at \(player.positionMs) of \(length)")
+    player.close()
+}
+
 /// The player itself, muted, with Skip silence on: a file with a five second
 /// pause must take clearly less than its length to play, and say what it saved.
 @MainActor @Test func thePlayerHurriesThroughAPause() async throws {

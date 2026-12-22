@@ -15,7 +15,7 @@ struct MiniPlayer: View {
                     window.showPlayer = true
                 } label: {
                     HStack(spacing: 10) {
-                        CoverView(work: book.work).frame(width: 30, height: 30)
+                        CoverView(work: book.work, tiny: true).frame(width: 30, height: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(book.work.title).font(.footnote.weight(.semibold)).lineLimit(1)
                             Text(player.currentChapter?.title ?? book.work.authorLine)
@@ -37,6 +37,11 @@ struct MiniPlayer: View {
                         .frame(width: 24)
                 }
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                Button { player.close() } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(width: 28, height: 32).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Stop and close the player")
             }
         }
         .font(.title3)

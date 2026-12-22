@@ -214,7 +214,7 @@ export async function carryOn(work: Work, edition: Edition): Promise<void> {
   if (audio) {
     const ms = audioPlace(pair, placeOf(other));
     if (ms === null || edition.id !== pair.audioId) return open();
-    void loadAudiobook(edition.id).then(() => seek(ms));
+    void loadAudiobook(edition.id, false, true).then(() => seek(ms));
   } else {
     const ms = (other.locator as { position_ms?: unknown }).position_ms;
     const place = typeof ms === "number" ? bookPlace(pair, ms) : null;

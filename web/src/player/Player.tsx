@@ -100,8 +100,11 @@ export default function Player({ editionId }: { editionId: string }) {
     return (
       <div className="centered">
         <div className="stack">
-          <h2>This audiobook could not be opened</h2>
+          <h2>This audiobook can't be played right now</h2>
           <p>{player.error}</p>
+          <button className="button primary" onClick={() => void loadAudiobook(editionId, true)}>
+            Try again
+          </button>
           <button className="button" onClick={goBack}>
             Back to the library
           </button>

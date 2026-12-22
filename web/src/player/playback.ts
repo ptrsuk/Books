@@ -245,11 +245,14 @@ function releaseSource(source: string) {
 
 let loading: { editionId: string; done: Promise<void> } | null = null;
 
-/** Loads an audiobook and gets ready at the saved position. */
-export function loadAudiobook(editionId: string, autoplay = false): Promise<void> {
+/**
+ * Loads an audiobook and gets ready at the saved position. `placed` when the
+ * caller goes to a place of its own, so the saved one need not be asked for.
+ */
+export function loadAudiobook(editionId: string, autoplay = false, placed = false): Promise<void> {
   // Two callers asking for the same book share one load.
   if (loading?.editionId === editionId) return loading.done;
-  const done = load(editionId, autoplay).finally(() => {
+  const done = load(editionId, autoplay, placed).finally(() => {
     if (loading?.done === done) loading = null;
   });
   loading = { editionId, done };
@@ -258,14 +261,17 @@ export function loadAudiobook(editionId: string, autoplay = false): Promise<void
 
 /** Opens an audiobook at a given time and plays, as when switching from reading. */
 export async function listenFrom(editionId: string, positionMs: number): Promise<void> {
-  await loadAudiobook(editionId);
+  await loadAudiobook(editionId, false, true);
   const current = state.get();
   if (current.edition?.id !== editionId || current.status !== "ready") return;
   seek(positionMs);
   play();
 }
 
-async function load(editionId: string, autoplay: boolean): Promise<void> {
+/** How long to wait for the newest place before starting from the one held here. */
+const PLACE_WAIT_MS = 1500;
+
+async function load(editionId: string, autoplay: boolean, placed: boolean): Promise<void> {
   if (state.get().edition?.id === editionId && state.get().status !== "error") {
     if (autoplay) play();
     return;
@@ -276,10 +282,14 @@ async function load(editionId: string, autoplay: boolean): Promise<void> {
   try {
     const api = getApi();
     const offline = getOffline();
+    // A place this browser has not heard of yet must not be overwritten by
+    // starting from an older one, or from the beginning.
+    const pulled = placed ? null : Promise.race([getSync().sync(), new Promise((resolve) => setTimeout(resolve, PLACE_WAIT_MS))]);
     await offline.ready;
     const kept = offline.get(editionId);
     const edition = kept?.edition ?? (await api.edition(editionId));
     const work = findEdition(cachedWorks(), editionId)?.work ?? kept?.work ?? (await api.work(edition.work_id));
+    await pulled;
     if (token !== loadToken) return;
     if (edition.kind !== "audio" || !edition.tracks?.length) throw new Error("This is not an audiobook.");
 
@@ -367,7 +377,12 @@ function start() {
 }
 
 export function play() {
-  if (state.get().status !== "ready") return;
+  const { status, sleep, positionMs, durationMs } = state.get();
+  if (status !== "ready") return;
+  // A timer that ran out during a pause has nothing left to stop.
+  if (sleep?.kind === "time" && Date.now() >= sleep.endsAt) patch({ sleep: null });
+  // Finished: again from the beginning, not from the start of the last file.
+  if (positionMs >= durationMs - 500) seek(0, { save: false });
   const rested = restingSince;
   restingSince = null;
   if (rested !== null && playerPrefs.get().rewind !== false) {
@@ -402,6 +417,8 @@ export function seek(positionMs: number, options: { save?: boolean } = {}) {
   restingSince = null;
   const at = locate(target);
   patch({ positionMs: target });
+  // "End of chapter" means the one being listened to.
+  if (current.sleep?.kind === "chapter") setSleepTimer("chapter");
   setTrack(at.track, at.offsetMs, current.playing);
   if (options.save !== false) save(true);
   updatePositionState();

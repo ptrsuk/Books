@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openTitle, signIn, test } from "./helpers";
+import { openTitle, signIn, test, userFor } from "./helpers";
 
 const seconds = (clock: string | null) => {
   const [minutes, rest] = (clock ?? "0:00").split(":");
@@ -88,4 +88,69 @@ test("playing runs on from one file of an audiobook into the next", async ({ pag
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await expect(whole).not.toHaveText("");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
+});
+
+test("a sleep timer keeps to its chapter, and one that ran out in a pause stops nothing", async ({ page }) => {
+  await signIn(page);
+  await openTitle(page, "A Long Walk", "Listen");
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  const chapter = page.locator(".chapter-name");
+  await expect(async () => {
+    await page.getByRole("button", { name: "Previous chapter" }).click();
+    await expect(chapter).toHaveText("Part 1", { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  const clock = page.locator(".times span").first();
+  const playing = page.getByRole("button", { name: "Pause", exact: true });
+  const sleep = async (option: string) => {
+    await page.locator(".player-panel button", { hasText: /Sleep|chapter|:\d\d$/ }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: option, exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await sleep("End of chapter");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(playing).toBeVisible();
+  // On to the next chapter: the timer means that one now.
+  await page.getByRole("button", { name: "Next chapter" }).click();
+  await expect(chapter).toHaveText("Part 2");
+  await expect.poll(async () => seconds(await clock.textContent()), { timeout: 20_000 }).toBeGreaterThan(2);
+  await expect(playing).toBeVisible();
+  await playing.click();
+
+  // Five minutes set, and more than that spent paused.
+  await sleep("5 min");
+  await page.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 6 * 60_000;
+  });
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.waitForTimeout(2500);
+  await expect(playing).toBeVisible();
+  await playing.click();
+});
+
+test("an audiobook opened before this browser knows its place starts there all the same", async ({ page }) => {
+  await signIn(page);
+  const { works } = (await (
+    await page.request.get("api/works", {
+      headers: {
+        authorization: `Bearer ${
+          ((await (await page.request.post("api/auth/login", { data: { username: userFor(test.info().project.name), password: "correct-horse", device_name: "place" } })).json()) as { token: string }).token
+        }`,
+      },
+    })
+  ).json()) as { works: { title: string; editions: { id: string }[] }[] };
+  const id = works.find((work) => work.title === "Night Crossing")!.editions[0]!.id;
+  // Its place, from another device, arrives as over a slow connection.
+  await page.route(/\/api\/sync\/pull/, async (route) => {
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { progress: object[] };
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const locator = { type: "audio", position_ms: 95_000, track: 0, track_position_ms: 95_000 };
+    body.progress = [{ edition_id: id, locator, percent: 95 / 180, finished: false, updated_at: Date.now(), device_id: "elsewhere" }];
+    await route.fulfill({ response: answer, json: body });
+  });
+  await page.evaluate((edition) => (location.hash = `#/listen/${edition}`), id);
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  // Read once, as it opens: not from the start first and there later.
+  expect(await page.locator(".times .whole").textContent()).toMatch(/^5[23]%/);
 });

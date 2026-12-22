@@ -116,6 +116,7 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   await page.getByRole("button", { name: "Read from here" }).click();
   await bookReady(page);
   await showBars(page);
+  // At once: the page may still be on its way to its place in the chapter.
   await page.getByRole("button", { name: "Listen from here" }).click();
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   await expect.poll(seconds).toBeGreaterThanOrEqual(left);

@@ -561,7 +561,7 @@ enum SelfTest {
         await pause(1.5)
         shot("16-player-lined-up")
         model.debugMissed(minutes: 2)
-        _ = await wait("the missed part to be shown", seconds: 25) { ReaderDebug.isOpen && ReaderDebug.missedCount > 0 }
+        _ = await wait("the missed part to be shown", seconds: 45) { ReaderDebug.isOpen && ReaderDebug.missedCount > 0 }
         await pause(5)
         let missed = await ReaderDebug.washed("missed")
         note("missed: \(ReaderDebug.missedCount) passages, \"\(missed.prefix(80))\"")

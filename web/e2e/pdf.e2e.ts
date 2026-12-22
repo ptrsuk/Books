@@ -66,6 +66,14 @@ const pagesInRow = (page: Page, number: number) =>
     .locator(`.pdf-row:has(.pdf-page[data-page="${number}"]) .pdf-page`)
     .evaluateAll((pages) => pages.map((each) => (each as HTMLElement).dataset.page));
 
+async function goToPage(page: Page, number: number) {
+  await showBars(page);
+  const jump = page.getByLabel("Go to page");
+  await jump.fill(String(number));
+  await jump.press("Enter");
+  await expect(page.locator(`.pdf-page[data-page="${number}"]`)).toBeInViewport();
+}
+
 async function display(page: Page, group: string, choice: string) {
   await showBars(page);
   await page.getByRole("button", { name: "Display settings" }).click();
@@ -78,7 +86,9 @@ test("a wide screen shows two pages side by side, a narrow one shows one", async
   const wide = size.width >= 1000;
   if (wide) {
     // The first page stands alone, like a cover, so that facing pages stay facing.
+    await goToPage(page, 1);
     expect(await pagesInRow(page, 1)).toEqual(["1"]);
+    await goToPage(page, 2);
     expect(await pagesInRow(page, 2)).toEqual(["2", "3"]);
     const left = (await page.locator('.pdf-page[data-page="2"]').boundingBox())!;
     const right = (await page.locator('.pdf-page[data-page="3"]').boundingBox())!;
@@ -92,6 +102,7 @@ test("a wide screen shows two pages side by side, a narrow one shows one", async
     await expect(jump).toHaveValue("3");
     await expect(page.locator('.pdf-page[data-page="3"]')).toBeInViewport();
   } else {
+    await goToPage(page, 2);
     expect(await pagesInRow(page, 2)).toEqual(["2"]);
   }
 
@@ -149,4 +160,30 @@ test("the contents drawer shows every page as a small picture to jump to", async
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByRole("button", { name: "Pages", exact: true }).click();
   await expect(page.getByRole("button", { name: "Page 11", exact: true })).toHaveAttribute("aria-current", "true");
+});
+
+test("pages turn one at a time, by key, button and tap, and keep their place", async ({ page }) => {
+  await display(page, "Pages side by side", "One");
+  await goToPage(page, 3);
+  const shown = () =>
+    page.locator(".pdf-page").evaluateAll((all) => all.filter((each) => getComputedStyle(each).visibility !== "hidden").map((each) => (each as HTMLElement).dataset.page));
+  expect(await shown()).toEqual(["3"]);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(shown).toEqual(["4"]);
+  await showBars(page);
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect.poll(shown).toEqual(["5"]);
+  // A tap at the left edge goes back.
+  const size = page.viewportSize()!;
+  await page.mouse.click(size.width * 0.08, size.height / 2);
+  await expect.poll(shown).toEqual(["4"]);
+  await expect(page.locator(".reader-foot")).toContainText("Page 4 of 14");
+
+  // The long scroll is still there for those who want it.
+  await display(page, "Reading", "Scroll");
+  await expect.poll(async () => (await shown()).length).toBe(14);
+  await expect(page.locator('.pdf-page[data-page="4"]')).toBeInViewport();
+  await display(page, "Reading", "Pages");
+  await expect.poll(shown).toEqual(["4"]);
+  await display(page, "Pages side by side", "Auto");
 });

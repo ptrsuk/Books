@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import type { Edition, ProgressRow, Work } from "../api/types";
-import { takeHandover } from "../align";
+import { takeHandover, type Handover } from "../align";
 import { cachedWorks, findEdition } from "../library/data";
 import { takeTarget } from "../notes";
 import { getOffline } from "../offline";
@@ -20,8 +20,8 @@ type Loaded =
       edition: Edition;
       book: OpenBook;
       start: ProgressRow | undefined;
-      /** Set when `start` came from the audiobook: a fraction of the chapter's text. */
-      startAt: { href: string; progression: number } | undefined;
+      /** Set when `start` came from the audiobook. */
+      startAt: Handover | undefined;
     }
   | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; data: ArrayBuffer | undefined };
 
@@ -52,7 +52,9 @@ export default function Reader({ editionId }: { editionId: string }) {
         if (edition.kind === "audio") throw new Error("This is an audiobook. Open it from the library to listen.");
         if (edition.kind === "pdf") {
           await pulled;
-          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start: startFor(editionId), data: file });
+          const from = takeHandover(editionId);
+          const start = from ? handedOver(editionId, from) : startFor(editionId);
+          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start, data: file });
           return;
         }
         const bytes = file
@@ -61,17 +63,8 @@ export default function Reader({ editionId }: { editionId: string }) {
         await pulled;
         book = openEpub(bytes);
         if (abort.signal.aborted) return book.close();
-        // Coming from the audiobook: open where the listener was.
         const from = takeHandover(editionId);
-        const start: ProgressRow | undefined = from
-          ? {
-              edition_id: editionId,
-              locator: { href: from.href, type: "application/xhtml+xml", locations: { progression: from.progression } },
-              percent: 0,
-              finished: false,
-              updated_at: Date.now(),
-            }
-          : startFor(editionId);
+        const start = from ? handedOver(editionId, from) : startFor(editionId);
         setLoaded({ kind: "epub", work, edition, book, start, startAt: from ?? undefined });
       } catch (problem) {
         if (abort.signal.aborted) return;
@@ -139,6 +132,17 @@ function startFor(editionId: string): ProgressRow | undefined {
   const mark = takeTarget(editionId);
   if (!mark) return getSync().get(editionId);
   return { edition_id: editionId, locator: mark.locator, percent: 0, finished: false, updated_at: Date.now() };
+}
+
+/** Coming from the audiobook: where the listener was, as a place to open at. */
+function handedOver(editionId: string, place: Handover): ProgressRow {
+  return {
+    edition_id: editionId,
+    locator: place.href ? { href: place.href, type: "application/xhtml+xml", locations: { progression: place.progression ?? 0 } } : {},
+    percent: place.percent ?? 0,
+    finished: false,
+    updated_at: Date.now(),
+  };
 }
 
 /** Counts the time the open book is being read, for the reading stats. */

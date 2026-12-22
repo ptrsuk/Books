@@ -6,6 +6,8 @@ import { resolve } from "node:path";
 
 const port = Number(process.env.E2E_PORT ?? 8097);
 const tmp = resolve("e2e/.tmp");
+// A run on a port of its own keeps its own server data too, so that parts of the tests can run at the same time.
+const config = resolve(tmp, process.env.E2E_PORT ? `config-${port}` : "config");
 const server = process.env.BOOKS_SERVER_BIN ?? resolve("../server/target/debug/books-server");
 
 export default defineConfig({
@@ -43,7 +45,7 @@ export default defineConfig({
     env: {
       PORT: String(port),
       LIBRARY_DIRS: resolve(tmp, "library"),
-      CONFIG_DIR: resolve(tmp, "config"),
+      CONFIG_DIR: config,
       ADMIN_USER: "reader",
       ADMIN_PASSWORD: "correct-horse",
       WEB_DIR: resolve("dist"),

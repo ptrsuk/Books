@@ -70,8 +70,12 @@ export interface ReaderPrefs {
   hyphens: boolean | null;
   columns: "auto" | 1 | 2;
   scroll: boolean;
-  /** PDF: fit the page's width, fit the whole page, or a zoom factor. */
+  /** PDF, scrolling: fit the page's width, fit the whole page, or a zoom factor. */
   pdfZoom: "fit" | "page" | number;
+  /** PDF: one page at a time, or all of them in one long scroll. */
+  pdfPaged: boolean;
+  /** PDF: the size while turning pages, where a whole page is the natural fit. */
+  pdfPageZoom: "fit" | "page" | number;
   /** PDF: pages side by side. "auto" is two on a wide screen. */
   pdfSpread: "auto" | "single" | "double";
   /** PDF: invert pages in dark themes. */
@@ -95,6 +99,8 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   columns: "auto",
   scroll: false,
   pdfZoom: "fit",
+  pdfPaged: true,
+  pdfPageZoom: "page",
   pdfSpread: "auto",
   pdfDarkPages: false,
 };

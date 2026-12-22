@@ -1,4 +1,4 @@
-/* Books web reader. One stylesheet: tokens first, then each screen. */
+/* Earmark web reader. One stylesheet: tokens first, then each screen. */
 
 :root {
   color-scheme: light dark;
@@ -13,17 +13,19 @@ html {
    reader does to match the page colour. */
 :root,
 [data-theme="light"] {
-  --bg: #f4f4f7;
-  --bg-tint-a: rgba(180, 83, 42, 0.1);
-  --bg-tint-b: rgba(94, 92, 230, 0.1);
+  --bg: #f6f4ee;
+  --bg-tint-a: rgba(15, 118, 110, 0.13);
+  --bg-tint-b: rgba(245, 184, 61, 0.16);
   --surface: #ffffff;
-  --text: #1c1c1e;
+  --text: #17201f;
   --text-2: rgba(60, 60, 67, 0.86);
   --text-3: rgba(60, 60, 67, 0.8);
   --line: rgba(60, 60, 67, 0.14);
   --fill: rgba(120, 120, 128, 0.12);
   --fill-strong: rgba(120, 120, 128, 0.2);
-  --accent: #b4532a;
+  --accent: #0f6b64;
+  /* The turned-down corner: bookmarks, wherever they show. */
+  --mark: #f5b83d;
   --accent-text: #ffffff;
   --danger: #c0271b;
   --glass: rgba(255, 255, 255, 0.62);
@@ -51,42 +53,42 @@ html {
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0c0c0e;
-    --bg-tint-a: rgba(224, 138, 92, 0.1);
-    --bg-tint-b: rgba(94, 92, 230, 0.13);
-    --surface: #1c1c1f;
+    --bg: #0d1211;
+    --bg-tint-a: rgba(95, 208, 192, 0.1);
+    --bg-tint-b: rgba(245, 184, 61, 0.07);
+    --surface: #1a2120;
     --text: #f5f5f7;
     --text-2: rgba(235, 235, 245, 0.78);
     --text-3: rgba(235, 235, 245, 0.62);
     --line: rgba(235, 235, 245, 0.13);
     --fill: rgba(120, 120, 128, 0.22);
     --fill-strong: rgba(120, 120, 128, 0.34);
-    --accent: #e9966a;
-    --accent-text: #1a1005;
+    --accent: #5fd0c0;
+    --accent-text: #06201d;
     --danger: #ff6b5e;
-    --glass: rgba(40, 40, 44, 0.6);
-    --glass-strong: rgba(44, 44, 48, 0.82);
+    --glass: rgba(32, 42, 41, 0.62);
+    --glass-strong: rgba(32, 41, 40, 0.88);
     --glass-edge: rgba(255, 255, 255, 0.12);
     --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 12px 36px rgba(0, 0, 0, 0.5);
     --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 26px -8px rgba(0, 0, 0, 0.7);
   }
 }
 [data-theme="dark"] {
-  --bg: #0c0c0e;
-  --bg-tint-a: rgba(224, 138, 92, 0.1);
-  --bg-tint-b: rgba(94, 92, 230, 0.13);
-  --surface: #1c1c1f;
+  --bg: #0d1211;
+  --bg-tint-a: rgba(95, 208, 192, 0.1);
+  --bg-tint-b: rgba(245, 184, 61, 0.07);
+  --surface: #1a2120;
   --text: #f5f5f7;
   --text-2: rgba(235, 235, 245, 0.78);
   --text-3: rgba(235, 235, 245, 0.62);
   --line: rgba(235, 235, 245, 0.13);
   --fill: rgba(120, 120, 128, 0.22);
   --fill-strong: rgba(120, 120, 128, 0.34);
-  --accent: #e9966a;
-  --accent-text: #1a1005;
+  --accent: #5fd0c0;
+  --accent-text: #06201d;
   --danger: #ff6b5e;
-  --glass: rgba(40, 40, 44, 0.6);
-  --glass-strong: rgba(44, 44, 48, 0.82);
+  --glass: rgba(32, 42, 41, 0.62);
+  --glass-strong: rgba(32, 41, 40, 0.88);
   --glass-edge: rgba(255, 255, 255, 0.12);
   --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 12px 36px rgba(0, 0, 0, 0.5);
   --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 26px -8px rgba(0, 0, 0, 0.7);
@@ -362,7 +364,7 @@ a {
   width: 68px;
   height: 68px;
   border-radius: 18px;
-  box-shadow: 0 10px 24px -8px rgba(255, 90, 40, 0.6);
+  box-shadow: 0 10px 24px -8px rgba(11, 47, 45, 0.6);
 }
 .signin-card h1 {
   font: 700 28px/1.15 var(--font-display);
@@ -425,8 +427,7 @@ a {
   padding: 0 8px 0 22px;
 }
 .topbar h1 {
-  font: 700 21px/1 var(--font-display);
-  letter-spacing: -0.02em;
+  font: 600 22px/1.1 var(--font-title);
   flex: none;
 }
 .topbar .grow {
@@ -500,8 +501,7 @@ a {
 }
 
 .section-title {
-  font: 700 22px/1.2 var(--font-display);
-  letter-spacing: -0.02em;
+  font: 600 22px/1.25 var(--font-title);
   margin: 6px 0 14px;
 }
 
@@ -1045,7 +1045,7 @@ a {
   color: var(--accent-text);
 }
 .chip[aria-pressed="true"] small {
-  color: rgba(255, 255, 255, 0.8);
+  color: inherit;
 }
 .chip.add {
   background: none;
@@ -1346,4 +1346,110 @@ a {
 .row .label code {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------- the four places */
+
+.shell {
+  display: contents;
+  --rail: 0px;
+  --foot: 0px;
+}
+.nav {
+  position: fixed;
+  z-index: 25;
+  display: flex;
+}
+.nav-mark {
+  display: none;
+}
+.nav button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 20px;
+  transition: background 0.15s ease;
+}
+.nav button svg {
+  width: 24px;
+  height: 24px;
+}
+.nav button:hover {
+  background: var(--fill);
+}
+.nav button[aria-current="page"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+@media (max-width: 759px) {
+  .shell[data-nav="true"] {
+    --foot: calc(74px + var(--safe-bottom));
+  }
+  .nav {
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + var(--safe-bottom));
+    height: 64px;
+    padding: 5px;
+    border-radius: 26px;
+    gap: 2px;
+    background: var(--glass-strong);
+  }
+  .nav button {
+    flex: 1;
+  }
+}
+@media (min-width: 760px) {
+  .shell[data-nav="true"] {
+    --rail: 96px;
+  }
+  .nav {
+    top: 12px;
+    bottom: 12px;
+    left: 12px;
+    width: 80px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 14px 8px;
+    border-radius: 28px;
+  }
+  .nav-mark {
+    display: block;
+    width: 44px;
+    height: 44px;
+    margin: 0 auto 14px;
+  }
+  .nav button {
+    height: 62px;
+  }
+  .nav button:last-child {
+    margin-top: auto;
+  }
+  .shell .page {
+    margin-left: max(var(--rail), calc((100% - 1500px) / 2));
+  }
+  .shell .topbar {
+    left: calc(var(--rail) + (100% - var(--rail)) / 2);
+    width: min(1200px, calc(100% - var(--rail) - 32px));
+  }
+}
+.shell .page {
+  padding-bottom: calc(120px + var(--foot) + var(--safe-bottom));
+}
+.shell .mini-player {
+  bottom: calc(14px + max(var(--foot), var(--safe-bottom)));
+}
+.shell[data-nav="true"] .toasts {
+  bottom: calc(22px + max(var(--foot), var(--safe-bottom)));
+}
+@media (max-width: 420px) {
+  /* The bar has room now that the four places are at the foot of the screen. */
+  .topbar {
+    padding-right: 6px;
+  }
 }

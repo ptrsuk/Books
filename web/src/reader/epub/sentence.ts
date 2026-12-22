@@ -1,0 +1,122 @@
+// The text of a chapter as the alignment tool counts it (tools/align/align.py):
+// runs of white space, and the breaks between blocks, are one character.
+// Offsets counted this way mean the same place on every screen, so they are
+// what bookmarks, page numbers and the audiobook's sentences are kept in.
+
+const SKIP = new Set(["script", "style", "head", "title", "rt", "rp"]);
+const BLOCK = new Set([
+  "p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote", "section", "article", "td", "th", "dt", "dd", "figcaption",
+]);
+
+interface Letters {
+  nodes: Text[];
+  /** For each counted character: which text node it is in, and where. A gap between words is counted with the letter before it. */
+  node: number[];
+  at: number[];
+}
+
+function lettersOf(root: Element): Letters {
+  const letters: Letters = { nodes: [], node: [], at: [] };
+  let gap = false;
+  const visit = (parent: Node) => {
+    for (let child = parent.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3 || child.nodeType === 4) {
+        const text = (child as Text).data;
+        const index = letters.nodes.push(child as Text) - 1;
+        for (let at = 0; at < text.length; at += 1) {
+          const code = text.charCodeAt(at);
+          if (code === 32 || (code >= 9 && code <= 13)) {
+            gap = true;
+            continue;
+          }
+          if (gap && letters.node.length > 0) {
+            letters.node.push(letters.node[letters.node.length - 1]!);
+            letters.at.push(letters.at[letters.at.length - 1]!);
+          }
+          gap = false;
+          letters.node.push(index);
+          letters.at.push(at);
+        }
+      } else if (child.nodeType === 1) {
+        const name = (child as Element).localName.toLowerCase();
+        if (SKIP.has(name)) continue;
+        if (BLOCK.has(name)) gap = true;
+        visit(child);
+        if (BLOCK.has(name)) gap = true;
+      }
+    }
+  };
+  visit(root);
+  return letters;
+}
+
+const known = new WeakMap<Document, Letters>();
+function lettersIn(doc: Document): Letters {
+  let letters = known.get(doc);
+  if (!letters || !letters.nodes.every((node) => node.isConnected)) {
+    letters = lettersOf(doc.body ?? doc.documentElement);
+    known.set(doc, letters);
+  }
+  return letters;
+}
+
+export function textLength(root: Element): number {
+  return lettersOf(root).node.length;
+}
+
+/** How many characters come before an element. */
+export function offsetOf(root: Element, element: Element): number {
+  const letters = lettersOf(root);
+  const first = letters.nodes.findIndex((node) => element.contains(node) && node.data.trim() !== "");
+  if (first < 0) return 0;
+  const at = letters.node.findIndex((node, index) => node === first && !/\s/.test(letters.nodes[node]!.data[letters.at[index]!]!));
+  return Math.max(0, at);
+}
+
+/** The stretch of a chapter between two offsets, or null when it starts past the end. */
+export function offsetRange(doc: Document, from: number, to: number): Range | null {
+  const letters = lettersIn(doc);
+  const last = Math.min(letters.node.length, Math.ceil(to)) - 1;
+  const first = Math.max(0, Math.floor(from));
+  if (last < first) return null;
+  const range = doc.createRange();
+  range.setStart(letters.nodes[letters.node[first]!]!, letters.at[first]!);
+  range.setEnd(letters.nodes[letters.node[last]!]!, letters.at[last]! + 1);
+  return range;
+}
+
+/** Which way the text runs off the screen: down when scrolling, else towards the next page. */
+export type Flow = "right" | "left" | "down";
+
+/** The offsets of the first character on the screen and of the first one after it. Null for a page with no text. */
+export function screenSpan(frame: Window, flow: Flow): { from: number; to: number } | null {
+  const doc = frame.document;
+  const { node } = lettersIn(doc);
+  if (node.length === 0) return null;
+  const boxAt = (index: number) => offsetRange(doc, index, index + 1)!.getBoundingClientRect();
+  // Offsets rise along the way the text runs, so both ends can be found by halving.
+  const first = (holds: (box: DOMRect) => boolean) => {
+    let low = 0;
+    let high = node.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (holds(boxAt(middle))) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
+  const middleX = (box: DOMRect) => (box.left + box.right) / 2;
+  const middleY = (box: DOMRect) => (box.top + box.bottom) / 2;
+  const from = first((box) => (flow === "down" ? middleY(box) >= 0 : flow === "right" ? middleX(box) >= 0 : middleX(box) <= frame.innerWidth));
+  const to = first((box) =>
+    flow === "down" ? middleY(box) > frame.innerHeight : flow === "right" ? middleX(box) > frame.innerWidth : middleX(box) < 0,
+  );
+  return to > from ? { from, to } : null;
+}
+
+/** The first words from an offset on, cut at a space. */
+export function wordsAt(doc: Document, from: number, length = 90): string {
+  const text = offsetRange(doc, from, from + length)?.toString() ?? "";
+  const cut = text.length >= length ? text.replace(/\s+\S*$/, "") : text;
+  return cut.trim();
+}

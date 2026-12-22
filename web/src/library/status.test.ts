@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BookState, BookStatus, ProgressRow } from "../api/types";
-import { standing } from "./standing";
+import { standing } from "./status";
 
 const at = (updated_at: number, percent: number, finished = false): ProgressRow => ({
   edition_id: `e${updated_at}`,

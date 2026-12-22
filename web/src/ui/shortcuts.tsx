@@ -15,6 +15,8 @@ const READING: Keys = [
   ["←  Shift Space  Page Up", "Previous page"],
   ["C", "Contents, highlights and bookmarks"],
   ["B", "Bookmark this page"],
+  ["L", "Switch to the audiobook, at this page"],
+  ["P", "Read aloud from this page, or pause"],
   ["D", "Display settings"],
   ["M", "Show the menu bar and move to it"],
   ["/  or  Ctrl F", "Search in the book"],
@@ -26,6 +28,7 @@ const LISTENING: Keys = [
   ["[  ]", "Previous or next chapter"],
   ["C", "Chapters and bookmarks"],
   ["B", "Bookmark this moment"],
+  ["R", "Switch to the book, at this moment"],
   ["Esc", "Close what is open"],
 ];
 

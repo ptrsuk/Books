@@ -1,0 +1,244 @@
+import { expect, type Page } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
+import { bookReady, expectInBook, goToChapter, openTitle, showBars, signIn, test, userFor } from "./helpers";
+
+// Going between a book and its audiobook. The test library has no real pair,
+// so the page is told that The River Book has been lined up with Night
+// Crossing: chapters 3 and 4, a sentence every 0.4 seconds.
+
+// WebKit hides the requests of a page a service worker controls from the test's routes.
+test.use({ serviceWorkers: "block" });
+
+const STEP = 400;
+/** The text of a chapter as the alignment tool counts it, worked out apart from the app's own code. */
+const textOf = (source: string) =>
+  source
+    .replace(/^[\s\S]*<body>/, "")
+    .replace(/<\/body>[\s\S]*$/, "")
+    .replace(/<\/?(p|h1)>/g, "\n")
+    .replace(/\s+/g, " ")
+    .trim();
+
+async function editions(page: Page) {
+  const login = await page.request.post("api/auth/login", {
+    data: { username: userFor(test.info().project.name), password: "correct-horse", device_name: "switching" },
+  });
+  const headers = { authorization: `Bearer ${((await login.json()) as { token: string }).token}` };
+  const { works } = (await (await page.request.get("api/works", { headers })).json()) as {
+    works: { title: string; editions: { id: string; kind: string }[] }[];
+  };
+  const find = (title: string) => works.find((work) => work.title === title)!.editions[0]!.id;
+  return { headers, book: find("The River Book"), audio: find("Night Crossing") };
+}
+
+async function linedUp(page: Page) {
+  const { headers, book, audio } = await editions(page);
+  const files = unzipSync(new Uint8Array(await (await page.request.get(`api/editions/${book}/file`, { headers })).body()));
+  const resources = [3, 4].map((number) => {
+    const href = Object.keys(files).find((name) => name.endsWith(`c${number}.xhtml`))!;
+    return { href, text: textOf(strFromU8(files[href]!)) };
+  });
+  const points: number[][] = [];
+  resources.forEach(({ text }, resource) => {
+    for (const start of [0, ...[...text.matchAll(/\. (?=[AT])/g)].map((match) => match.index + 2)]) points.push([resource, start, points.length * STEP]);
+  });
+  const map = { version: 1, resources: resources.map(({ href, text }) => ({ href, chars: text.length })), points };
+  await page.route(/\/api\/editions\/[^/]+\/alignments$/, (route) =>
+    route.fulfill({
+      json: route.request().url().includes(book) || route.request().url().includes(audio)
+        ? [{ ebook_edition_id: book, audio_edition_id: audio, format: "books-align-1" }]
+        : [],
+    }),
+  );
+  await page.route(/\/api\/alignments\/[^/]+\/[^/]+$/, (route) => route.fulfill({ json: { format: "books-align-1", map } }));
+  return { resources, points };
+}
+
+const pageLabel = async (page: Page) => (await page.locator(".reader-foot span").last().textContent())!;
+
+async function turnOn(page: Page) {
+  const before = await pageLabel(page);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(700);
+  return { before, after: await pageLabel(page) };
+}
+
+/** The words washed as being read out, and whether they start on the screen. */
+const voice = (page: Page) =>
+  Promise.all(
+    page.frames().map((frame) =>
+      frame
+        .evaluate(() => {
+          const element = window.frameElement as HTMLElement | null;
+          if (!element || element.style.visibility === "hidden") return null;
+          const mark = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get("earmark-voice");
+          const range = mark && [...mark][0];
+          if (!range) return null;
+          const boxes = [...range.getClientRects()].filter((box) => box.width > 0);
+          return { text: range.toString().replace(/\s+/g, " "), seen: boxes.some((box) => box.left >= -1 && box.left < innerWidth) };
+        })
+        .catch(() => null),
+    ),
+  ).then((all) => all.find(Boolean) ?? null);
+
+test("Listen goes to the words on the page, and Read comes back to the same page", async ({ page }) => {
+  const { points, resources } = await linedUp(page);
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 3/);
+  const clock = page.locator(".times span").first();
+  for (const turns of [0, 3]) {
+    for (let turn = 0; turn < turns; turn += 1) await turnOn(page);
+    await expect.poll(() => pageLabel(page)).toMatch(/^Page \d+ of \d+$/);
+    const before = await pageLabel(page);
+    await showBars(page);
+    await page.getByRole("button", { name: "Listen from here" }).click();
+    await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+    if (turns === 0) await expect(clock).toHaveText(/^0:0[0-3]$/);
+    else await expect.poll(async () => Number((await clock.textContent())!.split(":")[1])).toBeGreaterThan(5);
+    await page.getByRole("button", { name: "Pause" }).click();
+    await page.getByRole("button", { name: "Read from here" }).click();
+    await bookReady(page);
+    await expect.poll(() => pageLabel(page)).toBe(before);
+  }
+  expect(points.length).toBeGreaterThan(resources.length * 150);
+
+  // Switching does not pile up steps to go back through: the library is one step away.
+  await showBars(page);
+  await page.getByRole("button", { name: "Back to the library" }).click();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+});
+
+test("read aloud marks each sentence, turns the page with the voice, and lets go when the reader turns away", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test start sound and read what is marked");
+  const { points, resources } = await linedUp(page);
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 3/);
+  await expect.poll(() => pageLabel(page)).toMatch(/^Page/);
+  await showBars(page);
+  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await expect(page.getByRole("region", { name: "Audiobook" })).toBeVisible();
+  const sentences = new Set(
+    points.map(([resource, from], index) => {
+      const next = points[index + 1];
+      return resources[resource!]!.text.slice(from, next?.[0] === resource ? next![1] : undefined).trim();
+    }),
+  );
+  // Over a stretch long enough for several page turns, what is marked is a whole sentence and on the screen.
+  const heard = new Set<string>();
+  const pages = new Set<string>();
+  let seen = 0;
+  const looks = 40;
+  for (let look = 0; look < looks; look += 1) {
+    await page.waitForTimeout(400);
+    const now = await voice(page);
+    if (now) {
+      heard.add(now.text.trim());
+      expect(sentences.has(now.text.trim()), now.text).toBe(true);
+      if (now.seen) seen += 1;
+    }
+    pages.add((await pageLabel(page)) + (await page.locator(".reader-progress p").textContent()));
+  }
+  expect(heard.size).toBeGreaterThan(5);
+  expect(pages.size, "the pages turned").toBeGreaterThan(1);
+  expect(seen / looks, "share of the time the voice was on the page shown").toBeGreaterThan(0.8);
+
+  // Turning well away leaves the voice behind; the pages stay put until asked back.
+  for (let turn = 0; turn < 4; turn += 1) await turnOn(page);
+  const back = page.getByRole("button", { name: "Back to the voice" });
+  await expect(back).toBeVisible();
+  const away = await pageLabel(page);
+  await page.waitForTimeout(1500);
+  expect(await pageLabel(page)).toBe(away);
+  await back.click();
+  await expect(back).toHaveCount(0);
+  await expect.poll(async () => (await voice(page))?.seen).toBe(true);
+  await page.getByRole("button", { name: "Stop reading aloud" }).click();
+  await expect(page.getByRole("region", { name: "Audiobook" })).toHaveCount(0);
+  await expect.poll(() => voice(page)).toBe(null);
+});
+
+test("a book and audiobook nobody has lined up still switch, and say the place is a guess", async ({ page }) => {
+  const { book, audio, headers } = await editions(page);
+  // As if both files were in one folder: one title with two editions.
+  const other = (await (await page.request.get(`api/editions/${audio}`, { headers })).json()) as { id: string };
+  await page.route(/\/api\/works$/, async (route) => {
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { works: { editions: { id: string }[] }[] };
+    body.works = body.works.filter((work) => !work.editions.some((each) => each.id === audio));
+    for (const work of body.works) if (work.editions.some((each) => each.id === book)) work.editions.push({ ...other });
+    await route.fulfill({ response: answer, json: body });
+  });
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 4/);
+  await showBars(page);
+  await page.getByRole("button", { name: "Listen from here" }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".toast", { hasText: "About here" })).toBeVisible();
+  // Half way through the book is about half way through three minutes.
+  await expect(page.locator(".chapter-name")).not.toBeEmpty();
+  await expect(page.locator(".times .whole")).toContainText(/^(4[5-9]|5\d)%/);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Read from here" }).click();
+  await bookReady(page);
+  await expect.poll(async () => Number(/Page (\d+)/.exec(await pageLabel(page))?.[1]) / Number(/of (\d+)/.exec(await pageLabel(page))?.[1])).toBeGreaterThan(0.42);
+});
+
+test("a bookmark folds the corner of its own page only, survives a change of text size, and can be named", async ({ page }) => {
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 5/);
+  const corner = page.locator(".corner");
+  // Leave nothing from an earlier run.
+  await showBars(page);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
+  const remove = page.getByRole("dialog").getByRole("button", { name: "Remove bookmark" });
+  while ((await remove.count()) > 0) {
+    const left = await remove.count();
+    await remove.first().click();
+    await expect(remove).toHaveCount(left - 1);
+  }
+  await page.keyboard.press("Escape");
+  await turnOn(page);
+  await expect(corner).toHaveAttribute("data-folded", "false");
+  const box = (await corner.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 12, box.y + 12);
+  await expect(corner).toHaveAttribute("data-folded", "true");
+  // The pages either side are not bookmarked with it.
+  await turnOn(page);
+  await expect(corner).toHaveAttribute("data-folded", "false");
+  await page.keyboard.press("ArrowLeft");
+  await expect(corner).toHaveAttribute("data-folded", "true");
+
+  await showBars(page);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
+  const list = page.getByRole("dialog");
+  await expect(list.locator(".mark small")).toContainText(/Page \d+ · .*Chapter 5/);
+  await list.getByRole("button", { name: "Name this bookmark" }).click();
+  await list.getByRole("textbox", { name: "Bookmark name" }).fill("The good bit");
+  await list.getByRole("button", { name: "Save" }).click();
+  await expect(list.locator(".mark b")).toHaveText("The good bit");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Display settings" }).click();
+  for (let press = 0; press < 3; press += 1) await page.getByRole("button", { name: /^(Larger|Increase)/ }).first().click();
+  await page.keyboard.press("Escape");
+  await goToChapter(page, /Chapter 1/);
+  await expectInBook(page, /Chapter 1/);
+  await expect(corner).toHaveAttribute("data-folded", "false");
+  await showBars(page);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
+  await list.locator(".mark").click();
+  await expect(corner).toHaveAttribute("data-folded", "true");
+  await page.keyboard.press("b");
+  await expect(corner).toHaveAttribute("data-folded", "false");
+});

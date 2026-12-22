@@ -41,7 +41,7 @@ test("the library, a book's sheet, highlights, settings and stats fit a 320-poin
     expect(hit, `the middle of "${name}"`).toBe(name);
   }
   // The search box is an icon's width until used, then takes the bar.
-  const search = page.getByPlaceholder("Search titles, authors, series");
+  const search = page.getByPlaceholder("Search");
   await search.click();
   expect((await search.boundingBox())!.width).toBeGreaterThan(220);
   await search.fill("river");

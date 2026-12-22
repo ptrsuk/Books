@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commonName, planUploads, safePart } from "./import";
+import { commonName, planUploads, safePart } from "./importing";
 
 const pick = (name: string, relativePath?: string) => ({ file: name, name, relativePath });
 

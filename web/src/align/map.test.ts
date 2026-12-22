@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMap, toAudio, toBook, type AlignmentMap } from "./map";
+import { firstOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap } from "./map";
 
 const map: AlignmentMap = {
   version: 1,
@@ -54,5 +54,21 @@ describe("alignment map", () => {
     expect(isMap(map)).toBe(true);
     expect(isMap({ resources: [], points: [[1, 2]] })).toBe(false);
     expect(isMap(null)).toBe(false);
+  });
+
+  it("starts from the first sentence that begins on the page", () => {
+    expect(firstOnPage(map, "ch1.xhtml", 0.01, 0.1)).toBe(60_000);
+    expect(firstOnPage(map, "ch1.xhtml", 0, 0.1)).toBe(30_000);
+    expect(firstOnPage(map, "ch1.xhtml", 0.1, 0.2)).toBeNull();
+    expect(firstOnPage(map, "front.xhtml", 0, 1)).toBeNull();
+    expect(firstOnPage(map, "gone.xhtml", 0, 1)).toBeNull();
+  });
+
+  it("names the sentence being spoken, and where it ends", () => {
+    expect(sentenceAt(map, 61_000)).toEqual({ href: "ch1.xhtml", from: 500, to: 9000, startMs: 60_000, endMs: 600_000 });
+    expect(sentenceAt(map, 601_000)).toMatchObject({ href: "ch1.xhtml", from: 9000, to: 10_000, endMs: 700_000 });
+    expect(sentenceAt(map, 1_000)).toBeNull();
+    // Two minutes past the last sentence there is nothing to point at.
+    expect(sentenceAt(map, 1_500_000)).toBeNull();
   });
 });

@@ -8,13 +8,16 @@ import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
 import { BookmarkIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
-import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { switchToListening, usePair } from "../../align/switching";
+import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { ModeSwitch } from "../ModeSwitch";
 import { resolveTheme, useReaderPrefs } from "../prefs";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel";
 import type { Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
+import { findOutline } from "./headings";
 import { searchPdf } from "./search";
 
 /** PDF.js's worker, shared by every PDF opened in this page. */
@@ -33,7 +36,6 @@ interface Size {
   height: number;
 }
 
-/** CSS pixels per PDF point at 100%. */
 /** Pages kept drawn at once; the rest are blank boxes of the right size. */
 const MAX_DRAWN = 8;
 
@@ -52,6 +54,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
   const [panel, setPanel] = useState<"contents" | "settings" | "search" | null>(null);
   /** What the B key does now: the bookmark changes with the page. */
   const bookmarkKey = useRef(() => {});
+  const listenKey = useRef(() => {});
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
   /** The search result being shown on its page, until the next tap. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
@@ -59,6 +62,9 @@ export function PdfReader({ work, edition, start, data }: Props) {
     (query, signal, onHits) => (pdf ? searchPdf(pdf, query, signal, onHits) : Promise.resolve([])),
     [pdf],
   );
+  const paged = prefs.pdfPaged !== false;
+  const pair = usePair(work, edition);
+  const [scrub, setScrub] = useState<number | null>(null);
   const [outline, setOutline] = useState<{ title: string; level: number; page: number }[]>([]);
   const pageRef = useRef(page);
 
@@ -125,7 +131,15 @@ export function PdfReader({ work, edition, start, data }: Props) {
       }))
       .filter((entry) => entry.page > 0);
     setOutline(entries);
-  }, [edition]);
+    if (entries.length > 0 || !pdf) return;
+    // The PDF brought none: make one from its headings.
+    const abort = new AbortController();
+    void findOutline(pdf, abort.signal).then(
+      (found) => !abort.signal.aborted && found.length > 0 && setOutline(found),
+      () => {},
+    );
+    return () => abort.abort();
+  }, [edition, pdf]);
 
   // ------------------------------------------------------------- geometry
   useEffect(() => {
@@ -135,37 +149,64 @@ export function PdfReader({ work, edition, start, data }: Props) {
       setWidth(element.clientWidth);
       // What can be seen of a page: the scroller, less the room kept for the bars.
       const style = getComputedStyle(element);
-      setHeight(element.clientHeight - parseFloat(style.paddingTop) - Math.min(parseFloat(style.paddingBottom), 24));
+      setHeight(element.clientHeight - parseFloat(style.paddingTop) - Math.min(parseFloat(style.paddingBottom), paged ? 200 : 24));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [pdf]);
+  }, [pdf, paged]);
 
   const total = pdf?.numPages ?? 0;
   const two = twoAcross(prefs.pdfSpread, total, sizes[0], width, height);
-  const scale = useMemo(() => scaleFor(prefs.pdfZoom, sizes[0], width, height, two), [sizes, width, height, prefs.pdfZoom, two]);
+  const zoom = paged ? (prefs.pdfPageZoom ?? "page") : prefs.pdfZoom;
+  // Turning pages, each is fitted on its own; in the long scroll all share the first one's scale.
+  const measuredBy = sizes[(paged ? page : 1) - 1];
+  const scale = useMemo(() => scaleFor(zoom, measuredBy, width, height, two), [measuredBy, width, height, zoom, two]);
   const rows = useMemo(() => rowsOf(sizes.length, two), [sizes.length, two]);
 
-  const scrollToPage = useCallback((target: number) => {
-    const element = scroller.current?.querySelector<HTMLElement>(`[data-page="${target}"]`);
-    element?.scrollIntoView({ block: "start" });
-  }, []);
+  const save = useRef<number | undefined>(undefined);
+  const moved = useRef(false);
+  /** Says which page is being read now, and keeps it as the place if the reader moved there. */
+  const arrive = useCallback(
+    (current: number) => {
+      if (current === pageRef.current) return;
+      pageRef.current = current;
+      setPage(current);
+      if (!moved.current) return;
+      window.clearTimeout(save.current);
+      save.current = window.setTimeout(() => {
+        const finished = current === total;
+        getSync().setProgress(edition.id, pdfLocator(current, total), finished ? 1 : (current - 1) / total, finished);
+      }, 700);
+    },
+    [edition.id, total],
+  );
+
+  const scrollToPage = useCallback(
+    (target: number) => {
+      const box = scroller.current;
+      if (paged) {
+        // A new page starts at its top, even if the last one was zoomed and read to its foot.
+        if (target !== pageRef.current) box?.scrollTo({ top: 0, left: 0, behavior: "instant" });
+        return arrive(target);
+      }
+      box?.querySelector<HTMLElement>(`[data-page="${target}"]`)?.scrollIntoView({ block: "start" });
+    },
+    [arrive, paged],
+  );
 
   // Open at the saved page, and stay on the same page when the zoom changes.
   useEffect(() => {
     if (pdf && width) scrollToPage(pageRef.current);
-  }, [pdf, scale, two, width > 0, scrollToPage]);
+  }, [pdf, paged ? 0 : scale, two, width > 0, scrollToPage]);
 
   // ---------------------------------------------------------- which page
-  const save = useRef<number | undefined>(undefined);
-  const moved = useRef(false);
   /** The page last asked for by name, while its row is still the one on screen. */
   const wanted = useRef(0);
   const onScroll = useCallback(() => {
     const element = scroller.current;
-    if (!element || !total) return;
+    if (!element || !total || paged) return;
     const line = element.getBoundingClientRect().top + element.clientHeight * 0.35;
     let current = 1;
     let rowTop = NaN;
@@ -184,16 +225,8 @@ export function PdfReader({ work, edition, start, data }: Props) {
     // ...unless the reader asked for the right one by number, bookmark or thumbnail.
     if (row.includes(wanted.current)) current = wanted.current;
     else wanted.current = 0;
-    if (current === pageRef.current) return;
-    pageRef.current = current;
-    setPage(current);
-    if (!moved.current) return;
-    window.clearTimeout(save.current);
-    save.current = window.setTimeout(() => {
-      const finished = current === total;
-      getSync().setProgress(edition.id, pdfLocator(current, total), finished ? 1 : (current - 1) / total, finished);
-    }, 700);
-  }, [edition.id, total]);
+    arrive(current);
+  }, [arrive, paged, total]);
 
   // Only scrolling the user did counts as moving; opening at a page does not.
   useEffect(() => {
@@ -223,6 +256,24 @@ export function PdfReader({ work, edition, start, data }: Props) {
     },
     [scrollToPage, total, onScroll],
   );
+
+  /** Turns to the next or previous page, or pair of pages, or a screenful along the long scroll. */
+  const turn = useCallback(
+    (way: 1 | -1) => {
+      const at = rows.findIndex((row) => row.includes(pageRef.current));
+      const next = rows[at + way];
+      if (next) jump(next[0]!);
+    },
+    [jump, rows],
+  );
+  // A swipe turns the page, unless the page is zoomed in and is being moved about instead.
+  const touch = useRef<{ x: number; y: number; at: number } | null>(null);
+  const swiped = useRef(0);
+  const wheeled = useRef(0);
+  const roomy = () => {
+    const box = scroller.current;
+    return !box || (box.scrollWidth <= box.clientWidth + 2 && box.scrollHeight <= box.clientHeight + 2);
+  };
 
   // Bring the picked search result to the middle of the screen.
   useEffect(() => {
@@ -266,12 +317,24 @@ export function PdfReader({ work, edition, start, data }: Props) {
           setChrome(true);
           window.setTimeout(() => bar?.querySelector<HTMLElement>("button")?.focus(), 60);
         }
-      } else if (event.key === "ArrowRight") jump(pageRef.current + 1);
-      else if (event.key === "ArrowLeft") jump(pageRef.current - 1);
+      } else if (letter === "l") {
+        listenKey.current();
+      } else if (event.key === "ArrowRight") {
+        if (paged) turn(1);
+        else jump(pageRef.current + 1);
+      } else if (event.key === "ArrowLeft") {
+        if (paged) turn(-1);
+        else jump(pageRef.current - 1);
+      } else if (paged && ["PageDown", "PageUp", " "].includes(event.key)) {
+        // On a button, Space presses that button.
+        if (event.key === " " && (event.target as HTMLElement).closest("button, a, summary")) return;
+        event.preventDefault();
+        turn(event.key === "PageUp" || (event.key === " " && event.shiftKey) ? -1 : 1);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [jump]);
+  }, [jump, paged, turn]);
 
   // ------------------------------------------------- another device moved
   useEffect(() => {
@@ -407,6 +470,15 @@ export function PdfReader({ work, edition, start, data }: Props) {
     });
   };
   bookmarkKey.current = toggleBookmark;
+  const listenInstead = () => {
+    if (pair) switchToListening(pair, { href: "", progression: 0, percent: total > 0 ? (page - 1) / total : 0 });
+  };
+  listenKey.current = listenInstead;
+  const commitScrub = () => {
+    if (scrub === null) return;
+    jump(scrub);
+    setScrub(null);
+  };
 
   if (failure) {
     return (
@@ -428,6 +500,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
         onContents={() => setPanel("contents")}
         onSettings={() => setPanel("settings")}
         onSearch={total > 0 ? () => setPanel("search") : undefined}
+        mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
       >
         {total > 0 && (
           <label className="page-jump">
@@ -465,16 +538,48 @@ export function PdfReader({ work, edition, start, data }: Props) {
       <div className="reader-stage" style={{ padding: 0 }}>
         <div
           className="pdf-scroll"
+          data-paged={paged}
           ref={scroller}
           onScroll={onScroll}
+          onTouchStart={(event) => {
+            const finger = event.touches[0];
+            touch.current = paged && event.touches.length === 1 && finger && roomy() ? { x: finger.clientX, y: finger.clientY, at: Date.now() } : null;
+          }}
+          onTouchEnd={(event) => {
+            const from = touch.current;
+            const finger = event.changedTouches[0];
+            touch.current = null;
+            if (!from || !finger || window.getSelection()?.toString()) return;
+            const across = finger.clientX - from.x;
+            if (Math.abs(across) < 45 || Math.abs(across) < Math.abs(finger.clientY - from.y) * 1.4 || Date.now() - from.at > 900) return;
+            swiped.current = Date.now();
+            moved.current = true;
+            setChrome(false);
+            turn(across < 0 ? 1 : -1);
+          }}
+          onWheel={(event) => {
+            if (!paged || event.ctrlKey || !roomy()) return;
+            const way = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            // One flick of a wheel or trackpad is many events; it turns one page.
+            const quiet = Date.now() - wheeled.current;
+            if (Math.abs(way) < 8 || quiet < 350) return;
+            wheeled.current = Date.now();
+            turn(way > 0 ? 1 : -1);
+          }}
           onClick={(event) => {
-            if (window.getSelection()?.toString()) return;
+            if (window.getSelection()?.toString() || Date.now() - swiped.current < 500) return;
             if ((event.target as HTMLElement).closest("a")) return;
             if (shownHit) setShownHit(null);
             const tapped = highlightAt(event.clientX, event.clientY);
             if (tapped) return setActiveId(tapped.id);
             // With a highlight's bar up, a tap on the page only puts it away.
             if (active) return setActiveId(null);
+            const box = event.currentTarget.getBoundingClientRect();
+            const across = (event.clientX - box.left) / box.width;
+            if (paged && (across < 0.2 || across > 0.8)) {
+              setChrome(false);
+              return turn(across < 0.5 ? -1 : 1);
+            }
             setChrome((shown) => !shown);
           }}
           tabIndex={0}
@@ -487,6 +592,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
           ) : (
             <Pages
               rows={rows}
+              only={paged ? page : null}
               pdf={pdf}
               pdfjs={pdfjs}
               sizes={sizes}
@@ -500,8 +606,45 @@ export function PdfReader({ work, edition, start, data }: Props) {
             />
           )}
         </div>
+        {total > 0 && <Corner folded={bookmark !== undefined} onToggle={toggleBookmark} />}
       </div>
-      <footer className="reader-foot" hidden />
+      <footer className="reader-foot over" aria-hidden={chrome}>
+        <span>{outline[outlineIndex]?.title ?? ""}</span>
+        <span>{total > 0 ? `Page ${page} of ${total}` : ""}</span>
+      </footer>
+
+      {total > 0 && (
+        <div className="reader-bar bottom glass" data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
+          <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
+            ‹
+          </button>
+          <div className="reader-progress">
+            <input
+              type="range"
+              aria-label="Position in the book"
+              aria-valuetext={`Page ${scrub ?? page} of ${total}`}
+              min={1}
+              max={total}
+              step={1}
+              value={scrub ?? page}
+              style={{ "--fill": `${(((scrub ?? page) - 1) / Math.max(1, total - 1)) * 100}%` } as React.CSSProperties}
+              onChange={(event) => setScrub(Number(event.target.value))}
+              onPointerUp={commitScrub}
+              onKeyUp={commitScrub}
+              onBlur={commitScrub}
+            />
+            <p>
+              <span>
+                Page {scrub ?? page} of {total}
+              </span>
+              <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
+            </p>
+          </div>
+          <button className="button small" onClick={() => turn(1)} aria-label="Next page">
+            ›
+          </button>
+        </div>
+      )}
 
       {panel === "contents" && (
         <Contents
@@ -514,6 +657,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
           onClose={() => setPanel(null)}
           marks={{
             all: annotations,
+            order: (annotation) => pageFromLocator(asRow(annotation.locator), total) ?? 0,
             onPick: (annotation) => {
               jump(pageFromLocator(asRow(annotation.locator), total) ?? page);
               setPanel(null);
@@ -599,6 +743,8 @@ function asRow(locator: LocatorJson): ProgressRow {
 interface PagesProps {
   /** The pages of each row: one, or two side by side. */
   rows: number[][];
+  /** Turning pages: the page to show, with its row and the ones either side ready and out of sight. */
+  only: number | null;
   pdf: PDFDocumentProxy;
   pdfjs: typeof import("pdfjs-dist");
   sizes: Size[];
@@ -613,7 +759,7 @@ interface PagesProps {
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ rows, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, editionId }: PagesProps) {
+function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, editionId }: PagesProps) {
   const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
@@ -629,6 +775,7 @@ function Pages({ rows, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, t
   const boxes = useRef(new Map<number, HTMLDivElement>());
 
   useEffect(() => {
+    if (only !== null) return;
     const visible = new Set<number>();
     const observer = new IntersectionObserver(
       (entries) => {
@@ -643,12 +790,15 @@ function Pages({ rows, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, t
     );
     for (const box of boxes.current.values()) observer.observe(box);
     return () => observer.disconnect();
-  }, [root, sizes.length]);
+  }, [root, sizes.length, only === null]);
+
+  const at = only === null ? -1 : rows.findIndex((row) => row.includes(only));
+  const kept = only === null ? rows : rows.slice(Math.max(0, at - 1), at + 2);
 
   return (
     <>
-      {rows.map((row) => (
-        <div className="pdf-row" key={row[0]} style={{ gap: GUTTER }}>
+      {kept.map((row) => (
+        <div className="pdf-row" key={row[0]} style={{ gap: GUTTER }} data-away={only !== null && !row.includes(only)}>
           {row.map((number) => {
         const index = number - 1;
         const size = sizes[index]!;
@@ -663,7 +813,7 @@ function Pages({ rows, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, t
             }}
             style={{ width: Math.floor(size.width * scale), height: Math.floor(size.height * scale) }}
           >
-            {near.includes(number) && (
+            {(only !== null || near.includes(number)) && (
               <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} />
             )}
             {ink.has(index) && (

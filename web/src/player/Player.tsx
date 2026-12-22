@@ -1,16 +1,17 @@
 import { useDialogFocus } from "../ui/dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { alignmentFor, openBookAt, toBook, type Alignment } from "../align";
+import { audioPlace as audioFor, switchToReading, usePair, type Pair } from "../align/switching";
 import { Cover, coverColour } from "../library/Cover";
 import { formatClock, formatDuration } from "../library/data";
-import { goBack, navigate } from "../router";
+import { goBack } from "../router";
 import { getApi } from "../session";
 import { showToast } from "../ui/toasts";
 import { getSync, useAnnotations } from "../sync";
-import { deleteAnnotation } from "../reader/annotations";
+import { deleteAnnotation, quoteOf } from "../reader/annotations";
+import { BookmarkName } from "../reader/Chrome";
+import { ModeSwitch } from "../reader/ModeSwitch";
 import type { Annotation } from "../api/types";
 import {
-  BookIcon,
   BookmarkIcon,
   TrashIcon,
   ChevronDownIcon,
@@ -18,6 +19,7 @@ import {
   MoonIcon,
   NextIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   PreviousIcon,
   SkipIcon,
@@ -28,7 +30,6 @@ import {
   currentChapterIndex,
   loadAudiobook,
   nextChapter,
-  pause,
   previousChapter,
   seek,
   setRate,
@@ -41,7 +42,7 @@ import {
   togglePlay,
   usePlayer,
   usePlayerPrefs,
-} from "./player";
+} from "./playback";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP_MINUTES = [5, 15, 30, 45, 60];
@@ -51,27 +52,11 @@ export default function Player({ editionId }: { editionId: string }) {
   const prefs = usePlayerPrefs();
   const [panel, setPanel] = useState<"chapters" | "speed" | "sleep" | null>(null);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
-  /** The map to this audiobook's text, when one has been made. */
-  const [alignment, setAlignment] = useState<Alignment | null>(null);
-  useEffect(() => {
-    let alive = true;
-    setAlignment(null);
-    void alignmentFor(editionId).then((found) => alive && setAlignment(found));
-    return () => {
-      alive = false;
-    };
-  }, [editionId]);
-  const readFromHere = () => {
-    if (!alignment) return;
-    const place = toBook(alignment.map, player.positionMs);
-    if (!place) {
-      showToast({ title: "No text for this part", detail: "This part of the audiobook is not in the book." });
-      return;
-    }
-    pause();
-    openBookAt(alignment.ebookEditionId, place.href, place.progression);
-    navigate({ name: "read", editionId: alignment.ebookEditionId });
-  };
+  /** The book this audiobook is of, when the library has it. */
+  const here = player.status === "ready" && player.edition?.id === editionId;
+  const pair = usePair(here ? player.work : null, here ? player.edition : null);
+  const readKey = useRef(() => {});
+  readKey.current = () => pair && switchToReading(pair, player.positionMs);
   const [, tick] = useState(0);
 
   useEffect(() => {
@@ -102,6 +87,7 @@ export default function Player({ editionId }: { editionId: string }) {
       else if (event.key === "[") previousChapter();
       else if (event.key === "]") nextChapter();
       else if (event.key.toLowerCase() === "b") addBookmark();
+      else if (event.key.toLowerCase() === "r") readKey.current();
       else if (event.key.toLowerCase() === "c") setPanel((shown) => (shown === "chapters" ? null : "chapters"));
     };
     window.addEventListener("keydown", onKey);
@@ -157,12 +143,9 @@ export default function Player({ editionId }: { editionId: string }) {
         <button className="icon-button glass" aria-label="Back to the library" onClick={goBack}>
           <ChevronDownIcon />
         </button>
-        {alignment && (
-          <button className="button small glass read-here" onClick={readFromHere}>
-            <BookIcon />
-            Read from here
-          </button>
-        )}
+        {pair && <ModeSwitch mode="listen" onSwitch={() => readKey.current()} />}
+        {/* As wide as the button on the other side, so the switch sits in the middle. */}
+        <span className="player-top-end" />
       </header>
 
       <main className="player-main">
@@ -238,31 +221,35 @@ export default function Player({ editionId }: { editionId: string }) {
 
           <div className="player-tools">
             <button
-              className="button small"
+              className="tool"
               aria-expanded={panel === "speed"}
               onClick={() => setPanel(panel === "speed" ? null : "speed")}
             >
-              {prefs.rate}× speed
+              <b>{prefs.rate}×</b>
+              <span>speed</span>
             </button>
             <button
-              className={`button small${player.sleep ? " primary" : ""}`}
+              className={`tool${player.sleep ? " on" : ""}`}
               aria-expanded={panel === "sleep"}
               onClick={() => setPanel(panel === "sleep" ? null : "sleep")}
             >
-              <MoonIcon width={17} height={17} />
-              {sleepLabel ?? "Sleep"}
+              <MoonIcon />
+              <span>{sleepLabel ?? "Sleep"}</span>
             </button>
             <button
-              className="button small"
+              className="tool"
               aria-expanded={panel === "chapters"}
               onClick={() => setPanel(panel === "chapters" ? null : "chapters")}
             >
-              <ListIcon width={17} height={17} />
-              Chapters
+              <ListIcon />
+              <span>Chapters</span>
             </button>
-            <button className="button small" aria-label="Bookmark this moment" title="Bookmark this moment" onClick={addBookmark}>
-              <BookmarkIcon width={17} height={17} />
+            <button className="tool" aria-label="Bookmark this moment" title="Bookmark this moment" onClick={addBookmark}>
+              <BookmarkIcon />
+              <span>Bookmark</span>
             </button>
+          </div>
+          <div className="player-volume">
             <label className="volume">
               <SpeakerIcon width={18} height={18} />
               <span className="visually-hidden">Volume</span>
@@ -341,6 +328,7 @@ export default function Player({ editionId }: { editionId: string }) {
         <Panel title="Chapters" onClose={() => setPanel(null)}>
           <BookmarkList
             editionId={editionId}
+            pair={pair}
             onPick={(positionMs) => {
               seek(positionMs);
               setPanel(null);
@@ -395,31 +383,62 @@ const audioPlace = (annotation: Annotation) => {
   return typeof ms === "number" ? ms : null;
 };
 
-/** The moments bookmarked in this audiobook, above its chapters. Nothing when there are none. */
-function BookmarkList({ editionId, onPick }: { editionId: string; onPick: (positionMs: number) => void }) {
-  const marks = useAnnotations(editionId)
-    .filter((annotation) => annotation.kind === "bookmark" && audioPlace(annotation) !== null)
-    .sort((a, b) => audioPlace(a)! - audioPlace(b)!);
+/**
+ * The moments bookmarked in this audiobook, and the pages bookmarked in its
+ * book, above its chapters. Nothing when there are none.
+ */
+function BookmarkList({ editionId, pair, onPick }: { editionId: string; pair: Pair | null; onPick: (positionMs: number) => void }) {
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const own = useAnnotations(editionId).flatMap((mark) => {
+    const ms = mark.kind === "bookmark" ? audioPlace(mark) : null;
+    return ms === null ? [] : [{ mark, ms, own: true }];
+  });
+  const inBook = useAnnotations(pair?.exact ? pair.bookId : "").flatMap((mark) => {
+    if (mark.kind !== "bookmark" || !pair) return [];
+    const at = mark.locator as { href?: string; locations?: { textOffset?: number; progression?: number } };
+    const href = at.href?.split("#")[0] ?? "";
+    const chars = pair.exact?.map.resources.find((each) => each.href === href)?.chars;
+    const offset = at.locations?.textOffset;
+    const progression = typeof offset === "number" && chars ? offset / chars : (at.locations?.progression ?? 0);
+    const ms = audioFor(pair, { href, progression, percent: 0 });
+    return ms === null ? [] : [{ mark, ms, own: false }];
+  });
+  const marks = [...own, ...inBook].sort((a, b) => a.ms - b.ms);
   if (marks.length === 0) return null;
   return (
     <>
       <h3 className="panel-heading">Bookmarks</h3>
       <ul className="chapter-list bookmark-list">
-        {marks.map((mark) => {
-          const at = formatClock(audioPlace(mark)!);
+        {marks.map(({ mark, ms, own }) => {
+          const at = formatClock(ms);
           const chapter = (mark.locator as { title?: unknown }).title;
+          if (renaming === mark.id) {
+            return (
+              <li key={mark.id}>
+                <BookmarkName annotation={mark} onDone={() => setRenaming(null)} />
+              </li>
+            );
+          }
           return (
             <li key={mark.id}>
-              <button onClick={() => onPick(audioPlace(mark)!)}>
+              <button onClick={() => onPick(ms)}>
                 <span>
                   <span className="visually-hidden">Bookmark in </span>
-                  {typeof chapter === "string" ? chapter : "the audiobook"}
+                  {mark.text || (typeof chapter === "string" ? chapter : "the audiobook")}
+                  {!own && <em>{quoteOf(mark) || "In the book"}</em>}
                 </span>
                 <small>{at}</small>
               </button>
-              <button className="icon-button" aria-label={`Remove the bookmark at ${at}`} title="Remove bookmark" onClick={() => deleteAnnotation(mark)}>
-                <TrashIcon width={18} height={18} />
-              </button>
+              {own && (
+                <>
+                  <button className="icon-button" aria-label={`Name the bookmark at ${at}`} title="Name this bookmark" onClick={() => setRenaming(mark.id)}>
+                    <PencilIcon width={18} height={18} />
+                  </button>
+                  <button className="icon-button" aria-label={`Remove the bookmark at ${at}`} title="Remove bookmark" onClick={() => deleteAnnotation(mark)}>
+                    <TrashIcon width={18} height={18} />
+                  </button>
+                </>
+              )}
             </li>
           );
         })}

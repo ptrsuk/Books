@@ -150,7 +150,7 @@ export function SignIn() {
       <div className="signin-card glass">
         <header>
           <img src="./icon.svg" alt="" />
-          <h1>Books</h1>
+          <h1>Earmark</h1>
           <p>
             {looking
               ? "Looking for your server…"

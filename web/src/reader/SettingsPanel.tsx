@@ -35,6 +35,10 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
   const presets = mine ? [...PRESETS, mine] : PRESETS;
   const matched = presets.some((preset) => matchesPreset(prefs, preset));
 
+  // Turning pages and scrolling each keep a size of their own.
+  const paged = prefs.pdfPaged !== false;
+  const zoomNow = paged ? (prefs.pdfPageZoom ?? "page") : prefs.pdfZoom;
+  const setZoom = (zoom: "fit" | "page" | number) => updatePrefs(paged ? { pdfPageZoom: zoom } : { pdfZoom: zoom });
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="drawer settings-drawer glass" role="dialog" ref={box} aria-label="Display settings">
@@ -65,18 +69,28 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
 
         {kind === "pdf" ? (
           <>
+            <Group label="Reading">
+              <div className="segmented">
+                <button aria-pressed={paged} onClick={() => updatePrefs({ pdfPaged: true })}>
+                  Pages
+                </button>
+                <button aria-pressed={!paged} onClick={() => updatePrefs({ pdfPaged: false })}>
+                  Scroll
+                </button>
+              </div>
+            </Group>
             <Group label="Zoom">
               <div className="segmented">
-                <button aria-pressed={prefs.pdfZoom === "fit"} onClick={() => updatePrefs({ pdfZoom: "fit" })}>
+                <button aria-pressed={zoomNow === "fit"} onClick={() => setZoom("fit")}>
                   Fit width
                 </button>
-                <button aria-pressed={prefs.pdfZoom === "page"} onClick={() => updatePrefs({ pdfZoom: "page" })}>
+                <button aria-pressed={zoomNow === "page"} onClick={() => setZoom("page")}>
                   Fit page
                 </button>
               </div>
               <div className="segmented">
                 {[0.75, 1, 1.5, 2].map((zoom) => (
-                  <button key={zoom} aria-pressed={prefs.pdfZoom === zoom} onClick={() => updatePrefs({ pdfZoom: zoom })}>
+                  <button key={zoom} aria-pressed={zoomNow === zoom} onClick={() => setZoom(zoom)}>
                     {zoom * 100}%
                   </button>
                 ))}

@@ -151,13 +151,17 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
     trackIndex = index;
     pendingSeekMs = offsetMs;
     const request = ++sourceToken;
+    sourcePending = true;
+    startWhenReady = play;
     const use = (source: string) => {
+      sourcePending = false;
       releaseSource(currentSource);
       currentSource = source;
       audio.src = source;
       audio.playbackRate = playerPrefs.get().rate;
       audio.load();
-      if (play) start();
+      if (startWhenReady) start();
+      startWhenReady = false;
     };
     // The next file was looked up while this one was ending, so the change
     // happens at once: a locked phone gives a page that has gone quiet only
@@ -181,6 +185,10 @@ function setTrack(index: number, offsetMs: number, play: boolean) {
 }
 
 let sourceToken = 0;
+/** True while the file to play is being looked up: until then there is nothing for the audio element to start. */
+let sourcePending = false;
+/** Play was asked for meanwhile. */
+let startWhenReady = false;
 let currentSource = "";
 
 /** Where a track plays from: the copy kept on this device, or the server. */
@@ -339,6 +347,10 @@ function gateFor(editionId: string): OfferGate {
 
 /** Starts the audio, and says so when the browser will not. */
 function start() {
+  if (sourcePending) {
+    startWhenReady = true;
+    return;
+  }
   void audio.play().catch((error: unknown) => {
     const name = error instanceof DOMException ? error.name : "";
     // Changing track or pausing straight away cuts a start short; that is not a failure.
@@ -370,8 +382,12 @@ export function play() {
 }
 
 export function pause() {
+  startWhenReady = false;
   audio.pause();
 }
+
+/** True while this audiobook is the one playing. */
+export const playingNow = (editionId: string) => state.get().playing && state.get().edition?.id === editionId;
 
 export function togglePlay() {
   if (audio.paused) play();
@@ -458,6 +474,8 @@ export function setSleepTimer(option: number | "chapter" | null) {
 export function stopPlayer() {
   loadToken++;
   sourceToken++;
+  sourcePending = false;
+  startWhenReady = false;
   releaseSource(currentSource);
   currentSource = "";
   if (state.get().edition) save(true);

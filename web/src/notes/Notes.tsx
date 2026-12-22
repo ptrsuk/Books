@@ -7,7 +7,7 @@ import {
 import type { Annotation } from "../api/types";
 import { Cover } from "../library/Cover";
 import { useLibrary } from "../library/data";
-import { listenFrom } from "../player/player";
+import { listenFrom } from "../player/playback";
 import { COLORS, deleteAnnotation, quoteOf, tint } from "../reader/annotations";
 import { NoteEditor } from "../reader/Chrome";
 import { goBack, navigate } from "../router";

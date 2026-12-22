@@ -4,39 +4,52 @@
   display: grid;
 }
 .hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: grid;
-  grid-template-columns: clamp(92px, 26vw, 132px) 1fr;
-  gap: clamp(14px, 3vw, 24px);
+  grid-template-columns: clamp(108px, 30vw, 168px) minmax(0, 1fr);
+  gap: clamp(16px, 3vw, 30px);
   align-items: center;
-  width: min(680px, 100%);
-  padding: clamp(12px, 2.4vw, 18px);
-  margin-bottom: 26px;
-  border-radius: 28px;
-  text-align: left;
-  /* A little of the accent in the glass, as the app tints this card. */
-  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, var(--glass)), var(--glass) 70%);
+  padding: clamp(14px, 2.4vw, 24px);
+  margin-bottom: 28px;
+  border-radius: 30px;
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+  background: var(--surface);
+}
+/* The card takes its colour from the cover, softly enough for the words to stay clear. */
+.hero-tint {
+  position: absolute;
+  inset: -60px;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
+  filter: blur(50px) saturate(150%);
+  opacity: 0.22;
+}
+.hero-cover {
+  border-radius: 12px;
   transition: transform 0.18s ease;
 }
-.hero:hover {
-  transform: translateY(-2px);
+.hero-cover:hover {
+  transform: translateY(-3px);
 }
 .hero .cover {
   border-radius: 12px;
 }
 .hero .meta {
   display: grid;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 .hero .kind {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-2);
+  color: var(--accent);
 }
 .hero .title {
-  font: 600 clamp(19px, 3.2vw, 26px) / 1.2 var(--font-title);
+  font: 600 clamp(21px, 3.4vw, 32px) / 1.2 var(--font-title);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -48,30 +61,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hero .go {
+.hero .how-far {
   display: flex;
   align-items: center;
   gap: 12px;
+  max-width: 340px;
+  margin-top: 8px;
+}
+.hero .go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 10px;
 }
-.hero .pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-weight: 600;
-  flex: none;
+.hero .go .button {
+  padding: 0 18px;
 }
-.hero .pill svg {
-  width: 18px;
-  height: 18px;
+.hero .go svg {
+  width: 19px;
+  height: 19px;
 }
 .hero .meter {
   flex: 1;
-  max-width: 160px;
   margin: 0;
 }
 .hero .percent,

@@ -2,7 +2,7 @@ import { ApiError } from "../api/client";
 import { getApi } from "../session";
 import { FORMAT, isMap, type AlignmentMap } from "./map";
 
-export { toAudio, toBook, type AlignmentMap } from "./map";
+export { firstOnPage, sentenceAt, toAudio, toBook, type AlignmentMap, type Sentence } from "./map";
 
 export interface Alignment {
   ebookEditionId: string;
@@ -57,19 +57,31 @@ async function load(editionId: string): Promise<Alignment | null> {
   return alignment;
 }
 
+/** A place in a book: exact when `offset` is there, near it otherwise. */
+export interface Handover {
+  /** Missing when all that is known is how far through the book it is. */
+  href?: string;
+  /** How far through the chapter's text, 0 to 1. */
+  progression?: number;
+  /** Characters into the chapter's text (reader/epub/sentence.ts). */
+  offset?: number;
+  /** How far through the book, 0 to 1. */
+  percent?: number;
+}
+
 /**
  * A place to open a book at, handed from the player to the reader when the
  * listener switches to reading. Taken once.
  */
-let handover: { editionId: string; href: string; progression: number } | null = null;
+let handover: { editionId: string; place: Handover } | null = null;
 
-export function openBookAt(editionId: string, href: string, progression: number) {
-  handover = { editionId, href, progression };
+export function openBookAt(editionId: string, place: Handover) {
+  handover = { editionId, place };
 }
 
-export function takeHandover(editionId: string): { href: string; progression: number } | null {
+export function takeHandover(editionId: string): Handover | null {
   if (handover?.editionId !== editionId) return null;
-  const taken = handover;
+  const { place } = handover;
   handover = null;
-  return taken;
+  return place;
 }

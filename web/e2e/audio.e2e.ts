@@ -118,6 +118,8 @@ test("a sleep timer keeps to its chapter, and one that ran out in a pause stops 
 
   // Five minutes set, and more than that spent paused.
   await sleep("5 min");
+  // Nothing dated by the clock moved below may reach the server the other tests share.
+  await page.route(/\/api\/sync\/push/, (route) => route.abort());
   await page.evaluate(() => {
     const now = Date.now.bind(Date);
     Date.now = () => now() + 6 * 60_000;

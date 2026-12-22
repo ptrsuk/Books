@@ -116,14 +116,16 @@ test("a sleep timer keeps to its chapter, and one that ran out in a pause stops 
   await expect(playing).toBeVisible();
   await playing.click();
 
-  // Five minutes set, and more than that spent paused.
-  await sleep("5 min");
-  // Nothing dated by the clock moved below may reach the server the other tests share.
-  await page.route(/\/api\/sync\/push/, (route) => route.abort());
+  // Five minutes set, and more than that spent paused. The clock is behind
+  // while it is set and then put right: a clock ahead would leave the server a
+  // place dated in the future, which outlives what the other tests do.
   await page.evaluate(() => {
-    const now = Date.now.bind(Date);
-    Date.now = () => now() + 6 * 60_000;
+    const now = Date.now;
+    Date.now = () => now.call(Date) - 6 * 60_000;
+    (window as unknown as { rightClock: () => void }).rightClock = () => (Date.now = now);
   });
+  await sleep("5 min");
+  await page.evaluate(() => (window as unknown as { rightClock: () => void }).rightClock());
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForTimeout(2500);
   await expect(playing).toBeVisible();

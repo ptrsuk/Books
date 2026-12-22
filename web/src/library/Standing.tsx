@@ -1,6 +1,6 @@
 import type { BookStatus, Work } from "../api/types";
 import { getSync, useAllProgress, useBookStates } from "../sync";
-import { STATUS_LABEL, standingOf } from "./standing";
+import { STATUS_LABEL, standingOf } from "./status";
 
 const STATUSES: BookStatus[] = ["want", "reading", "finished", "dropped"];
 

@@ -49,7 +49,7 @@ describe("the HTTPS guide", () => {
     blocks.filter((block) => block.kind === "heading" && block.level === level).map((block) => plain((block as Extract<Block, { kind: "heading" }>).children));
 
   it("is read whole: its title, its sections and both sets of steps", () => {
-    expect(kinds(1)).toEqual(["Giving Books an HTTPS address"]);
+    expect(kinds(1)).toEqual(["Giving Earmark an HTTPS address"]);
     expect(kinds(2)).toEqual(["The easy way: Tailscale Serve", "With a reverse proxy: Caddy", "After changing address", "Checking it worked"]);
     const steps = blocks.filter((block) => block.kind === "list" && block.ordered) as Extract<Block, { kind: "list" }>[];
     expect(steps.map((list) => list.items.length)).toEqual([5, 4]);

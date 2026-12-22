@@ -2,6 +2,8 @@ import { Link, Locator, Manifest, Publication, Resource, type Fetcher } from "@r
 import { unzipSync } from "fflate";
 import { computePositions, EpubError, readPackage, type Archive, type PackageInfo } from "./package";
 import { hrefToPath, typeFromPath } from "./paths";
+import { headingsIn } from "../headings";
+import { offsetOf, textLength } from "./sentence";
 import { rewriteCss, rewriteHtml } from "./rewrite";
 
 /** A zip archive held in memory; entries are unpacked one at a time, on demand. */
@@ -111,6 +113,8 @@ export interface TocEntry {
   title: string;
   href: string;
   level: number;
+  /** Characters into the chapter's text, for an entry worked out from the book's headings. */
+  offset?: number;
 }
 
 export interface OpenBook {
@@ -119,6 +123,8 @@ export interface OpenBook {
   toc: TocEntry[];
   /** The readable text of a chapter, as the page shows it, for searching. */
   text(href: string): string;
+  /** How much text a chapter holds, counted as in sentence.ts. */
+  size(href: string): number;
   /** Frees the blob URLs made for this book. */
   close(): void;
 }
@@ -155,14 +161,55 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     return found;
   };
 
-  return { publication, positions, toc, text, close: () => fetcher.close() };
+  const sizes = new Map<string, number>();
+  const size = (href: string): number => {
+    let found = sizes.get(href);
+    if (found === undefined) {
+      const bytes = archive.read(hrefToPath(href));
+      const body = bytes && parseChapter(new TextDecoder().decode(bytes)).body;
+      found = body ? textLength(body) : 0;
+      sizes.set(href, found);
+    }
+    return found;
+  };
+
+  // No contents worth the name: make one from the headings in the text.
+  if (toc.length < 2) {
+    const found = headingToc(
+      publication.readingOrder.items.map((link) => link.href.split("#")[0]!),
+      (href) => {
+        const bytes = archive.read(hrefToPath(href));
+        const body = bytes ? parseChapter(new TextDecoder().decode(bytes)).body : null;
+        if (body) sizes.set(href, textLength(body));
+        return body;
+      },
+    );
+    if (found.length > toc.length) toc.splice(0, toc.length, ...found);
+  }
+
+  return { publication, positions, toc, text, size, close: () => fetcher.close() };
 }
 
-/** The text inside a chapter's body, the same string the page's own text search sees. */
-export function chapterText(source: string): string {
+/** A table of contents from the headings in the chapters. */
+export function headingToc(hrefs: string[], read: (href: string) => Element | null): TocEntry[] {
+  const found = hrefs.flatMap((href) => {
+    const body = read(href);
+    return body ? headingsIn(body).map(({ title, level, element }) => ({ title, level, href, offset: offsetOf(body, element) })) : [];
+  });
+  // The highest kind of heading in the book is its first level, whichever tag it uses.
+  const top = Math.min(...found.map((each) => each.level));
+  return found.map((each) => ({ ...each, level: each.level - top }));
+}
+
+function parseChapter(source: string): Document {
   let doc = new DOMParser().parseFromString(source, "application/xhtml+xml");
   if (doc.getElementsByTagName("parsererror").length > 0 || !doc.body) {
     doc = new DOMParser().parseFromString(source, "text/html");
   }
-  return doc.body?.textContent ?? "";
+  return doc;
+}
+
+/** The text inside a chapter's body, the same string the page's own text search sees. */
+export function chapterText(source: string): string {
+  return parseChapter(source).body?.textContent ?? "";
 }

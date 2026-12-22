@@ -1,7 +1,7 @@
 import { getSync } from "../sync";
 import { inOrder, nextInSeries, numberLabel, openSeries, seriesIn } from "./series";
 import { droppedFiles } from "./dropped";
-import type { Picked } from "./import";
+import type { Picked } from "./importing";
 import { accountKey, useSession } from "../session";
 import { EmptyLibrary, Welcome, welcomed } from "./FirstRun";
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -11,13 +11,15 @@ import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
-import { BookIcon, ChartIcon, GearIcon, HeadphonesIcon, NoteIcon, PlusIcon, SearchIcon } from "../ui/icons";
-import { Cover } from "./Cover";
+import { BookIcon, HeadphonesIcon, PlusIcon, SearchIcon } from "../ui/icons";
+import { carryOn } from "../align/switching";
+import { getApi } from "../session";
+import { Cover, coverColour } from "./Cover";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
 import { ShelfBar } from "./Shelves";
-import { STATUS_LABEL, standingOf } from "./standing";
-import { openEdition, WorkSheet } from "./WorkSheet";
+import { STATUS_LABEL, standingOf } from "./status";
+import { WorkSheet } from "./WorkSheet";
 
 // Only administrators add books, and only now and then.
 const ImportSheet = lazy(() => import("./Import").then((module) => ({ default: module.ImportSheet })));
@@ -220,7 +222,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           <input
             ref={searchBox}
             type="search"
-            placeholder="Search titles, authors, series"
+            placeholder="Search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -230,15 +232,6 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             <PlusIcon />
           </button>
         )}
-        <button className="icon-button" aria-label="Highlights and notes" title="Highlights and notes" onClick={() => navigate({ name: "notes" })}>
-          <NoteIcon />
-        </button>
-        <button className="icon-button" aria-label="Reading stats" onClick={() => navigate({ name: "stats" })}>
-          <ChartIcon />
-        </button>
-        <button className="icon-button" aria-label="Settings" onClick={() => navigate({ name: "settings" })}>
-          <GearIcon />
-        </button>
       </header>
 
       <main className="page">
@@ -266,28 +259,41 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           <section aria-label="Continue" className="home-continue">
             {(() => {
               const { row, found } = continuing[0]!;
-              const audio = found!.edition.kind === "audio";
+              const { work, edition } = found!;
+              const audio = edition.kind === "audio";
+              const twin = audio
+                ? (work.editions.find((each) => each.kind === "epub") ?? work.editions.find((each) => each.kind === "pdf"))
+                : work.editions.find((each) => each.kind === "audio");
+              const cover = getApi().coverUrl(work, false);
               return (
-                <button className="hero glass" onClick={() => openEdition(found!.edition)}>
-                  <Cover work={found!.work} />
-                  <span className="meta">
+                <div className="hero">
+                  <div className="hero-tint" style={cover ? { backgroundImage: `url("${cover}")` } : { background: coverColour(work) }} />
+                  <button className="hero-cover" onClick={() => navigate({ name: "work", workId: work.id })}>
+                    <Cover work={work} />
+                    <span className="visually-hidden">About {work.title}</span>
+                  </button>
+                  <div className="meta">
                     <span className="kind">{audio ? "Keep listening" : "Keep reading"}</span>
-                    <span className="title">{found!.work.title}</span>
-                    <span className="author">{found!.work.authors.join(", ")}</span>
-                    <span className="go">
-                      <span className="pill">
-                        {audio ? <HeadphonesIcon /> : <BookIcon />}
-                        {audio ? "Listen" : "Read"}
-                      </span>
-                      <span className="meter" aria-label={`${Math.round(row.percent * 100)}% done`}>
+                    <h2 className="title">{work.title}</h2>
+                    <span className="author">{work.authors.join(", ")}</span>
+                    <span className="how-far">
+                      <span className="meter">
                         <i style={{ width: `${row.percent * 100}%` }} />
                       </span>
-                      <span className="percent" aria-hidden="true">
-                        {Math.round(row.percent * 100)}%
+                      <span className="percent">
+                        {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
                       </span>
                     </span>
-                  </span>
-                </button>
+                    <span className="go">
+                      {[edition, ...(twin ? [twin] : [])].map((each, index) => (
+                        <button key={each.id} className={`button${index === 0 ? " primary" : ""}`} onClick={() => void carryOn(work, each)}>
+                          {each.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
+                          {each.kind === "audio" ? "Listen" : "Read"}
+                        </button>
+                      ))}
+                    </span>
+                  </div>
+                </div>
               );
             })()}
             {continuing.length > 1 && (
@@ -298,7 +304,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                     <button
                       key={row.edition_id}
                       className="shelf-book"
-                      onClick={() => openEdition(found!.edition)}
+                      onClick={() => void carryOn(found!.work, found!.edition)}
                     >
                       <Cover work={found!.work} square={false} />
                       <span className="visually-hidden">

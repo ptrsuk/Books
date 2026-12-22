@@ -1,6 +1,6 @@
-# Books app (iPhone, iPad, Mac)
+# Earmark app (iPhone, iPad, Mac)
 
-A SwiftUI app for the Books server: browse the library, download books and
+A SwiftUI app for the Earmark server: browse the library, download books and
 audiobooks, read and listen offline, and keep your place in sync between
 devices.
 

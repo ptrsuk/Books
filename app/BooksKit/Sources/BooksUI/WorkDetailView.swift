@@ -221,7 +221,7 @@ struct EditionCard: View {
         case .audio:
             Button {
                 model.focus(window)
-                model.listen(work, edition)
+                model.carryOn(work, edition)
             } label: {
                 Label(started ? "Continue" : "Listen", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity)
             }
@@ -230,7 +230,7 @@ struct EditionCard: View {
         default:
             Button {
                 model.focus(window)
-                model.openBook(work, edition)
+                model.carryOn(work, edition)
             } label: {
                 if model.isOpening(edition) {
                     HStack(spacing: 8) { ProgressView(); Text("Getting the book") }

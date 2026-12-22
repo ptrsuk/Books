@@ -127,7 +127,7 @@ struct AllNotesView: View {
                 let place = mark.placeText(separator: ", ")
                 out += "\n"
                 if mark.kind == AnnotationRow.bookmark {
-                    out += "- Bookmark\(place.isEmpty ? "" : " (\(place))")\n"
+                    out += "- \(mark.noteText ?? "Bookmark")\(place.isEmpty ? "" : " (\(place))")\n"
                     continue
                 }
                 if let quote = mark.quote, !quote.isEmpty {
@@ -152,8 +152,8 @@ private struct MarkRow: View {
                 RoundedRectangle(cornerRadius: 2).fill(SwiftUI.Color(HighlightColor.named(mark.color).uiColor)).frame(width: 4)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(mark.quote ?? (mark.kind == AnnotationRow.bookmark ? "Bookmark" : "Highlight")).font(.callout).lineLimit(4)
-                if let note = mark.noteText {
+                Text(mark.quote ?? (mark.isBookmark ? mark.noteText ?? "Bookmark" : "Highlight")).font(.callout).lineLimit(4)
+                if let note = mark.noteText, mark.quote != nil || !mark.isBookmark {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "note.text")
                         Text(note).lineLimit(3)

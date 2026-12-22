@@ -258,8 +258,10 @@ test("an audiobook opens where the phone stopped listening", async () => {
 test("the library shows what is in progress", async () => {
   await backToLibrary();
   const shelf = page.getByRole("region", { name: "Continue" });
-  await expect(shelf.getByRole("button")).toHaveCount(3);
+  // The one used last is the big card, the other two are beneath it, and none is there twice.
+  await expect(shelf.locator(".hero")).toContainText("The Test Audiobook");
+  await expect(shelf.locator(".shelf-book")).toHaveCount(2);
   for (const title of [BOOK_TITLE, "Six Pages", "The Test Audiobook"]) {
-    await expect(shelf.getByRole("button", { name: title })).toBeVisible();
+    await expect(shelf.getByRole("button", { name: title })).toHaveCount(1);
   }
 });

@@ -1,4 +1,4 @@
-# Example: Books on the public internet behind Caddy, which obtains and
+# Example: Earmark on the public internet behind Caddy, which obtains and
 # renews the HTTPS certificate by itself. Password sign-in is always required
 # in this setup; do not set TRUSTED_PROXY_HEADER.
 

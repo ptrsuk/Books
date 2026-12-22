@@ -59,6 +59,33 @@ export function toAudio(map: AlignmentMap, href: string, progression: number): n
   return next && next[0] === resource ? next[2] : null;
 }
 
+/**
+ * When the first sentence that begins on a page is spoken; `from` and `to` are
+ * the page's ends as fractions of the chapter. A sentence run over from the
+ * page before would take the listener, and their way back, to that page. Null
+ * when no sentence begins on the page.
+ */
+export function firstOnPage(map: AlignmentMap, href: string, from: number, to: number): number | null {
+  const resource = map.resources.findIndex((each) => each.href === href);
+  if (resource < 0) return null;
+  const chars = map.resources[resource]!.chars;
+  const index = lastWhere(map.points, ([r, o]) => r < resource || (r === resource && o < from * chars - 1)) + 1;
+  const point = map.points[index];
+  return point && point[0] === resource && point[1] < to * chars ? point[2] : null;
+}
+
+/**
+ * Whether the words said at a moment are on a page. Then listening goes on
+ * from that moment rather than hearing the page again from its top.
+ */
+export function heardOnPage(map: AlignmentMap, ms: number, href: string, from: number, to: number): boolean {
+  const said = toBook(map, ms);
+  const chars = map.resources.find((each) => each.href === href)?.chars ?? 0;
+  if (!said || said.href !== href) return false;
+  const offset = said.progression * chars;
+  return offset >= from * chars - 1 && offset < to * chars;
+}
+
 export interface BookPlace {
   href: string;
   /** How far through the chapter, 0 to 1. */
@@ -79,4 +106,30 @@ export function toBook(map: AlignmentMap, ms: number): BookPlace | null {
   const resource = map.resources[point[0]];
   if (!resource) return null;
   return { href: resource.href, progression: resource.chars > 0 ? Math.min(1, point[1] / resource.chars) : 0 };
+}
+
+export interface Sentence {
+  href: string;
+  /** Where the sentence starts and the next one does, as offsets into the chapter's text. */
+  from: number;
+  to: number;
+  startMs: number;
+  endMs: number;
+}
+
+/** The sentence being spoken, or null where the audio has no text nearby. */
+export function sentenceAt(map: AlignmentMap, ms: number): Sentence | null {
+  const index = lastWhere(map.points, ([, , at]) => at <= ms);
+  const point = map.points[index];
+  const resource = point && map.resources[point[0]];
+  if (!resource || ms - point[2] > NEAR_MS) return null;
+  const next = map.points[index + 1];
+  const sameChapter = next?.[0] === point[0];
+  return {
+    href: resource.href,
+    from: point[1],
+    to: sameChapter ? next![1] : resource.chars,
+    startMs: point[2],
+    endMs: next ? next[2] : point[2] + 10_000,
+  };
 }

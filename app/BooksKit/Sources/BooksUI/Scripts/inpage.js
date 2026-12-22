@@ -1,0 +1,281 @@
+// Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
+// Sources: d35021546d70f988
+(function() {
+
+// src/reader/epub/sentence.ts
+	const SKIP = /* @__PURE__ */ new Set([
+		"script",
+		"style",
+		"head",
+		"title",
+		"rt",
+		"rp"
+	]);
+	const BLOCK = /* @__PURE__ */ new Set([
+		"p",
+		"div",
+		"br",
+		"li",
+		"h1",
+		"h2",
+		"h3",
+		"h4",
+		"h5",
+		"h6",
+		"tr",
+		"blockquote",
+		"section",
+		"article",
+		"td",
+		"th",
+		"dt",
+		"dd",
+		"figcaption"
+	]);
+	function lettersOf(root) {
+		const letters = {
+			nodes: [],
+			node: [],
+			at: []
+		};
+		let gap = false;
+		const visit = (parent) => {
+			for (let child = parent.firstChild; child; child = child.nextSibling) if (child.nodeType === 3 || child.nodeType === 4) {
+				const text = child.data;
+				const index = letters.nodes.push(child) - 1;
+				for (let at = 0; at < text.length; at += 1) {
+					const code = text.charCodeAt(at);
+					if (code === 32 || code >= 9 && code <= 13) {
+						gap = true;
+						continue;
+					}
+					if (gap && letters.node.length > 0) {
+						letters.node.push(letters.node[letters.node.length - 1]);
+						letters.at.push(letters.at[letters.at.length - 1]);
+					}
+					gap = false;
+					letters.node.push(index);
+					letters.at.push(at);
+				}
+			} else if (child.nodeType === 1) {
+				const name = child.localName.toLowerCase();
+				if (SKIP.has(name)) continue;
+				if (BLOCK.has(name)) gap = true;
+				visit(child);
+				if (BLOCK.has(name)) gap = true;
+			}
+		};
+		visit(root);
+		return letters;
+	}
+	const known = /* @__PURE__ */ new WeakMap();
+	function lettersIn(doc) {
+		let letters = known.get(doc);
+		if (!letters || !letters.nodes.every((node) => node.isConnected)) {
+			letters = lettersOf(doc.body ?? doc.documentElement);
+			known.set(doc, letters);
+		}
+		return letters;
+	}
+	function textLength(root) {
+		return lettersOf(root).node.length;
+	}
+	/** The stretch of a chapter between two offsets, or null when it starts past the end. */
+	function offsetRange(doc, from, to) {
+		const letters = lettersIn(doc);
+		const last = Math.min(letters.node.length, Math.ceil(to)) - 1;
+		const first = Math.max(0, Math.floor(from));
+		if (last < first) return null;
+		const range = doc.createRange();
+		range.setStart(letters.nodes[letters.node[first]], letters.at[first]);
+		range.setEnd(letters.nodes[letters.node[last]], letters.at[last] + 1);
+		return range;
+	}
+	/** The offsets of the first character on the screen and of the first one after it. Null for a page with no text. */
+	function screenSpan(frame, flow) {
+		const doc = frame.document;
+		const { node } = lettersIn(doc);
+		if (node.length === 0) return null;
+		const boxAt = (index) => offsetRange(doc, index, index + 1).getBoundingClientRect();
+		const first = (holds) => {
+			let low = 0;
+			let high = node.length;
+			while (low < high) {
+				const middle = low + high >> 1;
+				if (holds(boxAt(middle))) high = middle;
+				else low = middle + 1;
+			}
+			return low;
+		};
+		const middleX = (box) => (box.left + box.right) / 2;
+		const middleY = (box) => (box.top + box.bottom) / 2;
+		const from = first((box) => flow === "down" ? middleY(box) >= 0 : flow === "right" ? middleX(box) >= 0 : middleX(box) <= frame.innerWidth);
+		const to = first((box) => flow === "down" ? middleY(box) > frame.innerHeight : flow === "right" ? middleX(box) > frame.innerWidth : middleX(box) < 0);
+		return to > from ? {
+			from,
+			to
+		} : null;
+	}
+	/** The first words from an offset on, cut at a space. */
+	function wordsAt(doc, from, length = 90) {
+		const text = offsetRange(doc, from, from + length)?.toString() ?? "";
+		return (text.length >= length ? text.replace(/\s+\S*$/, "") : text).trim();
+	}
+
+// src/reader/headings.ts
+	const NUMBERED = new RegExp(`^(?:chapter|part|book|section|act|scene|letter|volume|canto|stave)\\s+(?:\\d{1,3}|[ivxlc]{1,8}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]\\w+)?|thirty(?:[- ]\\w+)?|forty(?:[- ]\\w+)?|the first|the second|the third|the last)\\b`, "i");
+	const NAMED = /^(?:prologue|epilogue|introduction|foreword|preface|afterword|conclusion|acknowledge?ments|appendix(?:\s+\w{1,3})?|glossary|bibliography|index|interlude|postscript)[.:]?$/i;
+	/** True for "Chapter 4", "PART TWO: The Sea", "Epilogue": lines that say what they are. */
+	function saysChapter(text) {
+		const line = text.trim();
+		if (line.length > 90) return false;
+		if (NAMED.test(line)) return true;
+		const found = NUMBERED.exec(line);
+		if (!found) return false;
+		const rest = line.slice(found[0].length);
+		return rest === "" || /^\s*[.:–—-]/.test(rest) || /^\s+\p{Lu}/u.test(rest) && !/[.,;]$/.test(rest);
+	}
+	function looksLikeHeading({ text, scale, bold, centred, name = "" }) {
+		const line = text.replace(/\s+/g, " ").trim();
+		if (!/[\p{L}\p{N}]/u.test(line) || line.length > 110) return false;
+		const caps = line.length > 3 && line === line.toUpperCase() && /\p{Lu}/u.test(line);
+		const named = /chap|head|title|(?:^|[^a-z])h[1-4](?:[^a-z]|$)/i.test(name) && !/subtitle-?page|author/i.test(name);
+		const signs = [
+			scale >= 1.18,
+			bold,
+			centred,
+			caps,
+			named
+		].filter(Boolean).length;
+		if (saysChapter(line)) return signs >= 1;
+		if (/[.,;:]$/.test(line) && !/^\p{N}+\.$/u.test(line)) return false;
+		if (scale >= 1.45) return signs >= 1;
+		return signs >= 2 && (scale >= 1.12 || named || bold && (centred || caps));
+	}
+	const BLOCKS = "p, div, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, figure, section, article, pre, hr";
+	/** The size most of the text is set in. */
+	function ordinarySize(sizes) {
+		let best = 0;
+		let most = 0;
+		for (const [size, letters] of sizes) if (letters > most) [best, most] = [size, letters];
+		return best;
+	}
+	/** A line's own words are bold when the element is, or when one child in bold holds all of them. */
+	function allBold(element, view) {
+		if (Number(view.getComputedStyle(element).fontWeight) >= 600) return true;
+		const text = element.textContent?.trim();
+		return [...element.children].some((child) => child.textContent?.trim() === text && Number(view.getComputedStyle(child).fontWeight) >= 600);
+	}
+	/** How much text has to come before a heading for it to be worth a page of its own. */
+	const ENOUGH = 700;
+	/**
+	* Marks the headings of a laid-out chapter for the style sheet in
+	* `fonts.ts`: `data-heading` keeps one with the text that follows it, and
+	* `data-new-page` starts a chapter that shares its file with others on a page
+	* of its own.
+	*/
+	function markHeadings(frame) {
+		const doc = frame.document;
+		const body = doc.body;
+		if (!body || body.dataset.headings) return;
+		body.dataset.headings = "marked";
+		const lines = [...body.querySelectorAll("p, div")].filter((each) => !each.querySelector(BLOCKS) && !each.closest("li, td, th, figure, blockquote, aside, h1, h2, h3, h4, h5, h6"));
+		const sizes = /* @__PURE__ */ new Map();
+		const measured = lines.map((element) => {
+			const text = element.textContent ?? "";
+			const style = frame.getComputedStyle(element);
+			const inner = element.children.length === 1 && element.children[0].textContent?.trim() === text.trim() ? element.children[0] : element;
+			const size = parseFloat(frame.getComputedStyle(inner).fontSize) || 16;
+			sizes.set(size, (sizes.get(size) ?? 0) + text.length);
+			return {
+				element,
+				text,
+				size,
+				centred: style.textAlign === "center"
+			};
+		});
+		const ordinary = ordinarySize(sizes) || 16;
+		for (const { element, text, size, centred } of measured) {
+			if (text.length > 160 || !text.trim()) continue;
+			if (looksLikeHeading({
+				text,
+				scale: size / ordinary,
+				bold: allBold(element, frame),
+				centred,
+				name: element.className
+			})) element.dataset.heading = saysChapter(text) || size / ordinary >= 1.45 ? "1" : "2";
+		}
+		const all = [...body.querySelectorAll("h1, h2, h3, [data-heading]")];
+		const levelOf = (each) => each.dataset.heading ? Number(each.dataset.heading) : Number(each.localName[1]);
+		const said = all.filter((each) => saysChapter(each.textContent ?? ""));
+		const level = [1, 2].find((wanted) => all.filter((each) => levelOf(each) === wanted).length > 1);
+		const openers = new Set(said.length > 1 ? said : all.filter((each) => levelOf(each) === level));
+		let since = 0;
+		const walker = doc.createTreeWalker(body, 5);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.nodeType === 3) since += node.data.trim().length;
+		else if (openers.has(node)) {
+			if (since > ENOUGH) node.dataset.newPage = "";
+			since = 0;
+		}
+	}
+
+// src/reader/pagebreaks.ts
+	const HEADINGS = "h1,h2,h3,h4,h5,h6,hgroup,[data-heading]";
+	/**
+	* A long word in a big heading is hyphenated where the language allows,
+	* instead of being cut wherever the line ends ("Adventur / es").
+	*/
+	function tidyHeadings(doc) {
+		if (!doc.head || doc.head.querySelector("style[data-books-headings]")) return;
+		const style = doc.createElement("style");
+		style.setAttribute("data-books-headings", "");
+		style.textContent = `h1,h2,h3,h4,h5,h6,hgroup p{-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:6 3 3;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3}${HEADINGS}{break-after:avoid;break-inside:avoid;-webkit-column-break-after:avoid;-webkit-column-break-inside:avoid}:is(${HEADINGS})::after{content:"";display:block;block-size:5rem;margin-block-end:-5rem;visibility:hidden}:is(${HEADINGS}):has(+ :is(${HEADINGS}))::after{block-size:9rem;margin-block-end:-9rem}p,li,blockquote{orphans:2;widows:2}figure,img,svg,tr{break-inside:avoid;-webkit-column-break-inside:avoid}[data-new-page]{break-before:column;-webkit-column-break-before:always}@supports not ((break-before:column) or (-webkit-column-break-before:always)){[data-new-page]{break-inside:auto}[data-new-page]::before{content:"";display:block;block-size:80vh;margin-block-end:-80vh;break-inside:avoid;visibility:hidden}}`;
+		doc.head.append(style);
+	}
+
+// src/reader/inpage.ts
+	const root = document.documentElement;
+	const style = () => getComputedStyle(root);
+	const vertical = () => style().writingMode.startsWith("vertical");
+	const scrolls = () => root.style.getPropertyValue("--USER__view").trim() === "readium-scroll-on";
+	const flow = () => scrolls() ? "down" : style().direction === "rtl" ? "left" : "right";
+	let total = 0;
+	Object.assign(window, { earmark: {
+		/** The stretch of the chapter's text on the screen, and its first words, as JSON; empty when there is none. */
+		here() {
+			if (vertical() || !document.body) return "";
+			const span = screenSpan(window, flow());
+			if (!span) return "";
+			total ||= textLength(document.body);
+			return JSON.stringify({
+				...span,
+				total,
+				words: wordsAt(document, span.from)
+			});
+		},
+		/** Shows the page with this character of the chapter on it. */
+		goTo(offset) {
+			if (vertical()) return false;
+			const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+			if (!box) return false;
+			const scroller = document.scrollingElement ?? root;
+			if (scrolls()) {
+				if (box.top < 0 || box.bottom > innerHeight) scroller.scrollTo({
+					top: box.top + scrollY - 40,
+					behavior: "instant"
+				});
+			} else {
+				const left = Math.floor((box.left + scrollX + 1) / innerWidth) * innerWidth;
+				if (Math.abs(left - scrollX) > 1) scroller.scrollTo({
+					left,
+					behavior: "instant"
+				});
+			}
+			return true;
+		}
+	} });
+	tidyHeadings(document);
+	if (document.readyState === "complete") markHeadings(window);
+	else addEventListener("load", () => markHeadings(window));
+
+})();

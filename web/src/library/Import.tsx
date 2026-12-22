@@ -3,7 +3,7 @@ import { ApiError, NetworkError } from "../api/client";
 import { getApi, getSession } from "../session";
 import { CloseIcon } from "../ui/icons";
 import { useDialogFocus } from "../ui/dialog";
-import { ACCEPT, planUploads, type Picked, type Plan } from "./import";
+import { ACCEPT, planUploads, type Picked, type Plan } from "./importing";
 import { refreshLibrary } from "./data";
 import { droppedFiles } from "./dropped";
 

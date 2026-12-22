@@ -3,8 +3,9 @@ import "./appearance";
 import { SignIn } from "./auth/SignIn";
 import { Library } from "./library/Library";
 import { MiniPlayer } from "./player/MiniPlayer";
-import { stopPlayer } from "./player/player";
+import { stopPlayer } from "./player/playback";
 import { useRoute } from "./router";
+import { Nav } from "./ui/Nav";
 import { useSession } from "./session";
 import { getSync, stopSync } from "./sync";
 import { Screen } from "./ui/Screen";
@@ -46,9 +47,12 @@ export function App() {
     );
   }
 
+  // The reader and the player have the screen to themselves.
+  const browsing = route.name !== "read" && route.name !== "listen";
   return (
-    <>
+    <div className="shell" data-nav={browsing}>
       <div className="backdrop" />
+      {browsing && <Nav route={route} />}
       {route.name === "read" ? (
         <Screen key={route.name}>
           <Reader key={route.editionId} editionId={route.editionId} />
@@ -78,13 +82,13 @@ export function App() {
           <Library openWorkId={route.name === "work" ? route.workId : null} />
         </Screen>
       )}
-      <Screen kind="quiet">{route.name !== "read" && route.name !== "listen" && <MiniPlayer />}</Screen>
+      <Screen kind="quiet">{browsing && <MiniPlayer />}</Screen>
       <Screen kind="quiet">
         <ShortcutHelp />
       </Screen>
       <Screen kind="quiet">
         <Toasts />
       </Screen>
-    </>
+    </div>
   );
 }

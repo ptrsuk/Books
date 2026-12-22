@@ -56,6 +56,9 @@ struct PlayerView: View {
     @State private var bookmarks: [AnnotationRow] = []
     @State private var listPane = ListPane.chapters
     @State private var justBookmarked = false
+    @State private var fromBook: [AppModel.TwinMark] = []
+    @State private var naming: AnnotationRow?
+    @State private var newName = ""
 
     private enum ListPane: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks" }
 
@@ -112,10 +115,11 @@ struct PlayerView: View {
                             .accessibilityLabel("Close player")
                     }
                     if model.counterpart(of: book.edition) != nil {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button { model.focus(window); model.switchToReading() } label: { Image(systemName: "book") }
-                                .disabled(model.isSwitching)
-                                .accessibilityLabel("Read from here")
+                        ToolbarItem(placement: .principal) {
+                            ModeSwitch(mode: .listen, isBusy: model.isSwitching) {
+                                model.focus(window)
+                                model.switchToReading()
+                            }
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {
@@ -151,6 +155,9 @@ struct PlayerView: View {
             } else {
                 ContentUnavailableView("Nothing playing", systemImage: "headphones")
             }
+        }
+        .overlay(alignment: .bottom) {
+            NoticeBar().padding(.bottom, 80).animation(.easeInOut(duration: 0.2), value: model.notice)
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 620)
@@ -306,6 +313,33 @@ struct PlayerView: View {
         .accessibilityLabel("Sleep timer")
     }
 
+    private func name(_ row: AnnotationRow) {
+        newName = AudioLocator.title(row.locator) == nil ? "" : row.text ?? ""
+        naming = row
+    }
+
+    private func remove(_ row: AnnotationRow) {
+        var gone = row
+        gone.deleted = true
+        model.saveAnnotation(gone)
+    }
+
+    /// Its name, else the words on the page, else its chapter.
+    private func markRow(_ row: AnnotationRow, ms: Int64) -> some View {
+        let words = row.locator["text"]?["highlight"]?.stringValue
+        let lines = [row.text, words, AudioLocator.title(row.locator)].compactMap { $0 }.filter { !$0.isEmpty }
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: "bookmark.fill").foregroundStyle(FoldedCorner.marigold)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lines.first ?? "Bookmark").font(.callout.weight(.medium)).lineLimit(2)
+                if lines.count > 1 { Text(lines.dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer(minLength: 8)
+            Text(ms.clockText).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+    }
+
     private func addBookmark(_ player: AudioPlayer) {
         model.bookmarkPlayerMoment()
         justBookmarked = true
@@ -320,7 +354,7 @@ struct PlayerView: View {
             Group {
                 if listPane == .chapters {
                     chapterRows(player)
-                } else if bookmarks.isEmpty {
+                } else if bookmarks.isEmpty, fromBook.isEmpty {
                     ContentUnavailableView("No bookmarks", systemImage: "bookmark",
                                            description: Text("Tap the bookmark button while listening to keep a moment."))
                 } else {
@@ -330,25 +364,44 @@ struct PlayerView: View {
                                 player.seek(to: AudioLocator.positionMs(row.locator) ?? 0)
                                 showChapters = false
                             } label: {
-                                HStack {
-                                    Image(systemName: "bookmark.fill").foregroundStyle(.tint)
-                                    Text(AudioLocator.title(row.locator) ?? row.text ?? "Bookmark")
-                                    Spacer()
-                                    Text((AudioLocator.positionMs(row.locator) ?? 0).clockText).monospacedDigit().foregroundStyle(.secondary)
-                                }
-                                .contentShape(Rectangle())
+                                markRow(row, ms: AudioLocator.positionMs(row.locator) ?? 0)
                             }
                             .buttonStyle(.plain)
                             .swipeActions {
-                                Button("Remove", role: .destructive) {
-                                    var gone = row
-                                    gone.deleted = true
-                                    model.saveAnnotation(gone)
+                                Button("Remove", role: .destructive) { remove(row) }
+                                Button("Name") { name(row) }
+                            }
+                            .contextMenu {
+                                Button("Name", systemImage: "pencil") { name(row) }
+                                Button("Remove", systemImage: "trash", role: .destructive) { remove(row) }
+                            }
+                        }
+                        if !fromBook.isEmpty {
+                            Section("Kept while reading") {
+                                ForEach(fromBook) { mark in
+                                    Button {
+                                        player.seek(to: mark.ms ?? 0)
+                                        showChapters = false
+                                    } label: {
+                                        markRow(mark.row, ms: mark.ms ?? 0)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
                     }
                 }
+            }
+            .task { if let edition = player.book?.edition { fromBook = await model.twinMarks(for: edition) } }
+            .alert("Name this bookmark", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Save") {
+                    guard var row = naming else { return }
+                    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    row.text = name.isEmpty ? nil : name
+                    model.saveAnnotation(row)
+                }
+                Button("Cancel", role: .cancel) {}
             }
             .inlineTitle()
             .toolbar {

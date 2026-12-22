@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { cautions, surroundings } from "../offline/space";
+import { carryOn } from "../align/switching";
 import { navigate } from "../router";
 import { getApi, getSession } from "../session";
 import { formatTime } from "../stats";
@@ -40,10 +41,6 @@ function downloadedNote(editionId: string) {
 }
 
 const EditDetails = lazy(() => import("./EditDetails").then((module) => ({ default: module.EditDetails })));
-
-export function openEdition(edition: Edition) {
-  navigate({ name: edition.kind === "audio" ? "listen" : "read", editionId: edition.id });
-}
 
 function describe(edition: Edition): string {
   const parts: string[] = [];
@@ -190,7 +187,7 @@ export function WorkSheet({ work }: { work: Work }) {
                           <DownloadIcon />
                         </button>
                       ))}
-                    <button className="button small primary" onClick={() => openEdition(edition)}>
+                    <button className="button small primary" onClick={() => void carryOn(work, edition)}>
                       {audio ? (started ? "Resume" : "Listen") : started ? "Continue" : "Read"}
                     </button>
                   </div>

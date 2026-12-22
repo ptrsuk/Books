@@ -11,10 +11,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getSync, useAnnotations } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
-import { alignmentFor, toAudio, type Alignment } from "../../align";
-import { listenFrom } from "../../player/player";
-import { navigate } from "../../router";
-import { BookmarkIcon, HeadphonesIcon } from "../../ui/icons";
+import type { Handover, Sentence } from "../../align";
+import { audioPlace, bookPlace, switchToListening, usePair, type ReadingPlace } from "../../align/switching";
+import { listenFrom, pause, playingNow } from "../../player/playback";
+import { formatClock } from "../../library/data";
+import { BookmarkIcon, SpeakerIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import {
   changeAnnotation,
@@ -25,8 +26,12 @@ import {
   wash,
   type Color,
 } from "../annotations";
-import { Contents, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
-import { installFontsInFrame, tidyHeadings } from "../fonts";
+import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { ModeSwitch } from "../ModeSwitch";
+import { VoiceBar } from "../VoiceBar";
+import { installFontsInFrame } from "../fonts";
+import { markHeadings } from "../headings";
+import { tidyHeadings } from "../pagebreaks";
 import { readingActivity } from "../../stats";
 import { closeHelp, helpKey } from "../../ui/shortcuts";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
@@ -38,18 +43,29 @@ import { SearchPanel, type Search, type SearchState } from "./SearchPanel";
 import { directionOf, stripStep } from "./direction";
 import { lastCaretOnScreen } from "./caret";
 import { pageShown, steadyFrames } from "./frames";
+import { pageAt, pageMap, placeOfPage, screenOf, type PageMap } from "./pages";
 import { fractionFor, progressionFor } from "./place";
 import { pagesAway } from "./reveal";
 import { fitTables } from "./repair";
 import { searchBook, type Hit } from "./search";
+import { offsetRange, screenSpan, wordsAt, type Flow } from "./sentence";
 
 interface Props {
   work: Work;
   edition: Edition;
   book: OpenBook;
   start: ProgressRow | undefined;
-  /** A place given as a fraction of a chapter's text, to open at exactly (see place.ts). */
-  startAt?: { href: string; progression: number };
+  /** A place carried over from the audiobook, to open at exactly (see place.ts). */
+  startAt?: Handover;
+}
+
+/** What the screen is showing: a stretch of one chapter's text. */
+interface Shown {
+  href: string;
+  from: number;
+  to: number;
+  /** Which screenful of the chapter this is, from 0, and how many there are. */
+  screen: { index: number; count: number };
 }
 
 /** Where to open: the saved locator if this book has that chapter, else the saved percentage. */
@@ -62,6 +78,17 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   }
   return undefined;
 }
+
+interface Placed {
+  json: { href?: string; locations?: Record<string, unknown> };
+  percent: number;
+  atEnd: boolean;
+  /** When the move was made (`performance.now()`), and the first words saved with it. */
+  when: number;
+  offset?: number;
+}
+/** How long after a move its page can take to be laid out and measured. */
+const SETTLES_MS = 2500;
 
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
@@ -83,6 +110,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [section, setSection] = useState<string | null>(null);
   /** True while moving to a position that came from another device. */
   const adopting = useRef(false);
+  const placed = useRef<Placed | null>(null);
   const annotations = useAnnotations(edition.id);
   /** The windows of the chapters on screen, to read what is selected in them. */
   const frames = useRef(new Set<Window>());
@@ -105,16 +133,17 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const marking = useRef(false);
   marking.current = selected !== null || active !== undefined;
   const chapterTitleRef = useRef("");
-  /** The map to this book's audiobook, when one has been made. */
-  const [alignment, setAlignment] = useState<Alignment | null>(null);
-  useEffect(() => {
-    let alive = true;
-    setAlignment(null);
-    void alignmentFor(edition.id).then((found) => alive && setAlignment(found));
-    return () => {
-      alive = false;
-    };
-  }, [edition.id]);
+  const total = book.positions.length;
+  const fixedLayout = book.publication.metadata.effectiveLayout === "fixed";
+  /** This book's audiobook, when the library has it. */
+  const pair = usePair(work, edition);
+  const [shown, setShown] = useState<Shown | null>(null);
+  /** Whether the pages turn with the voice, while the audiobook plays over the book. */
+  const [following, setFollowing] = useState(true);
+  const followingNow = useRef(following);
+  followingNow.current = following;
+  const voiceAt = useRef<Sentence | null>(null);
+  const lastFollow = useRef(0);
   /** The laid-out length of the chapter on screen and of one page of it (see place.ts). */
   /** The chapter frame that is on show: Readium keeps the neighbouring chapters loaded and hidden in the same place. */
   const frameOnScreen = useCallback((): Window | undefined => {
@@ -139,28 +168,90 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       ? { total: page.scrollHeight, view: frame.innerHeight, paged: false }
       : { total: page.scrollWidth, view: frame.innerWidth, paged: true };
   };
-  const listenFromHere = () => {
+  const flow: Flow = direction.vertical ? (direction.vertical === "rl" ? "left" : "right") : prefs.scroll && !fixedLayout ? "down" : direction.rightToLeft ? "left" : "right";
+  /** Works out which stretch of text is on the screen. */
+  const look = useRef(() => {});
+  look.current = () => {
+    const nav = navigator.current;
+    const frame = frameOnScreen();
+    const chapter = chapterOnScreen();
+    const at = nav?.currentLocator;
+    if (!at || !frame || !chapter || fixedLayout) return;
+    const span = screenSpan(frame, flow);
+    const next: Shown = {
+      href: splitFragment(at.href)[0],
+      from: span?.from ?? 0,
+      to: span?.to ?? 0,
+      screen: screenOf(at.locations.progression ?? 0, chapter.total, chapter.view),
+    };
+    setShown((before) => (JSON.stringify(before) === JSON.stringify(next) ? before : next));
+  };
+  const looking = useRef<number[]>([]);
+  /** Soon, and once more when a chapter that has only just arrived has settled. */
+  const lookSoon = useCallback(() => {
+    looking.current.forEach((timer) => window.clearTimeout(timer));
+    looking.current = [30, 350].map((wait) => window.setTimeout(() => look.current(), wait));
+  }, []);
+  useEffect(() => () => looking.current.forEach((timer) => window.clearTimeout(timer)), []);
+  // The place just saved, saved again with the first words on the page once
+  // that has settled: they are the same words on every screen, where a
+  // fraction of the chapter's pages is not.
+  useEffect(() => {
+    const at = placed.current;
+    if (!at || !shown || shown.to <= 0 || splitFragment(at.json.href ?? "")[0] !== shown.href) return;
+    // Only as part of the move itself. A page measured again later (a window
+    // resized, a font arrived) is no move, and saving it as one would beat a
+    // real move made on another device since.
+    if (at.offset === shown.from || performance.now() - at.when > SETTLES_MS) return;
+    at.offset = shown.from;
+    getSync().setProgress(edition.id, { ...at.json, locations: { ...at.json.locations, textOffset: shown.from } }, at.percent, at.atEnd);
+  }, [shown, edition.id]);
+
+  /** The top of the page on screen, as a place in the text. */
+  const readingPlace = (): ReadingPlace | null => {
+    look.current();
     const here = navigator.current?.currentLocator;
-    if (!alignment || !here) return;
-    const shown = chapterOnScreen();
+    if (!here) return null;
+    const href = splitFragment(here.href)[0];
+    const percent = here.locations.totalProgression ?? 0;
+    const frame = frameOnScreen();
+    const span = frame && screenSpan(frame, flow);
+    const size = book.size(href);
+    if (span && size > 0) return { href, progression: span.from / size, until: span.to / size, percent };
+    const chapter = chapterOnScreen();
     const progression = here.locations.progression ?? 0;
-    // The top of the page on screen, as a fraction of the chapter's text.
-    const fraction = shown ? fractionFor(progression, shown.total, shown.view) : progression;
-    const at = toAudio(alignment.map, splitFragment(here.href)[0], fraction);
-    if (at === null) {
+    return { href, progression: chapter ? fractionFor(progression, chapter.total, chapter.view) : progression, percent };
+  };
+  const listenInstead = () => {
+    const place = readingPlace();
+    if (!pair || !place) return;
+    switchToListening(pair, place);
+  };
+  /** Plays the audiobook from the top of this page, staying in the book. */
+  const readAloud = () => {
+    if (!pair) return;
+    if (playingNow(pair.audioId)) return pause();
+    const place = readingPlace();
+    const ms = place && audioPlace(pair, place);
+    if (typeof ms !== "number") {
       showToast({ title: "No audio for this part", detail: "This part of the book is not in the audiobook." });
       return;
     }
-    void listenFrom(alignment.audioEditionId, at);
-    navigate({ name: "listen", editionId: alignment.audioEditionId });
+    setFollowing(true);
+    // Its first moments belong to this page; do not hunt for the sentence before it.
+    lastFollow.current = performance.now();
+    void listenFrom(pair.audioId, ms);
+    setChrome(false);
   };
+  const voiceKey = useRef(() => {});
+  voiceKey.current = readAloud;
+  const listenKey = useRef(() => {});
+  listenKey.current = listenInstead;
   /** What the B key does now; the keys are set up once, the bookmark changes with the page. */
   const bookmarkKey = useRef(() => {});
   /** The timer of a tap on the page that has not been acted on yet. */
   const pendingTap = useRef(0);
 
-  const total = book.positions.length;
-  const fixedLayout = book.publication.metadata.effectiveLayout === "fixed";
   const readium = useMemo(() => toReadium(prefs, theme), [prefs, theme]);
   const readiumRef = useRef(readium);
   readiumRef.current = readium;
@@ -174,6 +265,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       if (!nav) return;
       readingActivity();
       setChrome(false);
+      setFollowing(false);
       if (direction.vertical) {
         // Readium leaves a vertical chapter as one sideways strip and only moves
         // between chapters; a page turn here is a screenful along the strip.
@@ -260,6 +352,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       } else if (letter === "b") {
         event.preventDefault();
         bookmarkKey.current();
+      } else if (letter === "p") {
+        event.preventDefault();
+        voiceKey.current();
+      } else if (letter === "l") {
+        event.preventDefault();
+        listenKey.current();
       } else if (letter === "m") {
         event.preventDefault();
         barsKey();
@@ -337,6 +435,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
         tidyHeadings(frame.document);
         if (!fixedLayout) {
+          markHeadings(frame);
           // Now, and again once Readium has set its columns and the fonts have arrived.
           fitTables(frame);
           window.setTimeout(() => !frame.closed && fitTables(frame), 400);
@@ -379,8 +478,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         if (!alive) return;
         readingActivity();
         setLocator(next);
+        lookSoon();
         // Arriving somewhere another device sent us is not news to send back.
-        if (!opened || adopting.current) return;
+        if (!opened || adopting.current) {
+          placed.current = null;
+          return;
+        }
         const percent = next.locations.totalProgression ?? 0;
         const atEnd = total > 0 && next.locations.position === total && !nav.canGoForward;
         const json = next.serialize();
@@ -388,6 +491,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         if (key === lastSaved) return;
         lastSaved = key;
         getSync().setProgress(edition.id, json, atEnd ? 1 : percent, atEnd);
+        placed.current = { json: json as Placed["json"], percent: atEnd ? 1 : percent, atEnd, when: performance.now() };
       },
       // A tap in the middle of the page shows or hides the bars.
       // Readium watches which heading is on screen, which is what tells
@@ -399,6 +503,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       scroll: () => {
         readingActivity();
         setChrome(false);
+        if (readiumRef.current.scroll) lookSoon();
       },
       handleLocator: (target) => {
         // Links that leave the book open in a new tab.
@@ -425,12 +530,15 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       .then(
       () => {
         if (!alive) return;
-        if (startAt) {
+        lookSoon();
+        if (startAt?.href && startAt.offset !== undefined && !fixedLayout) {
+          landOn(startAt.href, startAt.offset);
+        } else if (startAt?.href) {
           // Now the chapter is laid out, its pages can be counted.
-          const shown = chapterOnScreen();
-          const target = shown && book.publication.readingOrder.findWithHref(startAt.href);
-          if (shown && target) {
-            const progression = progressionFor(startAt.progression, shown.total, shown.view, shown.paged);
+          const chapter = chapterOnScreen();
+          const target = chapter && book.publication.readingOrder.findWithHref(startAt.href);
+          if (chapter && target) {
+            const progression = progressionFor(startAt.progression ?? 0, chapter.total, chapter.view, chapter.paged);
             const place = Locator.deserialize({
               href: startAt.href,
               type: target.type ?? "application/xhtml+xml",
@@ -438,6 +546,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             });
             if (place && progression > 0) nav.go(place, false, () => {});
           }
+        } else if (!startAt && start && !start.finished && !fixedLayout) {
+          // Left on another device, or at another size of text: the page with the same first words.
+          const left = start.locator as { href?: string; locations?: { textOffset?: number } };
+          if (left.href && typeof left.locations?.textOffset === "number") landOn(left.href, left.locations.textOffset);
         }
         opened = true;
         setReady(true);
@@ -468,7 +580,35 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       if (!frame.closed) void installFontsInFrame(frame.document, readium.fontFamily);
     }
     void navigator.current?.submitPreferences(new EpubPreferences(readium)).catch(() => {});
-  }, [readium, ready]);
+    lookSoon();
+  }, [readium, ready, lookSoon]);
+
+  // Page numbers, counted from the length of every chapter once the book is open.
+  const [pages, setPages] = useState<PageMap | null>(null);
+  useEffect(() => {
+    if (!ready || fixedLayout) return;
+    const links = book.publication.readingOrder.items;
+    let next = 0;
+    let timer = 0;
+    // A few milliseconds at a time, so that turning pages stays smooth meanwhile.
+    const step = () => {
+      const until = performance.now() + 12;
+      while (next < links.length && performance.now() < until) book.size(splitFragment(links[next++]!.href)[0]);
+      if (next < links.length) timer = window.setTimeout(step, 8);
+      else {
+        setPages(
+          pageMap(
+            links.map((link) => {
+              const href = splitFragment(link.href)[0];
+              return { href, chars: book.size(href) };
+            }),
+          ),
+        );
+      }
+    };
+    timer = window.setTimeout(step, 50);
+    return () => window.clearTimeout(timer);
+  }, [book, fixedLayout, ready]);
 
   // ----------------------------------------------------------- highlights
   useEffect(() => {
@@ -504,7 +644,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             {
               id: "search-hit",
               locator: at,
-              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#e9966a" : "#b4532a", enforceContrast: false },
+              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#5fd0c0" : "#0f766e", enforceContrast: false },
             },
           ]
         : [],
@@ -576,6 +716,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     // The last contents entry at or before the current chapter in reading order.
     const order = book.publication.readingOrder.items.map((link) => link.href);
     const here = order.indexOf(currentHref);
+    if (book.toc.some((entry) => entry.offset !== undefined)) {
+      // Worked out from the headings: the last one at or before the foot of this page's first line.
+      const reached = shown?.href === currentHref ? shown.from : 0;
+      return book.toc.reduce((best, entry, index) => {
+        const at = order.indexOf(splitFragment(entry.href)[0]);
+        return at < here || (at === here && (entry.offset ?? 0) <= reached + 1) ? index : best;
+      }, -1);
+    }
     const reported = section ? book.toc.findIndex((entry) => entry.href === section) : -1;
     if (reported >= 0 && splitFragment(section!)[0] === currentHref) return reported;
     let best = -1;
@@ -589,24 +737,49 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       best = index;
     });
     return best;
-  }, [book, currentHref, section]);
+  }, [book, currentHref, section, shown]);
   const chapterTitle = book.toc[chapterIndex]?.title ?? locator?.title ?? "";
   chapterTitleRef.current = chapterTitle;
 
-  // A bookmark belongs to the page it was made on: the same position in the same chapter.
+  /** The page number of a place in the text, once the pages are counted. */
+  const pageOf = (href: string, offset: number) => {
+    const size = book.size(href);
+    return pages && pageAt(pages, href, size > 0 ? offset / size : 0);
+  };
+  const page = shown && pageOf(shown.href, shown.from);
+
+  // A bookmark belongs to the page that has its words on it, whatever the size of the text.
   const bookmark = annotations.find((annotation) => {
     if (annotation.kind !== "bookmark") return false;
-    const at = annotation.locator as { href?: string; locations?: { position?: number } };
-    return at.href === currentHref && at.locations?.position === locator?.locations.position;
+    const at = annotation.locator as { href?: string; locations?: { position?: number; progression?: number; textOffset?: number } };
+    if (at.href !== currentHref) return false;
+    const offset = at.locations?.textOffset;
+    if (shown?.href === currentHref) {
+      if (typeof offset === "number" && shown.to > 0) return offset >= shown.from && offset < shown.to;
+      if (typeof at.locations?.progression === "number") {
+        return Math.round(at.locations.progression * (shown.screen.count - 1)) === shown.screen.index;
+      }
+    }
+    return at.locations?.position === locator?.locations.position;
   });
   const toggleBookmark = () => {
     if (bookmark) return deleteAnnotation(bookmark, true);
     const here = navigator.current?.currentLocator ?? locator;
     if (!here) return;
+    const frame = frameOnScreen();
+    const span = frame && !fixedLayout ? screenSpan(frame, flow) : null;
+    const words = frame && span ? wordsAt(frame.document, span.from) : "";
+    const json = here.serialize() as { locations?: Record<string, unknown> };
     createAnnotation({
       edition_id: edition.id,
       kind: "bookmark",
-      locator: { ...here.serialize(), ...(chapterTitle ? { title: chapterTitle } : {}) },
+      locator: {
+        ...json,
+        locations: { ...json.locations, ...(span ? { textOffset: span.from } : {}) },
+        ...(chapterTitle ? { title: chapterTitle } : {}),
+        // The page's first words: they name the bookmark in lists, and find the place in the other apps.
+        ...(words ? { text: { highlight: words } } : {}),
+      },
     });
   };
   bookmarkKey.current = toggleBookmark;
@@ -633,10 +806,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     nav.go(target, false, () => {});
   };
   /**
-   * After a move to words found by searching: once the chapter is on show, looks for
-   * the words themselves and turns to their page if the move stopped short of it.
+   * After a move: once the chapter is on show, asks how far off (in pixels, along
+   * the way the text runs) the wanted words are, and moves there if the move stopped short.
    */
-  const settleOn = (target: Locator, before: string, match: string) => {
+  const settleOn = (target: Locator, distance: (frame: Window, chapter: { view: number; paged: boolean }) => number | null, already = false) => {
     const nav = navigator.current;
     if (!nav || fixedLayout) return;
     window.clearTimeout(settling.current);
@@ -651,29 +824,117 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       }
       const frame = frameOnScreen();
       const chapter = chapterOnScreen();
-      if (!frame || !chapter?.paged || direction.vertical) return;
-      const away = pagesAway(frame, before, match);
+      if (!frame || !chapter || direction.vertical) return;
+      const away = distance(frame, chapter);
       const scrollable = chapter.total - chapter.view;
       if (!away || !(scrollable > 0)) return;
-      const wanted = Math.min(scrollable, Math.max(0, Math.abs(frame.scrollX) + away * chapter.view));
+      const now = chapter.paged ? Math.abs(frame.scrollX) : frame.scrollY;
+      const wanted = Math.min(scrollable, Math.max(0, now + away));
       const corrected = Locator.deserialize({
         ...target.serialize(),
-        locations: { ...target.serialize().locations, progression: Math.max(1e-6, wanted / scrollable) },
+        locations: { progression: Math.max(1e-6, wanted / scrollable) },
+        text: undefined,
       });
       if (corrected) goTo(corrected);
     };
-    settling.current = window.setTimeout(() => look(40, 0), 150);
+    if (already) look(40, 1);
+    else settling.current = window.setTimeout(() => look(40, 0), 150);
+  };
+  /** How far a character of the chapter on show is from the page on screen. */
+  const distanceTo = (offset: number) => (frame: Window, chapter: { view: number; paged: boolean }) => {
+    const box = offsetRange(frame.document, offset, offset + 1)?.getBoundingClientRect();
+    if (!box) return null;
+    if (!chapter.paged) return box.top >= 0 && box.bottom <= chapter.view ? 0 : box.top - 40;
+    const across = Math.floor((box.left + 1) / chapter.view) * chapter.view;
+    return direction.rightToLeft ? -across : across;
+  };
+  /** Shows the page that has this character of a chapter's text on it. */
+  const landOn = (href: string, offset: number) => {
+    const link = book.publication.readingOrder.findWithHref(href);
+    if (!link) return;
+    const size = book.size(href);
+    const target = Locator.deserialize({
+      href,
+      type: link.type ?? "application/xhtml+xml",
+      // Not exactly 0: Readium takes that as "no place given".
+      locations: { progression: Math.max(1e-6, size > 0 ? Math.min(1, offset / size) : 0) },
+    });
+    if (!target) return;
+    const already = splitFragment(navigator.current?.currentLocator?.href ?? "")[0] === href;
+    if (!already) goTo(target);
+    settleOn(target, distanceTo(offset), already);
+  };
+
+  /** Marks the sentence being spoken, and turns to its page when the voice gets there. */
+  const onVoice = (sentence: Sentence | null, through: number) => {
+    const before = voiceAt.current;
+    voiceAt.current = sentence;
+    const frame = frameOnScreen();
+    if (before && !sentence) for (const each of frames.current) paintVoice(each, null);
+    if (!sentence || !frame || fixedLayout) return;
+    const here = splitFragment(navigator.current?.currentLocator?.href ?? "")[0];
+    const onChapter = here === sentence.href;
+    paintVoice(frame, onChapter ? offsetRange(frame.document, sentence.from, sentence.to) : null);
+    if (direction.vertical) return;
+    // The word being spoken, so that a sentence running over the page turns it part way through.
+    const word = Math.floor(sentence.from + (sentence.to - sentence.from) * Math.min(0.98, through));
+    const chapter = chapterOnScreen();
+    const away = onChapter && chapter ? distanceTo(word)(frame, chapter) : null;
+    if (!followingNow.current) {
+      // Back on the voice's own page, by turning or by its catching up: go along with it again.
+      if (away === 0 && performance.now() - lastFollow.current > 1500) setFollowing(true);
+      return;
+    }
+    if ((onChapter && !away) || performance.now() - lastFollow.current < 1200) return;
+    lastFollow.current = performance.now();
+    landOn(sentence.href, word);
   };
   const goToAnnotation = (annotation: Annotation) => {
+    const at = annotation.locator as { href?: string; locations?: { textOffset?: number } };
     const target = Locator.deserialize(annotation.locator);
-    if (target) goTo(target);
+    setFollowing(false);
+    if (at.href && typeof at.locations?.textOffset === "number") landOn(at.href, at.locations.textOffset);
+    else if (target) goTo(target);
     setPanel(null);
     setChrome(false);
   };
 
-  const goToPosition = (index: number) => {
-    const target = book.positions[Math.min(total - 1, Math.max(0, index - 1))];
+  // The slider runs over the book's pages, or over Readium's positions until those are counted.
+  const last = Math.max(1, pages?.total ?? total);
+  const current = Math.min(last, pages ? (page ?? 1) : position);
+  const goToNumber = (number: number) => {
+    setFollowing(false);
+    if (pages) {
+      const place = placeOfPage(pages, number);
+      // Just inside the page, so that rounding does not show the one before.
+      if (place) landOn(place.href, Math.ceil(place.fraction * book.size(place.href)));
+      return;
+    }
+    const target = book.positions[Math.min(total - 1, Math.max(0, number - 1))];
     if (target) goTo(target);
+  };
+  const left = shown ? shown.screen.count - 1 - shown.screen.index : null;
+  const pageLabel = pages || fixedLayout ? `Page ${scrub ?? current} of ${last}` : "";
+  // Where chapters share a file, how far the file's end is says nothing about the chapter.
+  const sharing = book.toc.filter((entry) => entry.level === 0 && splitFragment(entry.href)[0] === currentHref).length > 1;
+  const leftLabel = prefs.scroll || left === null || fixedLayout || sharing ? "" : left === 0 ? "Last page of the chapter" : `${left} ${left === 1 ? "page" : "pages"} left in chapter`;
+
+  /** The moments bookmarked in the audiobook, listed with the book's own. */
+  const audioMarks = useAnnotations(pair?.exact ? pair.audioId : "");
+  const heard = useMemo(
+    () =>
+      pair?.exact
+        ? audioMarks.flatMap((mark) => {
+            const ms = (mark.locator as { position_ms?: unknown }).position_ms;
+            const place = mark.kind === "bookmark" && typeof ms === "number" ? bookPlace(pair, ms) : null;
+            return place?.href ? [{ mark, ms: ms as number, href: place.href, offset: place.offset ?? 0 }] : [];
+          })
+        : [],
+    [audioMarks, pair],
+  );
+  const orderOf = (href: string, inside: number) => {
+    const at = book.publication.readingOrder.items.findIndex((link) => splitFragment(link.href)[0] === href);
+    return (at < 0 ? 1e6 : at) + Math.min(0.999, Math.max(0, inside));
   };
 
   if (failure) {
@@ -694,12 +955,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         onContents={() => setPanel("contents")}
         onSettings={() => setPanel("settings")}
         onSearch={fixedLayout ? undefined : () => setPanel("search")}
+        mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
       >
-        {alignment && (
-          <button className="icon-button" aria-label="Listen from here" title="Listen from here" onClick={listenFromHere}>
-            <HeadphonesIcon />
-          </button>
-        )}
         <button
           className="icon-button"
           aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}
@@ -726,6 +983,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         }}
       >
         <div className="reader-container" ref={container} role="group" aria-label={`${work.title}, book text`} />
+        {ready && <Corner folded={bookmark !== undefined} onToggle={toggleBookmark} />}
         {!ready && (
           <div className="reader-loading">
             <div className="spinner" role="progressbar" aria-label="Opening the book" />
@@ -735,8 +993,20 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
       <footer className="reader-foot" aria-hidden={chrome}>
         <span>{chapterTitle}</span>
-        <span>{total > 0 ? `${percent}%` : ""}</span>
+        <span>{pageLabel || (total > 0 ? `${percent}%` : "")}</span>
       </footer>
+      {pair && (
+        <VoiceBar
+          pair={pair}
+          following={following}
+          onVoice={onVoice}
+          onReturn={() => {
+            setFollowing(true);
+            lastFollow.current = 0;
+            if (voiceAt.current) landOn(voiceAt.current.href, voiceAt.current.from);
+          }}
+        />
+      )}
 
       <div
         className="reader-bar bottom glass"
@@ -752,23 +1022,27 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           <input
             type="range"
             aria-label="Position in the book"
+            aria-valuetext={pageLabel || undefined}
             min={1}
-            max={Math.max(1, total)}
+            max={last}
             step={1}
-            value={scrub ?? position}
-            style={{ "--fill": `${(((scrub ?? position) - 1) / Math.max(1, total - 1)) * 100}%` } as React.CSSProperties}
+            value={scrub ?? current}
+            style={{ "--fill": `${(((scrub ?? current) - 1) / Math.max(1, last - 1)) * 100}%` } as React.CSSProperties}
             onChange={(event) => setScrub(Number(event.target.value))}
             onPointerUp={commitScrub}
             onKeyUp={commitScrub}
             onBlur={commitScrub}
           />
           <p>
-            <span>{chapterTitle}</span>
-            <span dir="ltr">
-              {scrub ?? position} of {total} · {scrub ? Math.round(((scrub - 1) / Math.max(1, total)) * 100) : percent}%
-            </span>
+            <span dir="ltr">{pageLabel || `${percent}%`}</span>
+            <span dir="ltr">{scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : leftLabel || `${percent}%`}</span>
           </p>
         </div>
+        {pair && (
+          <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
+            <SpeakerIcon />
+          </button>
+        )}
         <button className="button small" onClick={() => turn(1)} aria-label="Next page">
           {direction.rightToLeft ? "‹" : "›"}
         </button>
@@ -783,9 +1057,44 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             key: `${index}-${entry.href}`,
           }))}
           onClose={() => setPanel(null)}
-          marks={{ all: annotations, onPick: goToAnnotation }}
+          marks={{
+            all: annotations,
+            onPick: goToAnnotation,
+            order: (annotation) => {
+              const at = annotation.locator as { href?: string; locations?: { progression?: number; textOffset?: number } };
+              const offset = at.locations?.textOffset;
+              const size = typeof offset === "number" ? book.size(at.href ?? "") : 0;
+              return orderOf(at.href ?? "", size > 0 ? offset! / size : (at.locations?.progression ?? 0));
+            },
+            page: (annotation) => {
+              const at = annotation.locator as { href?: string; locations?: { progression?: number; textOffset?: number } };
+              if (!pages || !at.href) return null;
+              const offset = at.locations?.textOffset;
+              const number = typeof offset === "number" ? pageOf(at.href, offset) : pageAt(pages, at.href, at.locations?.progression ?? 0);
+              return number === null ? null : `Page ${number}`;
+            },
+            extra: heard.map(({ mark, ms, href, offset }) => ({
+              id: mark.id,
+              order: orderOf(href, offset / Math.max(1, book.size(href))),
+              title: mark.text || (mark.locator as { title?: string }).title || "Bookmark",
+              detail: `From the audiobook · ${formatClock(ms)}`,
+              onPick: () => {
+                setFollowing(false);
+                landOn(href, offset);
+                setPanel(null);
+                setChrome(false);
+              },
+            })),
+          }}
           onPick={(index) => {
             const entry = book.toc[index]!;
+            if (entry.offset !== undefined) {
+              setFollowing(false);
+              landOn(entry.href, entry.offset);
+              setPanel(null);
+              setChrome(false);
+              return;
+            }
             const link = book.publication.linkWithHref(splitFragment(entry.href)[0]);
             const [path, fragment] = splitFragment(entry.href);
             const target = new Locator({
@@ -800,6 +1109,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
                 locations: fragment ? { fragments: [fragment] } : { progression: 1e-6 },
               })!.locations,
             });
+            setFollowing(false);
             goTo(target);
             setPanel(null);
             setChrome(false);
@@ -816,8 +1126,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           onPick={(hit) => {
             const target = Locator.deserialize(hit.locator);
             if (target) {
+              setFollowing(false);
               goTo(target);
-              settleOn(target, hit.before, hit.match);
+              settleOn(target, (frame, chapter) => (chapter.paged ? (pagesAway(frame, hit.before, hit.match) ?? 0) * chapter.view : null));
             }
             setShownHit(hit);
             setPanel(null);
@@ -897,7 +1208,26 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
   function commitScrub() {
     if (scrub === null) return;
-    goToPosition(scrub);
+    goToNumber(scrub);
     setScrub(null);
   }
+}
+
+type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
+
+/** Washes the sentence being read out, in browsers that can mark text without touching the page. */
+function paintVoice(frame: Window, range: Range | null) {
+  if (frame.closed) return;
+  const inside = frame as unknown as { CSS?: { highlights?: Highlights }; Highlight?: new (...ranges: Range[]) => unknown };
+  const marks = inside.CSS?.highlights;
+  if (!marks || !inside.Highlight) return;
+  if (!range) return marks.delete("earmark-voice");
+  const { head } = frame.document;
+  if (head && !head.querySelector("style[data-voice]")) {
+    const style = frame.document.createElement("style");
+    style.setAttribute("data-voice", "");
+    style.textContent = "::highlight(earmark-voice){background-color:rgba(245,184,61,.38)}";
+    head.append(style);
+  }
+  marks.set("earmark-voice", new inside.Highlight(range));
 }

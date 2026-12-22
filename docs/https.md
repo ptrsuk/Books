@@ -1,4 +1,4 @@
-# Giving Books an HTTPS address
+# Giving Earmark an HTTPS address
 
 On your home network `http://<address>:8080` works for nearly everything.
 Three things in the web reader need an `https://` address, because browsers
@@ -24,7 +24,7 @@ network and can give one of them an HTTPS address with a real certificate.
 Nothing is opened to the internet, and there is no domain to buy. It is free
 for personal use.
 
-1. **Install Tailscale on the machine that runs Books** and sign in. On
+1. **Install Tailscale on the machine that runs Earmark** and sign in. On
    Unraid that is the Tailscale plugin from Community Applications; on
    other systems see [tailscale.com/download](https://tailscale.com/download).
 2. **Install Tailscale on each phone, tablet and computer** you read on, and
@@ -33,7 +33,7 @@ for personal use.
    [admin console](https://login.tailscale.com/admin/dns) open **DNS**, make
    sure **MagicDNS** is on, and under **HTTPS Certificates** choose
    **Enable HTTPS**.
-4. **On the machine that runs Books**, in a terminal:
+4. **On the machine that runs Earmark**, in a terminal:
 
    ```sh
    tailscale serve --bg 8080
@@ -48,7 +48,7 @@ for personal use.
 
 Other ways to get the same result, if you would rather not use a terminal:
 
-- **Unraid 7 or later**: edit the Books container, switch on **Use
+- **Unraid 7 or later**: edit the Earmark container, switch on **Use
   Tailscale** and choose **Serve**.
 - **Docker Compose with nothing installed on the host**:
   [`deploy/docker-compose.tailscale.yml`](../deploy/docker-compose.tailscale.yml).
@@ -59,7 +59,7 @@ public certificate records, as for every HTTPS certificate.
 
 ## With a reverse proxy: Caddy
 
-Use this if you have a domain name pointed at your home and want Books
+Use this if you have a domain name pointed at your home and want Earmark
 reachable without Tailscale. [Caddy](https://caddyserver.com) gets and
 renews the certificate by itself.
 
@@ -67,7 +67,7 @@ renews the certificate by itself.
    and forward ports 80 and 443 on your router to the machine that runs
    Caddy.
 2. Put this in Caddy's `Caddyfile` (use `localhost:8080` in place of
-   `books:8080` when Caddy is not in the same Docker network as Books):
+   `books:8080` when Caddy is not in the same Docker network as Earmark):
 
    ```
    books.example.org {
@@ -76,10 +76,10 @@ renews the certificate by itself.
    ```
 
 3. Reload Caddy, then open `https://books.example.org`.
-4. On the Books server set `TRUSTED_PROXIES` to Caddy's address, so that the
+4. On the Earmark server set `TRUSTED_PROXIES` to Caddy's address, so that the
    limit on wrong passwords counts real visitors and not the proxy.
 
-Books is then on the public internet, protected by its sign-in alone: use a
+Earmark is then on the public internet, protected by its sign-in alone: use a
 strong password and read [security.md](security.md). nginx, Nginx Proxy
 Manager, Traefik and others work the same way; see
 ["A reverse proxy" in the install guide](install.md#a-reverse-proxy).

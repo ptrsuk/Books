@@ -2,7 +2,7 @@ import { useDialogFocus } from "../ui/dialog";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Annotation } from "../api/types";
 import { goBack } from "../router";
-import { BackIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
+import { BackIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, PencilIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
 import { COLORS, changeAnnotation, deleteAnnotation, quoteOf, tint, whereOf, type Color } from "./annotations";
 import type { Theme } from "./prefs";
 
@@ -21,17 +21,20 @@ interface TopProps {
   onContents: (() => void) | null;
   onSettings: () => void;
   onSearch?: () => void;
+  /** The Read and Listen switch, for a book the library also has as an audiobook. */
+  mode?: ReactNode;
   children?: ReactNode;
 }
 
 /** The bar over the page: back, title, contents and display settings. */
-export function ReaderTop({ title, visible, onContents, onSettings, onSearch, children }: TopProps) {
+export function ReaderTop({ title, visible, onContents, onSettings, onSearch, mode, children }: TopProps) {
   return (
-    <header className="reader-bar top glass" data-visible={visible} inert={!visible}>
+    <header className="reader-bar top glass" data-visible={visible} data-paired={Boolean(mode)} inert={!visible}>
       <button className="icon-button" aria-label="Back to the library" onClick={goBack}>
         <BackIcon />
       </button>
       <h1>{title}</h1>
+      {mode}
       {onSearch && (
         <button className="icon-button" aria-label="Search in this book" onClick={onSearch}>
           <SearchIcon />
@@ -50,6 +53,35 @@ export function ReaderTop({ title, visible, onContents, onSettings, onSearch, ch
   );
 }
 
+/**
+ * The page's top corner, away from the binding: folded down on a bookmarked
+ * page, and a tap folds or unfolds it. The bar's bookmark button does the
+ * same, so to a keyboard and a screen reader this is only a picture.
+ */
+export function Corner({ folded, onToggle }: { folded: boolean; onToggle: () => void }) {
+  return (
+    <button
+      className="corner"
+      data-folded={folded}
+      aria-hidden="true"
+      tabIndex={-1}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    />
+  );
+}
+
+/** A mark from elsewhere (the audiobook), listed among this book's own. */
+export interface ExtraMark {
+  id: string;
+  order: number;
+  title: string;
+  detail: string;
+  onPick: () => void;
+}
+
 interface ContentsProps {
   entries: { title: string; level: number; current: boolean; key: string }[];
   onPick: (index: number) => void;
@@ -60,6 +92,12 @@ interface ContentsProps {
     onPick: (annotation: Annotation) => void;
     /** False where text cannot be highlighted yet, as in PDFs. */
     highlights?: boolean;
+    /** Sorts marks as they come in the book. */
+    order: (annotation: Annotation) => number;
+    /** What page a mark is on, when that is known. */
+    page?: (annotation: Annotation) => string | null;
+    /** Bookmarks made in the audiobook. */
+    extra?: ExtraMark[];
   };
   /** A small picture of every page, for books made of pages (PDFs). */
   pages?: ReactNode;
@@ -82,9 +120,14 @@ export function Contents({ entries, onPick, onClose, marks, pages }: ContentsPro
   });
   const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? "contents");
   const box = useDialogFocus<HTMLElement>();
-  const shown = (marks?.all ?? []).filter((annotation) =>
-    tab === "bookmarks" ? annotation.kind === "bookmark" : annotation.kind !== "bookmark",
-  );
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const shown = (marks?.all ?? [])
+    .filter((annotation) => (tab === "bookmarks" ? annotation.kind === "bookmark" : annotation.kind !== "bookmark"))
+    .map((annotation) => ({ annotation, order: marks!.order(annotation) }));
+  const listed: ({ order: number; annotation: Annotation } | { order: number; extra: ExtraMark })[] = [
+    ...shown,
+    ...(tab === "bookmarks" ? (marks?.extra ?? []) : []).map((extra) => ({ order: extra.order, extra })),
+  ].sort((a, b) => a.order - b.order);
   return (
     <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="drawer glass" role="dialog" ref={box} aria-label={TABS.find((each) => each.id === tab)!.label}>
@@ -122,37 +165,104 @@ export function Contents({ entries, onPick, onClose, marks, pages }: ContentsPro
             ))}
           </ol>
         )}
-        {tab !== "contents" && tab !== "pages" && shown.length === 0 && (
+        {tab !== "contents" && tab !== "pages" && listed.length === 0 && (
           <p className="drawer-empty">
             {tab === "bookmarks"
-              ? "No bookmarks yet. Use the bookmark button at the top of the page to add one."
+              ? "No bookmarks yet. Tap the top corner of a page to fold it down, or use the bookmark button."
               : "No highlights yet. Select some text in the book to highlight it or add a note."}
           </p>
         )}
-        {tab !== "contents" && tab !== "pages" && shown.length > 0 && (
+        {tab !== "contents" && tab !== "pages" && listed.length > 0 && (
           <ul className="marks">
-            {shown.map((annotation) => (
-              <li key={annotation.id}>
-                <button className="mark" onClick={() => marks!.onPick(annotation)}>
-                  {annotation.kind !== "bookmark" && (
-                    <q style={{ "--tint": tint(annotation.color) } as CSSProperties}>{quoteOf(annotation)}</q>
+            {listed.map((item) => {
+              if ("extra" in item) {
+                return (
+                  <li key={item.extra.id}>
+                    <button className="mark" onClick={item.extra.onPick}>
+                      <b>{item.extra.title}</b>
+                      <small>{item.extra.detail}</small>
+                    </button>
+                  </li>
+                );
+              }
+              const { annotation } = item;
+              const bookmark = annotation.kind === "bookmark";
+              const where = [marks!.page?.(annotation), whereOf(annotation)].filter((part, at, all) => part && all.indexOf(part) === at);
+              if (renaming === annotation.id) {
+                return (
+                  <li key={annotation.id}>
+                    <BookmarkName annotation={annotation} onDone={() => setRenaming(null)} />
+                  </li>
+                );
+              }
+              return (
+                <li key={annotation.id}>
+                  <button className="mark" onClick={() => marks!.onPick(annotation)}>
+                    {bookmark && annotation.text && <b>{annotation.text}</b>}
+                    {(!bookmark || quoteOf(annotation)) && (
+                      <q className={bookmark ? "plain" : undefined} style={{ "--tint": tint(annotation.color) } as CSSProperties}>
+                        {quoteOf(annotation)}
+                      </q>
+                    )}
+                    {!bookmark && annotation.text && <span className="mark-note">{annotation.text}</span>}
+                    <small>{where.join(" · ") || "Bookmark"}</small>
+                  </button>
+                  {bookmark && (
+                    <button className="icon-button" aria-label="Name this bookmark" title="Name this bookmark" onClick={() => setRenaming(annotation.id)}>
+                      <PencilIcon />
+                    </button>
                   )}
-                  {annotation.text && <span className="mark-note">{annotation.text}</span>}
-                  <small>{whereOf(annotation) || "Bookmark"}</small>
-                </button>
-                <button
-                  className="icon-button"
-                  aria-label={annotation.kind === "bookmark" ? "Remove bookmark" : "Delete highlight"}
-                  onClick={() => deleteAnnotation(annotation)}
-                >
-                  <TrashIcon />
-                </button>
-              </li>
-            ))}
+                  <button
+                    className="icon-button"
+                    aria-label={bookmark ? "Remove bookmark" : "Delete highlight"}
+                    onClick={() => deleteAnnotation(annotation)}
+                  >
+                    <TrashIcon />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </aside>
     </div>
+  );
+}
+
+/** A bookmark's name, typed in its place in the list. */
+export function BookmarkName({ annotation, onDone }: { annotation: Annotation; onDone: () => void }) {
+  const [name, setName] = useState(annotation.text ?? "");
+  const save = () => {
+    const text = name.trim() || null;
+    if (text !== annotation.text) changeAnnotation(annotation, { text });
+    onDone();
+  };
+  return (
+    <form
+      className="mark-name"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save();
+      }}
+    >
+      <input
+        className="input"
+        autoFocus
+        value={name}
+        maxLength={120}
+        placeholder="Name this bookmark"
+        aria-label="Bookmark name"
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          onDone();
+        }}
+      />
+      <button className="button small primary" type="submit">
+        Save
+      </button>
+    </form>
   );
 }
 

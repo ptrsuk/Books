@@ -28,7 +28,7 @@ describe("cautions", () => {
     expect(cautions(on(CHROME, { secure: false }), null)[0]!.detail).toMatch(/HTTPS/);
   });
 
-  it("warns of Safari's week on iPhone, iPad and Mac, in every browser on iOS, until Books is installed", () => {
+  it("warns of Safari's week on iPhone, iPad and Mac, in every browser on iOS, until Earmark is installed", () => {
     expect(keys(on(IPHONE))).toEqual(["week"]);
     expect(keys(on(IPHONE_CHROME))).toEqual(["week"]);
     expect(keys(on(MAC_SAFARI))).toEqual(["week"]);

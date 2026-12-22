@@ -1,4 +1,4 @@
-# Books server
+# Earmark server
 
 Rust (axum + SQLite through sqlx). One binary, no other services.
 

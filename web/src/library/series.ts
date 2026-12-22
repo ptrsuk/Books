@@ -1,6 +1,6 @@
 import type { BookState, ProgressRow, Work } from "../api/types";
 import { Store } from "../store";
-import { standingOf } from "./standing";
+import { standingOf } from "./status";
 
 export interface Series {
   name: string;

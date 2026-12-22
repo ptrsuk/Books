@@ -1,4 +1,4 @@
-// Books web reader: keeps the app itself available with no connection.
+// Earmark web reader: keeps the app itself available with no connection.
 // Books and audiobooks are kept by the page in IndexedDB, not here; the API
 // is never cached, so what the server says is always fresh. The one thing
 // read from the page's storage here is a large kept audiobook, which is

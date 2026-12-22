@@ -1,7 +1,7 @@
 import { Cover } from "../library/Cover";
 import { navigate } from "../router";
 import { CloseIcon, PauseIcon, PlayIcon, SkipIcon } from "../ui/icons";
-import { currentChapterIndex, skip, stopPlayer, togglePlay, usePlayer, usePlayerPrefs } from "./player";
+import { currentChapterIndex, skip, stopPlayer, togglePlay, usePlayer, usePlayerPrefs } from "./playback";
 
 /** The audiobook in progress, floating over the library. */
 export function MiniPlayer() {

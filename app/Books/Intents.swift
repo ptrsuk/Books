@@ -12,7 +12,7 @@ struct ContinueListeningIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = SharedModel.instance
         guard await model.readyForIntents() else {
-            return .result(dialog: "Open Books and sign in first.")
+            return .result(dialog: "Open Earmark and sign in first.")
         }
         guard let item = model.resume(audio: true) else {
             return .result(dialog: "You have no audiobook in progress.")
@@ -42,7 +42,7 @@ struct ContinueReadingIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let model = SharedModel.instance
         guard await model.readyForIntents() else {
-            return .result(dialog: "Open Books and sign in first.")
+            return .result(dialog: "Open Earmark and sign in first.")
         }
         guard let item = model.resume(audio: false) else {
             return .result(dialog: "You have no book in progress.")

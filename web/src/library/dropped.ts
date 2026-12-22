@@ -1,4 +1,4 @@
-import type { Picked } from "./import";
+import type { Picked } from "./importing";
 
 // Kept apart from the import sheet, which loads on first use: a drop has to
 // be read at once, before the browser lets go of it.

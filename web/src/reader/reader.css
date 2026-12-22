@@ -384,8 +384,8 @@
   justify-content: end;
   gap: 10px;
 }
-.reader-bar .icon-button[aria-pressed="true"] {
-  color: var(--accent);
+.reader-bar .icon-button[aria-pressed="true"] svg {
+  fill: var(--mark);
 }
 
 .setting {
@@ -751,7 +751,7 @@
   right: 8px;
   width: 9px;
   height: 14px;
-  background: var(--accent);
+  background: var(--mark);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
 }
 .pdf-thumbs button[aria-current="true"] .pdf-thumb {
@@ -779,4 +779,220 @@
   display: flex;
   gap: 6px;
   align-items: center;
+}
+
+/* ------------------------------------------------- reading and listening */
+
+.mode-switch {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--fill);
+}
+.mode-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.mode-switch button svg {
+  width: 17px;
+  height: 17px;
+}
+.mode-switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.player-top .mode-switch {
+  background: var(--glass-strong);
+  box-shadow: var(--glass-shadow);
+}
+.reader-bar.top[data-paired="true"] h1 {
+  text-align: left;
+}
+@media (max-width: 640px) {
+  /* With the switch in the bar there is no room for the title; screen readers still get it. */
+  .reader-bar.top[data-paired="true"] h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .reader-bar.top[data-paired="true"] .mode-switch {
+    margin: 0 auto;
+  }
+  .reader-bar.top[data-paired="true"] {
+    gap: 0;
+    padding: 0 4px;
+  }
+  .reader-bar.top[data-paired="true"] .icon-button {
+    width: 40px;
+  }
+  .reader-bar.top[data-paired="true"] > .icon-button:first-child {
+    margin-right: 0;
+  }
+  .reader-bar .mode-switch button {
+    padding: 0 10px;
+  }
+  .reader-bar .mode-switch button svg {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .reader-bar .mode-switch button {
+    padding: 0 8px;
+  }
+  .reader-bar .mode-switch button svg {
+    display: block;
+  }
+  .reader-bar .mode-switch button span {
+    display: none;
+  }
+}
+
+/* The audiobook playing over the page. */
+.voice-bar {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: calc(34px + var(--safe-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  color: var(--text);
+  transition: bottom 0.25s ease;
+  animation: fade 0.2s ease;
+}
+.reader[data-chrome="true"] .voice-bar {
+  bottom: calc(88px + var(--safe-bottom));
+}
+.voice-time {
+  min-width: 62px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.voice-play {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.voice-play:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+.voice-return {
+  color: var(--text);
+}
+
+/* The page's top corner, folded down where there is a bookmark. */
+.corner {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  right: 0;
+  width: 56px;
+  height: calc(56px + var(--safe-top));
+}
+.corner::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 34px;
+  height: 34px;
+  transform: scale(0);
+  transform-origin: 100% 0;
+  transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+  border-bottom-left-radius: 7px;
+  /* The upper half is what is behind the page; the lower is the back of the fold. */
+  background: linear-gradient(45deg, var(--mark) 50%, color-mix(in srgb, var(--page) 80%, var(--ink)) 50%);
+  box-shadow: -1px 2px 5px rgba(0, 0, 0, 0.22);
+}
+.corner[data-folded="true"]::before {
+  transform: scale(1);
+}
+@media (hover: hover) {
+  .corner:hover::before {
+    transform: scale(0.6);
+  }
+  .corner[data-folded="true"]:hover::before {
+    transform: scale(1);
+  }
+}
+
+.mark b {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.mark q.plain {
+  border-left: 0;
+  padding-left: 0;
+  -webkit-line-clamp: 2;
+}
+.mark-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+/* ------------------------------------------------------ turning PDF pages */
+
+.pdf-scroll[data-paged="true"] {
+  display: grid;
+  place-items: safe center;
+  padding: calc(8px + var(--safe-top)) 12px calc(36px + var(--safe-bottom));
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.pdf-scroll[data-paged="true"] .pdf-row {
+  margin: 0;
+  grid-area: 1 / 1;
+}
+.pdf-row[data-away="true"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  /* Out of the scroller's reach, whatever its size. */
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.reader-foot.over {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.pdf-scroll:not([data-paged="true"]) {
+  padding-bottom: 110px;
+}
+
+.reader-bar.glass {
+  background: var(--glass-strong);
+}
+.reader-bar input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, var(--accent) var(--fill), var(--fill-strong) var(--fill));
+}
+.reader-bar input[type="range"]::-moz-range-progress {
+  background: var(--accent);
+}
+.reader-bar[dir="rtl"] input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(270deg, var(--accent) var(--fill), var(--fill-strong) var(--fill));
 }

@@ -141,7 +141,7 @@ async fn restore_refuses_files_it_cannot_trust() {
     assert!(wrong
         .unwrap_err()
         .to_string()
-        .contains("not a Books database"));
+        .contains("not an Earmark database"));
 
     // A backup from a newer server.
     let newer = dir.join("newer.db");

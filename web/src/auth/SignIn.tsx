@@ -6,11 +6,11 @@ import { startOidc, takeOidcReturn } from "./oidc";
 
 type Found = { url: string; info: ServerInfo };
 
-/** Asks a URL whether a Books server lives there. */
+/** Asks a URL whether an Earmark server lives there. */
 async function probe(url: string, signal?: AbortSignal): Promise<Found> {
   // Ten seconds is plenty for a server that is there; a wrong address on a home network just hangs.
   const info = await new Api(url).request<ServerInfo>("GET", "/info", undefined, { signal, timeoutMs: 10_000 });
-  if (info.name !== "books-server") throw new Error("not a Books server");
+  if (info.name !== "books-server") throw new Error("not an Earmark server");
   return { url, info };
 }
 
@@ -32,7 +32,7 @@ function explain(error: unknown, url: string): string {
     }
     return "No answer from the server. Check the address and that the server is running.";
   }
-  return "No Books server answered at that address.";
+  return "No Earmark server answered at that address.";
 }
 
 export function SignIn() {
@@ -150,12 +150,12 @@ export function SignIn() {
       <div className="signin-card glass">
         <header>
           <img src="./icon.svg" alt="" />
-          <h1>Books</h1>
+          <h1>Earmark</h1>
           <p>
             {looking
               ? "Looking for your server…"
               : !found
-                ? "Connect to your Books server."
+                ? "Connect to your Earmark server."
                 : setup
                   ? "Welcome. Create the administrator account to get started."
                   : "Sign in to your library."}

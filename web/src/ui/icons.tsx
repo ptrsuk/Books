@@ -191,3 +191,15 @@ export const DownloadedIcon = (p: P) => (
     <path d="M12 7.5v8M8.8 12.5 12 15.7l3.2-3.2" />
   </Icon>
 );
+/** A pencil: give something a name. */
+export const PencilIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m4.5 19.5 1-4L16 5l3 3L8.5 18.5zM13.5 7.5l3 3" />
+  </Icon>
+);
+/** Books on a shelf: the library. */
+export const ShelfIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 4.5h3.5v15H5zM8.5 7.5H12v12H8.5zM13.6 6.2l3.3-.9 3.6 13.3-3.3.9z" />
+  </Icon>
+);

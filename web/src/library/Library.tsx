@@ -307,7 +307,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                       className="shelf-book"
                       onClick={() => void carryOn(found!.work, found!.edition)}
                     >
-                      <Cover work={found!.work} square={false} />
+                      <span className="shelf-cover"><Cover work={found!.work} square={false} /></span>
                       <span className="visually-hidden">
                         {found!.work.title}, {found!.edition.kind === "audio" ? "audiobook" : "book"},
                       </span>
@@ -336,7 +336,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             <div className="shelf covers">
               {upNext.map(({ work, series }) => (
                 <button key={work.id} className="shelf-book" onClick={() => navigate({ name: "work", workId: work.id })}>
-                  <Cover work={work} square={false} />
+                  <span className="shelf-cover"><Cover work={work} square={false} /></span>
                   <span className="title">{work.title}</span>
                   <span className="author">{[series, numberLabel(work)].filter(Boolean).join(" · ")}</span>
                 </button>
@@ -355,7 +355,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   className="shelf-book"
                   onClick={() => navigate({ name: "work", workId: work.id })}
                 >
-                  <Cover work={work} square={false} />
+                  <span className="shelf-cover"><Cover work={work} square={false} /></span>
                   <span className="title">{work.title}</span>
                   <span className="author">{work.authors.join(", ")}</span>
                 </button>

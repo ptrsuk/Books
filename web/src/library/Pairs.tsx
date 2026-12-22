@@ -228,7 +228,7 @@ function Linked({ work }: { work: Work }) {
     <section className="pairing" aria-label="Reading and listening">
       <h3>Reading and listening</h3>
       <ul className="edit-rows">
-        {states.length === 0 && <li className="edit-hint">Switching at the same sentence needs an EPUB; this book is a PDF.</li>}
+        {states.length === 0 && <li className="edit-hint">You can read or listen, and each keeps its own place. To switch between them at the same sentence, add this book as an EPUB.</li>}
         {states.map(({ pair, state }) => (
           <li key={`${pair.ebook.id}:${pair.audio.id}`}>
             <span>
@@ -267,7 +267,7 @@ function Linked({ work }: { work: Work }) {
           </button>
         </div>
       ) : (
-        <button className="button small" onClick={() => setUnlinking(true)}>
+        <button className="quiet-link" onClick={() => setUnlinking(true)}>
           Not the same book? Unlink
         </button>
       )}

@@ -49,6 +49,30 @@ test.describe("with a made-up list", () => {
   // has taken over, so the list could not be swapped; the worker stays out.
   test.use({ serviceWorkers: "block" });
 
+  test("a book with a dozen narrators keeps its page in shape, and the bar lines up with the books", async ({ page }) => {
+    await page.route(/\/api\/works(\?|$)/, async (route) => {
+      const answer = await route.fetch();
+      const list = await answer.json();
+      const work = list.works.find((entry: { title: string }) => entry.title === "The River Book");
+      const narrators = Array.from({ length: 12 }, (_, i) => `Narrator Number ${i + 1}`);
+      work?.editions.push({ ...work.editions[0], id: "cast", kind: "audio", duration_ms: 12_000_000, narrators });
+      await route.fulfill({ response: answer, json: list });
+    });
+    await signIn(page);
+    await expect(page.locator(".work").first()).toBeVisible();
+    if (page.viewportSize()!.width >= 760) {
+      await page.setViewportSize({ width: 2400, height: 1200 });
+      const bar = (await page.locator(".topbar").boundingBox())!;
+      const grid = (await page.locator(".grid").boundingBox())!;
+      expect(Math.abs(bar.x - grid.x)).toBeLessThan(2);
+      expect(Math.abs(bar.x + bar.width - grid.x - grid.width)).toBeLessThan(2);
+    }
+    await openSheet(page, "The River Book");
+    const sheet = page.locator(".sheet");
+    await expect(sheet).toContainText("Read by Narrator Number 1, Narrator Number 2 and 10 others");
+    expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   test("a big library goes on the page a part at a time, and search still covers all of it", async ({ page }) => {
     // Two thousand titles, made from the real ones, stand in for a big library.
     await page.route("**/api/works", async (route) => {

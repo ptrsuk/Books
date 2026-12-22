@@ -43,11 +43,16 @@ function downloadedNote(editionId: string) {
 
 const EditDetails = lazy(() => import("./EditDetails").then((module) => ({ default: module.EditDetails })));
 
+/** A full cast is named by its first two, so that a dozen names do not take over. */
+export function someOf(names: string[]): string {
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} others`;
+}
+
 function describe(edition: Edition): string {
   const parts: string[] = [];
   if (edition.kind === "audio") {
     if (edition.duration_ms) parts.push(formatDuration(edition.duration_ms));
-    if (edition.narrators.length) parts.push(`Read by ${edition.narrators.join(", ")}`);
+    if (edition.narrators.length) parts.push(`Read by ${someOf(edition.narrators)}`);
   } else {
     parts.push(edition.kind.toUpperCase());
     parts.push(formatSize(edition.size));
@@ -100,7 +105,7 @@ export function WorkSheet({ work }: { work: Work }) {
             <EditDetails work={work} onDone={() => setEditing(false)} />
           </Suspense>
         ) : (
-          <>
+          <div className="work-body">
         <div className="work-head">
           <Cover work={work} large />
           <div>
@@ -133,7 +138,7 @@ export function WorkSheet({ work }: { work: Work }) {
                         {kindLabel[edition.kind]}
                         {row?.finished ? " · Finished" : started ? ` · ${Math.round(row.percent * 100)}%` : ""}
                       </b>
-                      <small>{describe(edition)}</small>
+                      <small title={edition.narrators.length > 3 ? `Read by ${edition.narrators.join(", ")}` : undefined}>{describe(edition)}</small>
                       {started && (
                         <span className="meter">
                           <i style={{ width: `${row.percent * 100}%` }} />
@@ -197,17 +202,17 @@ export function WorkSheet({ work }: { work: Work }) {
             </div>
           </div>
         </div>
-        {admin && <WorkPairing key={work.id} work={work} />}
         <WorkStanding work={work} />
-        <WorkShelves work={work} />
-        <TimeSpent workId={work.id} />
         {work.description && <p className="description">{stripTags(work.description)}</p>}
+        <TimeSpent workId={work.id} />
+        <WorkShelves work={work} />
+        {admin && <WorkPairing key={work.id} work={work} />}
         {admin && (
           <button className="button small edit-open" onClick={() => setEditing(true)}>
             Edit details
           </button>
         )}
-          </>
+          </div>
         )}
       </div>
     </div>

@@ -313,27 +313,38 @@ def match(book: list[str], heard: list[str]) -> list[tuple[int, int]]:
     return _drop_strays(pairs)
 
 
+def _runs(pairs: list[tuple[int, int]], apart: int) -> list[list[tuple[int, int]]]:
+    """Matches in groups, each no more than so many words from the next."""
+    runs: list[list[tuple[int, int]]] = []
+    for pair in pairs:
+        if runs and pair[0] - runs[-1][-1][0] <= apart and pair[1] - runs[-1][-1][1] <= apart:
+            runs[-1].append(pair)
+        else:
+            runs.append([pair])
+    return runs
+
+
 def _drop_strays(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Remove matches that stand alone.
 
     Real alignment comes in long stretches. A few words of the credits that
     happen to occur in the preface ("in the public domain") match too, but
     with nothing around them; such islands are chance.
+
+    Between two such stretches a shorter one counts as well, if its words are
+    close together on both sides: a line that a dramatised version kept, in a
+    scene it rewrote.
     """
-    kept: list[tuple[int, int]] = []
-    run: list[tuple[int, int]] = []
-
-    def close():
-        if len(run) >= 12:
-            kept.extend(run)
-
-    for pair in pairs:
-        if run and (pair[0] - run[-1][0] > 30 or pair[1] - run[-1][1] > 30):
-            close()
-            run = []
-        run.append(pair)
-    close()
-    return kept
+    long = [run for run in _runs(pairs, 30) if len(run) >= 12]
+    if not long:
+        return []
+    kept = {pair for run in long for pair in run}
+    first, last = long[0][0], long[-1][-1]
+    for run in _runs([pair for pair in pairs if first < pair < last and pair not in kept], 8):
+        (b0, a0), (b1, a1) = run[0], run[-1]
+        if len(run) >= 6 and len(run) >= 0.6 * max(b1 - b0 + 1, a1 - a0 + 1):
+            kept.update(run)
+    return sorted(kept)
 
 
 # --------------------------------------------------------------------- map

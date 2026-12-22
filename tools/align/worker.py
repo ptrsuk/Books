@@ -229,6 +229,40 @@ def drop_privileges(folder: str):
     os.environ["HOME"] = "/tmp"
 
 
+# A stretch the voice detector left out is listened to as well when it is at
+# least this long and not silent: it misses most speech that has music under it.
+MISSED_SECONDS = 1.5
+SILENCE = 0.003  # of full scale
+# How long to wait for the detector to find something before listening anyway.
+PATIENCE_SECONDS = 40
+LONGEST_SECONDS = 15
+
+
+def cut_at_quiet(samples, rate: int, longest: float = LONGEST_SECONDS) -> list[tuple[int, int]]:
+    """Cuts a stretch of sound into pieces short enough to recognise, each
+    at the quietest moment of its second half, leaving out silent ones."""
+    import numpy
+
+    step = rate // 20
+    count = len(samples) // step
+    if count == 0:
+        return []
+    frames = numpy.asarray(samples[: count * step]).reshape(count, step)
+    loud = numpy.sqrt((frames.astype(numpy.float64) ** 2).mean(axis=1))
+    # Judged over a fifth of a second, so as not to cut at the stop of a "t".
+    smooth = numpy.convolve(loud, numpy.ones(4) / 4, mode="same")
+    most, pieces, start = int(longest * 20), [], 0
+    while start < count:
+        end = count
+        if count - start > most:
+            half = start + most // 2
+            end = half + int(smooth[half : start + most].argmin()) + 1
+        if numpy.quantile(loud[start:end], 0.9) > SILENCE:
+            pieces.append((start * step, end * step))
+        start = end
+    return pieces
+
+
 class Listener:
     """Whisper behind a voice detector that cuts the audio at pauses."""
 
@@ -258,21 +292,44 @@ class Listener:
         vad = self.sherpa.VoiceActivityDetector(config, buffer_size_in_seconds=120)
         window = config.silero_vad.window_size
 
+        import numpy
+
+        # The sound not yet listened to; its first sample is number `done`.
+        kept = numpy.zeros(0, dtype=numpy.float32)
+        done = 0
+
+        def listen(piece, start: int):
+            stream = self.recognizer.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, piece)
+            self.recognizer.decode_stream(stream)
+            begin = start * 1000 / SAMPLE_RATE
+            heard.extend(
+                align.HeardWord(w.norm, w.ms + offset_ms)
+                for w in align._spread(stream.result.text, begin, begin + len(piece) * 1000 / SAMPLE_RATE)
+            )
+
+        def pass_to(end: int):
+            """Goes on to `end`, listening to what the detector left out before it."""
+            nonlocal kept, done
+            left_out = kept[: max(0, end - done)]
+            if len(left_out) >= MISSED_SECONDS * SAMPLE_RATE:
+                for a, b in cut_at_quiet(left_out, SAMPLE_RATE):
+                    listen(left_out[a:b], done + a)
+            kept = kept[len(left_out):]
+            done += len(left_out)
+
         def drain():
+            nonlocal kept, done
             while not vad.empty():
                 piece = vad.front
-                stream = self.recognizer.create_stream()
-                stream.accept_waveform(SAMPLE_RATE, piece.samples)
-                self.recognizer.decode_stream(stream)
-                start = piece.start * 1000 / SAMPLE_RATE
-                end = start + len(piece.samples) * 1000 / SAMPLE_RATE
-                heard.extend(
-                    align.HeardWord(w.norm, w.ms + offset_ms)
-                    for w in align._spread(stream.result.text, start, end)
-                )
+                start, found = piece.start, numpy.asarray(piece.samples, dtype=numpy.float32)
                 vad.pop()
-
-        import numpy
+                pass_to(start)
+                found = found[max(0, done - start):]
+                if len(found):
+                    listen(found, done)
+                    kept = kept[len(found):]
+                    done += len(found)
 
         pending = numpy.zeros(0, dtype=numpy.float32)
         samples = 0
@@ -281,14 +338,22 @@ class Listener:
             for frame in container.decode(audio=0):
                 for out in resampler.resample(frame):
                     pending = numpy.concatenate([pending, out.to_ndarray().reshape(-1)])
+                fresh = []
                 while len(pending) >= window:
                     vad.accept_waveform(pending[:window])
+                    fresh.append(pending[:window])
                     pending = pending[window:]
                     samples += window
+                if fresh:
+                    kept = numpy.concatenate([kept, *fresh])
                     drain()
+                    if samples - done > PATIENCE_SECONDS * SAMPLE_RATE and not vad.is_speech_detected():
+                        # Short of the present: a word may just be beginning.
+                        pass_to(samples - SAMPLE_RATE)
                 tick(samples * 1000 // SAMPLE_RATE)
         vad.flush()
         drain()
+        pass_to(samples)
         return (samples + len(pending)) * 1000 // SAMPLE_RATE
 
 

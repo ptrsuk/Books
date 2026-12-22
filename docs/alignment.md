@@ -113,6 +113,14 @@ narration on (and at least 20 sentences), and marked `loose` while under
 half. The apps are exact where the two agree, go to the nearest matched place
 in between, and say when they did.
 
+Tried on two radio dramas of 1938, a much freer telling than most audiobooks
+(old, noisy sound, music under the voices, scenes rewritten), against the
+novels: *Dracula* (54 minutes) got 273 points and *Treasure Island* (68
+minutes) 499. Four fifths of the running time lies within a minute after a
+matched line, and the longest stretch without one is six minutes. The matched
+passages were read through and were the right ones. Matched against each
+other's novel, the two gave nothing.
+
 ## How the matching works
 
 A recogniser mishears words, and a narration is never exactly the book:
@@ -122,11 +130,14 @@ words that occur exactly once in both, keeps the ones that appear in the
 same order, and uses them as fixed points. It then repeats this with shorter
 phrases inside each stretch between two fixed points, and finishes with a
 word-by-word comparison of what is left. Matches that stand alone (a few
-words of the credits that also occur in a preface) are dropped. Text with no
+words of the credits that also occur in a preface) are dropped, unless they
+are a line of six words or more between two passages that are certain. Text with no
 counterpart stays unmatched and gets no entry in the map.
 
 The audio is cut at pauses into pieces of at most 15 seconds before it is
-transcribed, and the words of a piece are spread evenly over it. That is
+transcribed, and the words of a piece are spread evenly over it. The pauses
+come from a voice detector, which misses most speech that has music under it;
+so what it leaves out is transcribed as well, unless it is silent. That is
 exact enough to land on the right sentence.
 
 ## How well it works

@@ -278,6 +278,32 @@ class AlignTest(unittest.TestCase):
         self.assertLess(stats["audio_coverage"], 0.1)
         self.assertLess(stats["points"], 5)
 
+    def test_a_line_kept_in_a_rewritten_scene_counts(self):
+        book = [f"b{n}" for n in range(400)]
+        heard = book[:20] + [f"x{n}" for n in range(60)] + book[200:207] + [f"y{n}" for n in range(60)] + book[380:]
+        found = align.match(book, heard)
+        self.assertIn((200, 80), found)
+        # With nothing sure on either side, a line proves nothing.
+        self.assertEqual(align.match(book, heard[20:147]), [])
+
+    def test_all_sound_is_cut_into_pieces_at_quiet_moments(self):
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("numpy is only needed for listening")
+        import worker
+
+        rate = 16000
+        sound = numpy.full(rate * 40, 0.1, dtype=numpy.float32)
+        sound[rate * 12 : rate * 12 + rate // 2] = 0.005
+        pieces = worker.cut_at_quiet(sound, rate)
+        self.assertEqual(pieces[0][0], 0)
+        self.assertTrue(12 * rate <= pieces[0][1] <= 12.5 * rate)
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(pieces, pieces[1:])))
+        self.assertEqual(pieces[-1][1], len(sound))
+        self.assertTrue(all(b - a <= 15 * rate for a, b in pieces))
+        self.assertEqual(worker.cut_at_quiet(numpy.zeros(rate * 5, dtype=numpy.float32), rate), [])
+
     def test_transcript_layouts(self):
         whisper_cpp = {
             "transcription": [

@@ -161,6 +161,29 @@ enum SelfTest {
                 ReaderDebug.goToContentsEntry(1)
                 await pause(2)
                 note("after contents entry 1: \(ReaderDebug.percent)")
+                // Page numbers, and a bookmark that stays with its words when the text changes size.
+                if await wait("the pages to be counted", seconds: 20, until: { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }) {
+                    let wanted = max(1, (ReaderDebug.pageCount ?? 1) / 2)
+                    ReaderDebug.goToPage(wanted)
+                    await pause(3)
+                    note("asked for page \(wanted) of \(ReaderDebug.pageCount ?? 0): on \(ReaderDebug.page ?? 0), \"\(ReaderDebug.firstWords ?? "")\"")
+                    check("the slider goes to the page asked for", abs((ReaderDebug.page ?? 0) - wanted) <= 1)
+                    if !ReaderDebug.hasBookmarkHere { ReaderDebug.toggleBookmark() }
+                    await pause(1)
+                    ReaderDebug.setControls(true)
+                    await pause(1)
+                    shot("05c2-reader-bookmarked-page")
+                    let made = ReaderDebug.hasBookmarkHere
+                    ReaderDebug.goToPage(1)
+                    await pause(2)
+                    let elsewhere = ReaderDebug.hasBookmarkHere
+                    ReaderDebug.goToPage(wanted)
+                    await pause(3)
+                    check("a bookmark marks its own page and no other", made && !elsewhere && ReaderDebug.hasBookmarkHere)
+                    ReaderDebug.toggleBookmark()
+                } else {
+                    check("pages are counted", false)
+                }
                 // Search, highlight, note, bookmark.
                 ReaderDebug.search("the")
                 _ = await wait("search to finish", seconds: 20) { !ReaderDebug.isSearching }
@@ -206,6 +229,7 @@ enum SelfTest {
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05g-pdf")
+                check("a PDF opens a page at a time", ReaderDebug.isPaged && (ReaderDebug.pageCount ?? 0) > 0)
                 ReaderDebug.go(fraction: 0.6)
                 await pause(2)
                 let place = ReaderDebug.percent

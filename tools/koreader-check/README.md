@@ -1,7 +1,7 @@
 # Checking against KOReader itself
 
 Three small scripts that run KOReader's own code, without a screen, against
-a Books server. They are how the OPDS catalogue and KOReader progress sync
+an Earmark server. They are how the OPDS catalogue and KOReader progress sync
 were checked, and are worth running again after changing `server/src/opds.rs`,
 `server/src/kosync.rs` or `server/src/epubnav.rs`. They are not part of the
 automated tests: they need a copy of KOReader.
@@ -10,7 +10,7 @@ automated tests: they need a copy of KOReader.
 
 Download KOReader for Linux (`koreader-linux-x86_64-<version>.tar.xz` from
 its releases page; 2025.10 was used), unpack it, and work from the
-`lib/koreader` folder inside. Start a Books server with `OPDS_ENABLED=true`
+`lib/koreader` folder inside. Start an Earmark server with `OPDS_ENABLED=true`
 and `KOSYNC_ENABLED=true`; the sample library from
 [`tools/demo-library`](../demo-library/README.md) is a good one to point it at.
 
@@ -40,9 +40,9 @@ The book must be the same file the server holds.
 ```
 
 `push` signs in with KOReader's sync client, opens the book at page 400 in
-KOReader's engine and sends that place; the Books apps should then show the
+KOReader's engine and sends that place; the Earmark apps should then show the
 same chapter. `pull` fetches the place for the book (after reading somewhere
-else in a Books app, it comes from the device "Books") and shows the page
+else in an Earmark app, it comes from the device "Books") and shows the page
 the engine lands on.
 
 ## Places in a book

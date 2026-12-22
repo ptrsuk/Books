@@ -22,6 +22,8 @@ struct ReaderScreen: View {
     @State private var showContents = false
     @State private var showSettings = false
     @State private var showSearch = false
+    /// The page under the finger while the slider is moved.
+    @State private var slidingTo: Double?
 
     var body: some View {
         ZStack {
@@ -42,13 +44,24 @@ struct ReaderScreen: View {
                     if let host = reader.host {
                         NavigatorHost(controller: host)
                             .ignoresSafeArea()
+                            .overlay(alignment: .topTrailing) {
+                                if reader.bookmarkHere != nil {
+                                    FoldedCorner().ignoresSafeArea().transition(.scale(scale: 0.2, anchor: .topTrailing).combined(with: .opacity))
+                                }
+                            }
+                            .animation(.snappy(duration: 0.25), value: reader.bookmarkHere != nil)
                     }
                     controls(reader)
                 }
             }
         }
         .overlay(alignment: .bottom) {
-            if let reader { UndoRemovedBar(reader: reader).padding(.bottom, 70) }
+            VStack(spacing: 10) {
+                NoticeBar()
+                if let reader { UndoRemovedBar(reader: reader) }
+            }
+            .padding(.bottom, reader?.showControls == true ? 170 : 70)
+            .animation(.easeInOut(duration: 0.2), value: model.notice)
         }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
@@ -65,16 +78,17 @@ struct ReaderScreen: View {
             })
             created.systemIsDark = colorScheme == .dark
             reader = created
-            await created.open(savedProgress: model.progress(reading.edition))
+            await created.open(savedProgress: model.progress(reading.edition), at: model.takeStartPlace(editionID: editionID))
             if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
+        .onAppear { window.readerIsUp = true }
         .onDisappear {
             reader?.saveNow()
             model.flush() // closes the reading session and sends it
         }
         .sheet(isPresented: $showContents) {
-            if let reader { ContentsList(reader: reader) }
+            if let reader { ContentsList(reader: reader, edition: reading.edition).environment(model) }
         }
         .sheet(isPresented: $showSearch) {
             if let reader { SearchList(reader: reader) }
@@ -125,6 +139,60 @@ struct ReaderScreen: View {
         window.reading = nil
     }
 
+    /// To the audiobook, at the first sentence of this page.
+    private func listen(_ reader: ReaderModel) {
+        guard model.counterpart(of: reading.edition) != nil else { return }
+        let place = reader.place
+        guard place != nil || reader.isPDF else { return }
+        let until = reader.placeUntil
+        let percent = reader.percent
+        reader.saveNow()
+        model.focus(window)
+        model.switchToListening(from: reading, href: place?.href, progression: place?.progression ?? 0, until: until, percent: percent)
+    }
+
+    /// Where in the book this is, a slider over its pages, and the way to the audiobook.
+    private func bottomPanel(_ reader: ReaderModel) -> some View {
+        let count = Double(reader.pageCount ?? 100)
+        let here = slidingTo ?? (reader.pageCount == nil ? reader.percent * 100 : Double(reader.page ?? 1))
+        return VStack(spacing: 8) {
+            Text(reader.chapterNow ?? reading.work.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Slider(value: Binding(get: { min(max(here, 1), max(count, 2)) }, set: { slidingTo = $0 }), in: 1...max(count, 2)) { editing in
+                reader.userTouchedControls = true
+                guard !editing, let target = slidingTo else { return }
+                if reader.pageCount == nil { reader.goToFraction(target / 100) } else { reader.goToPage(Int(target.rounded())) }
+                slidingTo = nil
+            }
+            .accessibilityLabel("Place in the book")
+            .accessibilityValue(placeLine(reader, page: Int(here.rounded())))
+            HStack {
+                Text(placeLine(reader, page: Int(here.rounded())))
+                Spacer()
+                if let slidingTo {
+                    Text("\(Int((slidingTo / count * 100).rounded()))%")
+                } else if let left = reader.pagesLeftInChapter {
+                    Text(left == 0 ? "Last page of chapter" : left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter")
+                } else {
+                    Text("\(Int((reader.percent * 100).rounded()))%")
+                }
+            }
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            if model.counterpart(of: reading.edition) != nil {
+                ModeSwitch(mode: .read, isBusy: model.isSwitching) { listen(reader) }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .frame(maxWidth: 560)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+
+    private func placeLine(_ reader: ReaderModel, page: Int) -> String {
+        reader.pageCount.map { "Page \(page) of \($0)" } ?? "\(page)%"
+    }
+
     @ViewBuilder
     private func controls(_ reader: ReaderModel) -> some View {
         VStack {
@@ -141,25 +209,8 @@ struct ReaderScreen: View {
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
                     Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
-                    if !reader.isPDF, model.counterpart(of: reading.edition) != nil {
-                        Button {
-                            guard let place = reader.place else { return }
-                            reader.saveNow()
-                            model.focus(window)
-                            model.switchToListening(from: reading, href: place.href, progression: place.progression)
-                        } label: {
-                            Image(systemName: "headphones").frame(width: 28, height: 28)
-                        }
-                        .disabled(model.isSwitching)
-                        .accessibilityLabel("Listen from here")
-                    }
                     if reader.isPDF {
-                        Button { reader.pdfSpread.toggle() } label: {
-                            Image(systemName: reader.pdfSpread ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                                .frame(width: 28, height: 28)
-                        }
-                        .accessibilityLabel("Two pages side by side")
-                        .accessibilityAddTraits(reader.pdfSpread ? .isSelected : [])
+                        PDFLayoutMenu(reader: reader)
                         Button { reader.isDrawing.toggle() } label: {
                             Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                                 .frame(width: 28, height: 28)
@@ -184,14 +235,7 @@ struct ReaderScreen: View {
             }
             Spacer()
             if reader.showControls {
-                VStack(spacing: 2) {
-                    Text(reader.chapterTitle ?? reading.work.title).font(.caption.weight(.semibold)).lineLimit(1)
-                    Text("\(Int((reader.percent * 100).rounded()))% read").font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .glassEffect()
-                .padding(.bottom, 4)
+                bottomPanel(reader)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -203,6 +247,7 @@ struct ReaderScreen: View {
                 Button("Search in book") { showSearch = true }.keyboardShortcut("f", modifiers: .command)
                 Button("Bookmark page") { reader.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
                 Button("Contents") { showContents = true }.keyboardShortcut("t", modifiers: .command)
+                Button("Listen from here") { listen(reader) }.keyboardShortcut("l", modifiers: .command)
                 Button("Larger text") { reader.settings.fontSize = min(reader.settings.fontSize + 0.1, ReaderSettings.fontSizeRange.upperBound) }
                     .keyboardShortcut("+", modifiers: .command)
                 Button("Smaller text") { reader.settings.fontSize = max(reader.settings.fontSize - 0.1, ReaderSettings.fontSizeRange.lowerBound) }
@@ -216,6 +261,25 @@ struct ReaderScreen: View {
 
 extension AnnotationRow: Identifiable {}
 
+/// How a PDF is laid out: a page at a time or one long strip, one page wide or two.
+private struct PDFLayoutMenu: View {
+    @Bindable var reader: ReaderModel
+
+    var body: some View {
+        Menu {
+            Picker("Layout", selection: $reader.pdfPaged) {
+                Label("Pages", systemImage: "book.pages").tag(true)
+                Label("Scroll", systemImage: "scroll").tag(false)
+            }
+            Toggle("Two pages side by side", systemImage: "rectangle.split.2x1", isOn: $reader.pdfSpread)
+            if reader.pdfPaged { Toggle("Slide between pages", isOn: $reader.settings.animatePageTurns) }
+        } label: {
+            Image(systemName: reader.pdfPaged ? "book.pages" : "scroll").frame(width: 28, height: 28)
+        }
+        .accessibilityLabel("Page layout")
+    }
+}
+
 /// Contents, bookmarks and highlights: the three ways to find a place.
 private struct ContentsList: View {
     enum Pane: String, CaseIterable { case pages = "Pages", contents = "Contents", bookmarks = "Bookmarks", highlights = "Highlights" }
@@ -223,11 +287,17 @@ private struct ContentsList: View {
     private var panes: [Pane] { Pane.allCases.filter { $0 != .pages || reader.isPDF } }
 
     let reader: ReaderModel
+    let edition: Edition
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var pane: Pane
+    @State private var heard: [AppModel.TwinMark] = []
+    @State private var naming: AnnotationRow?
+    @State private var newName = ""
 
-    init(reader: ReaderModel) {
+    init(reader: ReaderModel, edition: Edition) {
         self.reader = reader
+        self.edition = edition
         _pane = State(initialValue: !reader.contents.isEmpty ? .contents : reader.isPDF ? .pages : .bookmarks)
     }
 
@@ -293,7 +363,7 @@ private struct ContentsList: View {
 
     @ViewBuilder private var contents: some View {
         if reader.contents.isEmpty {
-            ContentUnavailableView("No contents", systemImage: "list.bullet", description: Text("This book has no table of contents."))
+            ContentUnavailableView("No contents", systemImage: "list.bullet", description: Text("This book has no table of contents, and no headings to make one from."))
         } else {
             List(reader.contents) { entry in
                 Button {
@@ -312,29 +382,56 @@ private struct ContentsList: View {
     }
 
     @ViewBuilder private var bookmarks: some View {
-        if reader.bookmarks.isEmpty {
-            ContentUnavailableView("No bookmarks", systemImage: "bookmark",
-                                   description: Text("Tap the bookmark button on a page to keep its place."))
-        } else {
-            List {
-                ForEach(reader.bookmarks) { row in
-                    Button {
-                        reader.go(to: row)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Image(systemName: "bookmark.fill").foregroundStyle(.tint)
-                            Text(row.chapterTitle ?? row.locator["locations"]?["position"]?.intValue.map { "Page \($0)" } ?? "Bookmark")
-                            Spacer()
-                            Text(percentText(row)).foregroundStyle(.secondary).monospacedDigit()
+        Group {
+            if reader.bookmarks.isEmpty, heard.isEmpty {
+                ContentUnavailableView("No bookmarks", systemImage: "bookmark",
+                                       description: Text("Tap the bookmark button on a page to keep its place."))
+            } else {
+                List {
+                    ForEach(reader.bookmarks) { row in
+                        Button {
+                            reader.go(to: row)
+                            dismiss()
+                        } label: {
+                            BookmarkRow(row: row, place: reader.pageNumber(of: row).map { "Page \($0)" } ?? percentText(row))
                         }
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .swipeActions {
+                            Button("Remove", role: .destructive) { reader.remove(row) }
+                            Button("Name") { name(row) }
+                        }
+                        .contextMenu {
+                            Button("Name", systemImage: "pencil") { name(row) }
+                            Button("Remove", systemImage: "trash", role: .destructive) { reader.remove(row) }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .swipeActions { Button("Remove", role: .destructive) { reader.remove(row) } }
+                    if !heard.isEmpty {
+                        Section("Kept while listening") {
+                            ForEach(heard) { mark in
+                                Button {
+                                    if let place = mark.place, let href = place.href { reader.land(href: href, offset: place.offset ?? 0) }
+                                    dismiss()
+                                } label: {
+                                    BookmarkRow(row: mark.row, place: mark.row.audioMs?.clockText ?? "", icon: "headphones")
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
             }
         }
+        .task { heard = await model.twinMarks(for: edition) }
+        .alert("Name this bookmark", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Save") { if let naming { reader.rename(naming, to: newName) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func name(_ row: AnnotationRow) {
+        newName = row.noteText ?? ""
+        naming = row
     }
 
     @ViewBuilder private var highlights: some View {
@@ -376,6 +473,28 @@ private struct ContentsList: View {
 
     private func percentText(_ row: AnnotationRow) -> String {
         row.bookFraction.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
+    }
+}
+
+/// A bookmark in a list: its name or first words, its chapter, and where it is.
+struct BookmarkRow: View {
+    let row: AnnotationRow
+    let place: String
+    var icon = "bookmark.fill"
+
+    var body: some View {
+        // The words on the page say more than the chapter does; a name says more than either.
+        let lines = [row.noteText, row.quote, row.chapterTitle].compactMap { $0 }.filter { !$0.isEmpty }
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(FoldedCorner.marigold)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lines.first ?? (place.isEmpty ? "Bookmark" : place)).font(.callout.weight(.medium)).lineLimit(2)
+                if lines.count > 1 { Text(lines.dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer(minLength: 8)
+            if !lines.isEmpty { Text(place).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+        }
+        .contentShape(Rectangle())
     }
 }
 

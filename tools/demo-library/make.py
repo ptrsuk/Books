@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a small sample library to try a new Books server with.
+"""Make a small sample library to try a new Earmark server with.
 
 Everything in it is in the public domain or freely shared, and comes from the
 sample files the EPUB standards body publishes on GitHub:
@@ -180,7 +180,7 @@ def write_pdf(dest: Path, title: str, author: str, chapters: list[tuple[str, lis
     objects[tree - 1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (
         len(kids), b" ".join(b"%d 0 R" % kid for kid in kids))
     info = add(b"<< /Title " + _pdf_text(title) + b" /Author " + _pdf_text(author)
-               + b" /Producer (Books demo library) >>")
+               + b" /Producer (Earmark demo library) >>")
 
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
@@ -274,7 +274,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     out: Path = args.out
 
-    say("Books")
+    say("Earmark")
     for name, (_, _, place) in FILES.items():
         fetch(name, out / place)
 

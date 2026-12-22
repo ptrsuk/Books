@@ -166,7 +166,7 @@ async fn get(lib: &Library, document: &str) -> Value {
     reply.json()
 }
 
-/// The position the Books apps would see for an edition.
+/// The position the Earmark apps would see for an edition.
 async fn books_progress(lib: &Library, edition_id: &str) -> Option<Value> {
     let pulled = lib
         .server
@@ -521,7 +521,7 @@ async fn books_are_also_known_by_their_file_names() {
         .await
         .expect("a position");
     assert_eq!(seen["percent"], 0.5);
-    // What the Books apps did since comes back under that name too.
+    // What the Earmark apps did since comes back under that name too.
     push_from_app(
         &lib,
         &lib.pdf_id,

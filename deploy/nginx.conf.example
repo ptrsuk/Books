@@ -1,8 +1,8 @@
-# Example: Books behind nginx with your own certificate.
+# Example: Earmark behind nginx with your own certificate.
 # Put this in /etc/nginx/conf.d/books.conf (or your distribution's
 # sites-enabled folder) and change the names and paths.
 #
-# On the server set TRUSTED_PROXIES to nginx's address as the Books container
+# On the server set TRUSTED_PROXIES to nginx's address as the Earmark container
 # sees it, so that sign-in rate limiting counts real clients.
 
 map $http_upgrade $connection_upgrade {

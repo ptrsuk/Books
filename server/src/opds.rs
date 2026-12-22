@@ -42,9 +42,9 @@ impl FromRequestParts<AppState> for OpdsUser {
                 StatusCode::UNAUTHORIZED,
                 [(
                     header::WWW_AUTHENTICATE,
-                    HeaderValue::from_static("Basic realm=\"Books\", charset=\"UTF-8\""),
+                    HeaderValue::from_static("Basic realm=\"Earmark\", charset=\"UTF-8\""),
                 )],
-                "Sign in with your Books user name and password.",
+                "Sign in with your Earmark user name and password.",
             )
                 .into_response()),
             Err(other) => Err(other.into_response()),
@@ -162,7 +162,7 @@ impl Feed {
              <feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/terms/\" \
              xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n  \
              <id>{}</id>\n  <title>{}</title>\n  <updated>{}</updated>\n  \
-             <author><name>Books</name></author>\n{}{}</feed>\n",
+             <author><name>Earmark</name></author>\n{}{}</feed>\n",
             esc(&self.id),
             esc(&self.title),
             atom_date(self.updated),
@@ -385,7 +385,7 @@ async fn titles(
 // ----------------------------------------------------------------- handlers
 
 async fn root(State(state): State<AppState>, _user: OpdsUser) -> Response {
-    let mut feed = Feed::new(&state, NAVIGATION, "Books", "");
+    let mut feed = Feed::new(&state, NAVIGATION, "Earmark", "");
     feed.navigation(
         "Recently added",
         "The newest titles first",
@@ -570,7 +570,7 @@ async fn opensearch(State(state): State<AppState>) -> Response {
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <OpenSearchDescription xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">\n  \
-         <ShortName>Books</ShortName>\n  <Description>Search the library</Description>\n  \
+         <ShortName>Earmark</ShortName>\n  <Description>Search the library</Description>\n  \
          <InputEncoding>UTF-8</InputEncoding>\n  <OutputEncoding>UTF-8</OutputEncoding>\n  \
          <Url type=\"{}\" template=\"{}/opds/search?q={{searchTerms}}\"/>\n\
          </OpenSearchDescription>\n",

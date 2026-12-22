@@ -60,14 +60,14 @@ export function cautions(env: Surroundings, persisted: boolean | null): Caution[
       key: "week",
       title: "Safari clears downloads after a week away",
       detail: isIos(env)
-        ? "If Books is not opened for seven days, Safari deletes what it kept, the sign-in included. Adding Books to the Home Screen (Share, then Add to Home Screen) stops that."
-        : "If Books is not opened for seven days, Safari deletes what it kept, the sign-in included. Adding Books to the Dock (File, then Add to Dock) stops that.",
+        ? "If Earmark is not opened for seven days, Safari deletes what it kept, the sign-in included. Adding Earmark to the Home Screen (Share, then Add to Home Screen) stops that."
+        : "If Earmark is not opened for seven days, Safari deletes what it kept, the sign-in included. Adding Earmark to the Dock (File, then Add to Dock) stops that.",
     });
   } else if (persisted === false) {
     found.push({
       key: "may-clear",
       title: "The browser may clear downloads when space runs short",
-      detail: "It has not agreed to keep them for good. Installing Books as an app, or using it often, usually changes that.",
+      detail: "It has not agreed to keep them for good. Installing Earmark as an app, or using it often, usually changes that.",
     });
   }
   return found;
@@ -126,7 +126,7 @@ export function tooBig(size: number, space: Room | null): string | null {
   const free = Math.max(0, space.allowed - space.used);
   // A little slack: the browser's figures are estimates.
   if (size * 1.05 < free) return null;
-  return `This needs ${gigabytes(size)} and the browser allows Books about ${gigabytes(free)} more on this device. Remove other downloads in Settings, or free some space on the device.`;
+  return `This needs ${gigabytes(size)} and the browser allows Earmark about ${gigabytes(free)} more on this device. Remove other downloads in Settings, or free some space on the device.`;
 }
 
 /** Whether an error from storage means "full". Browsers word it differently. */

@@ -1056,7 +1056,7 @@ its ebooks as an [OPDS 1.2](https://specs.opds.io/opds-1.2) catalogue, the
 format e-readers and many reading apps browse. The address to enter in such
 an app is `<server>/opds`.
 
-- Sign-in is HTTP Basic with a Books user name and password, because that is
+- Sign-in is HTTP Basic with an Earmark user name and password, because that is
   what OPDS clients support. Device tokens are not accepted here. Use HTTPS
   outside your own network: the password travels with every request.
 - It is read-only and lists EPUB and PDF editions. Audiobooks, reading
@@ -1085,8 +1085,8 @@ The catalogue was walked with KOReader's own catalogue code (release
 With `KOSYNC_ENABLED=true` (`"kosync": true` in `/api/info`) the server
 speaks the protocol of KOReader's progress sync server under `/kosync`. In
 KOReader: Tools, Progress sync, Custom sync server, and enter
-`<address of this server>/kosync`; then Login with a Books user name and
-password. Accounts are made in Books: registering from the e-reader is
+`<address of this server>/kosync`; then Login with an Earmark user name and
+password. Accounts are made in Earmark: registering from the e-reader is
 refused.
 
 KOReader sends the MD5 of the password, not the password, in the
@@ -1094,7 +1094,7 @@ KOReader sends the MD5 of the password, not the password, in the
 salted hash of that MD5 next to the normal password hash. It is written when
 a password is set while the feature is on, and otherwise the next time the
 account signs in anywhere with its password; so after turning the feature
-on, sign in to Books once before KOReader's first login. An account that
+on, sign in to Earmark once before KOReader's first login. An account that
 only signs in through single sign-on has no password and cannot use this.
 
 | Request | What it does |
@@ -1114,7 +1114,7 @@ devices sync with each other for any book, whether this library holds it or
 not.
 
 For an EPUB or PDF this library does hold, the place is also carried over to
-the position the Books apps sync, in both directions:
+the position the Earmark apps sync, in both directions:
 
 - KOReader names a book by an MD5 of samples of its file ("Binary" document
   matching, its default). The scan works out the same name for every EPUB
@@ -1134,7 +1134,7 @@ the position the Books apps sync, in both directions:
   reading order, third paragraph) becomes `href`, `progression`, `position`
   and `totalProgression`, counting visible characters. For a PDF it is the
   page number.
-- When a Books app has moved on since KOReader last sent anything, the
+- When an Earmark app has moved on since KOReader last sent anything, the
   answer to KOReader is that position instead, from a device called
   "Books": for an EPUB a path to the word nearest `progression` in the item
   named by `href`, for a PDF the page.

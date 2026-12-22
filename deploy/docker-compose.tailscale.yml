@@ -1,4 +1,4 @@
-# Example: Books behind Tailscale Serve, reachable only on your tailnet at
+# Example: Earmark behind Tailscale Serve, reachable only on your tailnet at
 # https://books.<your-tailnet>.ts.net with a real certificate and no open ports.
 #
 # 1. Create an auth key at https://login.tailscale.com/admin/settings/keys

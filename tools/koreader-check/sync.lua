@@ -1,4 +1,4 @@
--- Drives KOReader's own sync client and reading engine against a Books server.
+-- Drives KOReader's own sync client and reading engine against an Earmark server.
 --
 --   ./luajit sync.lua BOOK.epub http://server:8080/kosync push PAGE
 --   ./luajit sync.lua BOOK.epub http://server:8080/kosync pull

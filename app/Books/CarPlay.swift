@@ -53,8 +53,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func show(_ model: AppModel) {
         guard let controller else { return }
         guard model.phase == .signedIn else {
-            let item = CPListItem(text: "Sign in on your iPhone", detailText: "Open Books on the phone to connect to your server.")
-            let list = CPListTemplate(title: "Books", sections: [CPListSection(items: [item])])
+            let item = CPListItem(text: "Sign in on your iPhone", detailText: "Open Earmark on the phone to connect to your server.")
+            let list = CPListTemplate(title: "Earmark", sections: [CPListSection(items: [item])])
             controller.setRootTemplate(list, animated: false, completion: nil)
             return
         }

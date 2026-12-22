@@ -1,4 +1,4 @@
-// Books server: the built-in admin page.
+// Earmark server: the built-in admin page.
 // Plain JavaScript, no dependencies. All text is inserted with textContent.
 "use strict";
 

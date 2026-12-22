@@ -253,6 +253,12 @@ public final class APIClient: Sendable {
         try decode([AlignmentSummary].self, await send("GET", "/editions/\(editionID)/alignments"))
     }
 
+    /// Where every sentence of a book is in its audiobook.
+    public func alignmentMap(ebook: String, audio: String) async throws -> AlignmentMap {
+        struct Answer: Decodable { var map: AlignmentMap }
+        return try decode(Answer.self, await send("GET", "/alignments/\(ebook)/\(audio)")).map
+    }
+
     /// Where a moment of the audiobook is in the book.
     public func bookPlace(ebook: String, audio: String, audioMs: Int64) async throws -> JumpAnswer {
         try decode(JumpAnswer.self, await send("GET", "/alignments/\(ebook)/\(audio)/position",

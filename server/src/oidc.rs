@@ -42,7 +42,7 @@ const GRANT_TTL: Duration = Duration::from_secs(120);
 const MAX_PENDING: usize = 2000;
 const DISCOVERY_TTL: Duration = Duration::from_secs(3600);
 const CLOCK_LEEWAY_SECONDS: i64 = 60;
-/// Where the Books apps receive the one-time code.
+/// Where the Earmark apps receive the one-time code.
 const APP_SCHEME: &str = "books://";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -334,7 +334,7 @@ async fn callback(
     let Some(login) = login else {
         return Ok((
             StatusCode::BAD_REQUEST,
-            "This sign-in has expired or was already used. Go back to Books and try again.",
+            "This sign-in has expired or was already used. Go back to Earmark and try again.",
         )
             .into_response());
     };
@@ -535,7 +535,7 @@ fn in_group(claims: &Value, claim: &str, group: &str) -> bool {
     }
 }
 
-/// The Books account for a signed-in person: the one already tied to their
+/// The Earmark account for a signed-in person: the one already tied to their
 /// subject, else one with their user name, else (if allowed) a new one.
 async fn account_for(
     state: &AppState,
@@ -577,14 +577,14 @@ async fn account_for(
                 Some((_, Some(_))) => {
                     return Err(Refusal::new(
                         "account_mismatch",
-                        format!("The Books account \"{name}\" belongs to a different sign-in."),
+                        format!("The Earmark account \"{name}\" belongs to a different sign-in."),
                     ))
                 }
                 Some((id, None)) if config.link_by_username => id,
                 Some(_) => {
                     return Err(Refusal::new(
                         "account_not_linked",
-                        format!("The Books account \"{name}\" is not set up for this sign-in."),
+                        format!("The Earmark account \"{name}\" is not set up for this sign-in."),
                     ))
                 }
                 None if config.auto_create => {
@@ -606,7 +606,7 @@ async fn account_for(
                     return Err(Refusal::new(
                         "account_not_found",
                         format!(
-                            "There is no Books account named \"{name}\". Ask the administrator to add one."
+                            "There is no Earmark account named \"{name}\". Ask the administrator to add one."
                         ),
                     ))
                 }

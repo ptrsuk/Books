@@ -54,7 +54,7 @@ struct ConnectView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Books")
+            .navigationTitle("Earmark")
             .disabled(busy)
             .overlay { if busy { ProgressView() } }
         }
@@ -76,7 +76,7 @@ struct ConnectView: View {
         } header: {
             Text("Your server")
         } footer: {
-            Text("The address of your Books server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
+            Text("The address of your Earmark server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
         }
         .onAppear { focus = .address }
     }

@@ -78,7 +78,7 @@ struct HomeView: View {
 
     private func resume(_ work: Work, _ edition: Edition) {
         model.focus(window)
-        edition.kind == .audio ? model.listen(work, edition) : model.openBook(work, edition)
+        model.carryOn(work, edition)
     }
 
     /// A titled row that scrolls sideways.
@@ -102,7 +102,26 @@ struct HomeView: View {
         }
     }
 
-    /// The book the user was in last, large, with one button to carry on.
+    /// Read and Listen when the title has both, the one used last standing out.
+    private func heroButtons(_ item: AppModel.ContinueItem) -> some View {
+        let other = model.counterpart(of: item.edition)?.edition
+        let book = item.isAudio ? other : item.edition
+        let audio = item.isAudio ? item.edition : other
+        return HStack(spacing: 10) {
+            if let book { carryOnButton("Read", "book.fill", item.work, book, first: !item.isAudio) }
+            if let audio { carryOnButton("Listen", "headphones", item.work, audio, first: item.isAudio) }
+        }
+    }
+
+    @ViewBuilder
+    private func carryOnButton(_ title: String, _ icon: String, _ work: Work, _ edition: Edition, first: Bool) -> some View {
+        let button = Button { resume(work, edition) } label: {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize().padding(.horizontal, 4)
+        }
+        if first { button.buttonStyle(.glassProminent) } else { button.buttonStyle(.glass) }
+    }
+
+    /// The book the user was in last, large, with the ways to carry on.
     private func hero(_ item: AppModel.ContinueItem) -> some View {
         HStack(spacing: 16) {
             NavigationLink(value: item.work.id) {
@@ -117,17 +136,11 @@ struct HomeView: View {
                 Text(item.work.authorLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 4)
                 HStack(spacing: 12) {
-                    Button { resume(item.work, item.edition) } label: {
-                        Label(item.isAudio ? "Listen" : "Read", systemImage: item.isAudio ? "play.fill" : "book.fill")
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 6)
-                    }
-                    .buttonStyle(.glassProminent)
                     ProgressView(value: item.progress.percent).tint(.accentColor).frame(minWidth: 30, maxWidth: 160)
                     Text("\(Int((item.progress.percent * 100).rounded()))%")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
+                heroButtons(item)
             }
             Spacer(minLength: 0)
         }

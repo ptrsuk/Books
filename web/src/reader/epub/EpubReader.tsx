@@ -29,8 +29,9 @@ import {
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { VoiceBar } from "../VoiceBar";
-import { installFontsInFrame, tidyHeadings } from "../fonts";
+import { installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
+import { tidyHeadings } from "../pagebreaks";
 import { readingActivity } from "../../stats";
 import { closeHelp, helpKey } from "../../ui/shortcuts";
 import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
@@ -78,6 +79,12 @@ function startLocator(book: OpenBook, row: ProgressRow | undefined): Locator | u
   return undefined;
 }
 
+interface Placed {
+  json: { href?: string; locations?: Record<string, unknown> };
+  percent: number;
+  atEnd: boolean;
+}
+
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
@@ -98,6 +105,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [section, setSection] = useState<string | null>(null);
   /** True while moving to a position that came from another device. */
   const adopting = useRef(false);
+  const placed = useRef<Placed | null>(null);
   const annotations = useAnnotations(edition.id);
   /** The windows of the chapters on screen, to read what is selected in them. */
   const frames = useRef(new Set<Window>());
@@ -180,6 +188,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     looking.current = [30, 350].map((wait) => window.setTimeout(() => look.current(), wait));
   }, []);
   useEffect(() => () => looking.current.forEach((timer) => window.clearTimeout(timer)), []);
+  // The place just saved, saved again with the first words on the page once
+  // that has settled: they are the same words on every screen, where a
+  // fraction of the chapter's pages is not.
+  useEffect(() => {
+    const at = placed.current;
+    if (!at || !shown || shown.to <= 0 || splitFragment(at.json.href ?? "")[0] !== shown.href) return;
+    getSync().setProgress(edition.id, { ...at.json, locations: { ...at.json.locations, textOffset: shown.from } }, at.percent, at.atEnd);
+  }, [shown, edition.id]);
 
   /** The top of the page on screen, as a place in the text. */
   const readingPlace = (): ReadingPlace | null => {
@@ -454,7 +470,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         setLocator(next);
         lookSoon();
         // Arriving somewhere another device sent us is not news to send back.
-        if (!opened || adopting.current) return;
+        if (!opened || adopting.current) {
+          placed.current = null;
+          return;
+        }
         const percent = next.locations.totalProgression ?? 0;
         const atEnd = total > 0 && next.locations.position === total && !nav.canGoForward;
         const json = next.serialize();
@@ -462,6 +481,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         if (key === lastSaved) return;
         lastSaved = key;
         getSync().setProgress(edition.id, json, atEnd ? 1 : percent, atEnd);
+        placed.current = { json: json as Placed["json"], percent: atEnd ? 1 : percent, atEnd };
       },
       // A tap in the middle of the page shows or hides the bars.
       // Readium watches which heading is on screen, which is what tells
@@ -516,6 +536,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             });
             if (place && progression > 0) nav.go(place, false, () => {});
           }
+        } else if (!startAt && start && !start.finished && !fixedLayout) {
+          // Left on another device, or at another size of text: the page with the same first words.
+          const left = start.locator as { href?: string; locations?: { textOffset?: number } };
+          if (left.href && typeof left.locations?.textOffset === "number") landOn(left.href, left.locations.textOffset);
         }
         opened = true;
         setReady(true);

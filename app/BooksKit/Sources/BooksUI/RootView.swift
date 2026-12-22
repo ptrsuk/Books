@@ -56,7 +56,7 @@ public struct RootView: View {
             ImportsSheet().environment(model)
         }
         // One message, shown by the window it concerns.
-        .alert("Books", isPresented: Binding(get: { model.alertMessage != nil && (window == nil || model.window === window) },
+        .alert("Earmark", isPresented: Binding(get: { model.alertMessage != nil && (window == nil || model.window === window) },
                                              set: { if !$0 { model.alertMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -72,11 +72,15 @@ struct MainView: View {
     var body: some View {
         @Bindable var window = window
         tabs
-            .sheet(isPresented: $window.showPlayer) {
+            .overlay(alignment: .bottom) {
+                NoticeBar().padding(.bottom, 130).animation(.easeInOut(duration: 0.2), value: model.notice)
+            }
+            .sheet(isPresented: $window.showPlayer, onDismiss: { model.playerClosed(in: window) }) {
                 PlayerView().environment(model).environment(window)
+                    .onAppear { window.playerIsUp = true }
             }
             #if os(iOS)
-            .fullScreenCover(item: $window.reading) { reading in
+            .fullScreenCover(item: $window.reading, onDismiss: { model.readerClosed(in: window) }) { reading in
                 ReaderScreen(reading: reading).environment(model).environment(window)
             }
             #else

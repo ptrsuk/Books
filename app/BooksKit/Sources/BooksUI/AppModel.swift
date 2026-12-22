@@ -60,6 +60,13 @@ public final class AppModel {
         /// The work pages open on top of the library list.
         public var libraryPath: [String] = []
         @ObservationIgnored fileprivate var claimed = false
+        /// Whether the reader or the player still covers the window, also
+        /// while it is on its way out: nothing else can be shown until then.
+        @ObservationIgnored var readerIsUp = false
+        @ObservationIgnored var playerIsUp = false
+        /// What to show once the one on its way out has gone.
+        @ObservationIgnored var playerWaiting = false
+        @ObservationIgnored var readingWaiting: Reading?
         public init() {}
     }
 
@@ -91,7 +98,13 @@ public final class AppModel {
         get { window.reading }
         set {
             let changed = newValue?.id != window.reading?.id
-            window.reading = newValue
+            window.readingWaiting = nil
+            if newValue != nil, window.playerIsUp {
+                window.readingWaiting = newValue
+                window.showPlayer = false
+            } else {
+                window.reading = newValue
+            }
             if changed {
                 incomingProgress = nil
                 jumpOffers.forgetHeld()
@@ -100,7 +113,32 @@ public final class AppModel {
     }
     public var showPlayer: Bool {
         get { window.showPlayer }
-        set { window.showPlayer = newValue }
+        set {
+            window.playerWaiting = false
+            // The book is put away first, then the player comes up.
+            if newValue, window.readerIsUp {
+                window.playerWaiting = true
+                if window.reading != nil { reading = nil }
+            } else {
+                window.showPlayer = newValue
+            }
+        }
+    }
+
+    /// The reader has gone from a window: the player comes up if it was asked for.
+    func readerClosed(in window: WindowState) {
+        window.readerIsUp = false
+        guard window.playerWaiting else { return }
+        window.playerWaiting = false
+        window.showPlayer = true
+    }
+
+    /// The player has gone from a window: the book comes up if it was asked for.
+    func playerClosed(in window: WindowState) {
+        window.playerIsUp = false
+        guard let waiting = window.readingWaiting else { return }
+        window.readingWaiting = nil
+        window.reading = waiting
     }
     public var tab: TabID {
         get { window.tab }
@@ -111,6 +149,9 @@ public final class AppModel {
         set { window.libraryPath = newValue }
     }
     public var alertMessage: String?
+    /// A short message shown over whatever is open (see Switching.swift).
+    public internal(set) var notice: String?
+    @ObservationIgnored var noticeTask: Task<Void, Never>?
 
     public let player = AudioPlayer()
     @ObservationIgnored private var sessions: SessionTracker?
@@ -618,7 +659,7 @@ public final class AppModel {
         saveCollection(gone)
     }
 
-    private func schedulePush() {
+    func schedulePush() {
         pushTask?.cancel()
         pushTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -707,6 +748,7 @@ public final class AppModel {
         opening = nil
         reading = Reading(work: work, edition: edition, file: file)
         checkAlignment(for: edition)
+        warmPair(for: edition)
     }
 
     /// The book asked for before it was on this device; it opens once fetched.
@@ -777,8 +819,9 @@ public final class AppModel {
             return
         }
         checkAlignment(for: edition)
+        warmPair(for: edition)
         Task {
-            guard let detail = await detail(for: edition) else {
+            guard let detail = await readyDetail(for: edition) else {
                 alertMessage = "This audiobook has not been downloaded, and the server can't be reached."
                 return
             }
@@ -798,11 +841,16 @@ public final class AppModel {
 
     // MARK: Switching between reading and listening
 
+    // The switch itself is in Switching.swift.
+
     /// Edition id to the id of the edition it is lined up with (both ways).
     public private(set) var alignedWith: [String: String] = [:]
-    @ObservationIgnored private var alignmentChecked: Set<String> = []
-    /// True while the server is being asked where the other edition's place is.
-    public private(set) var isSwitching = false
+    @ObservationIgnored private(set) var alignmentChecked: Set<String> = []
+    /// True while the place in the other form is being found.
+    public internal(set) var isSwitching = false
+    /// How the titles used since the app started line up, by book and audiobook.
+    @ObservationIgnored var pairs: [String: ReadListenPair] = [:]
+    @ObservationIgnored var startPlaces: [String: BookPlace] = [:]
 
     /// Asks the server once whether this edition can be switched with another.
     public func checkAlignment(for edition: Edition) {
@@ -815,95 +863,12 @@ public final class AppModel {
                 alignmentChecked.remove(edition.id) // offline: ask again next time
                 return
             }
-            for map in maps where map.format == "books-align-1" {
+            for map in maps where map.format == AlignmentMap.format {
                 alignedWith[map.ebookEditionID] = map.audioEditionID
                 alignedWith[map.audioEditionID] = map.ebookEditionID
                 alignmentChecked.formUnion([map.ebookEditionID, map.audioEditionID])
             }
-        }
-    }
-
-    /// The edition this one can be switched with, if the two are lined up.
-    public func counterpart(of edition: Edition) -> (work: Work, edition: Edition)? {
-        let listed = edition.alignedWith ?? alignedWith[edition.id].map { [$0] } ?? []
-        // Prefer a partner that can be used, of the other kind (book for audio, audio for book).
-        let wantAudio = edition.kind != .audio
-        for work in snapshot.works {
-            if let found = work.editions.first(where: { listed.contains($0.id) && $0.isUsable && ($0.kind == .audio) == wantAudio }) {
-                return (work, found)
-            }
-        }
-        guard let other = alignedWith[edition.id] else { return nil }
-        for work in snapshot.works {
-            if let found = work.editions.first(where: { $0.id == other }) { return (work, found) }
-        }
-        return nil
-    }
-
-    /// Reasons a switch is refused, as shown to the user.
-    private static let notLinedUp = "This part isn't lined up between the book and the audiobook."
-    private static let cannotReach = "Can't reach the server to find the same place."
-
-    /// From the open book to its audiobook, at the sentence on screen.
-    public func switchToListening(from reading: Reading, href: String, progression: Double) {
-        guard let api, let session, let db, !isSwitching, let other = counterpart(of: reading.edition) else { return }
-        isSwitching = true
-        Task {
-            defer { isSwitching = false }
-            guard let answer = try? await api.audioPlace(ebook: reading.edition.id, audio: other.edition.id,
-                                                         href: href, progression: progression) else {
-                alertMessage = Self.cannotReach
-                return
-            }
-            guard answer.matched, let ms = answer.audioMs, answer.isClose(limit: 3000) else {
-                alertMessage = Self.notLinedUp
-                return
-            }
-            self.reading = nil
-            if player.book?.edition.id == other.edition.id {
-                player.seek(to: ms)
-                player.play()
-                showPlayer = true
-                return
-            }
-            // Move the audiobook's saved place, so it starts there here and on other devices.
-            let detail = await detail(for: other.edition)
-            let duration = detail?.durationMs ?? other.edition.durationMs ?? 0
-            _ = try? db.recordLocalProgress(editionID: other.edition.id,
-                                            locator: AudioLocator.make(positionMs: ms, track: 0, trackPositionMs: ms),
-                                            percent: duration > 0 ? min(1, Double(ms) / Double(duration)) : 0,
-                                            finished: false, deviceID: session.deviceID)
-            schedulePush()
-            listen(other.work, other.edition, startAt: ms)
-        }
-    }
-
-    /// From the audiobook that is loaded to its book, at the sentence being spoken.
-    public func switchToReading() {
-        guard let api, let session, let db, !isSwitching, let book = player.book,
-              let other = counterpart(of: book.edition) else { return }
-        let ms = player.positionMs
-        let fraction = player.durationMs > 0 ? Double(ms) / Double(player.durationMs) : 0
-        isSwitching = true
-        Task {
-            defer { isSwitching = false }
-            guard let answer = try? await api.bookPlace(ebook: other.edition.id, audio: book.edition.id, audioMs: ms) else {
-                alertMessage = Self.cannotReach
-                return
-            }
-            guard let locator = answer.bookLocator, answer.isClose(limit: 60_000) else {
-                alertMessage = Self.notLinedUp
-                return
-            }
-            player.pause()
-            _ = try? db.recordLocalProgress(editionID: other.edition.id, locator: locator, percent: fraction,
-                                            finished: false, deviceID: session.deviceID)
-            schedulePush()
-            showPlayer = false
-            // Let the player's sheet leave before the book covers the screen.
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            // A book not yet on the device is fetched first, then opens at this place.
-            openBook(other.work, other.edition)
+            warmPair(for: edition)
         }
     }
 

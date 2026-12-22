@@ -94,7 +94,7 @@ test("a PDF with no contents gets them from its headings, not from the header on
       `<section><header>THE HISTORY OF RIVERS</header>${index % 3 === 0 ? `<div class="big">Chapter ${index / 3 + 1}</div><div class="mid">Of Mills ${index}</div>` : ""}<p>${paragraph(index)}</p><p>${paragraph(index + 3)}</p><footer>${index + 1}</footer></section>`,
   );
   await maker.setContent(
-    `<style>@page{size:400px 600px;margin:0}section{height:596px;position:relative;padding:70px 40px;box-sizing:border-box;break-after:page;font:12px serif}section:last-child{break-after:auto}header{position:absolute;top:20px;left:0;right:0;text-align:center;font:bold 17px serif}footer{position:absolute;bottom:20px;left:0;right:0;text-align:center}.big{font-size:24px}.mid{font-size:19px}</style>${sheets.join("")}`,
+    `<style>@page{size:400px 600px;margin:0}html,body{margin:0}section{height:598px;position:relative;padding:70px 40px;box-sizing:border-box;break-after:page;font:12px serif}section:last-child{break-after:auto}header{position:absolute;top:20px;left:0;right:0;text-align:center;font:bold 17px serif}footer{position:absolute;bottom:20px;left:0;right:0;text-align:center}.big{font-size:24px}.mid{font-size:19px}</style>${sheets.join("")}`,
   );
   const file = await maker.pdf({ preferCSSPageSize: true, outline: false });
   await maker.context().close();

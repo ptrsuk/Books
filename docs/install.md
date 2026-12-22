@@ -1,4 +1,4 @@
-# Installing Books
+# Installing Earmark
 
 From nothing to reading on your devices. Pick the section for your machine,
 then carry on at [First run](#first-run).
@@ -102,7 +102,7 @@ is `http://<your Unraid address>:8080`.
    person has their own positions, highlights and notes; everyone sees the
    whole library.
 5. On each device, open the same address in a browser, or enter it in the
-   Books app, and sign in.
+   Earmark app, and sign in.
 
 ### Nothing to read yet?
 
@@ -153,7 +153,7 @@ Nothing is opened to the internet.
 
 ### A reverse proxy
 
-If you already publish services from home, put Books behind the same proxy.
+If you already publish services from home, put Earmark behind the same proxy.
 
 - **Caddy** gets and renews the certificate by itself:
   [`deploy/Caddyfile.example`](../deploy/Caddyfile.example).
@@ -165,7 +165,7 @@ Then, on the server:
 
 - set `TRUSTED_PROXIES` to the proxy's address, so that the limit on wrong
   passwords counts real visitors and not the proxy;
-- set `BASE_URL` if Books lives on a sub-path (`https://example.org/books`)
+- set `BASE_URL` if Earmark lives on a sub-path (`https://example.org/books`)
   or if you use single sign-on.
 
 A server on the public internet is protected by its sign-in alone. Use a

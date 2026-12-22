@@ -41,8 +41,8 @@ All settings are environment variables and all are optional.
 | `UPLOADS_ENABLED` | `true` | Let administrators add books through the apps, the API and the admin page, and remove them (removed files are moved aside, not deleted). Files go into the first library folder, which must be writable by the user the server runs as (`PUID`/`PGID`); when it is mounted read-only an upload is refused with a message that says so, and nothing else is affected. |
 | `UPLOAD_MAX_MB` | `8192` | Largest file an upload may be, in megabytes. `0` means no limit. |
 | `ABS_COMPAT` | `false` | Serve an Audiobookshelf-compatible progress API under `/abs`, for third-party tools that sync listening positions. See `docs/api.md`. |
-| `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with a Books user name and password. See `docs/api.md`. |
-| `KOSYNC_ENABLED` | `false` | Serve KOReader's progress sync protocol under `/kosync`, so e-readers running KOReader keep their place with a Books account, and with the Books apps for books this library holds. See "KOReader progress sync" in [api.md](api.md). |
+| `OPDS_ENABLED` | `false` | Serve an OPDS catalogue under `/opds`, so e-readers and apps such as KOReader, Thorium and Moon+ Reader can browse the library and download ebooks. They sign in with an Earmark user name and password. See `docs/api.md`. |
+| `KOSYNC_ENABLED` | `false` | Serve KOReader's progress sync protocol under `/kosync`, so e-readers running KOReader keep their place with an Earmark account, and with the Earmark apps for books this library holds. See "KOReader progress sync" in [api.md](api.md). |
 | `METADATA_LOOKUP` | off | `openlibrary` fills in missing descriptions and covers from Open Library. This sends titles and authors to openlibrary.org; see [Online metadata lookup](#online-metadata-lookup). |
 | `PAIR_FORMATS` | `true` | After each scan, join an ebook and its audiobook that sit in different folders under slightly different titles into one title. See [Library layout](#library-layout). |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
@@ -182,10 +182,10 @@ the header from incoming requests (Tailscale Serve does).
 ### Optional: single sign-on (OpenID Connect)
 
 If you run an identity provider such as Authentik, Keycloak, Authelia,
-Pocket ID or Zitadel, people can sign in to Books through it. Passwords keep
+Pocket ID or Zitadel, people can sign in to Earmark through it. Passwords keep
 working beside it, and devices still get their own revocable tokens.
 
-1. Set `BASE_URL` to the address people use for Books, for example
+1. Set `BASE_URL` to the address people use for Earmark, for example
    `https://books.example.org`.
 2. In the provider, add an application (an "OAuth2/OpenID client") with the
    redirect URI `<BASE_URL>/api/auth/oidc/callback`. The server prints the
@@ -201,9 +201,9 @@ working beside it, and devices still get their own revocable tokens.
 | `OIDC_CLIENT_SECRET` | none | Leave out for a public client. |
 | `OIDC_NAME` | `Single sign-on` | What the button says: "Sign in with ...". |
 | `OIDC_SCOPES` | `openid profile email` | Scopes to ask for. Add `groups` if your provider needs it for the groups claim. |
-| `OIDC_USERNAME_CLAIM` | `preferred_username` | The claim used as the Books user name, for example `email`. |
-| `OIDC_LINK_BY_USERNAME` | `true` | On someone's first single sign-on, use the existing Books account with the same user name. |
-| `OIDC_AUTO_CREATE` | `false` | Create a Books account for anyone the provider lets in. Off, an administrator adds each account first (no password needed). |
+| `OIDC_USERNAME_CLAIM` | `preferred_username` | The claim used as the Earmark user name, for example `email`. |
+| `OIDC_LINK_BY_USERNAME` | `true` | On someone's first single sign-on, use the existing Earmark account with the same user name. |
+| `OIDC_AUTO_CREATE` | `false` | Create an Earmark account for anyone the provider lets in. Off, an administrator adds each account first (no password needed). |
 | `OIDC_ADMIN_GROUP` | none | If set, members of this group are administrators and nobody else is; checked at every sign-in. |
 | `OIDC_GROUPS_CLAIM` | `groups` | The claim that lists groups. |
 | `OIDC_REDIRECTS` | none | Only for a web reader hosted at another address: where a finished sign-in may be sent, comma separated prefixes (`https://reader.example.org/`). |
@@ -211,10 +211,10 @@ working beside it, and devices still get their own revocable tokens.
 Things to know:
 
 - After the first sign-in an account is tied to the person's identity at the
-  provider (the `sub` claim), so renaming them there changes nothing in Books.
+  provider (the `sub` claim), so renaming them there changes nothing in Earmark.
 - `OIDC_LINK_BY_USERNAME` trusts the provider's user names. If people can
   pick their own user name at your provider, turn it off or they could claim
-  an existing Books account that has not used single sign-on yet.
+  an existing Earmark account that has not used single sign-on yet.
 - With `OIDC_AUTO_CREATE` on a new server, the first person to sign in
   becomes the administrator (unless `OIDC_ADMIN_GROUP` says otherwise).
 - The server must be able to reach the provider over HTTPS. The Docker image
@@ -404,7 +404,7 @@ private as the server.
 
 3. Start it again: `docker compose start books`.
 
-The command checks that the file is an undamaged Books database from this
+The command checks that the file is an undamaged Earmark database from this
 version of the server or an older one, and refuses otherwise without touching
 anything. The database it replaces is kept as
 `/config/backups/before-restore-<time>.db`, so a restore of the wrong file

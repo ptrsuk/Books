@@ -76,7 +76,7 @@ pub struct Restored {
     pub previous: Option<PathBuf>,
 }
 
-/// Check that `source` is a healthy Books database this build can run.
+/// Check that `source` is a healthy Earmark database this build can run.
 async fn check_backup(source: &Path) -> anyhow::Result<()> {
     if !source.is_file() {
         bail!("{} is not a file", source.display());
@@ -108,7 +108,7 @@ async fn check_backup(source: &Path) -> anyhow::Result<()> {
     .fetch_one(&mut conn)
     .await?;
     let Some((version,)) = version.filter(|_| tables.0 == 3) else {
-        bail!("{} is not a Books database", source.display());
+        bail!("{} is not an Earmark database", source.display());
     };
     if version > crate::db::latest_migration() {
         bail!(

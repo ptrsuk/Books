@@ -7,6 +7,9 @@
 #   BOOKS_TEST_SERVER=http://localhost:8080 BOOKS_TEST_USER=me \
 #   BOOKS_TEST_PASSWORD=... scripts/selftest.sh [output-folder]
 #
+# BOOKS_TEST_SIMULATOR=iPhone (or iPad, or a device's full name) runs it in that
+# simulator instead of as a Mac app.
+#
 # BOOKS_TEST_MODE=corpus opens every book, PDF and audiobook on the server
 # instead (see tools/synth-library/awkward.py for a library of hard cases;
 # BOOKS_TEST_ONLY=words,more keeps to matching titles and BOOKS_TEST_REPEAT=5
@@ -24,18 +27,38 @@ cd "$(dirname "$0")/.." || exit 1
 : "${BOOKS_TEST_SERVER:?set BOOKS_TEST_SERVER}" "${BOOKS_TEST_USER:?set BOOKS_TEST_USER}" "${BOOKS_TEST_PASSWORD:?set BOOKS_TEST_PASSWORD}"
 OUT="${1:-build/selftest}"
 [ -d Books.xcodeproj ] || xcodegen generate >/dev/null || exit 1
+mkdir -p build
+if [ -n "${BOOKS_TEST_SIMULATOR:-}" ]; then
+  # On the newest system there is.
+  UDID="$(xcrun simctl list devices available | grep -E "^ +$BOOKS_TEST_SIMULATOR" | tail -1 | grep -oE '[0-9A-F-]{36}')"
+  [ -n "$UDID" ] || { echo "no simulator called $BOOKS_TEST_SIMULATOR"; exit 2; }
+  xcrun simctl list devices | grep "$UDID"
+  DESTINATION="platform=iOS Simulator,id=$UDID"
+else
+  DESTINATION='platform=macOS,variant=Mac Catalyst'
+fi
 xcodebuild -quiet -project Books.xcodeproj -scheme Books \
-  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath build \
+  -destination "$DESTINATION" -derivedDataPath build -skipPackagePluginValidation -skipMacroValidation \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES CODE_SIGN_ENTITLEMENTS= build > build/selftest-build.log 2>&1 || {
     grep -E "error:" build/selftest-build.log | sort -u | head -30
     echo "BUILD FAILED"; exit 2
 }
 rm -rf "$OUT"; mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
-BOOKS_SELFTEST_DIR="$OUT" BOOKS_SELFTEST_SERVER="$BOOKS_TEST_SERVER" BOOKS_SELFTEST_USER="$BOOKS_TEST_USER" \
-BOOKS_SELFTEST_PASSWORD="$BOOKS_TEST_PASSWORD" BOOKS_SELFTEST_MODE="${BOOKS_TEST_MODE:-}" BOOKS_SELFTEST_ONLY="${BOOKS_TEST_ONLY:-}" BOOKS_SELFTEST_REPEAT="${BOOKS_TEST_REPEAT:-}" \
-BOOKS_SELFTEST_PDF_WORD="${BOOKS_TEST_PDF_WORD:-}" BOOKS_SELFTEST_PDF_PHRASE="${BOOKS_TEST_PDF_PHRASE:-}" \
-  build/Build/Products/Debug-maccatalyst/Books.app/Contents/MacOS/Books > "$OUT/stdout.txt" 2>&1 &
+set -- "BOOKS_SELFTEST_DIR=$OUT" "BOOKS_SELFTEST_SERVER=$BOOKS_TEST_SERVER" "BOOKS_SELFTEST_USER=$BOOKS_TEST_USER" \
+  "BOOKS_SELFTEST_PASSWORD=$BOOKS_TEST_PASSWORD" "BOOKS_SELFTEST_MODE=${BOOKS_TEST_MODE:-}" "BOOKS_SELFTEST_ONLY=${BOOKS_TEST_ONLY:-}" \
+  "BOOKS_SELFTEST_REPEAT=${BOOKS_TEST_REPEAT:-}" "BOOKS_SELFTEST_PDF_WORD=${BOOKS_TEST_PDF_WORD:-}" "BOOKS_SELFTEST_PDF_PHRASE=${BOOKS_TEST_PDF_PHRASE:-}"
+if [ -n "${BOOKS_TEST_SIMULATOR:-}" ]; then
+  APP_FOLDER=build/Build/Products/Debug-iphonesimulator/Books.app
+  xcrun simctl boot "$UDID" 2>/dev/null
+  xcrun simctl bootstatus "$UDID" >/dev/null
+  xcrun simctl install "$UDID" "$APP_FOLDER" || exit 2
+  # What simctl is given with this prefix, the app gets without it.
+  for each in "$@"; do export "SIMCTL_CHILD_$each"; done
+  xcrun simctl launch --console-pty "$UDID" "$(plutil -extract CFBundleIdentifier raw "$APP_FOLDER/Info.plist")" > "$OUT/stdout.txt" 2>&1 &
+else
+  env "$@" build/Build/Products/Debug-maccatalyst/Books.app/Contents/MacOS/Books > "$OUT/stdout.txt" 2>&1 &
+fi
 APP=$!
 # The usual run takes about two minutes; give up after BOOKS_TEST_TIMEOUT seconds (default 300).
 ( sleep "${BOOKS_TEST_TIMEOUT:-300}"; kill "$APP" ) >/dev/null 2>&1 & WATCH=$!

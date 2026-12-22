@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       selftest:
-        description: Also run the Mac app against a server and have it test itself
+        description: Also run the app (Mac, iPhone and iPad simulators) and have it test itself
         type: boolean
         default: false
 
@@ -102,10 +102,14 @@ jobs:
         run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log
 
   selftest:
-    name: The app tests itself
+    name: The app tests itself (${{ matrix.on }})
     if: inputs.selftest
     runs-on: macos-26
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [Mac, iPhone, iPad]
     steps:
       - uses: actions/checkout@v4
       - name: XcodeGen
@@ -142,13 +146,14 @@ jobs:
           BOOKS_TEST_PASSWORD: correct-horse
           BOOKS_TEST_PDF_WORD: whale
           BOOKS_TEST_PDF_PHRASE: the sea
-          BOOKS_TEST_TIMEOUT: "600"
+          BOOKS_TEST_TIMEOUT: "900"
+          BOOKS_TEST_SIMULATOR: ${{ matrix.on != 'Mac' && matrix.on || '' }}
         run: app/scripts/selftest.sh "$RUNNER_TEMP/selftest"
       - name: Pictures and log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: selftest
+          name: selftest-${{ matrix.on }}
           path: |
             ${{ runner.temp }}/selftest
             ${{ runner.temp }}/server.log

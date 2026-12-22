@@ -290,33 +290,54 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         landingUntil = Date().addingTimeInterval(8)
         jumpTask = Task { [weak self] in
             guard let self, let epub = self.epub else { return }
-            if !opening, self.location.map({ ChapterFile.same($0.href.string, href) }) != true {
-                guard let link = self.publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return }
-                let chars = self.pages?.chapter(href)?.chars ?? 0
-                let near = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
-                                   locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
-                for _ in 0..<12 {
-                    if Task.isCancelled { return }
-                    if await epub.go(to: near) { break }
-                    try? await Task.sleep(for: .milliseconds(250))
-                }
-            }
+            func isThere() -> Bool { self.location.map { ChapterFile.same($0.href.string, href) } == true }
             // The chapter may still be loading; the script answers once it is there.
             var landed = false
-            for _ in 0..<40 where !landed {
+            for turn in 0..<80 where !landed {
                 if Task.isCancelled { return }
-                if self.location.map({ ChapterFile.same($0.href.string, href) }) == true { landed = await self.showText(at: offset) }
+                if isThere() {
+                    landed = await self.showText(at: offset)
+                } else if !opening, turn % 20 == 0 {
+                    // A page view still settling can refuse a move, or take it and then
+                    // undo it: a few seconds on and still elsewhere, it is sent again.
+                    guard let link = self.publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return }
+                    let chars = self.pages?.chapter(href)?.chars ?? 0
+                    let near = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
+                                       locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
+                    for _ in 0..<12 {
+                        if Task.isCancelled { return }
+                        if await epub.go(to: near) { break }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                }
                 if !landed { try? await Task.sleep(for: .milliseconds(150)) }
             }
             self.landingUntil = .distantPast
-            // A chapter still settling can fall back to its start after that.
-            for _ in 0..<3 {
+            guard landed else { return }
+            // A chapter still settling can fall back to its start after that, or be
+            // laid out anew (its typeface came late), which leaves other words here.
+            var layout = await self.layout(around: offset)?.at
+            for _ in 0..<8 {
                 try? await Task.sleep(for: .milliseconds(350))
                 if Task.isCancelled { return }
-                guard let now = self.location, ChapterFile.same(now.href.string, href) else { return }
-                if (now.locations.progression ?? 1) < 0.001 { _ = await self.showText(at: offset) }
+                guard isThere(), let now = await self.layout(around: offset), !Task.isCancelled else { return }
+                let fell = (self.location?.locations.progression ?? 1) < 0.001
+                if now.away != 0, fell || now.at != layout { _ = await self.showText(at: offset) }
+                layout = now.at
             }
         }
+    }
+
+    /// The size of the chapter as it is laid out now, and how many pages off some words are.
+    private func layout(around offset: Int) async -> Stand? {
+        let script = """
+        (() => {
+          const stand = window.earmark ? earmark.away(\(offset)) : '', all = document.scrollingElement;
+          return stand && all ? JSON.stringify({ away: JSON.parse(stand).away, at: all.scrollWidth + all.scrollHeight }) : '';
+        })()
+        """
+        guard let epub, case .success(let answer) = await epub.evaluateJavaScript(script), let json = answer as? String else { return nil }
+        return try? JSONDecoder().decode(Stand.self, from: Data(json.utf8))
     }
 
     /// While a page is being gone to, the voice does not ask for another.
@@ -659,6 +680,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         self.db = db
         self.save = save
         self.saveAnnotation = saveAnnotation
+    }
+
+    /// The book is closed: no move goes on being tried, as that would keep its
+    /// pages loaded behind whatever is opened next.
+    func close() {
+        jumpTask?.cancel()
+        lookTask?.cancel()
+        voiceTask?.cancel()
     }
 
     deinit {

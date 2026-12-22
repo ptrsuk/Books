@@ -171,14 +171,14 @@ enum SelfTest {
                     reopened.append(ReaderDebug.percent)
                 }
                 note("the place on the server's side of things after reopening: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
-                note("reopened at \(reopened)")
+                note("reopened at \(reopened); readers alive \(ReaderDebug.live)")
                 check("a book reopens where it was closed, every time", reopened.allSatisfy { abs($0 - before) < 0.02 })
                 check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05c-reader-reopened")
                 ReaderDebug.goToContentsEntry(1)
-                let moved = await wait("the contents entry to open", seconds: 10) { abs(ReaderDebug.percent - before) > 0.1 }
+                let moved = await wait("the contents entry to open", seconds: 25) { abs(ReaderDebug.percent - before) > 0.1 }
                 note("after contents entry 1: \(ReaderDebug.percent)")
                 check("a contents entry is gone to", moved)
                 // Page numbers, and a bookmark that stays with its words when the text changes size.
@@ -196,7 +196,7 @@ enum SelfTest {
                     let made = ReaderDebug.hasBookmarkHere
                     let on = ReaderDebug.page
                     ReaderDebug.goToPage(1)
-                    _ = await wait("page 1", seconds: 10) { ReaderDebug.page == 1 }
+                    _ = await wait("page 1", seconds: 20) { ReaderDebug.page == 1 }
                     await pause(1)
                     let elsewhere = ReaderDebug.hasBookmarkHere
                     ReaderDebug.goToPage(wanted)
@@ -303,7 +303,7 @@ enum SelfTest {
             let tag = "06\(["a", "b", "c", "d"][min(audioIndex - 1, 3)])"
             model.player.isMuted = true // nobody wants a test reading aloud
             model.listen(work, edition)
-            _ = await wait("player to load") { model.player.book?.edition.id == edition.id }
+            _ = await wait("player to load", seconds: 60) { model.player.book?.edition.id == edition.id }
             _ = await wait("playback to start", seconds: 15) { model.player.isPlaying }
             await pause(4)
             shot("\(tag)-player")

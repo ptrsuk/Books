@@ -123,6 +123,7 @@ struct ReaderScreen: View {
         .onAppear { window.readerIsUp = true }
         .onDisappear {
             reader?.saveNow()
+            reader?.close()
             model.flush() // closes the reading session and sends it
         }
         .sheet(isPresented: $showContents) {

@@ -473,6 +473,27 @@ async fn same_folder_work(
     Ok(found)
 }
 
+/// Whether somebody said that this edition and one of another work's are
+/// different books.
+async fn told_apart(
+    tx: &mut Transaction<'_, Sqlite>,
+    edition_id: &str,
+    work_id: &str,
+) -> sqlx::Result<bool> {
+    let (apart,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+            SELECT 1 FROM not_a_pair n JOIN edition e
+                ON (n.ebook_edition_id = ?1 AND e.id = n.audio_edition_id)
+                OR (n.audio_edition_id = ?1 AND e.id = n.ebook_edition_id)
+            WHERE e.work_id = ?2)",
+    )
+    .bind(edition_id)
+    .bind(work_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(apart)
+}
+
 async fn find_or_create_work(
     tx: &mut Transaction<'_, Sqlite>,
     p: &Prepared,
@@ -489,6 +510,19 @@ async fn find_or_create_work(
     let existing = match existing {
         Some(found) => Some(found),
         None => same_folder_work(tx, p, edition_id).await?,
+    };
+    let existing = match existing {
+        Some((id, _)) if told_apart(tx, edition_id, &id).await? => {
+            // Somebody said it is not that book: it stays where it is.
+            sqlx::query_as(
+                "SELECT w.id, w.locked FROM work w JOIN edition e ON e.work_id = w.id
+                 WHERE e.id = ?",
+            )
+            .bind(edition_id)
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        other => other,
     };
     let Some((work_id, locked)) = existing else {
         let id = new_id();

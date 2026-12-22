@@ -1,7 +1,7 @@
 import { check, keepsFocus } from "./axe";
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
-import { signIn, test } from "./helpers";
+import { signIn, test, signInAsAdministrator } from "./helpers";
 
 /** A one-chapter EPUB with a title of its own. */
 function smallBook(title: string, id: string): Buffer {
@@ -26,14 +26,6 @@ function smallBook(title: string, id: string): Buffer {
     ),
   };
   return Buffer.from(zipSync(files));
-}
-
-async function signInAsAdministrator(page: Page) {
-  await page.goto("/");
-  await page.getByLabel("User name").fill("reader");
-  await page.getByLabel("Password").fill("correct-horse");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
 }
 
 test("an administrator adds a book from this device and it joins the library", async ({ page }, info) => {

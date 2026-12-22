@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstOnPage, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap } from "./map";
+import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap } from "./map";
 
 const map: AlignmentMap = {
   version: 1,
@@ -84,5 +84,14 @@ describe("heardOnPage", () => {
     expect(heardOnPage(book, 65_000, "ch1.xhtml", 0.1, 0.2)).toBe(false);
     expect(heardOnPage(book, 610_000, "ch1.xhtml", 0, 0.1)).toBe(false);
     expect(heardOnPage(book, 65_000, "ch2.xhtml", 0, 0.1)).toBe(false);
+  });
+
+  it("gathers what was said between two moments, across chapters", () => {
+    expect(heardBetween(map, 65_000, 90_000)).toEqual([{ href: "ch1.xhtml", from: 500, to: 9000 }]);
+    expect(heardBetween(map, 610_000, 705_000)).toEqual([
+      { href: "ch1.xhtml", from: 9000, to: 10_000 },
+      { href: "ch2.xhtml", from: 200, to: 10_000 },
+    ]);
+    expect(heardBetween(map, 0, 10_000)).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import type {
-  AlignmentJob,
+  AlignmentJobs,
+  PairSuggestion,
   Annotation,
   BookState,
   Collection,
@@ -254,6 +255,11 @@ export class Api {
   editWork = (id: string, changes: Record<string, unknown>) => this.request<Work>("PATCH", `/works/${id}`, changes);
   /** Administrators: fold other works into this one, as editions of the same book. */
   mergeWorks = (id: string, others: string[]) => this.request<Work>("POST", `/works/${id}/merge`, { work_ids: others });
+  /** Administrators: books and audiobooks that are probably the same title, the surest first. */
+  pairSuggestions = () => this.request<{ suggestions: PairSuggestion[] }>("GET", "/pairs/suggestions");
+  /** Administrators: these two are different books. Not suggested again, and no scan joins them. */
+  refusePair = (ebookWorkId: string, audiobookWorkId: string) =>
+    this.request<void>("POST", "/pairs/refuse", { ebook_work_id: ebookWorkId, audiobook_work_id: audiobookWorkId });
   /** Administrators: give a work a cover (the picture itself is the body), or go back to the file's own. */
   async setCover(id: string, picture: Blob | null): Promise<void> {
     const response = await fetch(this.url(`/works/${id}/cover`), {
@@ -287,10 +293,10 @@ export class Api {
   /** Administrators: books that cannot be used as they are. */
   problems = () => this.request<{ problems: LibraryProblem[] }>("GET", "/library/problems");
   /** Administrators: the work of lining books up with their audiobooks. */
-  alignmentJobs = () => this.request<{ jobs: AlignmentJob[] }>("GET", "/alignments/jobs");
+  alignmentJobs = () => this.request<AlignmentJobs>("GET", "/alignments/jobs");
   /** Queues one pair, or every pair that has no map yet. */
   queueAlignment = (pair: { ebook_edition_id: string; audio_edition_id: string } | { missing: true }) =>
-    this.request<{ jobs: AlignmentJob[] }>("POST", "/alignments/jobs", pair);
+    this.request<AlignmentJobs>("POST", "/alignments/jobs", pair);
   removeAlignmentJob = (id: string) => this.request<void>("DELETE", `/alignments/jobs/${id}`);
   users = () => this.request<UserRow[]>("GET", "/users");
   addUser = (username: string, password: string, isAdmin: boolean) =>

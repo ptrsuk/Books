@@ -121,7 +121,7 @@ pub fn main_title(title: &str) -> String {
     split_title(title).0.trim().to_string()
 }
 
-fn split_title(title: &str) -> (String, String) {
+pub(crate) fn split_title(title: &str) -> (String, String) {
     // Bracketed notes: "(Unabridged)", "[Dramatised]", "(Penguin Classics)".
     let mut plain = String::new();
     let mut depth = 0usize;

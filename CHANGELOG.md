@@ -27,6 +27,8 @@ Mac that you build and install yourself.
 - An ebook and its audiobook are shown as one title, whether they share a
   folder or sit in different folders under slightly different titles or
   author spellings.
+- A likely pair it is not sure of is suggested to administrators, who can
+  link and unlink any two; two said to be different are never joined.
 - Files that are empty, cut short or not books are still listed but marked
   (`problem`), and administrators get a list of them.
 - Accounts with user names and passwords and revocable device tokens;
@@ -42,7 +44,8 @@ Mac that you build and install yourself.
 - Full-text search of the library by title, author, series, narrator and
   description.
 - Read and listen in step: alignment maps, a job queue for the optional
-  aligner container, and an API to jump between text and audio.
+  aligner container, and an API to jump between text and audio. The aligner
+  takes up new pairs by itself.
 - Resumable downloads (`Range`, `ETag`, `If-Range`), per-track fingerprints,
   and `304 Not Modified` for library pages and book details.
   Book files and tracks tell browsers to check before reusing a kept copy,
@@ -101,6 +104,8 @@ Mac that you build and install yourself.
 - Downloads for offline use.
 - One Read and Listen switch in the reader, the player and the library: at
   the same sentence for a lined-up pair, at a stated best guess otherwise.
+- "What did I miss?": the last few minutes of listening, marked in the text.
+- Time left in the chapter and the book, at your own reading pace.
 - Reading stats.
 - Sign-in with a password or, when the server offers it, single sign-on.
 
@@ -114,6 +119,9 @@ Mac that you build and install yourself.
 - Highlights, notes, named bookmarks, collections, shelves and ratings;
   drawing on PDF pages with Apple Pencil.
 - One Read and Listen switch in the reader, the player and the library.
+- Reading along: the audiobook reads the open book to you, the sentence being
+  said is marked and the pages follow.
+- "What did I miss?" and time left, as in the web reader.
 - Siri and Shortcuts actions, CarPlay, and several windows on iPad
   and the Mac.
 - Reading stats, and a list of signed-in devices with sign-out.

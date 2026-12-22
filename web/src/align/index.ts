@@ -2,7 +2,7 @@ import { ApiError } from "../api/client";
 import { getApi } from "../session";
 import { FORMAT, isMap, type AlignmentMap } from "./map";
 
-export { firstOnPage, heardOnPage, sentenceAt, toAudio, toBook, type AlignmentMap, type Sentence } from "./map";
+export { firstOnPage, heardBetween, heardOnPage, sentenceAt, toAudio, toBook, type AlignmentMap, type Passage, type Sentence } from "./map";
 
 export interface Alignment {
   ebookEditionId: string;
@@ -67,6 +67,8 @@ export interface Handover {
   offset?: number;
   /** How far through the book, 0 to 1. */
   percent?: number;
+  /** Set when the listener asked what they missed: the stretch of audio to mark. */
+  missed?: { startMs: number; endMs: number };
 }
 
 /**

@@ -17,6 +17,7 @@ pub mod library;
 pub mod notes;
 pub mod oidc;
 pub mod opds;
+pub mod pairs;
 pub mod scanner;
 pub mod search;
 pub mod stats;
@@ -128,6 +129,8 @@ pub struct Inner {
     pub oidc: oidc::OidcState,
     /// KOReader's file-name digests for the library, see `kosync`.
     pub kosync_names: kosync::NameIndex,
+    /// When an aligner last asked for work (0: not since the server started).
+    pub aligner_seen_at: std::sync::atomic::AtomicI64,
     /// Optional metadata lookups at Open Library.
     pub lookup: enrich::LookupState,
 }
@@ -156,6 +159,7 @@ impl AppState {
             oidc: oidc::OidcState::default(),
             lookup: enrich::LookupState::default(),
             kosync_names: kosync::NameIndex::default(),
+            aligner_seen_at: Default::default(),
         }))
     }
 }
@@ -273,6 +277,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(backup::routes())
         .merge(library::routes())
         .merge(align::routes())
+        .merge(pairs::routes())
         .merge(notes::routes())
         .merge(oidc::routes())
         .merge(sync::routes())

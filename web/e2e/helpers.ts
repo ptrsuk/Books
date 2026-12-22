@@ -61,6 +61,15 @@ export async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
 }
 
+/** The server's own administrator, whose library page also adds and links books. */
+export async function signInAsAdministrator(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("User name").fill("reader");
+  await page.getByLabel("Password").fill("correct-horse");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+}
+
 /** Opens a title's sheet in the library. */
 export async function openSheet(page: Page, title: string) {
   const sheet = page.getByRole("dialog", { name: title });

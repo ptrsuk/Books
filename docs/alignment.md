@@ -6,8 +6,9 @@ its audiobook. This page says how that map is made, what it looks like, how
 well it works, and which approaches were looked at.
 
 Status: the server side is complete and has been run end to end on a real
-recording. The web reader uses the maps to switch between reading and
-listening.
+recording. The web reader and the app use the maps to switch between reading
+and listening, to mark the sentence being said, and to show what was heard in
+the last few minutes ("What did I miss?").
 
 ## Setting it up
 
@@ -21,13 +22,15 @@ machine is fastest. It is optional; without it nothing changes.
    for it ([install-unraid.md](install-unraid.md#reading-and-listening-to-the-same-book-optional)).
    It can equally run on another computer, pointed at the server's address
    (see below).
-2. On the admin page, under "Read and listen", press "Line up every book
-   that has an audiobook". This queues each EPUB that shares a work with an
-   audiobook. (If a pair shows as two separate titles in the library, attach
-   one to the other first: see "Correcting metadata" in [api.md](api.md).)
+2. See that the book and its audiobook are one title. The server joins them
+   when title and author agree. When it is only fairly sure, it asks
+   administrators on the library page (Home in the app): "Are these the same
+   book?". Any two can also be linked, or unlinked, from the book's own page.
 3. The aligner downloads its speech model when it first starts (base.en is
    about 200 MB; its log says `speech model ready` when it has it), then
-   works through the queue. Progress shows on the admin page.
+   takes up every such pair by itself, books you have begun first. Progress
+   shows on the book's page and on the admin page, where you can also queue
+   a pair again or cancel one.
 
 How long it takes: on four cores of a cloud machine, Whisper `tiny.en`
 transcribed 24 minutes of narration in 94 seconds and `base.en` in 163
@@ -44,6 +47,7 @@ is about an hour of work, once. A NAS with a weaker CPU will take longer.
 | `ALIGN_MODEL_DIR` | `/models` in the image | Where models are kept. Mount a volume. |
 | `ALIGN_THREADS` | all cores | CPU threads to use. |
 | `ALIGN_POLL_SECONDS` | `30` | How often to look for work. |
+| `ALIGN_AUTO` | `1` | `0` to line up only the books someone asks for. |
 | `ALIGN_ONCE` | | Set to `1` to stop when the queue is empty. |
 | `PUID`, `PGID` | `1000` | In the container: the user and group that work and own the models folder. |
 

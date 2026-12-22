@@ -133,3 +133,29 @@ export function sentenceAt(map: AlignmentMap, ms: number): Sentence | null {
     endMs: next ? next[2] : point[2] + 10_000,
   };
 }
+
+/** A stretch of one chapter's text. */
+export interface Passage {
+  href: string;
+  from: number;
+  to: number;
+}
+
+/** The text said between two moments, whole sentences, chapter by chapter; empty when none of it is in the book. */
+export function heardBetween(map: AlignmentMap, startMs: number, endMs: number): Passage[] {
+  const passages: Passage[] = [];
+  const add = (sentence: Sentence) => {
+    const last = passages.at(-1);
+    if (last?.href === sentence.href) last.to = Math.max(last.to, sentence.to);
+    else passages.push({ href: sentence.href, from: sentence.from, to: sentence.to });
+  };
+  const first = sentenceAt(map, startMs);
+  if (first) add(first);
+  for (let index = lastWhere(map.points, ([, , at]) => at <= startMs) + 1; index < map.points.length; index += 1) {
+    const at = map.points[index]![2];
+    if (at > endMs) break;
+    const sentence = sentenceAt(map, at);
+    if (sentence) add(sentence);
+  }
+  return passages.filter((each) => each.to > each.from);
+}

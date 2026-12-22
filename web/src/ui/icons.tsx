@@ -121,6 +121,13 @@ export const BookIcon = (p: P) => (
     <path d="M12 7c-2-1.5-4.5-2-8-2v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V5c-3.5 0-6 .5-8 2zM12 7v13" />
   </Icon>
 );
+/** Lines of text with an arrow going back over them. */
+export const RewindTextIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 6h16M12 12h8M12 18h8" />
+    <path d="M8 11.500 4.500 15 8 18.500M4.500 15H9" />
+  </Icon>
+);
 export const MoonIcon = (p: P) => (
   <Icon {...p}>
     <path d="M19.5 14.500A8 8 0 0 1 9.5 4.500a8 8 0 1 0 10 10z" />

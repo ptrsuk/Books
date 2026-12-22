@@ -137,13 +137,14 @@ private, so step 2 must still hold.
    about 200 MB, and then `speech model ready; waiting for books to line
    up`.
 4. Put the EPUB and the audiobook in the library. They pair up by
-   themselves when title and author agree; the simplest way to be sure is
-   one folder holding both. On `http://<address>:8080/admin/`, under
-   **Read and listen**, press **Line up every book that has an audiobook**.
-   Progress shows there. Expect roughly a tenth of the audiobook's length
+   themselves when title and author agree; when they are only alike, the
+   library page asks you, and on a book's own page you can link any two by
+   hand. The aligner then starts on them without being asked. Progress shows
+   on the book's page and on `http://<address>:8080/admin/`, under
+   **Read and listen**. Expect roughly a tenth of the audiobook's length
    on a desktop CPU, longer on a small NAS.
-5. When it says done, open the book in the web reader: the reader has
-   **Listen from here**, the player **Read from here**.
+5. When it says done, open the book in the web reader: one switch goes
+   between **Read** and **Listen**.
 
 The container does nothing between jobs, so it can stay running, or be
 stopped until the next pair. More: [alignment.md](alignment.md).

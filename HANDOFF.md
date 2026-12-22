@@ -26,13 +26,19 @@ trademark check. What to know before changing any of it:
   if it is stale.
 - Heading rules: `web/src/reader/headings.ts` and `BooksCore/Headings.swift`.
 - The switch: `web/src/align/estimate.ts`; `BooksCore/Alignment.swift` and
-  `BooksUI/Switching.swift`. Highlighting the spoken words is web only.
+  `BooksUI/Switching.swift`. Reading along: `follow` and `keepUp` in
+  `BooksUI/ReaderModel.swift`.
+- Linking a book and its audiobook: `server/src/pairs.rs` (suggestions and
+  refusals), `web/src/library/Pairs.tsx`, `BooksUI/Pairing.swift`. Always
+  merge the audiobook into the ebook's work.
+- Reading pace: `web/src/reader/pace.ts` and `BooksCore/Pace.swift` follow
+  the same rule; change both.
 - The app's paged PDFs do not use PDFKit's page view controller: people
   report that page overlays (the ink) misbehave under it.
 - With no Mac to hand: the App workflow takes a `selftest` option
   (`gh workflow run app.yml --ref <branch> -f selftest=true`) that runs the
-  Mac app against a real server with the sample library and keeps its
-  pictures. The parts of `BooksCore` with no Apple frameworks also build in
+  app on a Mac and in iPhone and iPad simulators against a real server with
+  the sample library and keeps its pictures. The parts of `BooksCore` with no Apple frameworks also build in
   the `swift:6.2` Docker image.
 
 ## 1. Goal, and what counts as done

@@ -86,6 +86,13 @@ To try a build the way it is deployed, run the server with
   alignment map it goes to the same sentence. Without one it matches chapters
   by name and goes to the same share of the chapter
   (`src/align/estimate.ts`), and says that the place is a guess.
+- **Linking.** `src/library/Pairs.tsx` asks administrators about likely pairs
+  on the library page, and links and unlinks any two on a book's sheet.
+- **"What did I miss?"** The player opens the book at what was said some
+  minutes ago and washes it with colour (`heardBetween` in `align/map.ts`,
+  `reader/wash.ts`).
+- **Time left** comes from `reader/pace.ts`: characters read per second on
+  this device, starting from 250 words a minute.
 - **Highlights, notes and bookmarks.** Selecting text in an EPUB offers five
   colours, a note and copy; tapping a highlight changes or deletes it. Both
   readers have a bookmark button, and the contents drawer lists bookmarks and
@@ -302,8 +309,9 @@ it). No heading there may contain the word "Library" (see the tests' rule).
 EPUB with an audiobook of the same title, whether a map exists
 (`aligned_with`), the newest job for the pair from `/api/alignments/jobs`,
 and buttons to queue, retry and cancel. The server does not know whether an
-aligner exists, so `settings/alignment.ts` infers it: work left unclaimed for
-90 seconds (the aligner asks every 30) with nothing running means none is.
+aligner is running, only when one last asked for work (`aligner_seen_at`), so
+`settings/alignment.ts` infers it from that: the aligner asks every 30
+seconds.
 
 **Audiobook bookmarks and going back after a pause.** A bookmark in the
 player (button or B) is an annotation of kind `bookmark` whose locator is the

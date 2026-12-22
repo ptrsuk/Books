@@ -11,11 +11,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getSync, useAnnotations } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
-import type { Handover, Sentence } from "../../align";
+import { heardBetween, type Handover, type Sentence } from "../../align";
 import { audioPlace, bookPlace, switchToListening, usePair, type ReadingPlace } from "../../align/switching";
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { formatClock } from "../../library/data";
-import { BookmarkIcon, SpeakerIcon } from "../../ui/icons";
+import { navigate } from "../../router";
+import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import {
   changeAnnotation,
@@ -29,6 +30,8 @@ import {
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { VoiceBar } from "../VoiceBar";
+import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
+import { markPassage } from "../wash";
 import { installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
 import { tidyHeadings } from "../pagebreaks";
@@ -144,6 +147,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   followingNow.current = following;
   const voiceAt = useRef<Sentence | null>(null);
   const lastFollow = useRef(0);
+  /** "What did I miss?": the stretch of audio whose words are marked, until it is put away. */
+  const [missed, setMissed] = useState(startAt?.missed ?? null);
+  const missedText = useMemo(() => (missed && pair?.exact ? heardBetween(pair.exact.map, missed.startMs, missed.endMs) : []), [missed, pair]);
   /** The laid-out length of the chapter on screen and of one page of it (see place.ts). */
   /** The chapter frame that is on show: Readium keeps the neighbouring chapters loaded and hidden in the same place. */
   const frameOnScreen = useCallback((): Window | undefined => {
@@ -177,6 +183,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     const chapter = chapterOnScreen();
     const at = nav?.currentLocator;
     if (!at || !frame || !chapter || fixedLayout) return;
+    const here = missedText.find((passage) => passage.href === splitFragment(at.href)[0]);
+    markPassage(frame, "missed", here ? offsetRange(frame.document, here.from, here.to) : null);
     const span = screenSpan(frame, flow);
     const next: Shown = {
       href: splitFragment(at.href)[0],
@@ -193,6 +201,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     looking.current = [30, 350].map((wait) => window.setTimeout(() => look.current(), wait));
   }, []);
   useEffect(() => () => looking.current.forEach((timer) => window.clearTimeout(timer)), []);
+  useEffect(() => {
+    if (missedText.length === 0) for (const each of frames.current) markPassage(each, "missed", null);
+    look.current();
+  }, [missedText]);
   // The place just saved, saved again with the first words on the page once
   // that has settled: they are the same words on every screen, where a
   // fraction of the chapter's pages is not.
@@ -206,6 +218,35 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     at.offset = shown.from;
     getSync().setProgress(edition.id, { ...at.json, locations: { ...at.json.locations, textOffset: shown.from } }, at.percent, at.atEnd);
   }, [shown, edition.id]);
+
+  // How fast this person reads, from the pages they turn one after another.
+  const [pace, setPace] = useState(loadPace);
+  const pageBefore = useRef<{ shown: Shown; since: number } | null>(null);
+  useEffect(() => {
+    const before = pageBefore.current;
+    pageBefore.current = shown && { shown, since: performance.now() };
+    if (!shown || !before || voiceAt.current || document.visibilityState !== "visible") return;
+    const next =
+      shown.href === before.shown.href
+        ? Math.abs(shown.from - before.shown.to) <= 40
+        : shown.screen.index === 0 && before.shown.screen.index >= before.shown.screen.count - 1;
+    if (!next) {
+      // The same page measured again as it settled: it has been on show since it came.
+      if (shown.href === before.shown.href && Math.abs(shown.from - before.shown.from) <= 40) pageBefore.current!.since = before.since;
+      return;
+    }
+    setPace((now) => {
+      const learnt = readPage(now, before.shown.to - before.shown.from, performance.now() - before.since);
+      if (learnt !== now) savePace(learnt);
+      return learnt;
+    });
+  }, [shown]);
+  useEffect(() => {
+    // Time with the page out of sight is not reading.
+    const hidden = () => (pageBefore.current = null);
+    document.addEventListener("visibilitychange", hidden);
+    return () => document.removeEventListener("visibilitychange", hidden);
+  }, []);
 
   /** The top of the page on screen, as a place in the text. */
   const readingPlace = (): ReadingPlace | null => {
@@ -241,6 +282,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     // Its first moments belong to this page; do not hunt for the sentence before it.
     lastFollow.current = performance.now();
     void listenFrom(pair.audioId, ms);
+    setMissed(null);
     setChrome(false);
   };
   const voiceKey = useRef(() => {});
@@ -870,11 +912,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     const before = voiceAt.current;
     voiceAt.current = sentence;
     const frame = frameOnScreen();
-    if (before && !sentence) for (const each of frames.current) paintVoice(each, null);
+    if (before && !sentence) for (const each of frames.current) markPassage(each, "voice", null);
     if (!sentence || !frame || fixedLayout) return;
     const here = splitFragment(navigator.current?.currentLocator?.href ?? "")[0];
     const onChapter = here === sentence.href;
-    paintVoice(frame, onChapter ? offsetRange(frame.document, sentence.from, sentence.to) : null);
+    markPassage(frame, "voice", onChapter ? offsetRange(frame.document, sentence.from, sentence.to) : null);
     if (direction.vertical) return;
     // The word being spoken, so that a sentence running over the page turns it part way through.
     const word = Math.floor(sentence.from + (sentence.to - sentence.from) * Math.min(0.98, through));
@@ -918,6 +960,24 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   // Where chapters share a file, how far the file's end is says nothing about the chapter.
   const sharing = book.toc.filter((entry) => entry.level === 0 && splitFragment(entry.href)[0] === currentHref).length > 1;
   const leftLabel = prefs.scroll || left === null || fixedLayout || sharing ? "" : left === 0 ? "Last page of the chapter" : `${left} ${left === 1 ? "page" : "pages"} left in chapter`;
+
+  const ahead = useMemo(() => {
+    if (!pages) return null;
+    let rest = 0;
+    return new Map(
+      book.publication.readingOrder.items
+        .map((link) => splitFragment(link.href)[0]!)
+        .reverse()
+        .map((href) => {
+          const after = rest;
+          rest += book.size(href);
+          return [href, after] as const;
+        }),
+    );
+  }, [pages, book]);
+  const toChapterEnd = shown && !fixedLayout ? Math.max(0, book.size(shown.href) - shown.from) : null;
+  const chapterTime = toChapterEnd === null || sharing ? "" : timeLeft(timeFor(pace, toChapterEnd), "chapter");
+  const bookTime = toChapterEnd === null || !ahead ? "" : timeLeft(timeFor(pace, toChapterEnd + (ahead.get(shown!.href) ?? 0)), "book");
 
   /** The moments bookmarked in the audiobook, listed with the book's own. */
   const audioMarks = useAnnotations(pair?.exact ? pair.audioId : "");
@@ -995,6 +1055,23 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         <span>{chapterTitle}</span>
         <span>{pageLabel || (total > 0 ? `${percent}%` : "")}</span>
       </footer>
+      {missed && missedText.length > 0 && pair && (
+        <div className="voice-bar missed-bar glass" role="region" aria-label="What you missed">
+          <span>The last {Math.max(1, Math.round((missed.endMs - missed.startMs) / 60_000))} min of listening</span>
+          <button
+            className="button small primary"
+            onClick={() => {
+              void listenFrom(pair.audioId, missed.endMs);
+              navigate({ name: "listen", editionId: pair.audioId }, { replace: true });
+            }}
+          >
+            Keep listening
+          </button>
+          <button className="icon-button" aria-label="Put the marking away" onClick={() => setMissed(null)}>
+            <CloseIcon width={18} height={18} />
+          </button>
+        </div>
+      )}
       {pair && (
         <VoiceBar
           pair={pair}
@@ -1037,6 +1114,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             <span dir="ltr">{pageLabel || `${percent}%`}</span>
             <span dir="ltr">{scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : leftLabel || `${percent}%`}</span>
           </p>
+          {!scrub && (bookTime || chapterTime) && (
+            <p className="time-left">
+              <span dir="ltr">{bookTime}</span>
+              <span dir="ltr">{chapterTime}</span>
+            </p>
+          )}
         </div>
         {pair && (
           <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
@@ -1211,23 +1294,4 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     goToNumber(scrub);
     setScrub(null);
   }
-}
-
-type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
-
-/** Washes the sentence being read out, in browsers that can mark text without touching the page. */
-function paintVoice(frame: Window, range: Range | null) {
-  if (frame.closed) return;
-  const inside = frame as unknown as { CSS?: { highlights?: Highlights }; Highlight?: new (...ranges: Range[]) => unknown };
-  const marks = inside.CSS?.highlights;
-  if (!marks || !inside.Highlight) return;
-  if (!range) return marks.delete("earmark-voice");
-  const { head } = frame.document;
-  if (head && !head.querySelector("style[data-voice]")) {
-    const style = frame.document.createElement("style");
-    style.setAttribute("data-voice", "");
-    style.textContent = "::highlight(earmark-voice){background-color:rgba(245,184,61,.38)}";
-    head.append(style);
-  }
-  marks.set("earmark-voice", new inside.Highlight(range));
 }

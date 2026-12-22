@@ -95,7 +95,8 @@ await browser.close();
 
 // ----------------------------------------------------------------- audio
 const ffmpeg = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: "inherit" });
-const tone = (seconds, hertz) => ["-f", "lavfi", "-i", `sine=frequency=${hertz}:duration=${seconds}`];
+// Too faint to hear: Playwright's WebKit plays through the speakers of whoever runs the tests.
+const tone = (seconds, hertz) => ["-f", "lavfi", "-i", `sine=frequency=${hertz}:duration=${seconds},volume=0.001`];
 
 const metadata = join(root, "chapters.txt");
 writeFileSync(
@@ -126,8 +127,9 @@ for (let part = 1; part <= 3; part += 1) {
 }
 
 // Three seconds of a tone, twenty-four of nothing, three more of the tone: for the skip-silence test.
+// The tone has to be loud to count as sound, so it is lower than speakers and ears go.
 ffmpeg(
-  "-f", "lavfi", "-i", "aevalsrc='if(lt(t,3)+gt(t,27),0.3*sin(2*PI*300*t),0)':d=30:s=44100",
+  "-f", "lavfi", "-i", "aevalsrc='if(lt(t,3)+gt(t,27),0.12*sin(2*PI*20*t),0)':d=30:s=44100",
   "-c:a", "libmp3lame", "-b:a", "32k", "-ac", "1",
   "-metadata", "title=Quiet Hours", "-metadata", "artist=Mo Pause", "-metadata", "album=Quiet Hours",
   join(folder("Mo Pause", "Quiet Hours"), "Quiet Hours.mp3"),

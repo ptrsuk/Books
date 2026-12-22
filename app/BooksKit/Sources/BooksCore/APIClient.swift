@@ -320,6 +320,40 @@ public final class APIClient: Sendable {
         try decode(Work.self, await send("POST", "/works/\(id)/merge", body: MergeBody(workIDs: others)))
     }
 
+    // MARK: Books and their audiobooks
+
+    /// Books and audiobooks that are probably one title, the surest first (administrators).
+    public func pairSuggestions() async throws -> [PairSuggestion] {
+        struct Answer: Decodable { var suggestions: [PairSuggestion] }
+        return try decode(Answer.self, await send("GET", "/pairs/suggestions")).suggestions
+    }
+
+    private struct RefuseBody: Encodable {
+        var ebook: String
+        var audiobook: String
+        enum CodingKeys: String, CodingKey { case ebook = "ebook_work_id", audiobook = "audiobook_work_id" }
+    }
+
+    /// These two are different books: not suggested again, and no scan joins them.
+    public func refusePair(ebook: String, audiobook: String) async throws {
+        _ = try await send("POST", "/pairs/refuse", body: RefuseBody(ebook: ebook, audiobook: audiobook))
+    }
+
+    /// The work of lining books up with their audiobooks, newest first (administrators).
+    public func alignmentJobs() async throws -> AlignmentJobs {
+        try decode(AlignmentJobs.self, await send("GET", "/alignments/jobs"))
+    }
+
+    private struct LineUpBody: Encodable {
+        var ebook: String
+        var audio: String
+        enum CodingKeys: String, CodingKey { case ebook = "ebook_edition_id", audio = "audio_edition_id" }
+    }
+
+    public func lineUp(ebook: String, audio: String) async throws {
+        _ = try await send("POST", "/alignments/jobs", body: LineUpBody(ebook: ebook, audio: audio))
+    }
+
     public func fileRequest(editionID: String) -> URLRequest {
         authorizedRequest("/editions/\(editionID)/file")
     }

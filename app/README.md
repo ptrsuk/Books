@@ -44,6 +44,11 @@ has at least one EPUB and one audiobook:
 BOOKS_TEST_SERVER=http://localhost:8080 BOOKS_TEST_USER=me BOOKS_TEST_PASSWORD=... swift test
 ```
 
+`scripts/selftest.sh` builds the app and has it test itself against a server,
+on the Mac or, with `BOOKS_TEST_SIMULATOR=iPhone` or `iPad`, in a simulator.
+Without a Mac, the App workflow does the same on GitHub:
+`gh workflow run app.yml --ref <branch> -f selftest=true`.
+
 ## How it works
 
 - **Offline first.** Screens read from the local database. The library list,

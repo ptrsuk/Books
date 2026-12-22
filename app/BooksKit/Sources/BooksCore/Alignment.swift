@@ -31,7 +31,7 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
     public var isUsable: Bool { !resources.isEmpty && !points.isEmpty && points.allSatisfy { $0.count >= 3 } }
 
     /// The index of the last point for which `before` holds, or -1. Points are sorted.
-    private func lastWhere(_ before: ([Double]) -> Bool) -> Int {
+    fileprivate func lastWhere(_ before: ([Double]) -> Bool) -> Int {
         var low = 0
         var high = points.count
         while low < high {
@@ -41,7 +41,7 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
         return low - 1
     }
 
-    private func point(_ index: Int) -> [Double]? { points.indices.contains(index) ? points[index] : nil }
+    fileprivate func point(_ index: Int) -> [Double]? { points.indices.contains(index) ? points[index] : nil }
 
     public func resourceIndex(_ href: String) -> Int? {
         resources.firstIndex { $0.href == href } ?? resources.firstIndex { ChapterHref.same($0.href, href) }
@@ -89,6 +89,65 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
         guard let found, at - found[2] <= Self.nearMs, found[0] >= 0, resources.indices.contains(Int(found[0])) else { return nil }
         let resource = resources[Int(found[0])]
         return BookPlace(href: resource.href, progression: resource.chars > 0 ? min(1, found[1] / resource.chars) : 0, offset: Int(found[1]))
+    }
+}
+
+/// A stretch of one chapter's text.
+public struct Passage: Equatable, Sendable {
+    public var href: String
+    public var from: Int
+    public var to: Int
+    public init(href: String, from: Int, to: Int) {
+        self.href = href
+        self.from = from
+        self.to = to
+    }
+}
+
+/// A sentence of the book, and when it is spoken.
+public struct SpokenSentence: Equatable, Sendable {
+    public var text: Passage
+    public var startMs: Int64
+    public var endMs: Int64
+
+    /// The character being said at a moment, so that a sentence running over
+    /// the foot of the page turns it part way through.
+    public func character(at ms: Int64) -> Int {
+        let through = min(0.98, max(0, Double(ms - startMs) / Double(max(1, endMs - startMs))))
+        return text.from + Int(Double(text.to - text.from) * through)
+    }
+}
+
+extension AlignmentMap {
+    /// The sentence being spoken, or nil where the audio has no text nearby.
+    public func sentence(at ms: Int64) -> SpokenSentence? {
+        let index = lastWhere { $0[2] <= Double(ms) }
+        guard let found = point(index), Double(ms) - found[2] <= Self.nearMs, resources.indices.contains(Int(found[0])) else { return nil }
+        let resource = resources[Int(found[0])]
+        let next = point(index + 1)
+        let end = next?[0] == found[0] ? next![1] : resource.chars
+        return SpokenSentence(text: Passage(href: resource.href, from: Int(found[1]), to: Int(end)),
+                              startMs: Int64(found[2]), endMs: Int64(next?[2] ?? found[2] + 10_000))
+    }
+
+    /// The text said between two moments, whole sentences, chapter by chapter;
+    /// empty when none of it is in the book.
+    public func heard(from startMs: Int64, to endMs: Int64) -> [Passage] {
+        var passages: [Passage] = []
+        func add(_ sentence: SpokenSentence) {
+            if let last = passages.last, last.href == sentence.text.href {
+                passages[passages.count - 1].to = max(last.to, sentence.text.to)
+            } else {
+                passages.append(sentence.text)
+            }
+        }
+        if let first = sentence(at: startMs) { add(first) }
+        var index = lastWhere { $0[2] <= Double(startMs) } + 1
+        while let next = point(index), next[2] <= Double(endMs) {
+            if let found = sentence(at: Int64(next[2])) { add(found) }
+            index += 1
+        }
+        return passages.filter { $0.to > $0.from }
     }
 }
 

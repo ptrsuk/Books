@@ -17,6 +17,7 @@ import { getApi } from "../session";
 import { Cover, coverColour } from "./Cover";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
+import { PairPrompt } from "./Pairs";
 import { ShelfBar } from "./Shelves";
 import { STATUS_LABEL, standingOf } from "./status";
 import { WorkSheet } from "./WorkSheet";
@@ -326,6 +327,8 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             )}
           </section>
         )}
+
+        {admin && !search && <PairPrompt />}
 
         {upNext.length > 0 && !search && (
           <section aria-label="Next in series">

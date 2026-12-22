@@ -1,6 +1,7 @@
 import { screenSpan, offsetRange, textLength, wordsAt, type Flow } from "./epub/sentence";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
+import { markPassage, type Wash } from "./wash";
 
 // What the iPhone, iPad and Mac app runs inside each chapter of an EPUB, so
 // that its pages break, and its places are counted, exactly as here.
@@ -36,6 +37,18 @@ const earmark = {
       if (Math.abs(left - scrollX) > 1) scroller.scrollTo({ left, behavior: "instant" });
     }
     return true;
+  },
+  /** Washes a passage with colour: the sentence being read out, or what was missed. `to` at or before `from` takes it away. */
+  wash(kind: Wash, from: number, to: number): void {
+    markPassage(window, kind, to > from ? offsetRange(document, from, to) : null);
+  },
+  /** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
+  away(offset: number): string {
+    if (vertical() || !document.body) return "";
+    const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+    if (!box) return "";
+    if (scrolls()) return JSON.stringify({ away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0, at: Math.round(scrollY) });
+    return JSON.stringify({ away: Math.floor((box.left + 1) / innerWidth), at: Math.round(scrollX) });
   },
 };
 Object.assign(window, { earmark });

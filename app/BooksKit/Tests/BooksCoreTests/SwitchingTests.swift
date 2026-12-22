@@ -168,3 +168,46 @@ private func edition(_ kind: String, _ titles: [String], href: (Int) -> String? 
     ])
     #expect(PDFContents.entries([line(1, "Only text here")], pages: 1).isEmpty)
 }
+
+@Test func findsTheSentenceBeingSpoken() throws {
+    let said = try #require(map.sentence(at: 61_000))
+    #expect(said.text == Passage(href: "ch1.xhtml", from: 500, to: 9000))
+    #expect(said.startMs == 60_000 && said.endMs == 600_000)
+    #expect(said.character(at: 60_000) == 500)
+    #expect(said.character(at: 330_000) == 4750)
+    // The last sentence of a chapter ends with it.
+    #expect(map.sentence(at: 601_000)?.text == Passage(href: "ch1.xhtml", from: 9000, to: 10_000))
+    #expect(map.sentence(at: 10_000) == nil)
+    #expect(map.sentence(at: 300_000) == nil)
+}
+
+@Test func gathersWhatWasSaidBetweenTwoMomentsAcrossChapters() {
+    #expect(map.heard(from: 65_000, to: 90_000) == [Passage(href: "ch1.xhtml", from: 500, to: 9000)])
+    #expect(map.heard(from: 610_000, to: 705_000) == [Passage(href: "ch1.xhtml", from: 9000, to: 10_000),
+                                                      Passage(href: "ch2.xhtml", from: 200, to: 10_000)])
+    #expect(map.heard(from: 0, to: 10_000).isEmpty)
+}
+
+@Test func timeLeftGoesByTheReadersOwnSpeed() {
+    var pace = ReadingPace()
+    #expect(pace.time(for: 1500) == 60_000)
+    for _ in 0..<40 { pace.read(chars: 1500, ms: 30_000) }
+    #expect(pace.time(for: 1500) > 30_000 && pace.time(for: 1500) < 33_000)
+    // Leafed through, left open, nearly empty: none of it is reading.
+    let before = pace
+    pace.read(chars: 1500, ms: 2000)
+    pace.read(chars: 1500, ms: 1_200_000)
+    pace.read(chars: 100, ms: 5000)
+    #expect(pace == before)
+    // A change of pace shows.
+    for _ in 0..<400 { pace.read(chars: 1500, ms: 30_000) }
+    for _ in 0..<200 { pace.read(chars: 1500, ms: 90_000) }
+    #expect(pace.time(for: 1500) > 70_000)
+}
+
+@Test func timeLeftIsSaidNoMoreCloselyThanItIsKnown() {
+    #expect(ReadingPace.left(ms: 20_000, in: "chapter") == "Less than a minute left in chapter")
+    #expect(ReadingPace.left(ms: 264_000, in: "chapter") == "4 min left in chapter")
+    #expect(ReadingPace.left(ms: 183 * 60_000, in: "book") == "3 hr 5 min left in book")
+    #expect(ReadingPace.left(ms: 119 * 60_000, in: "book") == "2 hr left in book")
+}

@@ -28,7 +28,7 @@ struct ConnectView: View {
                             .padding(18)
                             .glassEffect(.regular, in: .circle)
                             .accessibilityHidden(true)
-                        Text(server == nil ? "Welcome to Books" : "Nearly there")
+                        Text(server == nil ? "Welcome to Earmark" : "Nearly there")
                             .font(.title2.weight(.semibold))
                         Text(server == nil
                              ? "Your own library of books and audiobooks, kept on your server and in step on every device."

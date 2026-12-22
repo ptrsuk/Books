@@ -277,6 +277,22 @@ export interface UserRow extends User {
 }
 
 /** One request to line up a book with its audiobook, as the aligner works through it (docs/api.md, "Alignment jobs"). */
+/** A book and an audiobook, now two titles, that the server takes for one. */
+export interface PairSuggestion {
+  ebook: Work;
+  audiobook: Work;
+  /** 0 to 1. */
+  confidence: number;
+  /** Why, as a sentence without its full stop. */
+  reason: string;
+}
+
+export interface AlignmentJobs {
+  jobs: AlignmentJob[];
+  /** When an aligner last asked for work; missing on older servers. */
+  aligner_seen_at?: number | null;
+}
+
 export interface AlignmentJob {
   id: string;
   ebook_edition_id: string;

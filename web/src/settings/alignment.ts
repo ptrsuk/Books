@@ -43,11 +43,35 @@ export function stateOf(pair: Pair, jobs: AlignmentJob[], now: number): PairStat
   return { kind: "none" };
 }
 
+const percent = (fraction: number) => `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
+
+/** What to say under a pair's title. */
+export function describeState(state: PairState): string {
+  switch (state.kind) {
+    case "ready":
+      return "Ready: you can switch between reading and listening at the same sentence.";
+    case "none":
+      return "Not lined up yet.";
+    case "waiting":
+      return state.unclaimed ? "Waiting, and nothing has taken it up." : "Waiting for the aligner.";
+    case "running":
+      return state.silent
+        ? `Stopped at ${percent(state.job.progress)}: the aligner has gone quiet. It is handed out again when one asks for work.`
+        : `Listening to the audiobook: ${percent(state.job.progress)}${state.job.message ? ` (${state.job.message})` : ""}`;
+    case "failed":
+      return `Did not work: ${state.job.message ?? "no reason given"}`;
+  }
+}
+
+/** An aligner asks for work every half minute, or reports on what it is doing. */
+const SEEN_MS = 3 * 60_000;
+
 /**
- * Whether an aligner is at work, as far as the jobs show: the server does not
- * know of one until it asks for work.
+ * Whether an aligner is at work: by when the server last heard from one, or on
+ * an older server as far as the jobs show.
  */
-export function alignerSeems(jobs: AlignmentJob[], now: number): "working" | "missing" | "unknown" {
+export function alignerSeems(jobs: AlignmentJob[], now: number, seenAt: number | null = null): "working" | "missing" | "unknown" {
+  if (seenAt !== null && now - seenAt < SEEN_MS) return "working";
   const alive = jobs.some((job) => job.status === "running" && now - (job.heartbeat_at ?? job.started_at ?? job.created_at) <= SILENT_MS);
   if (alive) return "working";
   const waiting = jobs.filter((job) => job.status === "queued");

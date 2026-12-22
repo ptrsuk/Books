@@ -1,6 +1,6 @@
 import { useDialogFocus } from "../ui/dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { audioPlace as audioFor, switchToReading, usePair, type Pair } from "../align/switching";
+import { audioPlace as audioFor, showMissed, switchToReading, usePair, type Pair } from "../align/switching";
 import { Cover, coverColour } from "../library/Cover";
 import { formatClock, formatDuration } from "../library/data";
 import { goBack } from "../router";
@@ -22,6 +22,7 @@ import {
   PencilIcon,
   PlayIcon,
   PreviousIcon,
+  RewindTextIcon,
   SkipIcon,
   SpeakerIcon,
 } from "../ui/icons";
@@ -46,11 +47,12 @@ import {
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP_MINUTES = [5, 15, 30, 45, 60];
+const MISSED_MINUTES = [1, 2, 5, 10, 20];
 
 export default function Player({ editionId }: { editionId: string }) {
   const player = usePlayer();
   const prefs = usePlayerPrefs();
-  const [panel, setPanel] = useState<"chapters" | "speed" | "sleep" | null>(null);
+  const [panel, setPanel] = useState<"chapters" | "speed" | "sleep" | "missed" | null>(null);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
   /** The book this audiobook is of, when the library has it. */
   const here = player.status === "ready" && player.edition?.id === editionId;
@@ -248,6 +250,12 @@ export default function Player({ editionId }: { editionId: string }) {
               <BookmarkIcon />
               <span>Bookmark</span>
             </button>
+            {pair?.exact && (
+              <button className="tool" aria-expanded={panel === "missed"} onClick={() => setPanel(panel === "missed" ? null : "missed")}>
+                <RewindTextIcon />
+                <span>Missed it?</span>
+              </button>
+            )}
           </div>
           <div className="player-volume">
             <label className="volume">
@@ -321,6 +329,18 @@ export default function Player({ editionId }: { editionId: string }) {
             >
               End of chapter
             </button>
+          </div>
+        </Panel>
+      )}
+      {panel === "missed" && pair && (
+        <Panel title="What did I miss?" onClose={() => setPanel(null)}>
+          <p className="panel-hint">Opens the book with everything said in the last few minutes marked. Listening waits where it is.</p>
+          <div className="choices">
+            {MISSED_MINUTES.map((minutes) => (
+              <button key={minutes} className="choice" onClick={() => showMissed(pair, player.positionMs, minutes)}>
+                {minutes} min
+              </button>
+            ))}
           </div>
         </Panel>
       )}

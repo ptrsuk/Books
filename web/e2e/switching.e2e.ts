@@ -162,7 +162,7 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
       expect(sentences.has(now.text.trim()), now.text).toBe(true);
       if (now.seen) seen += 1;
     }
-    pages.add((await pageLabel(page)) + (await page.locator(".reader-progress p").textContent()));
+    pages.add((await pageLabel(page)) + (await page.locator(".reader-progress p").first().textContent()));
   }
   expect(heard.size).toBeGreaterThan(5);
   expect(pages.size, "the pages turned").toBeGreaterThan(1);
@@ -181,6 +181,50 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
   await page.getByRole("button", { name: "Stop reading aloud" }).click();
   await expect(page.getByRole("region", { name: "Audiobook" })).toHaveCount(0);
   await expect.poll(() => voice(page)).toBe(null);
+});
+
+test("What did I miss? opens the book where the last minute began, with it marked, and goes back to listening", async ({ page, browserName }) => {
+  await linedUp(page);
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 3/);
+  // How long is left goes by the length of the text and how fast it is read.
+  await showBars(page);
+  await expect(page.locator(".time-left")).toContainText(/left in book/);
+  await expect(page.locator(".time-left")).toContainText(/left in chapter/);
+  for (let turn = 0; turn < 3; turn += 1) await turnOn(page);
+  await showBars(page);
+  await page.getByRole("button", { name: "Listen from here" }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  const clock = page.locator(".times span").first();
+  const seconds = async () => Number((await clock.textContent())!.split(":")[1]);
+  await expect.poll(seconds).toBeGreaterThan(5);
+  await page.getByRole("button", { name: "Pause" }).click();
+  const left = await seconds();
+  await page.getByRole("button", { name: "Missed it?" }).click();
+  await page.getByRole("button", { name: "1 min", exact: true }).click();
+  await bookReady(page);
+  const bar = page.getByRole("region", { name: "What you missed" });
+  await expect(bar).toBeVisible();
+  const marked = () =>
+    Promise.all(
+      page.frames().map((frame) =>
+        frame
+          .evaluate(() => {
+            const mark = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get("earmark-missed");
+            return mark ? [...mark][0]!.toString().replace(/\s+/g, " ").trim() : "";
+          })
+          .catch(() => ""),
+      ),
+    ).then((all) => all.join(" ").trim()); // The last minute can begin in the chapter before.
+  // Older Firefox cannot mark text without changing the page.
+  if (browserName !== "firefox") await expect.poll(marked).toMatch(/^Chapter 3|^3|^The Long|^\S/);
+  if (browserName !== "firefox") expect((await marked()).length).toBeGreaterThan(300);
+  await bar.getByRole("button", { name: "Keep listening" }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(seconds).toBeGreaterThanOrEqual(left - 1);
+  expect(await seconds()).toBeLessThan(left + 12);
 });
 
 test("a book and audiobook nobody has lined up still switch, and say the place is a guess", async ({ page }) => {

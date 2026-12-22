@@ -6,7 +6,7 @@ import { navigate } from "../router";
 import { getApi } from "../session";
 import { getSync } from "../sync";
 import { showToast } from "../ui/toasts";
-import { alignmentFor, firstOnPage, heardOnPage, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
+import { alignmentFor, firstOnPage, heardBetween, heardOnPage, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
 import { anchorsOf, roughAudio, roughBook, type Anchor } from "./estimate";
 
 // One book in two forms: which editions belong together, and how to get from
@@ -125,6 +125,26 @@ export function switchToReading(pair: Pair, ms: number) {
   pause();
   openBookAt(pair.bookId, place);
   sayAbout(pair);
+  navigate({ name: "read", editionId: pair.bookId }, { replace: true });
+}
+
+/** From the player to the page where the last few minutes began, with what was said since marked. */
+export function showMissed(pair: Pair, ms: number, minutes: number) {
+  const startMs = Math.max(0, ms - minutes * 60_000);
+  const first = pair.exact && heardBetween(pair.exact.map, startMs, ms)[0];
+  if (!first) {
+    showToast({ title: "No text for this part", detail: "What was just said is not in the book." });
+    return;
+  }
+  pause();
+  const place = bookPlace(pair, startMs);
+  openBookAt(pair.bookId, {
+    href: first.href,
+    offset: first.from,
+    progression: place?.href === first.href ? place.progression : 0,
+    percent: place?.percent,
+    missed: { startMs, endMs: ms },
+  });
   navigate({ name: "read", editionId: pair.bookId }, { replace: true });
 }
 

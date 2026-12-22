@@ -24,8 +24,26 @@ struct ReaderScreen: View {
     @State private var showSearch = false
     /// The page under the finger while the slider is moved.
     @State private var slidingTo: Double?
+    /// How this book and its audiobook line up, once known.
+    @State private var pair: ReadListenPair?
+    /// Set when the reader came with "What did I miss?".
+    @State private var missed: AppModel.Missed?
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
+        GeometryReader { screen in
+            page(safeTop: screen.safeAreaInsets.top)
+        }
+    }
+
+    /// How far the page moves down to bring its first line out from under the buttons.
+    private func drop(_ reader: ReaderModel, safeTop: CGFloat) -> CGFloat {
+        guard reader.showControls, !reader.isPDF else { return 0 }
+        return max(0, safeTop + 44 + 12 - ReaderModel.textTop(compact: verticalSizeClass == .compact))
+    }
+
+    private func page(safeTop: CGFloat) -> some View {
         ZStack {
             if let reader {
                 SwiftUI.Color(reader.pageBackground).ignoresSafeArea()
@@ -43,6 +61,10 @@ struct ReaderScreen: View {
                 case .ready:
                     if let host = reader.host {
                         NavigatorHost(controller: host)
+                            // Moved before it is let out of the safe area: the other way round,
+                            // a page that has moved no longer reaches the top, and drops by that too.
+                            .offset(y: drop(reader, safeTop: safeTop))
+                            .animation(.easeInOut(duration: 0.2), value: reader.showControls)
                             .ignoresSafeArea()
                             .overlay(alignment: .topTrailing) {
                                 if reader.bookmarkHere != nil {
@@ -59,8 +81,20 @@ struct ReaderScreen: View {
             VStack(spacing: 10) {
                 NoticeBar()
                 if let reader { UndoRemovedBar(reader: reader) }
+                if let missed, let reader {
+                    MissedBar(missed: missed) {
+                        reader.saveNow()
+                        model.focus(window)
+                        model.keepListening(missed, from: reading)
+                    } dismiss: {
+                        self.missed = nil
+                        reader.missed = []
+                    }
+                } else if let pair, pair.isExact, let reader, reader.state == .ready {
+                    VoiceBar(reader: reader, pair: pair)
+                }
             }
-            .padding(.bottom, reader?.showControls == true ? 170 : 70)
+            .padding(.bottom, reader?.showControls == true ? 205 : 70)
             .animation(.easeInOut(duration: 0.2), value: model.notice)
         }
         .statusBarHidden(reader?.showControls == false)
@@ -78,13 +112,20 @@ struct ReaderScreen: View {
             })
             created.systemIsDark = colorScheme == .dark
             reader = created
+            if let asked = model.startMissed.removeValue(forKey: editionID) {
+                missed = asked
+                created.missed = asked.passages
+            }
             await created.open(savedProgress: model.progress(reading.edition), at: model.takeStartPlace(editionID: editionID))
             if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
+        .task { pair = await model.pair(for: reading.edition) }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { reader?.putDown() } }
         .onAppear { window.readerIsUp = true }
         .onDisappear {
             reader?.saveNow()
+            reader?.close()
             model.flush() // closes the reading session and sends it
         }
         .sheet(isPresented: $showContents) {
@@ -151,12 +192,29 @@ struct ReaderScreen: View {
         model.switchToListening(from: reading, href: place?.href, progression: place?.progression ?? 0, until: until, percent: percent)
     }
 
+    /// The audiobook over the open book, from this page; the pages turn with the voice.
+    private func readAlong(_ reader: ReaderModel) {
+        if model.isReadingAlong { return model.player.pause() }
+        guard let place = reader.place else { return }
+        missed = nil
+        reader.missed = []
+        model.focus(window)
+        model.readAlong(from: reading, href: place.href, progression: place.progression, until: reader.placeUntil)
+        reader.userTouchedControls = true
+        reader.showControls = false
+    }
+
     /// Where in the book this is, a slider over its pages, and the way to the audiobook.
     private func bottomPanel(_ reader: ReaderModel) -> some View {
         let count = Double(reader.pageCount ?? 100)
         let here = slidingTo ?? (reader.pageCount == nil ? reader.percent * 100 : Double(reader.page ?? 1))
         return VStack(spacing: 8) {
-            Text(reader.chapterNow ?? reading.work.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            VStack(spacing: 2) {
+                Text(reader.chapterNow ?? reading.work.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let left = reader.timeLeftInChapter {
+                    Text(left).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
             Slider(value: Binding(get: { min(max(here, 1), max(count, 2)) }, set: { slidingTo = $0 }), in: 1...max(count, 2)) { editing in
                 reader.userTouchedControls = true
                 guard !editing, let target = slidingTo else { return }
@@ -170,6 +228,8 @@ struct ReaderScreen: View {
                 Spacer()
                 if let slidingTo {
                     Text("\(Int((slidingTo / count * 100).rounded()))%")
+                } else if let left = reader.timeLeftInBook {
+                    Text(left)
                 } else if let left = reader.pagesLeftInChapter {
                     Text(left == 0 ? "Last page of chapter" : left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter")
                 } else {
@@ -178,12 +238,25 @@ struct ReaderScreen: View {
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             if model.counterpart(of: reading.edition) != nil {
-                ModeSwitch(mode: .read, isBusy: model.isSwitching) { listen(reader) }
+                HStack(spacing: 10) {
+                    ModeSwitch(mode: .read, isBusy: model.isSwitching) { listen(reader) }
+                    if pair?.isExact == true {
+                        Button { readAlong(reader) } label: {
+                            Image(systemName: model.isReadingAlong ? "speaker.wave.2.fill" : "speaker.wave.2").frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .disabled(model.isSwitching)
+                        .accessibilityLabel(model.isReadingAlong ? "Stop reading aloud" : "Read aloud from this page")
+                    }
+                }
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .frame(maxWidth: 560)
+        // A page of text shows through plain glass and tangles with the small print here.
+        .background(Color(.systemBackground).opacity(0.85), in: .rect(cornerRadius: 28, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
@@ -248,6 +321,7 @@ struct ReaderScreen: View {
                 Button("Bookmark page") { reader.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
                 Button("Contents") { showContents = true }.keyboardShortcut("t", modifiers: .command)
                 Button("Listen from here") { listen(reader) }.keyboardShortcut("l", modifiers: .command)
+                Button("Read aloud") { if pair?.isExact == true { readAlong(reader) } }.keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Larger text") { reader.settings.fontSize = min(reader.settings.fontSize + 0.1, ReaderSettings.fontSizeRange.upperBound) }
                     .keyboardShortcut("+", modifiers: .command)
                 Button("Smaller text") { reader.settings.fontSize = max(reader.settings.fontSize - 0.1, ReaderSettings.fontSizeRange.lowerBound) }
@@ -256,6 +330,79 @@ struct ReaderScreen: View {
             .opacity(0)
             .accessibilityHidden(true)
         }
+    }
+}
+
+/// The audiobook playing over the open book: its controls, and the way back to the page it is on.
+private struct VoiceBar: View {
+    @Environment(AppModel.self) private var model
+    let reader: ReaderModel
+    let pair: ReadListenPair
+    /// Up once it has played over this book, until it is put away.
+    @State private var isUp = false
+
+    var body: some View {
+        let player = model.player
+        let mine = player.book?.edition.id == pair.audioID
+        Group {
+            if isUp, mine {
+                HStack(spacing: 14) {
+                    Button { player.skip(seconds: -AudioPlayer.skipBackSeconds) } label: { Image(systemName: "gobackward.15") }
+                        .accessibilityLabel("Back 15 seconds")
+                    Button { player.togglePlay() } label: {
+                        Image(systemName: player.isPlaying || player.isWaiting ? "pause.fill" : "play.fill").frame(width: 24, height: 24)
+                    }
+                    .accessibilityLabel(player.isPlaying ? "Pause the audiobook" : "Play the audiobook")
+                    if player.isPlaying, !reader.following {
+                        Button("Back to the voice") { reader.returnToVoice() }.font(.subheadline.weight(.semibold))
+                    } else {
+                        Text(player.positionMs.clockText).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Button {
+                        player.pause()
+                        isUp = false
+                        reader.follow(nil, at: 0)
+                    } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
+                        .accessibilityLabel("Stop reading aloud")
+                }
+                .font(.title3)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(Color(.systemBackground).opacity(0.7), in: .capsule)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Audiobook")
+            }
+        }
+        .onChange(of: mine && player.isPlaying, initial: true) { _, playing in if playing { isUp = true } }
+        .onChange(of: player.positionMs, initial: true) { _, ms in tell(ms, mine) }
+        .onChange(of: isUp) { _, _ in tell(player.positionMs, mine) }
+    }
+
+    private func tell(_ ms: Int64, _ mine: Bool) {
+        reader.follow(isUp && mine ? pair.map?.sentence(at: ms) : nil, at: ms)
+    }
+}
+
+/// "What did I miss?": says what is marked, and leads back to listening.
+private struct MissedBar: View {
+    let missed: AppModel.Missed
+    let goOn: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(missed.minutes == 1 ? "The last minute is marked" : "The last \(missed.minutes) minutes are marked")
+                .font(.subheadline).lineLimit(2).minimumScaleFactor(0.85)
+            Button("Keep listening", action: goOn).buttonStyle(.glassProminent).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+            Button(action: dismiss) { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Put the marking away")
+        }
+        .padding(.leading, 20).padding(.trailing, 16).padding(.vertical, 8)
+        .background(Color(.systemBackground).opacity(0.7), in: .capsule)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 12)
     }
 }
 

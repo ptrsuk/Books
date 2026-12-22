@@ -473,6 +473,27 @@ async fn same_folder_work(
     Ok(found)
 }
 
+/// Whether somebody said that this edition and one of another work's are
+/// different books.
+async fn told_apart(
+    tx: &mut Transaction<'_, Sqlite>,
+    edition_id: &str,
+    work_id: &str,
+) -> sqlx::Result<bool> {
+    let (apart,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+            SELECT 1 FROM not_a_pair n JOIN edition e
+                ON (n.ebook_edition_id = ?1 AND e.id = n.audio_edition_id)
+                OR (n.audio_edition_id = ?1 AND e.id = n.ebook_edition_id)
+            WHERE e.work_id = ?2)",
+    )
+    .bind(edition_id)
+    .bind(work_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(apart)
+}
+
 async fn find_or_create_work(
     tx: &mut Transaction<'_, Sqlite>,
     p: &Prepared,
@@ -489,6 +510,19 @@ async fn find_or_create_work(
     let existing = match existing {
         Some(found) => Some(found),
         None => same_folder_work(tx, p, edition_id).await?,
+    };
+    let existing = match existing {
+        Some((id, _)) if told_apart(tx, edition_id, &id).await? => {
+            // Somebody said it is not that book: it stays where it is.
+            sqlx::query_as(
+                "SELECT w.id, w.locked FROM work w JOIN edition e ON e.work_id = w.id
+                 WHERE e.id = ?",
+            )
+            .bind(edition_id)
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        other => other,
     };
     let Some((work_id, locked)) = existing else {
         let id = new_id();
@@ -749,6 +783,7 @@ async fn apply(
 /// One work as the pairing pass sees it.
 struct PairWork {
     id: String,
+    editions: Vec<String>,
     /// Corrected or filed by hand: counted, never changed.
     fixed: bool,
     subtitle: String,
@@ -781,14 +816,17 @@ impl PairWork {
 /// - one work has only ebooks and the other only audiobooks;
 /// - no third work by that author shares the main title (the volumes of a
 ///   series often do, and then nobody can tell which the audiobook is);
-/// - neither has been corrected or filed by hand.
+/// - neither has been corrected or filed by hand;
+/// - nobody has said that the two are different books.
 ///
 /// The audiobook moves into the ebook's work. Returns how many were joined.
 pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
-    type Row = (String, bool, String, String, i64, i64, i64);
+    type Row = (String, bool, String, String, i64, i64, i64, String);
+    let refused = crate::pairs::refused(&state.db).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT w.id, w.locked, w.title, w.authors,
-                SUM(e.kind IN ('epub', 'pdf')), SUM(e.kind = 'audio'), SUM(e.work_locked)
+                SUM(e.kind IN ('epub', 'pdf')), SUM(e.kind = 'audio'), SUM(e.work_locked),
+                json_group_array(e.id)
          FROM work w JOIN edition e ON e.work_id = w.id
          WHERE e.missing_since IS NULL
          GROUP BY w.id",
@@ -796,7 +834,7 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
     .fetch_all(&state.db)
     .await?;
     let mut by_title: HashMap<String, Vec<PairWork>> = HashMap::new();
-    for (id, locked, title, authors, ebooks, audio, filed) in rows {
+    for (id, locked, title, authors, ebooks, audio, filed, editions) in rows {
         let (main, subtitle) = naming::title_parts(&title);
         // Very short titles ("It", "Us") collide too easily.
         if main.chars().count() < 3 {
@@ -804,6 +842,7 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
         }
         by_title.entry(main).or_default().push(PairWork {
             id,
+            editions: serde_json::from_str(&editions).unwrap_or_default(),
             fixed: locked || filed > 0,
             subtitle,
             authors: serde_json::from_str(&authors).unwrap_or_default(),
@@ -829,6 +868,12 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
                 && !audio.fixed
                 && !ebook.fixed
                 && ebook.subtitles_agree(audio)
+                && !ebook.editions.iter().any(|e| {
+                    audio
+                        .editions
+                        .iter()
+                        .any(|a| refused.contains(&(e.clone(), a.clone())))
+                })
             {
                 pairs.push((ebook.id.clone(), audio.id.clone()));
             }

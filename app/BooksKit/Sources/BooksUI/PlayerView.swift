@@ -88,6 +88,30 @@ struct PlayerView: View {
                         Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                     }
 
+                    if model.isLinedUp(book.edition) {
+                        HStack(spacing: 10) {
+                            Button {
+                                model.focus(window)
+                                model.switchToReading(playingOn: true)
+                            } label: { Label("Read along", systemImage: "text.book.closed") }
+                                .accessibilityHint("Opens the book and turns its pages with the voice")
+                            Menu {
+                                Section("Show what was said in the last") {
+                                    ForEach([1, 2, 5, 10, 20], id: \.self) { minutes in
+                                        Button(minutes == 1 ? "Minute" : "\(minutes) minutes") {
+                                            model.focus(window)
+                                            model.showMissed(minutes: minutes)
+                                        }
+                                    }
+                                }
+                            } label: { Label("What did I miss?", systemImage: "text.line.first.and.arrowtriangle.forward") }
+                        }
+                        .buttonStyle(.glass)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .disabled(model.isSwitching)
+                    }
+
                     HStack {
                         speedMenu(player)
                         Spacer()

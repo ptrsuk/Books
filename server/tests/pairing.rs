@@ -351,9 +351,9 @@ async fn a_scan_does_not_join_what_somebody_said_is_two_books() {
     let server = TestServer::new().await;
     let token = server.setup_admin().await;
     let root = server.library();
-    write_epub(&root.join("e/dune.epub"), "Dune", "Frank Herbert");
+    write_epub(&root.join("e/dune.epub"), "Dune Messiah", "Frank Herbert");
     server.scan().await;
-    write_audiobook(&root.join("a/Dune"), "Dune (dramatised)", "");
+    write_audiobook(&root.join("a/Dune"), "Dune Messiah", "Its Narrator");
     server.scan().await;
     let list = suggested(&server, &token).await;
     assert_eq!(list.len(), 1, "{list:?}");
@@ -365,7 +365,7 @@ async fn a_scan_does_not_join_what_somebody_said_is_two_books() {
     // The file is corrected so that a scan would now be sure.
     fs::write(
         root.join("a/Dune/metadata.json"),
-        json!({ "title": "Dune", "authors": ["Frank Herbert"] }).to_string(),
+        json!({ "title": "Dune Messiah", "authors": ["Frank Herbert"] }).to_string(),
     )
     .unwrap();
     assert_eq!(scanner::scan(&server.state, true).await.unwrap().paired, 0);

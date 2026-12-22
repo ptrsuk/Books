@@ -279,12 +279,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     /// Shows the page with one character of a chapter's text on it.
-    func land(href: String, offset: Int) {
+    /// - Parameter opening: the book was only just opened, at about this place.
+    ///   It is on its way there, so it is not sent to the chapter again: that
+    ///   would be by a guess, and before the pages are counted a bad one.
+    func land(href: String, offset: Int, opening: Bool = false) {
         jumpTask?.cancel()
-        restoreTarget = nil
+        if !opening { restoreTarget = nil }
         jumpTask = Task { [weak self] in
             guard let self, let epub = self.epub else { return }
-            if self.location.map({ ChapterFile.same($0.href.string, href) }) != true {
+            if !opening, self.location.map({ ChapterFile.same($0.href.string, href) }) != true {
                 guard let link = self.publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return }
                 let chars = self.pages?.chapter(href)?.chars ?? 0
                 let near = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
@@ -296,14 +299,25 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 }
             }
             // The chapter may still be loading; the script answers once it is there.
-            for _ in 0..<40 {
+            var landed = false
+            for _ in 0..<40 where !landed {
                 if Task.isCancelled { return }
-                if self.location.map({ ChapterFile.same($0.href.string, href) }) == true,
-                   case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.goTo(\(offset)) : false"),
-                   answer as? Bool == true { return }
-                try? await Task.sleep(for: .milliseconds(150))
+                if self.location.map({ ChapterFile.same($0.href.string, href) }) == true { landed = await self.showText(at: offset) }
+                if !landed { try? await Task.sleep(for: .milliseconds(150)) }
+            }
+            // A chapter still settling can fall back to its start after that.
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(350))
+                if Task.isCancelled { return }
+                guard let now = self.location, ChapterFile.same(now.href.string, href) else { return }
+                if (now.locations.progression ?? 1) < 0.001 { _ = await self.showText(at: offset) }
             }
         }
+    }
+
+    private func showText(at offset: Int) async -> Bool {
+        guard let epub, case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.goTo(\(offset)) : false") else { return false }
+        return answer as? Bool == true
     }
 
     var firstWords: String? { shownHref == currentHref ? shown?.words : nil }
@@ -718,10 +732,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         // To the very words, where they are known: from the audiobook, or
         // left by another device or at another size of text.
         if let place {
-            if let href = place.href, let offset = place.offset, !isPDF { land(href: href, offset: offset) }
+            if let href = place.href, let offset = place.offset, !isPDF { land(href: href, offset: offset, opening: true) }
         } else if let saved = savedProgress, !saved.finished, isReflowable,
                   let href = saved.locator["href"]?.stringValue, let offset = saved.locator["locations"]?["textOffset"]?.intValue {
-            land(href: href, offset: offset)
+            land(href: href, offset: offset, opening: true)
         }
         if isPDF { readPDFHeadings() } else { readText() }
     }

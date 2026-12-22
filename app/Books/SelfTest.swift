@@ -152,12 +152,18 @@ enum SelfTest {
                 await pause(2)
                 let savedRow = model.snapshot.progress[edition.id]
                 note("closed at \(before); saved \(savedRow?.percent ?? -1) \(savedRow?.locator.text ?? "")")
-                model.openBook(work, edition)
-                _ = await wait("reader to reopen", seconds: 15) { ReaderDebug.isOpen }
-                await pause(3)
+                // More than once: how long the chapter takes to settle differs, and it once mattered.
+                var reopened: [Double] = []
+                for again in 0..<5 {
+                    if again > 0 { model.reading = nil; await pause(1.5) }
+                    model.openBook(work, edition)
+                    _ = await wait("reader to reopen", seconds: 15) { ReaderDebug.isOpen }
+                    await pause(3)
+                    reopened.append(ReaderDebug.percent)
+                }
                 note("the place on the server's side of things after reopening: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
-                note("reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - before) < 0.02 ? "SAME PLACE" : "MOVED"))")
-                check("a book reopens where it was closed", abs(ReaderDebug.percent - before) < 0.02)
+                note("reopened at \(reopened)")
+                check("a book reopens where it was closed, every time", reopened.allSatisfy { abs($0 - before) < 0.02 })
                 check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
                 ReaderDebug.setControls(true)
                 await pause(1)

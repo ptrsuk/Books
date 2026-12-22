@@ -95,36 +95,28 @@ python3 tools/align/align.py --epub book.epub --transcript 01.json 02.json \
     --durations-ms 3541000,3620000 --out map.json
 ```
 
-It refuses to store a map when almost nothing of the narration was found in
-the book, which is what the wrong book looks like. Run by hand it takes
-EPUBs only; the aligner also takes PDFs.
+An audiobook that tells the book too differently is stored as that, and the
+apps say so (see below). Run by hand the tool takes EPUBs only; the aligner
+also takes PDFs.
 
-## PDFs, and dramatised or shortened audiobooks
+## PDFs, and audiobooks that differ from the book
 
 **PDFs** are read page by page (`tools/align/pdf.py`, with PDFium). A PDF is
 lined up when its title has no EPUB; where there is one, that is used, as its
 text is cleaner. A scanned PDF is only pictures of pages: there is no text to
 match, and the job says so.
 
-**A dramatised, abridged or retold audiobook** says part of the book word for
-word and the rest differently. Two unrelated books share no phrases that the
-matching keeps, so whatever is found is real. A map is kept from 4% of the
-narration on (and at least 20 sentences), and marked `loose` while under
-half. The apps are exact where the two agree, go to a likely place in between, and
-say when they did. Likely places come from `tools/align/hints.py`: a rewritten
-scene still shares its telling words (names, things) with the book, and the
-best way through both that pairs the most of them says about where it is.
+**An audiobook that differs from the book** is not kept in step with it. When
+less than half of what is said is found in the book, it is a different version
+(a rewritten full-cast one, say), another book, or in another language. The
+apps then say so: Read and Listen open the other form where it was left, and
+nothing is guessed. A shortened reading in the book's own words does line up,
+as nearly all that is said is in the book.
 
-Tried on two radio dramas of 1938, a much freer telling than most audiobooks
-(old, noisy sound, music under the voices, scenes rewritten), against the
-novels: *Dracula* (54 minutes) got 273 points and *Treasure Island* (68
-minutes) 499. Four fifths of the running time lies within a minute after a
-matched line, and the longest stretch without one is six minutes. The matched
-passages were read through and were the right ones. Matched against each
-other's novel, the two gave nothing. To see how good the guesses are, each
-matched passage was hidden in turn and guessed: half the guesses were within
-91 words of it in *Dracula* and 34 in *Treasure Island* (217 and 79 by
-spreading the text evenly), a third of a page or less.
+Two radio dramas of 1938 were tried against their novels: 25% of the words of
+*Dracula* and 28% of *Treasure Island* were found, so both count as different
+versions. A plain reading of *Moby-Dick* is far above the line. Matched
+against each other's novel, the dramas gave nothing.
 
 ## How the matching works
 
@@ -207,11 +199,9 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
   `[start, x, y, width, height]` for each line, with the offset in the page's
   text where the line starts and its box as fractions of the page as shown,
   from the top left. That is how a sentence is marked on the page.
-- `hints`, at the top level of a loose map, are likely places between the
-  points, in the same form. They keep the order of the points. Use them for a
-  guess, not to mark a sentence.
-- `loose: true` at the top level means the audiobook is another telling of
-  the book: the text up to the next point is then not all said before it.
+- `loose: true` at the top level means less than half of the narration was
+  found in the book. The server then lists the pair under `differs_from`
+  instead of `aligned_with`, and the two are not kept in step.
 - Each point is `[resource index, character offset, audio milliseconds]`:
   the sentence that starts at that offset in that chapter is spoken at that
   time, counted from the start of the whole audiobook (as `position_ms` in

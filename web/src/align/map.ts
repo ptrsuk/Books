@@ -15,10 +15,6 @@ export interface AlignmentMap {
   }[];
   /** [chapter index, character offset, audio milliseconds], rising in both. */
   points: [resource: number, offset: number, ms: number][];
-  /** The audiobook is another telling of the book (dramatised, shortened): long stretches of it are not in the text. */
-  loose?: boolean;
-  /** Likely places between the points of a loose map, in the same form: for a close guess, not for marking a sentence. */
-  hints?: [resource: number, offset: number, ms: number][];
 }
 
 /** True if this looks like a map this app can use. */
@@ -127,10 +123,6 @@ export interface Sentence {
   endMs: number;
 }
 
-/** About a long sentence, said and written. */
-const SENTENCE_MS = 15_000;
-const SENTENCE_CHARS = 220;
-
 /** The sentence being spoken, or null where the audio has no text nearby. */
 export function sentenceAt(map: AlignmentMap, ms: number): Sentence | null {
   const index = lastWhere(map.points, ([, , at]) => at <= ms);
@@ -139,12 +131,6 @@ export function sentenceAt(map: AlignmentMap, ms: number): Sentence | null {
   if (!resource || ms - point[2] > NEAR_MS) return null;
   const next = map.points[index + 1];
   const sameChapter = next?.[0] === point[0];
-  if (map.loose && (!next || next[2] - point[2] > SENTENCE_MS)) {
-    // What comes next in the text is not what is said next: one sentence, and then nothing until the two meet again.
-    if (ms - point[2] > SENTENCE_MS) return null;
-    const end = Math.min(resource.chars, point[1] + SENTENCE_CHARS, sameChapter ? next![1] : Infinity);
-    return { href: resource.href, from: point[1], to: end, startMs: point[2], endMs: point[2] + SENTENCE_MS };
-  }
   return {
     href: resource.href,
     from: point[1],
@@ -183,14 +169,6 @@ export function heardBetween(map: AlignmentMap, startMs: number, endMs: number):
 /** A PDF's map: its resources are pages. */
 export const isPaged = (map: AlignmentMap): boolean => map.resources[0]?.href.startsWith("page=") ?? false;
 
-/**
- * Whether a place with nothing matched near it still gets an answer. In a
- * novel's EPUB, a chapter with no match was left out of the audiobook, and
- * saying so is right. A page of a PDF, or a stretch of a dramatised version,
- * lies between two places that did match.
- */
-export const isForgiving = (map: AlignmentMap): boolean => map.loose === true || isPaged(map);
-
 const starts = new WeakMap<AlignmentMap, number[]>();
 /** How many characters of the book come before each resource. */
 function startsOf(map: AlignmentMap): number[] {
@@ -199,18 +177,6 @@ function startsOf(map: AlignmentMap): number[] {
     let total = 0;
     known = map.resources.map((each) => (total += each.chars) - each.chars);
     starts.set(map, known);
-  }
-  return known;
-}
-
-const guides = new WeakMap<AlignmentMap, AlignmentMap["points"]>();
-/** The points, and the hints that agree with them, in order. */
-function guidesOf(map: AlignmentMap): AlignmentMap["points"] {
-  if (!map.hints?.length) return map.points;
-  let known = guides.get(map);
-  if (!known) {
-    known = [...map.points, ...map.hints].sort((a, b) => a[2] - b[2] || a[0] - b[0] || a[1] - b[1]);
-    guides.set(map, known);
   }
   return known;
 }
@@ -224,10 +190,9 @@ export function nearAudio(map: AlignmentMap, href: string, progression: number):
   const begin = startsOf(map);
   const at = begin[resource]! + Math.min(1, Math.max(0, progression)) * map.resources[resource]!.chars;
   const placeOf = (point: AlignmentMap["points"][number]) => begin[point[0]]! + point[1];
-  const points = guidesOf(map);
-  const index = lastWhere(points, (point) => placeOf(point) <= at);
-  const before = points[index];
-  const after = points[index + 1];
+  const index = lastWhere(map.points, (point) => placeOf(point) <= at);
+  const before = map.points[index];
+  const after = map.points[index + 1];
   if (!before) return after![2];
   if (!after) return before[2];
   return Math.round(before[2] + between(at, placeOf(before), placeOf(after)) * (after[2] - before[2]));
@@ -237,10 +202,9 @@ export function nearAudio(map: AlignmentMap, href: string, progression: number):
 export function nearBook(map: AlignmentMap, ms: number): BookPlace | null {
   if (map.points.length === 0) return null;
   const begin = startsOf(map);
-  const points = guidesOf(map);
-  const index = lastWhere(points, ([, , at]) => at <= ms);
-  const before = points[index] ?? points[0]!;
-  const after = points[index + 1] ?? before;
+  const index = lastWhere(map.points, ([, , at]) => at <= ms);
+  const before = map.points[index] ?? map.points[0]!;
+  const after = map.points[index + 1] ?? before;
   const from = begin[before[0]]! + before[1];
   const to = begin[after[0]]! + after[1];
   const at = from + between(ms, before[2], after[2]) * (to - from);

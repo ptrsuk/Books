@@ -350,30 +350,9 @@ def _drop_strays(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
 # --------------------------------------------------------------------- map
 
 
-# From this much of the narration found in the book, it is a plain reading.
+# With less of the narration than this found in the book, it is another version
+# of it (a rewritten full-cast one, say), or another book.
 CLOSE = 0.5
-# Below it, this much still makes a useful map. Two different books share
-# nothing that `match` keeps, so what is found is real however little it is.
-LOOSE, LOOSE_POINTS = 0.04, 20
-
-
-def usable(map_: dict) -> bool:
-    """Whether enough was found to switch between the two."""
-    stats = map_["stats"]
-    return stats["audio_coverage"] >= CLOSE or (
-        stats["audio_coverage"] >= LOOSE and stats["points"] >= LOOSE_POINTS
-    )
-
-
-def _likely(words: list[BookWord], heard: list[HeardWord], pairs) -> list[list[int]]:
-    """Places between the matches of another telling that are near enough for
-    a guess; none without numpy, which only the aligner has for sure."""
-    try:
-        import hints
-    except ImportError:
-        return []
-    found = hints.hints([w.norm for w in words], [w.norm for w in heard], pairs)
-    return [[words[b].resource, words[b].char, heard[a].ms] for b, a in found]
 
 
 def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
@@ -400,18 +379,15 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
 
     sentences = len({(w.resource, w.sentence_start) for w in words})
     coverage = len(pairs) / max(1, len(heard))
-    likely = _likely(words, heard, pairs) if coverage < CLOSE else []
     return {
         "version": 1,
-        # Another telling of the book (dramatised, abridged): right where it
-        # matches, with long stretches in between that do not.
+        # Too far from the book: the apps say so and do not keep the two in step.
         **({"loose": True} if coverage < CLOSE else {}),
         "resources": [
             {"href": r.href, "chars": len(r.text), **({"lines": r.lines} if r.lines else {})}
             for r in resources
         ],
         "points": points,
-        **({"hints": likely} if likely else {}),
         "stats": {
             "book_words": len(words),
             "heard_words": len(heard),

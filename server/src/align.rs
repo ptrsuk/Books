@@ -661,7 +661,8 @@ async fn position(
     Query(q): Query<PositionQuery>,
 ) -> ApiResult<Json<Place>> {
     let (format, map): (String, Vec<u8>) = sqlx::query_as(
-        "SELECT format, map FROM alignment WHERE ebook_edition_id = ? AND audio_edition_id = ?",
+        "SELECT format, map FROM alignment
+         WHERE ebook_edition_id = ? AND audio_edition_id = ? AND NOT differs",
     )
     .bind(&ebook)
     .bind(&audio)

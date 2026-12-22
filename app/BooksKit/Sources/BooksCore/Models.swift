@@ -140,6 +140,8 @@ public struct Edition: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// Editions this one is lined up with for switching between reading and
     /// listening. Nil from a server too old to say.
     public var alignedWith: [String]?
+    /// Those that tell the book too differently to be kept in step with this one.
+    public var differsFrom: [String]?
 
     /// False when the server could not read the file at all. A "damaged"
     /// file (say, one bad track among good ones) can still be tried.
@@ -148,6 +150,7 @@ public struct Edition: Codable, Identifiable, Equatable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, mime, size, narrators, publisher, published, tracks, chapters, problem, pages
         case alignedWith = "aligned_with"
+        case differsFrom = "differs_from"
         case workID = "work_id"
         case kindRaw = "kind"
         case fileHash = "file_hash"

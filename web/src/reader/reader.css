@@ -877,6 +877,18 @@
     display: none;
   }
 }
+@media (max-width: 420px) {
+  /* A PDF's bar also holds the page number: the switch shows its pictures, not its words. */
+  .reader-bar:has(.page-jump) .mode-switch button {
+    padding: 0 9px;
+  }
+  .reader-bar:has(.page-jump) .mode-switch button svg {
+    display: block;
+  }
+  .reader-bar:has(.page-jump) .mode-switch button span {
+    display: none;
+  }
+}
 @media (max-width: 359px) {
   .reader-bar .mode-switch button {
     padding: 0 8px;

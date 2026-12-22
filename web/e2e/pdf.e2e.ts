@@ -228,7 +228,18 @@ test.describe("with an audiobook", () => {
     await jump.press("Enter");
     await showBars(page);
     // Everything in the bar is inside it, also on a phone.
-    expect(await page.locator(".reader-bar.top").evaluate((bar) => bar.scrollWidth - bar.clientWidth)).toBeLessThanOrEqual(0);
+    const tooWide = () => page.locator(".reader-bar.top").evaluate((bar) => bar.scrollWidth - bar.clientWidth);
+    expect(await tooWide()).toBeLessThanOrEqual(0);
+    const screen = page.viewportSize()!;
+    if (screen.width < 500) {
+      for (const width of [393, 360]) {
+        await page.setViewportSize({ ...screen, width });
+        await expect.poll(tooWide, `${width} wide`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: test.info().outputPath(`bar-${width}.png`), clip: { x: 0, y: 0, width, height: 90 } });
+      }
+      await page.setViewportSize(screen);
+      await showBars(page);
+    }
     await page.getByRole("button", { name: "Read aloud from this page" }).click();
     await expect(page.locator('.pdf-page[data-page="3"] .pdf-wash[data-kind="voice"]')).toBeInViewport({ timeout: 15_000 });
     // The voice goes on to the next page, and the book with it.

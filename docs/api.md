@@ -202,7 +202,7 @@ answers stays the same. If it changes between pages, start again.
       "file_hash": "6ac6...", "duration_ms": 39600000, "pages": null,
       "narrators": ["Andy Serkis"],
       "publisher": null, "published": "2020", "identifier": null,
-      "has_cover": true, "problem": null, "aligned_with": ["0193..."],
+      "has_cover": true, "problem": null, "aligned_with": ["0193..."], "differs_from": [],
       "added_at": 1765763000000, "updated_at": 1765763000000
     }]
   }]
@@ -224,6 +224,10 @@ answers stays the same. If it changes between pages, start again.
   such an edition as unavailable instead of offering to open or download
   it. Treat any other value as unusable too. The mark goes away when a scan
   finds the file replaced.
+- `differs_from`: the ids of those that were compared and tell the book too
+  differently to be kept in step with this one (a rewritten full-cast version,
+  say). Say so, and let each keep its own place. A stored map with
+  `"loose": true` puts a pair here instead of in `aligned_with`.
 - `aligned_with`: the ids of the editions of the other form (the audiobook
   for an ebook, and the reverse) that this one has a read-and-listen map
   with; empty when there is none. Storing or removing a map raises

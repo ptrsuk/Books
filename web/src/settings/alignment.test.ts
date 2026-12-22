@@ -45,6 +45,14 @@ describe("where a pair stands", () => {
     expect(stateOf(pair(), [job("queued", { ebook_edition_id: "other" })], NOW).kind).toBe("none");
   });
 
+  it("says so when the audiobook is a different version of the book", () => {
+    const told = pair();
+    told.ebook.differs_from = ["a"];
+    expect(stateOf(told, [job("done")], NOW)).toEqual({ kind: "differs" });
+    expect(describeState({ kind: "differs" })).toContain("different version");
+    expect(stateOf(told, [job("running", { started_at: NOW - 1000 })], NOW).kind).toBe("running");
+  });
+
   it("notices a job nobody takes, and a worker gone quiet", () => {
     expect(stateOf(pair(), [job("queued")], NOW)).toMatchObject({ kind: "waiting", unclaimed: false });
     expect(stateOf(pair(), [job("queued", { created_at: NOW - UNCLAIMED_MS - 1 })], NOW)).toMatchObject({ kind: "waiting", unclaimed: true });

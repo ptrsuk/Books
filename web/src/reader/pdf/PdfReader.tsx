@@ -733,7 +733,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
             </p>
           </div>
-          {pair && (
+          {pair && !pair.differs && (
             <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
               <SpeakerIcon />
             </button>

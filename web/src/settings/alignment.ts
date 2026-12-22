@@ -27,6 +27,7 @@ export const SILENT_MS = 15 * 60_000;
 
 export type PairState =
   | { kind: "ready" }
+  | { kind: "differs" }
   | { kind: "none" }
   | { kind: "waiting"; job: AlignmentJob; unclaimed: boolean }
   | { kind: "running"; job: AlignmentJob; silent: boolean }
@@ -41,6 +42,7 @@ export function stateOf(pair: Pair, jobs: AlignmentJob[], now: number): PairStat
   if (job?.status === "running") return { kind: "running", job, silent: now - (job.heartbeat_at ?? job.started_at ?? job.created_at) > SILENT_MS };
   // A map is what counts: it may have been made by hand, or before the jobs were cleared.
   if (pair.ebook.aligned_with?.includes(pair.audio.id)) return { kind: "ready" };
+  if (pair.ebook.differs_from?.includes(pair.audio.id)) return { kind: "differs" };
   if (job?.status === "failed") return { kind: "failed", job };
   return { kind: "none" };
 }
@@ -52,6 +54,8 @@ export function describeState(state: PairState, aligner?: Aligner): string {
   switch (state.kind) {
     case "ready":
       return "Ready: you can switch between reading and listening at the same sentence.";
+    case "differs":
+      return "A different version: this audiobook tells the book too differently to follow it (a full-cast or rewritten one, or another language, say). Reading and listening each keep their own place.";
     case "none":
       return "Not lined up yet.";
     case "waiting":

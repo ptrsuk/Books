@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap, boxesOf, isForgiving, nearAudio, nearBook } from "./map";
+import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap, boxesOf, isPaged, nearAudio, nearBook } from "./map";
 
 const map: AlignmentMap = {
   version: 1,
@@ -96,11 +96,10 @@ describe("heardOnPage", () => {
   });
 });
 
-describe("a PDF, and an audiobook that tells the book differently", () => {
+describe("a PDF", () => {
   // Three pages of 1000 characters; page 2 has nothing that was matched.
   const map: AlignmentMap = {
     version: 1,
-    loose: true,
     resources: [1, 2, 3].map((page) => ({
       href: `page=${page}`,
       chars: 1000,
@@ -128,27 +127,13 @@ describe("a PDF, and an audiobook that tells the book differently", () => {
     expect(nearBook(map, 0)).toEqual({ href: "page=1", progression: 0.1 });
   });
 
-  it("goes by a hint where there is one, but marks nothing by it", () => {
-    const hinted: AlignmentMap = { ...map, hints: [[1, 500, 40_000]] };
-    expect(nearAudio(hinted, "page=2", 0.5)).toBe(40_000);
-    expect(nearBook(hinted, 40_000)).toEqual({ href: "page=2", progression: 0.5 });
-    expect(sentenceAt(hinted, 40_000)).toBeNull();
-    expect(toAudio(hinted, "page=2", 0.5)).toBeNull();
-  });
-
-  it("marks a sentence where the two agree, and nothing while they do not", () => {
-    expect(sentenceAt(map, 12_000)).toMatchObject({ href: "page=1", from: 100, to: 200 });
-    expect(sentenceAt(map, 16_000)).toMatchObject({ from: 200, to: 420 });
-    expect(sentenceAt(map, 40_000)).toBeNull();
-  });
-
   it("knows where on the page a passage is", () => {
     const boxes = boxesOf(map, { href: "page=1", from: 250, to: 750 });
     expect(boxes.map((box) => box.map((n) => Number(n.toFixed(3))))).toEqual([
       [0.5, 0.1, 0.4, 0.02],
       [0.1, 0.13, 0.2, 0.02],
     ]);
-    expect(isForgiving(map)).toBe(true);
-    expect(isForgiving({ version: 1, resources: [{ href: "a.xhtml", chars: 5 }], points: [] })).toBe(false);
+    expect(isPaged(map)).toBe(true);
+    expect(isPaged({ version: 1, resources: [{ href: "a.xhtml", chars: 5 }], points: [] })).toBe(false);
   });
 });

@@ -1121,7 +1121,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             </p>
           )}
         </div>
-        {pair && (
+        {pair && !pair.differs && (
           <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
             <SpeakerIcon />
           </button>

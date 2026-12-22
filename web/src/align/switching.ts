@@ -6,7 +6,7 @@ import { navigate } from "../router";
 import { getApi } from "../session";
 import { getSync } from "../sync";
 import { showToast } from "../ui/toasts";
-import { alignmentFor, firstOnPage, heardBetween, heardOnPage, isForgiving, nearAudio, nearBook, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
+import { alignmentFor, firstOnPage, heardBetween, heardOnPage, isPaged, nearAudio, nearBook, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
 import { anchorsOf, roughAudio, roughBook, type Anchor } from "./estimate";
 
 // One book in two forms: which editions belong together, and how to get from
@@ -19,6 +19,8 @@ export interface Pair {
   exact: Alignment | null;
   anchors: Anchor[];
   durationMs: number;
+  /** The audiobook tells the book too differently to be kept in step: each keeps its own place. */
+  differs?: boolean;
 }
 
 const details = async (id: string): Promise<Edition> => getOffline().get(id)?.edition ?? (await getApi().edition(id));
@@ -35,6 +37,7 @@ export async function pairFor(work: Work, edition: Edition): Promise<Pair | null
       ? edition
       : (work.editions.find((each) => each.kind === "epub") ?? work.editions.find((each) => each.kind === "pdf"));
   if (!audio || !book) return null;
+  if (book.differs_from?.includes(audio.id) || audio.differs_from?.includes(book.id)) return { bookId: book.id, audioId: audio.id, exact: null, anchors: [], durationMs: 0, differs: true };
   const pair: Pair = { bookId: book.id, audioId: audio.id, exact: null, anchors: [], durationMs: audio.duration_ms ?? 0 };
   try {
     const [written, spoken] = await Promise.all([details(book.id), details(audio.id)]);
@@ -75,7 +78,7 @@ export function audioPlace(pair: Pair, place: ReadingPlace): number | null {
   if (pair.exact) {
     const { map } = pair.exact;
     const onPage = place.until === undefined ? null : firstOnPage(map, place.href, place.progression, place.until);
-    return onPage ?? (isForgiving(map) ? nearAudio : toAudio)(map, place.href, place.progression);
+    return onPage ?? (isPaged(map) ? nearAudio : toAudio)(map, place.href, place.progression);
   }
   return roughAudio(pair.anchors, place.href, place.progression, place.percent, pair.durationMs);
 }
@@ -84,7 +87,7 @@ export function audioPlace(pair: Pair, place: ReadingPlace): number | null {
 export function bookPlace(pair: Pair, ms: number): Handover | null {
   if (!pair.exact) return roughBook(pair.anchors, ms, pair.durationMs);
   const place = toBook(pair.exact.map, ms);
-  if (!place) return isForgiving(pair.exact.map) ? nearBook(pair.exact.map, ms) : null;
+  if (!place) return isPaged(pair.exact.map) ? nearBook(pair.exact.map, ms) : null;
   const sentence = sentenceAt(pair.exact.map, ms);
   return sentence?.href === place.href ? { ...place, offset: sentence.from } : place;
 }
@@ -103,8 +106,19 @@ function sayAbout(pair: Pair, found: boolean) {
   );
 }
 
+function sayDiffers(opened: string) {
+  showToast(
+    { title: "A different version", detail: `This audiobook tells the book too differently to follow it, so ${opened} opens where you left it.` },
+    { key: "about-here", seconds: 8 },
+  );
+}
+
 /** From the page to the player, at the same words, playing: where listening was left if that is on this page, else its first sentence. */
 export function switchToListening(pair: Pair, place: ReadingPlace) {
+  if (pair.differs) {
+    sayDiffers("it");
+    return navigate({ name: "listen", editionId: pair.audioId }, { replace: true });
+  }
   const left = getSync().get(pair.audioId);
   const heard = left && !left.finished ? (left.locator as { position_ms?: unknown }).position_ms : null;
   const goOn =
@@ -116,13 +130,18 @@ export function switchToListening(pair: Pair, place: ReadingPlace) {
     return;
   }
   void listenFrom(pair.audioId, ms);
-  sayAbout(pair, !pair.exact || !isForgiving(pair.exact.map) || firstOnPage(pair.exact.map, place.href, place.progression, place.until ?? 1) !== null);
+  sayAbout(pair, !pair.exact || !isPaged(pair.exact.map) || firstOnPage(pair.exact.map, place.href, place.progression, place.until ?? 1) !== null);
   // In place of the book: going back leads to the library from either.
   navigate({ name: "listen", editionId: pair.audioId }, { replace: true });
 }
 
 /** From the player to the page being read out. */
 export function switchToReading(pair: Pair, ms: number) {
+  if (pair.differs) {
+    pause();
+    sayDiffers("the book");
+    return navigate({ name: "read", editionId: pair.bookId }, { replace: true });
+  }
   const place = bookPlace(pair, ms);
   if (!place) {
     showToast({ title: "No text for this part", detail: "This part of the audiobook is not in the book." });
@@ -191,7 +210,7 @@ export async function carryOn(work: Work, edition: Edition): Promise<void> {
   ]);
   const mine = getSync().get(edition.id);
   const other = pair && getSync().get(audio ? pair.bookId : pair.audioId);
-  if (!pair || !other || other.finished || other.percent <= 0 || other.updated_at < (mine?.updated_at ?? 0) + LATER_MS) return open();
+  if (!pair || pair.differs || !other || other.finished || other.percent <= 0 || other.updated_at < (mine?.updated_at ?? 0) + LATER_MS) return open();
   if (audio) {
     const ms = audioPlace(pair, placeOf(other));
     if (ms === null || edition.id !== pair.audioId) return open();

@@ -239,7 +239,7 @@ function Linked({ work }: { work: Work }) {
                 <progress className="align-progress" max={1} value={state.job.progress} aria-label="Lining up" />
               )}
             </span>
-            {(state.kind === "none" || state.kind === "failed") && (
+            {(state.kind === "none" || state.kind === "failed" || state.kind === "differs") && (
               <button
                 className="button small"
                 onClick={() =>
@@ -248,7 +248,7 @@ function Linked({ work }: { work: Work }) {
                     .then(load, failed("That could not be queued"))
                 }
               >
-                {state.kind === "failed" ? "Try again" : "Line up"}
+                {state.kind === "failed" ? "Try again" : state.kind === "differs" ? "Check again" : "Line up"}
               </button>
             )}
           </li>

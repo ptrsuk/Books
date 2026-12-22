@@ -26,18 +26,10 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
     public var resources: [Resource]
     /// [chapter index, character offset, audio milliseconds], rising in both.
     public var points: [[Double]]
-    /// The audiobook is another telling of the book (dramatised, shortened):
-    /// long stretches of it are not in the text.
-    public var loose: Bool?
-    /// Likely places between the points of a loose map, in the same form: for
-    /// a close guess, not for marking a sentence.
-    public var hints: [[Double]]?
 
-    public init(resources: [Resource], points: [[Double]], loose: Bool? = nil, hints: [[Double]]? = nil) {
+    public init(resources: [Resource], points: [[Double]]) {
         self.resources = resources
         self.points = points
-        self.loose = loose
-        self.hints = hints
     }
 
     /// False for a map this app cannot read.
@@ -146,13 +138,6 @@ extension AlignmentMap {
         let resource = resources[Int(found[0])]
         let next = point(index + 1)
         let end = next?[0] == found[0] ? next![1] : resource.chars
-        if loose == true, (next?[2] ?? .infinity) - found[2] > Self.sentenceMs {
-            // What comes next in the text is not what is said next: one
-            // sentence, and then nothing until the two meet again.
-            guard Double(ms) - found[2] <= Self.sentenceMs else { return nil }
-            return SpokenSentence(text: Passage(href: resource.href, from: Int(found[1]), to: Int(min(end, resource.chars, found[1] + Self.sentenceChars))),
-                                  startMs: Int64(found[2]), endMs: Int64(found[2] + Self.sentenceMs))
-        }
         return SpokenSentence(text: Passage(href: resource.href, from: Int(found[1]), to: Int(end)),
                               startMs: Int64(found[2]), endMs: Int64(next?[2] ?? found[2] + 10_000))
     }
@@ -178,20 +163,11 @@ extension AlignmentMap {
     }
 }
 
-// A PDF, and an audiobook that tells the book differently.
+// A PDF.
 extension AlignmentMap {
-    /// About a long sentence, said and written.
-    static let sentenceMs = 15_000.0
-    static let sentenceChars = 220.0
-
-    /// A PDF's map: its resources are pages.
+    /// A PDF's map: its resources are pages. A page with nothing matched on it
+    /// lies between two that did match, so it still gets a place.
     public var isPaged: Bool { resources.first?.href.hasPrefix("page=") == true }
-
-    /// Whether a place with nothing matched near it still gets an answer. In a
-    /// novel's EPUB, a chapter with no match was left out of the audiobook, and
-    /// saying so is right. A page of a PDF, or a stretch of a dramatised
-    /// version, lies between two places that did match.
-    public var isForgiving: Bool { loose == true || isPaged }
 
     /// How many characters of the book come before each resource.
     private var starts: [Double] {
@@ -200,12 +176,6 @@ extension AlignmentMap {
             defer { total += each.chars }
             return total
         }
-    }
-
-    /// The points, and the hints that agree with them, in order.
-    private var guides: [[Double]] {
-        guard let hints = hints?.filter({ $0.count >= 3 && resources.indices.contains(Int($0[0])) }), !hints.isEmpty else { return points }
-        return (points + hints).sorted { ($0[2], $0[0], $0[1]) < ($1[2], $1[0], $1[1]) }
     }
 
     private static func share(_ value: Double, _ from: Double, _ to: Double) -> Double {
@@ -218,12 +188,11 @@ extension AlignmentMap {
         let starts = starts
         let at = starts[resource] + min(1, max(0, progression)) * resources[resource].chars
         func place(_ point: [Double]) -> Double { starts[min(Int(point[0]), starts.count - 1)] + point[1] }
-        let guides = guides
-        let index = Self.last(in: guides) { place($0) <= at }
-        guard index >= 0 else { return Int64(guides[0][2]) }
-        let before = guides[index]
-        guard index + 1 < guides.count else { return Int64(before[2]) }
-        let after = guides[index + 1]
+        let index = Self.last(in: points) { place($0) <= at }
+        guard index >= 0 else { return Int64(points[0][2]) }
+        let before = points[index]
+        guard index + 1 < points.count else { return Int64(before[2]) }
+        let after = points[index + 1]
         return Int64((before[2] + Self.share(at, place(before), place(after)) * (after[2] - before[2])).rounded())
     }
 
@@ -231,10 +200,9 @@ extension AlignmentMap {
     public func nearBook(ms: Int64) -> BookPlace? {
         guard isUsable else { return nil }
         let starts = starts
-        let guides = guides
-        let index = Self.last(in: guides) { $0[2] <= Double(ms) }
-        let before = guides[max(0, index)]
-        let after = index + 1 < guides.count ? guides[index + 1] : before
+        let index = Self.last(in: points) { $0[2] <= Double(ms) }
+        let before = points[max(0, index)]
+        let after = index + 1 < points.count ? points[index + 1] : before
         guard resources.indices.contains(Int(before[0])), resources.indices.contains(Int(after[0])) else { return nil }
         let from = starts[Int(before[0])] + before[1]
         let at = from + Self.share(Double(ms), before[2], after[2]) * (starts[Int(after[0])] + after[1] - from)
@@ -444,13 +412,13 @@ public struct ReadListenPair: Sendable {
         let until = until ?? (map.isPaged ? 1 : nil)
         if let until, let heard, map.heardOnPage(ms: heard, href: href, from: progression, to: until) { return heard }
         if let first = until.flatMap({ map.firstOnPage(href: href, from: progression, to: $0) }) { return first }
-        return map.isForgiving ? map.nearAudio(href: href, progression: progression) : map.toAudio(href: href, progression: progression)
+        return map.isPaged ? map.nearAudio(href: href, progression: progression) : map.toAudio(href: href, progression: progression)
     }
 
     /// Whether the audiobook says words that are on a page, rather than being
     /// near them; nothing is said about this in a plain reading.
     public func says(href: String?, from: Double, until: Double?) -> Bool {
-        guard let map, map.isForgiving else { return isExact }
+        guard let map, map.isPaged else { return isExact }
         return href.map { map.firstOnPage(href: $0, from: from, to: until ?? 1) != nil } ?? false
     }
 
@@ -467,7 +435,7 @@ public struct ReadListenPair: Sendable {
     /// The place in the book of what the audiobook is saying, or nil when it is not in the book.
     public func bookPlace(ms: Int64) -> BookPlace? {
         guard let map else { return RoughMatch.book(anchors, ms: ms, durationMs: durationMs) }
-        var place = map.toBook(ms: ms) ?? (map.isForgiving ? map.nearBook(ms: ms) : nil)
+        var place = map.toBook(ms: ms) ?? (map.isPaged ? map.nearBook(ms: ms) : nil)
         if let found = place { place?.percent = percent(href: found.href, ms: ms) }
         return place
     }

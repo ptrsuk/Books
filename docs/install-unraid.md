@@ -129,6 +129,10 @@ itself; there is nothing to install or set up.
    about 200 MB.
 3. Open the book: one switch goes between **Read** and **Listen**.
 
+An audiobook that tells the book too differently, such as a rewritten
+full-cast one, cannot be followed in the text. The book's page then says it is
+a different version, and reading and listening each keep their own place.
+
 If you added the separate `books-aligner` container earlier, you can remove
 it. More: [alignment.md](alignment.md).
 

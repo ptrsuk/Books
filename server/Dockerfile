@@ -76,7 +76,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=aligner /packages /opt/aligner/packages
-COPY tools/align/align.py tools/align/hints.py tools/align/pdf.py tools/align/worker.py /opt/aligner/
+COPY tools/align/align.py tools/align/pdf.py tools/align/worker.py /opt/aligner/
 
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
 COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE

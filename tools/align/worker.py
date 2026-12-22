@@ -415,13 +415,11 @@ def run_job(server: Server, listener: Listener, job: dict):
         f"narration found in the book"
     )
     log(job_id, summary)
+    if not heard:
+        raise RuntimeError("no speech was heard in the audiobook")
     if map_.get("loose"):
-        summary += ", so it is another telling of it (dramatised or shortened)"
-    if not align.usable(map_):
-        raise RuntimeError(
-            f"only {stats['audio_coverage']:.0%} of the narration was found in the "
-            "book: is this the same book, in the same language as the model?"
-        )
+        # Stored all the same, so that the apps can say so.
+        summary += ", so it tells the book too differently to follow it"
     server.json(
         f"/api/alignments/{job['ebook_edition_id']}/{job['audio_edition_id']}",
         "PUT", {"format": align.FORMAT, "map": map_},

@@ -74,6 +74,8 @@ export interface Edition {
   has_cover: boolean;
   /** Editions of the other form (audiobook for a book, and the reverse) this one has a read-and-listen map with. */
   aligned_with?: string[];
+  /** Those that tell the book too differently to be kept in step with this one. */
+  differs_from?: string[];
   added_at: number;
   updated_at: number;
   tracks?: Track[];

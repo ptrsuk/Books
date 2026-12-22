@@ -215,7 +215,7 @@ private func edition(_ kind: String, _ titles: [String], href: (Int) -> String? 
 /// Three pages of 1000 characters; page 2 has nothing that was matched.
 private let paged = AlignmentMap(
     resources: (1...3).map { .init(href: "page=\($0)", chars: 1000, lines: [[0, 0.1, 0.1, 0.8, 0.02], [500, 0.1, 0.13, 0.4, 0.02]]) },
-    points: [[0, 100, 10_000], [0, 200, 14_000], [2, 500, 314_000]], loose: true)
+    points: [[0, 100, 10_000], [0, 200, 14_000], [2, 500, 314_000]])
 
 @Test func givesAPageWithNoMatchAPlaceBetweenItsNeighbours() throws {
     #expect(paged.nearAudio(href: "page=2", progression: 0) == 14_000 + Int64((800.0 / 2300 * 300_000).rounded()))
@@ -229,20 +229,6 @@ private let paged = AlignmentMap(
     #expect(pair.audioMs(at: BookPlace(href: "page=2", progression: 0)) == paged.nearAudio(href: "page=2", progression: 0))
     #expect(pair.says(href: "page=1", from: 0, until: 1) && !pair.says(href: "page=2", from: 0, until: 1))
     #expect(pair.isInBook(ms: 12_000) && !pair.isInBook(ms: 160_000))
-}
-
-@Test func goesByAHintButMarksNothingByIt() {
-    var hinted = paged
-    hinted.hints = [[1, 500, 40_000]]
-    #expect(hinted.nearAudio(href: "page=2", progression: 0.5) == 40_000)
-    #expect(hinted.nearBook(ms: 40_000) == BookPlace(href: "page=2", progression: 0.5))
-    #expect(hinted.sentence(at: 40_000) == nil && hinted.toAudio(href: "page=2", progression: 0.5) == nil)
-}
-
-@Test func marksOnlyWhereABookAndAnotherTellingAgree() {
-    #expect(paged.sentence(at: 12_000)?.text == Passage(href: "page=1", from: 100, to: 200))
-    #expect(paged.sentence(at: 16_000)?.text == Passage(href: "page=1", from: 200, to: 420))
-    #expect(paged.sentence(at: 40_000) == nil)
 }
 
 @Test func findsTheWordsOnAPDFPage() {
@@ -264,11 +250,19 @@ private let paged = AlignmentMap(
     #expect(ReadListenPair.place(try #require(JSON(text: locator.text)), percent: 0.5) == BookPlace(href: "page=3", progression: 0, percent: 0.5))
 }
 
+@Test func readsWhichEditionsTellTheBookDifferently() throws {
+    let text = #"{"id":"e","work_id":"w","kind":"epub","aligned_with":[],"differs_from":["a"]}"#
+    let edition = try JSONDecoder().decode(Edition.self, from: Data(text.utf8))
+    #expect(edition.differsFrom == ["a"] && edition.alignedWith == [])
+    let older = try JSONDecoder().decode(Edition.self, from: Data(#"{"id":"e","work_id":"w","kind":"epub"}"#.utf8))
+    #expect(older.differsFrom == nil)
+}
+
 @Test func readsAMapWithAndWithoutTheNewerParts() throws {
     let plain = #"{"version":1,"resources":[{"href":"a.xhtml","chars":10}],"points":[[0,0,5]],"stats":{}}"#
     let old = try JSONDecoder().decode(AlignmentMap.self, from: Data(plain.utf8))
-    #expect(old.isUsable && !old.isForgiving && old.resources[0].lines == nil)
-    let pdf = #"{"version":1,"loose":true,"resources":[{"href":"page=1","chars":10,"lines":[[0,0.1,0.1,0.5,0.02]]}],"points":[[0,0,5]]}"#
+    #expect(old.isUsable && !old.isPaged && old.resources[0].lines == nil)
+    let pdf = #"{"version":1,"resources":[{"href":"page=1","chars":10,"lines":[[0,0.1,0.1,0.5,0.02]]}],"points":[[0,0,5]]}"#
     let new = try JSONDecoder().decode(AlignmentMap.self, from: Data(pdf.utf8))
-    #expect(new.isPaged && new.loose == true && new.resources[0].lines?.count == 1)
+    #expect(new.isPaged && new.resources[0].lines?.count == 1)
 }

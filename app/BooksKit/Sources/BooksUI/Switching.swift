@@ -10,6 +10,7 @@ extension AppModel {
     static let notInBook = "This part of the audiobook is not in the book."
     private static let aboutHere = "About here. This book and its audiobook have not been lined up, so the place is a close guess."
     private static let otherWords = "About here. The audiobook does not say these very words, so the place is a close guess."
+    private static let differentVersion = "A different version. This audiobook tells the book too differently to follow it, so "
 
     /// Shows a short message over whatever is open, for a few seconds.
     public func say(_ text: String) {
@@ -58,6 +59,8 @@ extension AppModel {
     func pair(for edition: Edition) async -> ReadListenPair? {
         guard let other = counterpart(of: edition) else { return nil }
         let (book, audio) = edition.kind == .audio ? (other.edition, edition) : (edition, other.edition)
+        // Two versions of a book: no place in one is a place in the other.
+        guard !differ(book, audio) else { return nil }
         let key = "\(book.id)-\(audio.id)"
         if let ready = pairs[key], ready.isExact || !mayBeLinedUp(book, audio) { return ready }
         var pair = ReadListenPair(bookID: book.id, audioID: audio.id, durationMs: audio.durationMs ?? 0)
@@ -71,6 +74,16 @@ extension AppModel {
         guard pair.isExact || pair.durationMs > 0 else { return nil }
         pairs[key] = pair
         return pair
+    }
+
+    /// Whether the server found the two to be different versions of the book.
+    private func differ(_ one: Edition, _ other: Edition) -> Bool {
+        one.differsFrom?.contains(other.id) == true || other.differsFrom?.contains(one.id) == true
+    }
+
+    /// The same, for an edition and its other form.
+    func isDifferentVersion(_ edition: Edition) -> Bool {
+        counterpart(of: edition).map { differ(edition, $0.edition) } ?? false
     }
 
     private func mayBeLinedUp(_ book: Edition, _ audio: Edition) -> Bool {
@@ -113,6 +126,11 @@ extension AppModel {
     ///   - percent: how far through the whole book.
     public func switchToListening(from reading: Reading, href: String?, progression: Double, until: Double? = nil, percent: Double = 0) {
         guard !isSwitching, let other = counterpart(of: reading.edition) else { return }
+        if differ(reading.edition, other.edition) {
+            self.reading = nil
+            listen(other.work, other.edition)
+            return say(Self.differentVersion + "it opens where you left it.")
+        }
         isSwitching = true
         Task {
             defer { isSwitching = false }
@@ -139,7 +157,7 @@ extension AppModel {
     }
 
     private func isListed(_ book: Edition, _ audio: Edition) -> Bool {
-        book.alignedWith?.contains(audio.id) == true || alignedWith[book.id] == audio.id || pairs["\(book.id)-\(audio.id)"]?.isExact == true
+        !differ(book, audio) && (book.alignedWith?.contains(audio.id) == true || alignedWith[book.id] == audio.id || pairs["\(book.id)-\(audio.id)"]?.isExact == true)
     }
 
     /// Whether the open book is being read out by its audiobook.
@@ -207,6 +225,12 @@ extension AppModel {
     /// - Parameter playingOn: the voice goes on over the book, which follows it.
     public func switchToReading(playingOn: Bool = false) {
         guard !isSwitching, let book = player.book, let other = counterpart(of: book.edition) else { return }
+        if differ(book.edition, other.edition) {
+            player.pause()
+            showPlayer = false
+            openBook(other.work, other.edition)
+            return say(Self.differentVersion + "the book opens where you left it.")
+        }
         let ms = player.positionMs
         isSwitching = true
         Task {
@@ -257,7 +281,7 @@ extension AppModel {
     public func carryOn(_ work: Work, _ edition: Edition) {
         let audio = edition.kind == .audio
         let open = { [self] in audio ? listen(work, edition) : openBook(work, edition) }
-        guard let other = counterpart(of: edition)?.edition, let left = progress(other), !left.finished, left.percent > 0.001,
+        guard let other = counterpart(of: edition)?.edition, !differ(edition, other), let left = progress(other), !left.finished, left.percent > 0.001,
               left.updatedAt > (progress(edition)?.updatedAt ?? 0) + 30_000 else { return open() }
         Task {
             guard let pair = await soon({ await self.pair(for: edition) }) else { return open() }

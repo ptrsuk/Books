@@ -174,7 +174,7 @@ class PdfTest(unittest.TestCase):
 
 
 class AlignTest(unittest.TestCase):
-    def test_a_dramatised_version_keeps_what_does_match(self):
+    def test_a_dramatised_version_is_known_for_what_it_is(self):
         rng = random.Random(5)
         book = make_book(rng, chapters=6, sentences_per_chapter=120)
         vocab = vocabulary(random.Random(6))
@@ -187,9 +187,6 @@ class AlignTest(unittest.TestCase):
         resources = align.read_epub(io.BytesIO(make_epub(book)))
         map_ = align.build_map(resources, align.read_transcript(transcript))
         self.assertTrue(map_["loose"])
-        merged = sorted(map_["points"] + map_.get("hints", []), key=lambda p: p[2])
-        self.assertEqual([p[:2] for p in merged], sorted(p[:2] for p in merged), "hints must keep the order")
-        self.assertTrue(align.usable(map_))
         wrong = 0
         for resource, char, ms in map_["points"]:
             sentence = min(truth, key=lambda k: abs(truth[k] - ms / 1000))
@@ -275,32 +272,10 @@ class AlignTest(unittest.TestCase):
         transcript, _ = narrate(rng, other)
         resources = align.read_epub(io.BytesIO(make_epub(book)))
         map_ = align.build_map(resources, align.read_transcript(transcript))
-        self.assertFalse(align.usable(map_))
+        self.assertTrue(map_["loose"])
         stats = map_["stats"]
         self.assertLess(stats["audio_coverage"], 0.1)
         self.assertLess(stats["points"], 5)
-
-    def test_a_rewritten_scene_is_placed_by_the_words_it_shares(self):
-        try:
-            import hints
-        except ImportError:
-            self.skipTest("hints need numpy")
-        rng = random.Random(9)
-        common = [f"c{n}" for n in range(40)]
-        book = rng.choices(common, k=12000)
-        for n in range(0, 12000, 20):
-            book[n] = f"{n:05}"
-        # Told in other words, except for a name here and there; most of the
-        # scene is the last tenth of the gap.
-        heard = book[:30] + rng.choices(common, k=300) + book[-30:]
-        for n in range(15):
-            heard[40 + 20 * n] = f"{10400 + 100 * n:05}"
-        pairs = [(n, n) for n in range(30)] + [(11970 + n, 330 + n) for n in range(30)]
-        found = hints.hints(book, heard, pairs)
-        self.assertGreater(len(found), 8)
-        self.assertEqual(found, sorted(found, key=lambda p: p[1]))
-        for b, a in found:
-            self.assertLess(abs(b - (10400 + (a - 40) * 5)), 300)
 
     def test_a_line_kept_in_a_rewritten_scene_counts(self):
         book = [f"b{n}" for n in range(400)]

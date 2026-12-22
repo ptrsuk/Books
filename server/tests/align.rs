@@ -404,3 +404,63 @@ async fn a_pdf_is_lined_up_where_there_is_no_epub() {
     assert_eq!(jobs.as_array().unwrap().len(), 1, "{jobs}");
     assert_ne!(jobs[0]["ebook_edition_id"], json!(pdf));
 }
+
+#[tokio::test]
+async fn a_different_version_is_said_to_be_one_and_not_kept_in_step() {
+    let f = fixture().await;
+    let s = &f.server;
+    let path = format!("/api/alignments/{}/{}", f.epub, f.audio);
+    let reader = &f.reader;
+    let edition = |id: &str| {
+        let url = format!("/api/editions/{id}");
+        async move { s.get(&url, reader).await.json() }
+    };
+    let store = |map: Value| {
+        s.call(
+            Method::PUT,
+            &path,
+            Some(&f.admin),
+            Some(json!({ "format": "books-align-1", "map": map })),
+        )
+    };
+    let mut loose = the_map();
+    loose["loose"] = json!(true);
+    assert_eq!(store(loose).await.status, StatusCode::NO_CONTENT);
+    for (one, other) in [(&f.epub, &f.audio), (&f.audio, &f.epub)] {
+        let said = edition(one).await;
+        assert_eq!(said["aligned_with"], json!([]));
+        assert_eq!(said["differs_from"], json!([other]));
+        let maps = s
+            .get(&format!("/api/editions/{one}/alignments"), &f.reader)
+            .await;
+        assert_eq!(maps.json(), json!([]));
+    }
+    let place = s
+        .get(&format!("{path}/position?audio_ms=100000"), &f.reader)
+        .await;
+    assert_eq!(place.status, StatusCode::NOT_FOUND);
+
+    // It has been looked at: nothing is missing, and no aligner takes it up again.
+    let missing = s
+        .post(
+            "/api/alignments/jobs",
+            Some(&f.admin),
+            json!({ "missing": true }),
+        )
+        .await;
+    assert_eq!(missing.json()["jobs"], json!([]));
+    let taken = s
+        .post(
+            "/api/alignments/jobs/claim",
+            Some(&f.admin),
+            json!({ "auto": true, "pdf": true }),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::NO_CONTENT);
+
+    // A map that does follow the book takes its place.
+    assert_eq!(store(the_map()).await.status, StatusCode::NO_CONTENT);
+    let said = edition(&f.epub).await;
+    assert_eq!(said["aligned_with"], json!([f.audio]));
+    assert_eq!(said["differs_from"], json!([]));
+}

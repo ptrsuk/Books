@@ -2,7 +2,7 @@ import { ApiError } from "../api/client";
 import { getApi } from "../session";
 import { FORMAT, isMap, type AlignmentMap } from "./map";
 
-export { boxesOf, type Box, firstOnPage, isForgiving, isPaged, nearAudio, nearBook, heardBetween, heardOnPage, sentenceAt, toAudio, toBook, type AlignmentMap, type Passage, type Sentence } from "./map";
+export { boxesOf, type Box, firstOnPage, isPaged, nearAudio, nearBook, heardBetween, heardOnPage, sentenceAt, toAudio, toBook, type AlignmentMap, type Passage, type Sentence } from "./map";
 
 export interface Alignment {
   ebookEditionId: string;

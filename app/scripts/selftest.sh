@@ -13,7 +13,9 @@
 # goes round them that many times, to watch memory). BOOKS_TEST_MODE=library
 # measures loading and memory with a large library (tools/synth-library/gen.py).
 #
-# The server's library needs an EPUB, a PDF and an audiobook. The app plays
+# The server's library needs an EPUB, a PDF and an audiobook; tools/demo-library
+# makes one that will do (with BOOKS_TEST_PDF_WORD=whale and
+# BOOKS_TEST_PDF_PHRASE="the sea", words that are in its PDF). The app plays
 # audio muted. Run it from a Mac with Xcode; nothing is installed or signed
 # beyond an ad-hoc signature, which cannot carry the entitlement for the
 # folder shared with the widgets, so the widgets are not exercised here.
@@ -32,6 +34,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 BOOKS_SELFTEST_DIR="$OUT" BOOKS_SELFTEST_SERVER="$BOOKS_TEST_SERVER" BOOKS_SELFTEST_USER="$BOOKS_TEST_USER" \
 BOOKS_SELFTEST_PASSWORD="$BOOKS_TEST_PASSWORD" BOOKS_SELFTEST_MODE="${BOOKS_TEST_MODE:-}" BOOKS_SELFTEST_ONLY="${BOOKS_TEST_ONLY:-}" BOOKS_SELFTEST_REPEAT="${BOOKS_TEST_REPEAT:-}" \
+BOOKS_SELFTEST_PDF_WORD="${BOOKS_TEST_PDF_WORD:-}" BOOKS_SELFTEST_PDF_PHRASE="${BOOKS_TEST_PDF_PHRASE:-}" \
   build/Build/Products/Debug-maccatalyst/Books.app/Contents/MacOS/Books > "$OUT/stdout.txt" 2>&1 &
 APP=$!
 # The usual run takes about two minutes; give up after BOOKS_TEST_TIMEOUT seconds (default 300).

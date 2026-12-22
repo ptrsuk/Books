@@ -79,6 +79,10 @@ enum SelfTest {
         return false
     }
 
+    /// Words that are in the test library's PDF: one to search for, some to highlight.
+    private static var pdfWord: String { env["BOOKS_SELFTEST_PDF_WORD"].flatMap { $0.isEmpty ? nil : $0 } ?? "willows" }
+    private static var pdfPhrase: String { env["BOOKS_SELFTEST_PDF_PHRASE"].flatMap { $0.isEmpty ? nil : $0 } ?? "quietly past the willows" }
+
     static func run(_ model: AppModel) async {
         try? FileManager.default.createDirectory(at: folder!, withIntermediateDirectories: true)
         note("started")
@@ -234,10 +238,10 @@ enum SelfTest {
                 await pause(2)
                 let place = ReaderDebug.percent
                 if !ReaderDebug.hasBookmarkHere { ReaderDebug.toggleBookmark() }
-                ReaderDebug.search("willows")
+                ReaderDebug.search(pdfWord)
                 _ = await wait("pdf search", seconds: 20) { !ReaderDebug.isSearching }
                 await pause(1)
-                note("pdf: at \(place), bookmark here=\(ReaderDebug.hasBookmarkHere), search hits for 'willows'=\(ReaderDebug.hitCount)")
+                note("pdf: at \(place), bookmark here=\(ReaderDebug.hasBookmarkHere), search hits for '\(pdfWord)'=\(ReaderDebug.hitCount)")
                 check("a PDF can be bookmarked and searched", ReaderDebug.hasBookmarkHere && ReaderDebug.hitCount > 0)
                 shot("05h-pdf-later-page")
                 model.reading = nil
@@ -254,7 +258,7 @@ enum SelfTest {
                 let stored = (try? model.db?.ink(editionID: edition.id, page: 4))??.count ?? 0
                 note("pdf ink: pages with ink before=\(inkBefore), drew on page 5=\(drew), stored bytes=\(stored), pages with ink now=\(ReaderDebug.pagesWithInk)")
                 let marksBefore = ReaderDebug.highlightCount
-                let marked = marksBefore < 2 ? ReaderDebug.highlightPDF("quietly past the willows", color: "green") : true
+                let marked = marksBefore < 2 ? ReaderDebug.highlightPDF(pdfPhrase, color: "green") : true
                 await pause(1.5)
                 check("a drawing on a PDF page is stored", drew && stored > 0 && ReaderDebug.pagesWithInk >= 1)
                 note("pdf highlights: before=\(marksBefore) made=\(marked) now=\(ReaderDebug.highlightCount)")
@@ -345,35 +349,39 @@ enum SelfTest {
             model.showPlayer = false
             model.startDownload(book)
             _ = await wait("the paired book's download") { model.download(book)?.isComplete == true }
-            model.openBook(work, book)
-            _ = await wait("the paired book to open", seconds: 15) { ReaderDebug.isOpen }
             if await wait("the pair to be found", seconds: 8, until: { model.counterpart(of: book) != nil }) {
-                ReaderDebug.go(fraction: 0.4)
-                await pause(2.5)
-                ReaderDebug.setControls(true)
-                await pause(1)
-                shot("11-reader-with-listen-button")
-                if let place = ReaderDebug.place {
-                    ReaderDebug.saveNow()
-                    if let reading = model.reading {
-                        model.switchToListening(from: reading, href: place.href, progression: place.progression)
-                    }
-                    _ = await wait("the audiobook to start", seconds: 15) { model.player.book?.edition.id == audio.id && model.player.isPlaying }
-                    let expected = Double(model.player.durationMs) * 0.4
-                    note("switched to listening at \(model.player.positionMs) of \(model.player.durationMs), from \(place.href) \(place.progression)")
-                    check("listening starts near the place in the book",
-                          model.reading == nil && abs(Double(model.player.positionMs) - expected) < Double(model.player.durationMs) * 0.08)
-                    await pause(1.5)
-                    shot("12-player-with-read-button")
-                    // Move on in the audio, then back to the book.
-                    model.player.seek(to: Int64(Double(model.player.durationMs) * 0.7))
-                    await pause(1.5)
+                // Begun in the audio: a map may cover only part of the book, but always the audio's own words.
+                model.listen(work, audio)
+                _ = await wait("the audiobook to start", seconds: 15) { model.player.book?.edition.id == audio.id && model.player.isPlaying }
+                let moment = Int64(Double(model.player.durationMs) * 0.4)
+                model.player.seek(to: moment)
+                await pause(1.5)
+                shot("11-player-with-read-button")
+                /// To the book, and which page it opens at once that has settled.
+                func read(_ picture: String) async -> Int? {
                     model.switchToReading()
-                    _ = await wait("the book to reopen", seconds: 15) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
+                    _ = await wait("the book to open at the voice", seconds: 15) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
+                    _ = await wait("its pages to be counted", seconds: 20) { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }
                     await pause(3)
-                    note("switched to reading at \(ReaderDebug.percent), \(ReaderDebug.place.map { "\($0.href) \($0.progression)" } ?? "nowhere")")
-                    check("reading opens near the moment in the audio", abs(ReaderDebug.percent - 0.7) < 0.08 && !model.player.isPlaying)
-                    shot("13-reader-after-switch")
+                    ReaderDebug.setControls(true)
+                    await pause(1)
+                    note("switched to reading: page \(ReaderDebug.page ?? 0) of \(ReaderDebug.pageCount ?? 0), \"\(ReaderDebug.firstWords ?? "")\"")
+                    shot(picture)
+                    return ReaderDebug.page
+                }
+                let first = await read("12-reader-after-switch")
+                check("the book opens from the audiobook, which stops", first != nil && !model.player.isPlaying)
+                if let place = ReaderDebug.place, let reading = model.reading {
+                    ReaderDebug.saveNow()
+                    model.switchToListening(from: reading, href: place.href, progression: place.progression)
+                    _ = await wait("the audiobook to carry on", seconds: 15) { model.reading == nil && model.player.isPlaying }
+                    let back = model.player.positionMs
+                    note("listening left at \(moment), came back at \(back) of \(model.player.durationMs)")
+                    // The page's first sentence: at or before the words left, by no more than a page's worth.
+                    check("listening starts at the page that was open", model.player.isPlaying && back < moment + 8000 && moment - back < 300_000)
+                    await pause(1)
+                    let second = await read("13-reader-after-switching-back")
+                    check("switching there and back keeps the page", first != nil && second != nil && abs((first ?? 0) - (second ?? 0)) <= 1)
                 }
             } else {
                 note("no lined-up pair on this server; switching not exercised")

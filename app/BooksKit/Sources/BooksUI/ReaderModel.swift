@@ -1312,9 +1312,10 @@ public enum ReaderDebug {
     /// The first words on the page, as the script in the page reports them; nil when it is not running.
     public static var firstWords: String? { current?.firstWords }
     public static var isPaged: Bool { current?.pdf?.pdfView?.displayMode == .singlePage }
-    /// Highlights the first match of some words in the open PDF, standing in for a finger.
+    /// Highlights a match of some words well into the open PDF, standing in for a finger.
     public static func highlightPDF(_ words: String, color: String, note: String? = nil) -> Bool {
-        guard let c = current, let found = c.pdf?.pdfView?.document?.findString(words, withOptions: .caseInsensitive).dropFirst(105).first else { return false }
+        guard let c = current, let all = c.pdf?.pdfView?.document?.findString(words, withOptions: .caseInsensitive),
+              let found = all.dropFirst(105).first ?? all.last else { return false }
         return c.addPDFHighlight(found, color: HighlightColor.named(color), note: note) != nil
     }
     public static var highlightCount: Int { current?.highlights.count ?? -1 }

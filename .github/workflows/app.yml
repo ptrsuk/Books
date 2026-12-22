@@ -11,6 +11,11 @@ name: App
 
 on:
   workflow_dispatch:
+    inputs:
+      selftest:
+        description: Also run the Mac app against a server and have it test itself
+        type: boolean
+        default: false
 
 concurrency:
   group: app-${{ github.ref }}
@@ -95,3 +100,57 @@ jobs:
         if: failure()
         working-directory: app
         run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log
+
+  selftest:
+    name: The app tests itself
+    if: inputs.selftest
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: app/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            server/target
+          key: mac-server-${{ hashFiles('server/Cargo.lock') }}
+      - name: Build the server
+        working-directory: server
+        run: cargo build --locked
+      - name: Start it with the sample library
+        env:
+          PORT: "8080"
+          ADMIN_USER: reader
+          ADMIN_PASSWORD: correct-horse
+        run: |
+          mkdir -p "$RUNNER_TEMP/library" "$RUNNER_TEMP/config"
+          LIBRARY_DIRS="$RUNNER_TEMP/library" CONFIG_DIR="$RUNNER_TEMP/config" \
+            nohup server/target/debug/books-server > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 30); do curl -fs http://localhost:8080/api/info && break; sleep 1; done
+          BOOKS_PASSWORD="$ADMIN_PASSWORD" python3 tools/demo-library/make.py \
+            --out "$RUNNER_TEMP/library/Sample" --server http://localhost:8080 --user "$ADMIN_USER"
+      - name: Build the app and let it test itself
+        env:
+          BOOKS_TEST_SERVER: http://localhost:8080
+          BOOKS_TEST_USER: reader
+          BOOKS_TEST_PASSWORD: correct-horse
+          BOOKS_TEST_PDF_WORD: whale
+          BOOKS_TEST_PDF_PHRASE: the sea
+          BOOKS_TEST_TIMEOUT: "600"
+        run: app/scripts/selftest.sh "$RUNNER_TEMP/selftest"
+      - name: Pictures and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest
+          path: |
+            ${{ runner.temp }}/selftest
+            ${{ runner.temp }}/server.log
+          if-no-files-found: ignore
+          retention-days: 7

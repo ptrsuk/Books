@@ -164,8 +164,45 @@ export async function expectInBook(page: Page, text: string | RegExp) {
           const element = await frame.frameElement().catch(() => null);
           const hidden = await element?.evaluate((node) => (node as HTMLElement).style.visibility === "hidden").catch(() => true);
           if (!element || hidden) continue;
-          const box = await frame.getByText(text).first().boundingBox({ timeout: 500 }).catch(() => null);
-          if (box && box.x + box.width > 0 && box.x < view.width && box.y + box.height > 0 && box.y < view.height) return true;
+          // The words themselves, not their paragraph: one that runs over the page is measured by its first part only.
+          const at = await frame
+            .getByText(text)
+            .first()
+            .evaluate(
+              (node, [source, flags]) => {
+                const found = new RegExp(source!, flags).exec(node.textContent ?? "");
+                if (!found) return null;
+                const range = document.createRange();
+                const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+                const end = found.index + found[0].length;
+                let passed = 0;
+                let begun = false;
+                for (let each = walker.nextNode() as Text | null; each; each = walker.nextNode() as Text | null) {
+                  if (!begun && found.index < passed + each.length) {
+                    range.setStart(each, found.index - passed);
+                    begun = true;
+                  }
+                  if (end <= passed + each.length) {
+                    range.setEnd(each, end - passed);
+                    break;
+                  }
+                  passed += each.length;
+                }
+                const box = range.getClientRects()[0];
+                return box ? { x: box.x, y: box.y, width: box.width, height: box.height, across: innerWidth } : null;
+              },
+              typeof text === "string"
+                ? [text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), "i"]
+                : [text.source, text.flags],
+              { timeout: 500 },
+            )
+            .catch(() => null);
+          const place = await element.boundingBox().catch(() => null);
+          if (!at || !place) continue;
+          const scale = at.across > 0 ? place.width / at.across : 1;
+          const left = place.x + at.x * scale;
+          const top = place.y + at.y * scale;
+          if (left + at.width * scale > 0 && left < view.width && top + at.height * scale > 0 && top < view.height) return true;
         }
         return false;
       },

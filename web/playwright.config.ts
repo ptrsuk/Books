@@ -44,7 +44,8 @@ export default defineConfig({
     stderr: "pipe",
     env: {
       PORT: String(port),
-      LIBRARY_DIRS: resolve(tmp, "library"),
+      // Parts run at the same time each need a copy: some tests add books.
+      LIBRARY_DIRS: process.env.E2E_LIBRARY ?? resolve(tmp, "library"),
       CONFIG_DIR: config,
       ADMIN_USER: "reader",
       ADMIN_PASSWORD: "correct-horse",

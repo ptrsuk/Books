@@ -83,7 +83,12 @@ interface Placed {
   json: { href?: string; locations?: Record<string, unknown> };
   percent: number;
   atEnd: boolean;
+  /** When the move was made (`performance.now()`), and the first words saved with it. */
+  when: number;
+  offset?: number;
 }
+/** How long after a move its page can take to be laid out and measured. */
+const SETTLES_MS = 2500;
 
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
@@ -194,6 +199,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   useEffect(() => {
     const at = placed.current;
     if (!at || !shown || shown.to <= 0 || splitFragment(at.json.href ?? "")[0] !== shown.href) return;
+    // Only as part of the move itself. A page measured again later (a window
+    // resized, a font arrived) is no move, and saving it as one would beat a
+    // real move made on another device since.
+    if (at.offset === shown.from || performance.now() - at.when > SETTLES_MS) return;
+    at.offset = shown.from;
     getSync().setProgress(edition.id, { ...at.json, locations: { ...at.json.locations, textOffset: shown.from } }, at.percent, at.atEnd);
   }, [shown, edition.id]);
 
@@ -481,7 +491,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         if (key === lastSaved) return;
         lastSaved = key;
         getSync().setProgress(edition.id, json, atEnd ? 1 : percent, atEnd);
-        placed.current = { json: json as Placed["json"], percent: atEnd ? 1 : percent, atEnd };
+        placed.current = { json: json as Placed["json"], percent: atEnd ? 1 : percent, atEnd, when: performance.now() };
       },
       // A tap in the middle of the page shows or hides the bars.
       // Readium watches which heading is on screen, which is what tells

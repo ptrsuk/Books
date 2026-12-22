@@ -184,6 +184,8 @@ struct ReaderScreen: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .frame(maxWidth: 560)
+        // A page of text shows through plain glass and tangles with the small print here.
+        .background(Color(.systemBackground).opacity(0.85), in: .rect(cornerRadius: 28, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 4)

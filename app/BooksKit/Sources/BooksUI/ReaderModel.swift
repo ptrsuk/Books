@@ -290,12 +290,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         landingUntil = Date().addingTimeInterval(8)
         jumpTask = Task { [weak self] in
             guard let self, let epub = self.epub else { return }
-            func isThere() -> Bool { self.location.map { ChapterFile.same($0.href.string, href) } == true }
             // The chapter may still be loading; the script answers once it is there.
             var landed = false
             for turn in 0..<80 where !landed {
                 if Task.isCancelled { return }
-                if isThere() {
+                if self.isIn(href) {
                     landed = await self.showText(at: offset)
                 } else if !opening, turn % 20 == 0 {
                     // A page view still settling can refuse a move, or take it and then
@@ -320,13 +319,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             for _ in 0..<8 {
                 try? await Task.sleep(for: .milliseconds(350))
                 if Task.isCancelled { return }
-                guard isThere(), let now = await self.layout(around: offset), !Task.isCancelled else { return }
+                guard self.isIn(href), let now = await self.layout(around: offset), !Task.isCancelled else { return }
                 let fell = (self.location?.locations.progression ?? 1) < 0.001
                 if now.away != 0, fell || now.at != layout { _ = await self.showText(at: offset) }
                 layout = now.at
             }
         }
     }
+
+    private func isIn(_ href: String) -> Bool { location.map { ChapterFile.same($0.href.string, href) } == true }
 
     /// The size of the chapter as it is laid out now, and how many pages off some words are.
     private func layout(around offset: Int) async -> Stand? {

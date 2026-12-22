@@ -109,6 +109,15 @@ function Roomy({ text, extra }: { text: string; extra: string }) {
   );
 }
 
+/** The words the book opens at, when they are known to the letter. */
+function firstWords(start: Props["start"], startAt: Props["startAt"]): { href: string; offset: number } | null {
+  if (startAt) return startAt.href && startAt.offset !== undefined ? { href: startAt.href, offset: startAt.offset } : null;
+  if (!start || start.finished) return null;
+  // Left on another device, or at another size of text: the page with the same first words.
+  const left = start.locator as { href?: string; locations?: { textOffset?: number } };
+  return left.href && typeof left.locations?.textOffset === "number" ? { href: left.href, offset: left.locations.textOffset } : null;
+}
+
 export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
@@ -266,20 +275,21 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
   /**
    * The words a move is on its way to. For a moment a chapter shows an earlier
-   * page than the one asked for; that is not the place being read.
+   * page than the one asked for; that is not the place being read. Known from
+   * the start, as the buttons can be pressed before the book is laid out.
    */
-  const bound = useRef<{ href: string; offset: number } | null>(null);
+  const bound = useRef(fixedLayout ? null : firstWords(start, startAt));
 
   /** The top of the page on screen, as a place in the text. */
   const readingPlace = (): ReadingPlace | null => {
     look.current();
     const here = navigator.current?.currentLocator;
-    if (!here) return null;
     const going = bound.current;
     const length = going ? book.size(going.href) : 0;
     if (going && length > 0) {
-      return { href: going.href, progression: going.offset / length, until: Math.min(1, (going.offset + ABOUT_A_PAGE) / length), percent: here.locations.totalProgression ?? 0 };
+      return { href: going.href, progression: going.offset / length, until: Math.min(1, (going.offset + ABOUT_A_PAGE) / length), percent: here?.locations.totalProgression ?? 0 };
     }
+    if (!here) return null;
     const href = splitFragment(here.href)[0];
     const percent = here.locations.totalProgression ?? 0;
     const frame = frameOnScreen();
@@ -317,7 +327,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const listenKey = useRef(() => {});
   listenKey.current = listenInstead;
   /** What the B key does now; the keys are set up once, the bookmark changes with the page. */
-  const bookmarkKey = useRef(() => {});
+  const bookmarkKey = useRef((_waits?: number) => {});
   /** The timer of a tap on the page that has not been acted on yet. */
   const pendingTap = useRef(0);
 
@@ -601,9 +611,9 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       () => {
         if (!alive) return;
         lookSoon();
-        if (startAt?.href && startAt.offset !== undefined && !fixedLayout) {
-          landOn(startAt.href, startAt.offset);
-        } else if (startAt?.href) {
+        const words = fixedLayout ? null : firstWords(start, startAt);
+        if (words) landOn(words.href, words.offset);
+        else if (startAt?.href) {
           // Now the chapter is laid out, its pages can be counted.
           const chapter = chapterOnScreen();
           const target = chapter && book.publication.readingOrder.findWithHref(startAt.href);
@@ -616,10 +626,6 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             });
             if (place && progression > 0) nav.go(place, false, () => {});
           }
-        } else if (!startAt && start && !start.finished && !fixedLayout) {
-          // Left on another device, or at another size of text: the page with the same first words.
-          const left = start.locator as { href?: string; locations?: { textOffset?: number } };
-          if (left.href && typeof left.locations?.textOffset === "number") landOn(left.href, left.locations.textOffset);
         }
         opened = true;
         setReady(true);
@@ -832,7 +838,15 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     }
     return at.locations?.position === locator?.locations.position;
   });
-  const toggleBookmark = () => {
+  const toggleBookmark = (waits = 60) => {
+    // On the way to a page: the bookmark is for that page, not for the one passing by.
+    if (bound.current && waits > 0) {
+      window.setTimeout(() => {
+        look.current();
+        window.setTimeout(() => navigator.current && bookmarkKey.current(waits - 1), 30);
+      }, 100);
+      return;
+    }
     if (bookmark) return deleteAnnotation(bookmark, true);
     const here = navigator.current?.currentLocator ?? locator;
     if (!here) return;
@@ -925,6 +939,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   };
   /** Shows the page that has this character of a chapter's text on it. */
   const landOn = (href: string, offset: number) => {
+    bound.current = null;
     const link = book.publication.readingOrder.findWithHref(href);
     if (!link) return;
     const size = book.size(href);
@@ -1054,7 +1069,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           className="icon-button"
           aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}
           aria-pressed={bookmark !== undefined}
-          onClick={toggleBookmark}
+          onClick={() => toggleBookmark()}
         >
           <BookmarkIcon filled={bookmark !== undefined} />
         </button>
@@ -1076,7 +1091,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         }}
       >
         <div className="reader-container" ref={container} role="group" aria-label={`${work.title}, book text`} />
-        {ready && <Corner folded={bookmark !== undefined} onToggle={toggleBookmark} />}
+        {ready && <Corner folded={bookmark !== undefined} onToggle={() => toggleBookmark()} />}
         {!ready && (
           <div className="reader-loading">
             <div className="spinner" role="progressbar" aria-label="Opening the book" />

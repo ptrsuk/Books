@@ -1,9 +1,9 @@
 import { expect, test, vi } from "vitest";
+import { rewindFor } from "./playback";
 
 vi.mock("../session", () => ({ getApi: () => ({}), getSession: () => null }));
 
-test("playing again goes back further the longer the pause was", async () => {
-  const { rewindFor } = await import("./playback");
+test("playing again goes back further the longer the pause was", () => {
   expect(rewindFor(0)).toBe(0);
   expect(rewindFor(59_000)).toBe(0);
   expect(rewindFor(60_000)).toBe(5_000);

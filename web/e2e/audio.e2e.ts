@@ -132,29 +132,34 @@ test("a sleep timer keeps to its chapter, and one that ran out in a pause stops 
   await playing.click();
 });
 
-test("an audiobook opened before this browser knows its place starts there all the same", async ({ page }) => {
-  await signIn(page);
-  const { works } = (await (
-    await page.request.get("api/works", {
-      headers: {
-        authorization: `Bearer ${
-          ((await (await page.request.post("api/auth/login", { data: { username: userFor(test.info().project.name), password: "correct-horse", device_name: "place" } })).json()) as { token: string }).token
-        }`,
-      },
-    })
-  ).json()) as { works: { title: string; editions: { id: string }[] }[] };
-  const id = works.find((work) => work.title === "Night Crossing")!.editions[0]!.id;
-  // Its place, from another device, arrives as over a slow connection.
-  await page.route(/\/api\/sync\/pull/, async (route) => {
-    const answer = await route.fetch();
-    const body = (await answer.json()) as { progress: object[] };
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const locator = { type: "audio", position_ms: 95_000, track: 0, track_position_ms: 95_000 };
-    body.progress = [{ edition_id: id, locator, percent: 95 / 180, finished: false, updated_at: Date.now(), device_id: "elsewhere" }];
-    await route.fulfill({ response: answer, json: body });
+test.describe("with answers made up here", () => {
+  // In Safari's engine the service worker asks the server itself, out of the test's reach.
+  test.use({ serviceWorkers: "block" });
+
+  test("an audiobook opened before this browser knows its place starts there all the same", async ({ page }) => {
+    await signIn(page);
+    const { works } = (await (
+      await page.request.get("api/works", {
+        headers: {
+          authorization: `Bearer ${
+            ((await (await page.request.post("api/auth/login", { data: { username: userFor(test.info().project.name), password: "correct-horse", device_name: "place" } })).json()) as { token: string }).token
+          }`,
+        },
+      })
+    ).json()) as { works: { title: string; editions: { id: string }[] }[] };
+    const id = works.find((work) => work.title === "Night Crossing")!.editions[0]!.id;
+    // Its place, from another device, arrives as over a slow connection.
+    await page.route(/\/api\/sync\/pull/, async (route) => {
+      const answer = await route.fetch();
+      const body = (await answer.json()) as { progress: object[] };
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const locator = { type: "audio", position_ms: 95_000, track: 0, track_position_ms: 95_000 };
+      body.progress = [{ edition_id: id, locator, percent: 95 / 180, finished: false, updated_at: Date.now(), device_id: "elsewhere" }];
+      await route.fulfill({ response: answer, json: body });
+    });
+    await page.evaluate((edition) => (location.hash = `#/listen/${edition}`), id);
+    await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+    // Read once, as it opens: not from the start first and there later.
+    expect(await page.locator(".times .whole").textContent()).toMatch(/^5[23]%/);
   });
-  await page.evaluate((edition) => (location.hash = `#/listen/${edition}`), id);
-  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
-  // Read once, as it opens: not from the start first and there later.
-  expect(await page.locator(".times .whole").textContent()).toMatch(/^5[23]%/);
 });

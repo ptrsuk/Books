@@ -96,7 +96,7 @@ enum SelfTest {
                 try await model.signIn(server: url, username: env["BOOKS_SELFTEST_USER"], password: env["BOOKS_SELFTEST_PASSWORD"])
                 break
             } catch {
-                note("sign-in failed: \(error.localizedDescription) [\(error)]")
+                note("no sign-in yet: \(error.localizedDescription)")
                 if attempt == 8 {
                     check("the app signs in", false)
                     return finish()
@@ -177,8 +177,9 @@ enum SelfTest {
                 await pause(1)
                 shot("05c-reader-reopened")
                 ReaderDebug.goToContentsEntry(1)
-                await pause(2)
+                let moved = await wait("the contents entry to open", seconds: 10) { abs(ReaderDebug.percent - before) > 0.1 }
                 note("after contents entry 1: \(ReaderDebug.percent)")
+                check("a contents entry is gone to", moved)
                 // Page numbers, and a bookmark that stays with its words when the text changes size.
                 if await wait("the pages to be counted", seconds: 20, until: { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }) {
                     let wanted = max(1, (ReaderDebug.pageCount ?? 1) / 2)
@@ -192,11 +193,14 @@ enum SelfTest {
                     await pause(1)
                     shot("05c2-reader-bookmarked-page")
                     let made = ReaderDebug.hasBookmarkHere
+                    let on = ReaderDebug.page
                     ReaderDebug.goToPage(1)
-                    await pause(2)
+                    _ = await wait("page 1", seconds: 10) { ReaderDebug.page == 1 }
+                    await pause(1)
                     let elsewhere = ReaderDebug.hasBookmarkHere
                     ReaderDebug.goToPage(wanted)
-                    await pause(3)
+                    _ = await wait("the bookmarked page", seconds: 10) { ReaderDebug.page == on && ReaderDebug.hasBookmarkHere }
+                    note("bookmark: made=\(made) on page \(on ?? 0), on page 1=\(elsewhere), back on page \(ReaderDebug.page ?? 0)=\(ReaderDebug.hasBookmarkHere)")
                     check("a bookmark marks its own page and no other", made && !elsewhere && ReaderDebug.hasBookmarkHere)
                     ReaderDebug.toggleBookmark()
                 } else {
@@ -369,10 +373,11 @@ enum SelfTest {
                 // Begun in the audio: a map may cover only part of the book, but always the audio's own words.
                 model.listen(work, audio)
                 _ = await wait("the audiobook to start", seconds: 15) { model.player.book?.edition.id == audio.id && model.player.isPlaying }
-                let moment = Int64(Double(model.player.durationMs) * 0.4)
-                model.player.seek(to: moment)
+                model.player.seek(to: Int64(Double(model.player.durationMs) * 0.4))
                 await pause(1.5)
                 shot("11-player-with-read-button")
+                // Read now: it plays on while a slow simulator draws the picture.
+                let moment = model.player.positionMs
                 /// To the book, and which page it opens at once that has settled.
                 func read(_ picture: String) async -> Int? {
                     model.switchToReading()

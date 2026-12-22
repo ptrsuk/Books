@@ -746,7 +746,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     func go(to entry: ContentsEntry) {
         switch entry.target {
-        case .link(let link): Task { await navigator?.go(to: link) }
+        case .link(let link): travel { await $0.go(to: link) }
         case .text(let href, let offset): land(href: href, offset: offset)
         case .page(let index): goToPDFPage(index)
         }
@@ -754,26 +754,34 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Moves to a position saved by another device.
     func jump(to row: ProgressRow) {
-        Task {
-            var target: Locator?
-            if row.locator["href"] != nil { target = try? Locator(jsonString: row.locator.text) }
-            if target == nil { target = await publication?.locate(progression: row.percent) }
-            if let target { await navigator?.go(to: target) }
+        if row.locator["href"] != nil, let target = try? Locator(jsonString: row.locator.text) {
+            travel { await $0.go(to: target) }
+        } else {
+            goToFraction(row.percent)
         }
     }
 
     func goToFraction(_ fraction: Double) {
         jumpTask?.cancel()
         jumpTask = Task { [weak self] in
-            guard let target = await self?.publication?.locate(progression: min(max(fraction, 0), 1)) else { return }
-            // The page view refuses a jump while it is still settling from the
-            // last one (a heavy chapter can take a second or two), so ask again
-            // rather than lose it. A newer jump cancels this one.
+            guard let target = await self?.publication?.locate(progression: min(max(fraction, 0), 1)), !Task.isCancelled else { return }
+            self?.travel { await $0.go(to: target) }
+        }
+    }
+
+    /// Makes a move the reader asked for. The page view refuses one while it is
+    /// still settling from the last (a heavy chapter can take a second or two),
+    /// so ask again rather than lose it. A newer move cancels this one.
+    private func travel(_ move: @escaping @MainActor (any VisualNavigator) async -> Bool, then: (@MainActor () -> Void)? = nil) {
+        jumpTask?.cancel()
+        restoreTarget = nil
+        jumpTask = Task { [weak self] in
             for _ in 0..<12 {
                 guard !Task.isCancelled, let navigator = self?.navigator else { return }
-                if await navigator.go(to: target) { return }
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                if await move(navigator) { break }
+                try? await Task.sleep(for: .milliseconds(250))
             }
+            if !Task.isCancelled { then?() }
         }
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
@@ -1050,7 +1058,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func go(to row: AnnotationRow) {
         if !isPDF, let href = row.locator["href"]?.stringValue, let offset = row.textOffset { return land(href: href, offset: offset) }
         guard let locator = row.readiumLocator else { return }
-        Task { await navigator?.go(to: locator) }
+        travel { await $0.go(to: locator) }
     }
 
     // MARK: Search
@@ -1090,11 +1098,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Goes to a search result and marks the matching words on the page.
     func go(to hit: SearchHit) {
-        Task {
-            await navigator?.go(to: hit.locator)
-            epub?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
-                                                      style: .underline(tint: .systemOrange))], in: "search")
-        }
+        travel({ await $0.go(to: hit.locator) }, then: { [weak self] in
+            self?.epub?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
+                                                       style: .underline(tint: .systemOrange))], in: "search")
+        })
     }
 
     // MARK: Typography

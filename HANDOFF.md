@@ -95,7 +95,8 @@ run on his real server has not been confirmed (see section 3).
   the session that ran them on the Mac), `app/scripts/selftest.sh` (the app
   drives itself against a server), simulator runs, and a build installed on
   the owner's iPad on 17 Dec from `main` at PR 120.
-- **Aligner** (`tools/align/`): built into the server's image, started by
+- **Aligner** (`tools/align/`): lines up EPUBs, and PDFs page by
+  page (`pdf.py`), with their audiobooks; built into the server's image, started by
   `server/src/aligner.rs` while there is a pair to line up; also a separate
   image for another computer (the owner wants **one container**). Transcribes an
   audiobook (Whisper via sherpa-onnx, CPU) and maps it onto the EPUB. Unit

@@ -26,6 +26,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - run: pip install "pypdfium2>=4.30"
       - run: python -m unittest -v test_align
         working-directory: tools/align
       # The sample library script needs the network, so only check it loads.
@@ -75,4 +76,4 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           docker buildx build --load -t books-aligner:test tools/align
-          docker run --rm books-aligner:test python -c "import sherpa_onnx, av, numpy, align, worker; print('ok')"
+          docker run --rm books-aligner:test python -c "import sherpa_onnx, av, numpy, pypdfium2, align, pdf, worker; print('ok')"

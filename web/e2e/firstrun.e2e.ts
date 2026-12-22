@@ -82,7 +82,7 @@ test.describe("read and listen, for an administrator", () => {
     // As the real server answers with this library.
     await signInAs(page, "reader");
     await page.getByRole("button", { name: "Settings" }).click();
-    await expect(page.getByRole("region", { name: "Read and listen" })).toContainText("No book here has both an EPUB and an audiobook");
+    await expect(page.getByRole("region", { name: "Read and listen" })).toContainText("No book here has an audiobook too");
   });
 
   test("pairs are listed with where each stands, and work can be queued and cancelled", async ({ page }) => {

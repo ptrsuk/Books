@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap } from "./map";
+import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap, boxesOf, isForgiving, nearAudio, nearBook } from "./map";
 
 const map: AlignmentMap = {
   version: 1,
@@ -93,5 +93,54 @@ describe("heardOnPage", () => {
       { href: "ch2.xhtml", from: 200, to: 10_000 },
     ]);
     expect(heardBetween(map, 0, 10_000)).toEqual([]);
+  });
+});
+
+describe("a PDF, and an audiobook that tells the book differently", () => {
+  // Three pages of 1000 characters; page 2 has nothing that was matched.
+  const map: AlignmentMap = {
+    version: 1,
+    loose: true,
+    resources: [1, 2, 3].map((page) => ({
+      href: `page=${page}`,
+      chars: 1000,
+      lines: [
+        [0, 0.1, 0.1, 0.8, 0.02],
+        [500, 0.1, 0.13, 0.4, 0.02],
+      ],
+    })),
+    points: [
+      [0, 100, 10_000],
+      [0, 200, 14_000],
+      [2, 500, 314_000],
+    ],
+  };
+
+  it("gives a page with no match a place between its neighbours", () => {
+    expect(toAudio(map, "page=2", 0)).toBeNull();
+    // 800 of the 2300 characters from the last match to the next, over 300 s.
+    expect(nearAudio(map, "page=2", 0)).toBe(14_000 + Math.round((800 / 2300) * 300_000));
+    expect(nearAudio(map, "page=1", 0)).toBe(10_000);
+    expect(nearAudio(map, "page=3", 1)).toBe(314_000);
+    const back = nearBook(map, nearAudio(map, "page=2", 0.25)!)!;
+    expect(back.href).toBe("page=2");
+    expect(back.progression).toBeCloseTo(0.25, 2);
+    expect(nearBook(map, 0)).toEqual({ href: "page=1", progression: 0.1 });
+  });
+
+  it("marks a sentence where the two agree, and nothing while they do not", () => {
+    expect(sentenceAt(map, 12_000)).toMatchObject({ href: "page=1", from: 100, to: 200 });
+    expect(sentenceAt(map, 16_000)).toMatchObject({ from: 200, to: 420 });
+    expect(sentenceAt(map, 40_000)).toBeNull();
+  });
+
+  it("knows where on the page a passage is", () => {
+    const boxes = boxesOf(map, { href: "page=1", from: 250, to: 750 });
+    expect(boxes.map((box) => box.map((n) => Number(n.toFixed(3))))).toEqual([
+      [0.5, 0.1, 0.4, 0.02],
+      [0.1, 0.13, 0.2, 0.02],
+    ]);
+    expect(isForgiving(map)).toBe(true);
+    expect(isForgiving({ version: 1, resources: [{ href: "a.xhtml", chars: 5 }], points: [] })).toBe(false);
   });
 });

@@ -68,7 +68,7 @@ export function AlignCard() {
       <div className="row">
         <div className="label">
           {pairs.length === 0
-            ? "No book here has both an EPUB and an audiobook"
+            ? "No book here has an audiobook too"
             : `${pairs.length} ${pairs.length === 1 ? "book has" : "books have"} an audiobook, ${states.filter(({ state }) => state.kind === "ready").length} lined up`}
           <small>
             {pairs.length === 0

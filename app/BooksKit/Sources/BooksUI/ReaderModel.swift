@@ -232,12 +232,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
     /// The chapter file and how far through its text the page on screen begins.
     var place: (href: String, progression: Double)? {
-        guard !isPDF, let locator = location, let progression = locator.locations.progression else { return nil }
+        // A PDF's map counts in pages.
+        if isPDF { return currentPosition.map { (PageHref.of($0), 0) } }
+        guard let locator = location, let progression = locator.locations.progression else { return nil }
         if let shown, shown.total > 0, shownHref == locator.href.string { return (shownHref, Double(shown.from) / Double(shown.total)) }
         return (locator.href.string, progression)
     }
     /// How far through the chapter's text the page on screen ends.
     var placeUntil: Double? {
+        if isPDF { return 1 }
         guard let shown, shown.total > 0, shownHref == currentHref else { return nil }
         return Double(shown.to) / Double(shown.total)
     }
@@ -285,6 +288,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     ///   It is on its way there, so it is not sent to the chapter again: that
     ///   would be by a guess, and before the pages are counted a bad one.
     func land(href: String, offset: Int, opening: Bool = false) {
+        if isPDF {
+            if let page = PageHref.number(href) { goToPDFPage(page - 1) }
+            return
+        }
         jumpTask?.cancel()
         if !opening { restoreTarget = nil }
         landingUntil = Date().addingTimeInterval(8)
@@ -367,9 +374,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         var at: Int
     }
 
-    /// Told of every step of the voice, and nil when it stops: marks the
-    /// sentence, and turns to its page when the voice gets there.
-    func follow(_ sentence: SpokenSentence?, at ms: Int64) {
+    /// Whether the audiobook is over the book, also while it says what is not in the text.
+    @ObservationIgnored private var voiceIsUp = false
+
+    /// Told of every step of the voice, with nil where its words are not in
+    /// the book: marks the sentence, and turns to its page when the voice gets there.
+    func follow(_ sentence: SpokenSentence?, at ms: Int64, playing: Bool) {
+        if !playing { voiceIsUp = false }
+        if isPDF { return followInPDF(sentence) }
         guard isReflowable, let epub else { return }
         guard let sentence else {
             guard spoken != nil else { return }
@@ -378,17 +390,91 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             Task { _ = await epub.evaluateJavaScript("window.earmark && earmark.wash('voice', 0, 0)") }
             return
         }
-        if spoken == nil {
-            following = true
-            // The book may only just have opened, on its way to this very page.
-            lastFollow = Date()
-        }
+        beginVoice()
         spoken = sentence
         guard voiceTask == nil else { return }
         voiceTask = Task { [weak self] in
             await self?.keepUp(with: sentence.text, character: sentence.character(at: ms))
             self?.voiceTask = nil
         }
+    }
+
+    private func beginVoice() {
+        guard !voiceIsUp else { return }
+        voiceIsUp = true
+        following = true
+        // The book may only just have opened, on its way to this very page.
+        lastFollow = Date()
+    }
+
+    /// The same in a PDF, whose map says where on the page the words are.
+    private func followInPDF(_ sentence: SpokenSentence?) {
+        guard let sentence else {
+            guard spoken != nil else { return }
+            spoken = nil
+            stood = nil
+            return paintPDF()
+        }
+        beginVoice()
+        let isNew = spoken?.text != sentence.text
+        spoken = sentence
+        if isNew { paintPDF() }
+        guard let target = PageHref.number(sentence.text.href), let here = pdfPageIndex.map({ $0 + 1 }) else { return }
+        let settled = Date().timeIntervalSince(lastFollow) > 1.5
+        let moved = stood.map { $0.at != here } ?? false
+        stood = ("", here)
+        let onPage = pdfPagesInView.contains(target)
+        if !following {
+            if onPage, settled { following = true }
+            return
+        }
+        guard settled, !onPage else { return }
+        if moved {
+            following = false
+            return
+        }
+        lastFollow = Date()
+        goToPDFPage(target - 1)
+        stood = nil
+    }
+
+    /// The pages on the screen, counted from 1: one, two side by side, or parts of several.
+    private var pdfPagesInView: Set<Int> {
+        guard let view = pdf?.pdfView, let document = view.document else { return [] }
+        let pages = pdfPaged && !pdfSpread ? [] : view.visiblePages
+        return Set((pages + [view.currentPage].compactMap { $0 }).map { document.index(for: $0) + 1 })
+    }
+
+    /// Where the words are on a PDF's pages, once the book and its audiobook are lined up.
+    @ObservationIgnored var map: AlignmentMap? {
+        didSet { if isPDF { paintPDF() } }
+    }
+    @ObservationIgnored private var washes: [(page: PDFPage, mark: PDFAnnotation)] = []
+
+    /// Washes what was missed, and over it the sentence being said, in the colours of the other readers.
+    private func paintPDF() {
+        for (page, mark) in washes { page.removeAnnotation(mark) }
+        washes = []
+        guard let map, let document = pdf?.pdfView?.document else { return }
+        var parts = missed.map { ($0, UIColor(red: 0.29, green: 0.64, blue: 0.59, alpha: 0.3)) }
+        if let spoken { parts.append((spoken.text, UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45))) }
+        for (text, tint) in parts {
+            guard let number = PageHref.number(text.href), let page = document.page(at: number - 1) else { continue }
+            let crop = page.bounds(for: .cropBox)
+            for box in map.boxes(of: text).map({ $0.unturned(page.rotation) }) {
+                let rect = CGRect(x: crop.minX + box.x * crop.width, y: crop.minY + (1 - box.y - box.height) * crop.height,
+                                  width: box.width * crop.width, height: box.height * crop.height)
+                let mark = PDFAnnotation(bounds: rect.insetBy(dx: -1, dy: -1), forType: .highlight, withProperties: nil)
+                mark.color = tint
+                page.addAnnotation(mark)
+                washes.append((page, mark))
+            }
+        }
+    }
+
+    /// How many lines are washed with colour on a page, counted from 1.
+    func washCount(onPage number: Int) -> Int {
+        washes.filter { pdf?.pdfView?.document?.index(for: $0.page) == number - 1 }.count
     }
 
     private func keepUp(with text: Passage, character: Int) async {
@@ -419,8 +505,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Back to the page being read out.
     func returnToVoice() {
-        guard let spoken else { return }
         following = true
+        guard let spoken else { return }
         lastFollow = Date()
         land(href: spoken.text.href, offset: spoken.text.from)
         stood = nil
@@ -432,6 +518,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     private func paintMissed() async {
+        if isPDF { return paintPDF() }
         guard isReflowable, let epub, let here = currentHref else { return }
         let part = missed.first { ChapterFile.same($0.href, here) }
         _ = await epub.evaluateJavaScript("window.earmark && earmark.wash('missed', \(part?.from ?? 0), \(part?.to ?? 0))")
@@ -797,7 +884,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         // Where to start: the saved Readium locator, or failing that the saved fraction.
         var start: Locator?
         if let place {
-            if let href = place.href, let link = publication.readingOrder.first(where: { ChapterFile.same($0.href, href) }) {
+            if let page = PageHref.number(place.href), let link = publication.readingOrder.first {
+                start = Locator(href: link.url(), mediaType: link.mediaType ?? .pdf,
+                                locations: .init(fragments: [PageHref.of(page)], progression: place.percent, totalProgression: place.percent, position: page))
+            } else if let href = place.href, let link = publication.readingOrder.first(where: { ChapterFile.same($0.href, href) }) {
                 start = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml, locations: .init(progression: place.progression))
             } else if let far = place.percent {
                 start = await publication.locate(progression: far)
@@ -1405,7 +1495,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if isFalseStart(locator) { return }
         latest = locator
         // The PDF's pages exist only once it has loaded; draw its highlights then.
-        if isPDF, location == nil { location = locator; drawPDFHighlights() }
+        if isPDF, location == nil {
+            location = locator
+            drawPDFHighlights()
+            paintPDF()
+        }
         location = locator
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
@@ -1522,6 +1616,17 @@ public enum ReaderDebug {
     /// Whether the pages go along with the voice, and the words being said; nil while nothing is read out.
     public static var following: Bool { current?.following ?? false }
     public static var spoken: Passage? { current?.spoken?.text }
+    /// Has a made-up voice read a page of the open PDF, or stops it.
+    public static func voiceInPDF(page: Int?) {
+        guard let c = current, c.isPDF else { return }
+        if c.map == nil {
+            c.map = AlignmentMap(resources: (1...max(1, c.pdfPageCount)).map {
+                .init(href: PageHref.of($0), chars: 100, lines: [[0, 0.1, 0.12, 0.8, 0.03], [50, 0.1, 0.17, 0.6, 0.03]])
+            }, points: [[0, 0, 0]])
+        }
+        c.follow(page.map { SpokenSentence(text: Passage(href: PageHref.of($0), from: 0, to: 100), startMs: 0, endMs: 1000) }, at: 0, playing: page != nil)
+    }
+    public static func washCount(onPage page: Int) -> Int { current?.washCount(onPage: page) ?? 0 }
     public static var missedCount: Int { current?.missed.count ?? 0 }
     public static var timeLeft: [String] { [current?.timeLeftInChapter, current?.timeLeftInBook].compactMap { $0 } }
     public static func returnToVoice() { current?.returnToVoice() }

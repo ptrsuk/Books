@@ -6,7 +6,7 @@ import { navigate } from "../router";
 import { getApi } from "../session";
 import { getSync } from "../sync";
 import { showToast } from "../ui/toasts";
-import { alignmentFor, firstOnPage, heardBetween, heardOnPage, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
+import { alignmentFor, firstOnPage, heardBetween, heardOnPage, isForgiving, nearAudio, nearBook, openBookAt, sentenceAt, toAudio, toBook, type Alignment, type Handover } from "./index";
 import { anchorsOf, roughAudio, roughBook, type Anchor } from "./estimate";
 
 // One book in two forms: which editions belong together, and how to get from
@@ -75,7 +75,7 @@ export function audioPlace(pair: Pair, place: ReadingPlace): number | null {
   if (pair.exact) {
     const { map } = pair.exact;
     const onPage = place.until === undefined ? null : firstOnPage(map, place.href, place.progression, place.until);
-    return onPage ?? toAudio(map, place.href, place.progression);
+    return onPage ?? (isForgiving(map) ? nearAudio : toAudio)(map, place.href, place.progression);
   }
   return roughAudio(pair.anchors, place.href, place.progression, place.percent, pair.durationMs);
 }
@@ -84,15 +84,21 @@ export function audioPlace(pair: Pair, place: ReadingPlace): number | null {
 export function bookPlace(pair: Pair, ms: number): Handover | null {
   if (!pair.exact) return roughBook(pair.anchors, ms, pair.durationMs);
   const place = toBook(pair.exact.map, ms);
-  if (!place) return null;
+  if (!place) return isForgiving(pair.exact.map) ? nearBook(pair.exact.map, ms) : null;
   const sentence = sentenceAt(pair.exact.map, ms);
   return sentence?.href === place.href ? { ...place, offset: sentence.from } : place;
 }
 
-function sayAbout(pair: Pair) {
-  if (pair.exact) return;
+/** Says so when the place is not exact. `found`: whether the very words were matched. */
+function sayAbout(pair: Pair, found: boolean) {
+  if (pair.exact && found) return;
   showToast(
-    { title: "About here", detail: "This book and its audiobook have not been lined up yet, so the place is a close guess." },
+    {
+      title: "About here",
+      detail: pair.exact
+        ? "The audiobook does not say these very words, so the place is a close guess."
+        : "This book and its audiobook have not been lined up yet, so the place is a close guess.",
+    },
     { key: "about-here", seconds: 6 },
   );
 }
@@ -110,7 +116,7 @@ export function switchToListening(pair: Pair, place: ReadingPlace) {
     return;
   }
   void listenFrom(pair.audioId, ms);
-  sayAbout(pair);
+  sayAbout(pair, !pair.exact || !isForgiving(pair.exact.map) || firstOnPage(pair.exact.map, place.href, place.progression, place.until ?? 1) !== null);
   // In place of the book: going back leads to the library from either.
   navigate({ name: "listen", editionId: pair.audioId }, { replace: true });
 }
@@ -124,7 +130,7 @@ export function switchToReading(pair: Pair, ms: number) {
   }
   pause();
   openBookAt(pair.bookId, place);
-  sayAbout(pair);
+  sayAbout(pair, !pair.exact || toBook(pair.exact.map, ms) !== null);
   navigate({ name: "read", editionId: pair.bookId }, { replace: true });
 }
 
@@ -151,7 +157,17 @@ export function showMissed(pair: Pair, ms: number, minutes: number) {
 /** How much later the other form must have been used to count as further along. */
 const LATER_MS = 30_000;
 
+/** A PDF's place is its page, which is what a PDF's map counts in; null for anything else. */
+export function pdfPage(locator: unknown): string | null {
+  const { type, locations } = locator as { type?: unknown; locations?: { fragments?: unknown; position?: unknown } };
+  const fragments = Array.isArray(locations?.fragments) ? locations.fragments : [];
+  const page = fragments.map((each) => /page=\d+/.exec(String(each))?.[0]).find(Boolean);
+  return page ?? (type === "application/pdf" && typeof locations?.position === "number" ? `page=${locations.position}` : null);
+}
+
 function placeOf(row: ProgressRow): ReadingPlace {
+  const page = pdfPage(row.locator);
+  if (page) return { href: page, progression: 0, until: 1, percent: row.percent };
   const locator = row.locator as { href?: unknown; locations?: { progression?: unknown } };
   return {
     href: typeof locator.href === "string" ? locator.href.split("#")[0]! : "",

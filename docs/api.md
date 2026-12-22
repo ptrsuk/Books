@@ -482,8 +482,9 @@ runs on another computer (see [alignment.md](alignment.md)). Administrators queu
 worker takes it from there. All of these need an administrator's token.
 
 - `POST /api/alignments/jobs` with `{"ebook_edition_id", "audio_edition_id"}`
-  queues one pair (the first must be an EPUB), or with `{"missing": true}`
-  every EPUB and audiobook of the same work that has no map yet. `201` with
+  queues one pair (the first an EPUB or a PDF), or with `{"missing": true}`
+  every ebook and audiobook of the same work that have no map yet (a PDF only
+  where the work has no EPUB). `201` with
   `{"jobs": [...]}`. A pair that is already waiting or running is not queued
   twice.
 - `GET /api/alignments/jobs`: `{"jobs": [...], "aligner_seen_at": ms,
@@ -507,7 +508,8 @@ For workers:
   waiting job, now `running`, or `204` when there is none. A running job
   whose worker has been silent for 15 minutes is handed out again. With
   `"auto": true` and nothing waiting, the server queues a pair that has never
-  been tried (books someone has begun first) and hands out that.
+  been tried (books someone has begun first) and hands out that. PDFs are
+  only given to a worker that says `"pdf": true`.
 - `POST /api/alignments/jobs/{id}/progress` with `{"progress", "message"}`:
   report at least every few minutes. `409` means the job is no longer yours
   (it was removed): stop.

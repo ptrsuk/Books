@@ -9,6 +9,7 @@ extension AppModel {
     static let notInAudio = "This part of the book is not in the audiobook."
     static let notInBook = "This part of the audiobook is not in the book."
     private static let aboutHere = "About here. This book and its audiobook have not been lined up, so the place is a close guess."
+    private static let otherWords = "About here. The audiobook does not say these very words, so the place is a close guess."
 
     /// Shows a short message over whatever is open, for a few seconds.
     public func say(_ text: String) {
@@ -127,7 +128,7 @@ extension AppModel {
             self.reading = nil
             keepPlace(audio: other.edition, ms: ms, durationMs: pair.durationMs)
             listen(other.work, other.edition, startAt: ms)
-            if !pair.isExact { say(Self.aboutHere) }
+            if !pair.isExact { say(Self.aboutHere) } else if !pair.says(href: href, from: progression, until: until) { say(Self.otherWords) }
         }
     }
 
@@ -191,7 +192,7 @@ extension AppModel {
             startMissed[other.edition.id] = Missed(passages: passages, minutes: max(1, Int(((end - start) + 30_000) / 60_000)), endMs: end)
             let chars = pair.map?.resourceIndex(first.href).map { pair.map!.resources[$0].chars } ?? 0
             open(other.work, other.edition, at: BookPlace(href: first.href, progression: chars > 0 ? min(1, Double(first.from) / chars) : 0, offset: first.from,
-                                                          percent: pair.durationMs > 0 ? min(1, Double(start) / Double(pair.durationMs)) : nil))
+                                                          percent: pair.percent(href: first.href, ms: start)))
         }
     }
 
@@ -221,7 +222,7 @@ extension AppModel {
             if !playingOn { player.pause() } else if !player.isPlaying { player.play() }
             showPlayer = false
             open(other.work, other.edition, at: place)
-            if !pair.isExact { say(Self.aboutHere) }
+            if !pair.isExact { say(Self.aboutHere) } else if !pair.isInBook(ms: ms) { say(Self.otherWords) }
         }
     }
 

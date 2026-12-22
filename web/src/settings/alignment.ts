@@ -11,7 +11,9 @@ export function pairsOf(works: Work[]): Pair[] {
   const pairs: Pair[] = [];
   for (const work of works) {
     const audio = work.editions.filter((edition) => edition.kind === "audio");
-    for (const ebook of work.editions.filter((edition) => edition.kind === "epub")) {
+    // Every EPUB; a PDF only where there is no EPUB of the title.
+    const epubs = work.editions.filter((edition) => edition.kind === "epub");
+    for (const ebook of epubs.length > 0 ? epubs : work.editions.filter((edition) => edition.kind === "pdf")) {
       for (const recording of audio) pairs.push({ work, ebook, audio: recording });
     }
   }

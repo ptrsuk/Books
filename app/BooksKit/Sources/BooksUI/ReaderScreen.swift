@@ -111,6 +111,7 @@ struct ReaderScreen: View {
                 model?.saveInk(editionID: editionID, page: page, drawing: drawing, preview: preview)
             })
             created.systemIsDark = colorScheme == .dark
+            created.map = pair?.map
             reader = created
             if let asked = model.startMissed.removeValue(forKey: editionID) {
                 missed = asked
@@ -120,7 +121,10 @@ struct ReaderScreen: View {
             if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
-        .task { pair = await model.pair(for: reading.edition) }
+        .task {
+            pair = await model.pair(for: reading.edition)
+            reader?.map = pair?.map
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { reader?.putDown() } }
         .onAppear { window.readerIsUp = true }
         .onDisappear {
@@ -361,7 +365,7 @@ private struct VoiceBar: View {
                     Button {
                         player.pause()
                         isUp = false
-                        reader.follow(nil, at: 0)
+                        reader.follow(nil, at: 0, playing: false)
                     } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
                         .accessibilityLabel("Stop reading aloud")
                 }
@@ -380,7 +384,7 @@ private struct VoiceBar: View {
     }
 
     private func tell(_ ms: Int64, _ mine: Bool) {
-        reader.follow(isUp && mine ? pair.map?.sentence(at: ms) : nil, at: ms)
+        reader.follow(isUp && mine ? pair.map?.sentence(at: ms) : nil, at: ms, playing: isUp && mine)
     }
 }
 

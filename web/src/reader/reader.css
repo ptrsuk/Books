@@ -580,6 +580,19 @@
 .pdf-mark[data-noted="true"] {
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
 }
+/* The sentence being read out, and what was missed: the same colours as in an EPUB (wash.ts). */
+.pdf-wash {
+  position: absolute;
+  margin: -2px;
+  padding: 2px;
+  box-sizing: content-box;
+  border-radius: 3px;
+  background: rgba(245, 184, 61, 0.38);
+  pointer-events: none;
+}
+.pdf-wash[data-kind="missed"] {
+  background: rgba(74, 163, 150, 0.26);
+}
 /* The search result that was picked. */
 .pdf-found {
   position: absolute;

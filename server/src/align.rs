@@ -23,6 +23,16 @@ use crate::{
     new_id, now_ms, AppState,
 };
 
+/// The ebooks worth lining up: every EPUB, and a PDF where its title has no
+/// EPUB. `e` is the edition.
+macro_rules! readable {
+    () => {
+        "(e.kind = 'epub' OR (e.kind = 'pdf' AND NOT EXISTS
+            (SELECT 1 FROM edition o WHERE o.work_id = e.work_id AND o.kind = 'epub'
+               AND o.missing_since IS NULL AND o.problem IS NOT 'unreadable')))"
+    };
+}
+
 /// The map layout this server can read.
 pub const FORMAT: &str = "books-align-1";
 
@@ -65,7 +75,7 @@ async fn load_job(state: &AppState, id: &str) -> ApiResult<Job> {
 struct JobIn {
     ebook_edition_id: Option<String>,
     audio_edition_id: Option<String>,
-    /// Queue every EPUB and audiobook of the same work that has no map yet.
+    /// Queue every ebook and audiobook of the same work that have no map yet.
     #[serde(default)]
     missing: bool,
 }
@@ -166,9 +176,10 @@ async fn create_jobs(
 ) -> ApiResult<(StatusCode, Json<Queued>)> {
     let pairs: Vec<(String, String)> = match (&body.ebook_edition_id, &body.audio_edition_id) {
         (Some(ebook), Some(audio)) => {
-            // Only EPUBs have text that can be located reliably.
-            if kind_of(&state, ebook).await? != "epub" {
-                return Err(ApiError::bad_request("ebook_edition_id must be an EPUB"));
+            if kind_of(&state, ebook).await? == "audio" {
+                return Err(ApiError::bad_request(
+                    "ebook_edition_id must be an EPUB or a PDF",
+                ));
             }
             if kind_of(&state, audio).await? != "audio" {
                 return Err(ApiError::bad_request(
@@ -178,14 +189,16 @@ async fn create_jobs(
             vec![(ebook.clone(), audio.clone())]
         }
         (None, None) if body.missing => {
-            sqlx::query_as(
+            sqlx::query_as(concat!(
                 "SELECT e.id, a.id FROM edition e
                  JOIN edition a ON a.work_id = e.work_id AND a.kind = 'audio'
-                 WHERE e.kind = 'epub' AND e.missing_since IS NULL AND a.missing_since IS NULL
+                 WHERE ",
+                readable!(),
+                " AND e.missing_since IS NULL AND a.missing_since IS NULL
                    AND NOT EXISTS (SELECT 1 FROM alignment m
                                    WHERE m.ebook_edition_id = e.id AND m.audio_edition_id = a.id)
-                 ORDER BY e.added_at, e.id, a.id",
-            )
+                 ORDER BY e.added_at, e.id, a.id"
+            ))
             .fetch_all(&state.db)
             .await?
         }
@@ -255,14 +268,21 @@ struct ClaimIn {
     /// been lined up yet.
     #[serde(default)]
     auto: bool,
+    /// The worker can read PDFs. One from before that would only fail them.
+    #[serde(default)]
+    pdf: bool,
 }
 
-/// A pair nobody has queued: an EPUB and an audiobook of one work with no
+/// A pair nobody has queued: an ebook and an audiobook of one work with no
 /// map, that was not cancelled, and that has not been tried since either
 /// changed. Books somebody is in the middle of come first, then the newest.
-const UNTRIED: &str = "SELECT e.id, a.id FROM edition e
+/// The one thing to bind: whether PDFs count.
+const UNTRIED: &str = concat!(
+    "SELECT e.id, a.id FROM edition e
      JOIN edition a ON a.work_id = e.work_id AND a.kind = 'audio'
-     WHERE e.kind = 'epub' AND e.missing_since IS NULL AND a.missing_since IS NULL
+     WHERE (e.kind = 'epub' OR ?) AND ",
+    readable!(),
+    " AND e.missing_since IS NULL AND a.missing_since IS NULL
        AND e.problem IS NOT 'unreadable' AND a.problem IS NOT 'unreadable'
        AND NOT EXISTS (SELECT 1 FROM alignment m
                        WHERE m.ebook_edition_id = e.id AND m.audio_edition_id = a.id)
@@ -274,7 +294,8 @@ const UNTRIED: &str = "SELECT e.id, a.id FROM edition e
      ORDER BY COALESCE((SELECT MAX(p.updated_at) FROM progress p
                         WHERE p.edition_id IN (e.id, a.id) AND p.finished = 0), 0) DESC,
               MAX(e.added_at, a.added_at) DESC, e.id, a.id
-     LIMIT 1";
+     LIMIT 1"
+);
 
 /// Whether a worker asking now would be given something to do.
 pub(crate) async fn has_work(state: &AppState, auto: bool) -> sqlx::Result<bool> {
@@ -300,6 +321,7 @@ pub(crate) async fn has_work(state: &AppState, auto: bool) -> sqlx::Result<bool>
         return Ok(waiting.is_some());
     }
     Ok(sqlx::query(UNTRIED)
+        .bind(true)
         .fetch_optional(&state.db)
         .await?
         .is_some())
@@ -339,7 +361,7 @@ async fn claim_job(
     body: Option<Json<ClaimIn>>,
 ) -> ApiResult<Result<Json<Job>, StatusCode>> {
     seen(&state);
-    let ClaimIn { worker, auto } = body.map(|b| b.0).unwrap_or_default();
+    let ClaimIn { worker, auto, pdf } = body.map(|b| b.0).unwrap_or_default();
     let worker = worker
         .map(|w| w.trim().chars().take(64).collect::<String>())
         .filter(|w| !w.is_empty())
@@ -356,13 +378,18 @@ async fn claim_job(
     .execute(&mut *tx)
     .await?;
     let mut next: Option<(String,)> = sqlx::query_as(
-        "SELECT id FROM align_job WHERE status = 'queued' ORDER BY created_at, id LIMIT 1",
+        "SELECT j.id FROM align_job j JOIN edition e ON e.id = j.ebook_edition_id
+         WHERE j.status = 'queued' AND (e.kind = 'epub' OR ?)
+         ORDER BY j.created_at, j.id LIMIT 1",
     )
+    .bind(pdf)
     .fetch_optional(&mut *tx)
     .await?;
     if next.is_none() && auto {
-        let pair: Option<(String, String)> =
-            sqlx::query_as(UNTRIED).fetch_optional(&mut *tx).await?;
+        let pair: Option<(String, String)> = sqlx::query_as(UNTRIED)
+            .bind(pdf)
+            .fetch_optional(&mut *tx)
+            .await?;
         if let Some((ebook, audio)) = pair {
             let id = new_id();
             sqlx::query(

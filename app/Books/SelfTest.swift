@@ -290,6 +290,22 @@ enum SelfTest {
                 ReaderDebug.setDrawing(false)
                 note("pdf reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - place) < 0.13 ? "SAME PAGE" : "MOVED"))")
                 check("a PDF reopens at the same page", abs(ReaderDebug.percent - place) < 0.13)
+                // The page and the marking go with a voice reading it out.
+                let last = ReaderDebug.pageCount ?? 1
+                let from = ReaderDebug.page ?? 1
+                let target = from < last ? from + 1 : max(1, from - 1)
+                for _ in 0..<12 where ReaderDebug.page != target {
+                    ReaderDebug.voiceInPDF(page: target)
+                    await pause(0.5)
+                }
+                ReaderDebug.voiceInPDF(page: target)
+                await pause(1)
+                note("pdf voice: page \(from) to \(ReaderDebug.page ?? 0) of \(last), lines marked=\(ReaderDebug.washCount(onPage: target)), place=\(ReaderDebug.place?.href ?? "none")")
+                check("a PDF follows the voice and marks its words",
+                      ReaderDebug.page == target && ReaderDebug.washCount(onPage: target) == 2 && ReaderDebug.place?.href == "page=\(target)")
+                shot("05j-pdf-voice")
+                ReaderDebug.voiceInPDF(page: nil)
+                check("the marking goes when the voice stops", ReaderDebug.washCount(onPage: target) == 0)
                 model.reading = nil
                 await pause(1.5)
             }

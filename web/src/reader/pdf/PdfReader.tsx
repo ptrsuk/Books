@@ -5,10 +5,14 @@ import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
 import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
-import { BookmarkIcon } from "../../ui/icons";
+import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
-import { switchToListening, usePair } from "../../align/switching";
+import { boxesOf, heardBetween, type Box, type Handover, type Sentence } from "../../align";
+import { audioPlace, switchToListening, usePair } from "../../align/switching";
+import { listenFrom, pause, playingNow } from "../../player/playback";
+import { navigate } from "../../router";
+import { VoiceBar } from "../VoiceBar";
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { resolveTheme, useReaderPrefs } from "../prefs";
@@ -27,6 +31,8 @@ interface Props {
   work: Work;
   edition: Edition;
   start: ProgressRow | undefined;
+  /** Set when `start` came from the audiobook. */
+  startAt?: Handover;
   /** The file itself, when it is kept on this device. */
   data?: ArrayBuffer;
 }
@@ -39,7 +45,7 @@ interface Size {
 /** Pages kept drawn at once; the rest are blank boxes of the right size. */
 const MAX_DRAWN = 8;
 
-export function PdfReader({ work, edition, start, data }: Props) {
+export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs.theme, useDark());
   const scroller = useRef<HTMLDivElement>(null);
@@ -55,6 +61,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
   /** What the B key does now: the bookmark changes with the page. */
   const bookmarkKey = useRef(() => {});
   const listenKey = useRef(() => {});
+  const voiceKey = useRef(() => {});
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
   /** The search result being shown on its page, until the next tap. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
@@ -64,6 +71,12 @@ export function PdfReader({ work, edition, start, data }: Props) {
   );
   const paged = prefs.pdfPaged !== false;
   const pair = usePair(work, edition);
+  /** The sentence being read out, while the audiobook plays over the book, and whether the pages turn with it. */
+  const [voice, setVoice] = useState<Sentence | null>(null);
+  const [following, setFollowing] = useState(true);
+  const followed = useRef(0);
+  /** "What did I miss?": the stretch of audio whose words are marked, until it is put away. */
+  const [missed, setMissed] = useState(startAt?.missed ?? null);
   const [scrub, setScrub] = useState<number | null>(null);
   const [outline, setOutline] = useState<{ title: string; level: number; page: number }[]>([]);
   const pageRef = useRef(page);
@@ -235,18 +248,24 @@ export function PdfReader({ work, edition, start, data }: Props) {
     const mark = () => {
       moved.current = true;
     };
+    const wander = () => {
+      if (!paged) setFollowing(false);
+    };
+    for (const type of ["wheel", "touchmove"]) element.addEventListener(type, wander, { passive: true });
     for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) {
       element.addEventListener(type, mark, { passive: true });
     }
     return () => {
       for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) element.removeEventListener(type, mark);
+      for (const type of ["wheel", "touchmove"]) element.removeEventListener(type, wander);
       window.clearTimeout(save.current);
       void getSync().push();
     };
-  }, [pdf]);
+  }, [pdf, paged]);
 
   const jump = useCallback(
     (target: number) => {
+      setFollowing(false);
       const clamped = Math.min(Math.max(1, Math.round(target)), Math.max(1, total));
       moved.current = true;
       wanted.current = clamped;
@@ -319,6 +338,8 @@ export function PdfReader({ work, edition, start, data }: Props) {
         }
       } else if (letter === "l") {
         listenKey.current();
+      } else if (letter === "p") {
+        voiceKey.current();
       } else if (event.key === "ArrowRight") {
         if (paged) turn(1);
         else jump(pageRef.current + 1);
@@ -470,15 +491,57 @@ export function PdfReader({ work, edition, start, data }: Props) {
     });
   };
   bookmarkKey.current = toggleBookmark;
+  /** The page on screen, as a place in the text: a PDF's map counts in pages. */
+  const readingPlace = () => ({ href: `page=${page}`, progression: 0, until: 1, percent: total > 0 ? (page - 1) / total : 0 });
   const listenInstead = () => {
-    if (pair) switchToListening(pair, { href: "", progression: 0, percent: total > 0 ? (page - 1) / total : 0 });
+    if (pair) switchToListening(pair, readingPlace());
   };
   listenKey.current = listenInstead;
+  /** Plays the audiobook from the top of this page, staying in the book. */
+  const readAloud = () => {
+    if (!pair) return;
+    if (playingNow(pair.audioId)) return pause();
+    const ms = audioPlace(pair, readingPlace());
+    if (ms === null) return void showToast({ title: "No audio for this part", detail: "This part of the book is not in the audiobook." });
+    setFollowing(true);
+    // Its first moments belong to this page; do not hunt for the sentence before it.
+    followed.current = performance.now();
+    void listenFrom(pair.audioId, ms);
+    setMissed(null);
+    setChrome(false);
+  };
+  voiceKey.current = readAloud;
+  const shownPages = () => (two ? (rows.find((row) => row.includes(pageRef.current)) ?? [pageRef.current]) : [pageRef.current]);
+  const goWithVoice = (sentence: Sentence) => {
+    const target = Number(sentence.href.replace("page=", ""));
+    if (!target || shownPages().includes(target)) return;
+    followed.current = performance.now();
+    // Listening along is reading: the place is kept.
+    moved.current = true;
+    scrollToPage(target);
+  };
+  const onVoice = (sentence: Sentence | null) => {
+    setVoice((before) => (before?.href === sentence?.href && before?.from === sentence?.from && before?.to === sentence?.to ? before : sentence));
+    if (!sentence || performance.now() - followed.current < 1200) return;
+    if (following) goWithVoice(sentence);
+    // Back on the voice's own page: go along with it again.
+    else if (shownPages().includes(Number(sentence.href.replace("page=", "")))) setFollowing(true);
+  };
   const commitScrub = () => {
     if (scrub === null) return;
     jump(scrub);
     setScrub(null);
   };
+
+  /** What is washed with colour on each page: what was missed, and over it what is being said. */
+  const washes = useMemo(() => {
+    const map = pair?.exact?.map;
+    const marks: PageWash[] = [];
+    if (!map) return marks;
+    if (missed) for (const passage of heardBetween(map, missed.startMs, missed.endMs)) marks.push({ kind: "missed", href: passage.href, boxes: boxesOf(map, passage) });
+    if (voice) marks.push({ kind: "voice", href: voice.href, boxes: boxesOf(map, voice) });
+    return marks;
+  }, [pair, missed, voice]);
 
   if (failure) {
     return (
@@ -493,7 +556,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
   const darkPages = prefs.pdfDarkPages && theme.dark;
 
   return (
-    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages}>
+    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages} data-chrome={chrome}>
       <ReaderTop
         title={work.title}
         visible={chrome}
@@ -602,6 +665,7 @@ export function PdfReader({ work, edition, start, data }: Props) {
               highlights={highlights}
               total={total}
               found={shownHit}
+              washes={washes}
               editionId={edition.id}
             />
           )}
@@ -612,6 +676,35 @@ export function PdfReader({ work, edition, start, data }: Props) {
         <span>{outline[outlineIndex]?.title ?? ""}</span>
         <span>{total > 0 ? `Page ${page} of ${total}` : ""}</span>
       </footer>
+
+      {missed && pair && (
+        <div className="voice-bar missed-bar glass" role="region" aria-label="What you missed">
+          <span>The last {Math.max(1, Math.round((missed.endMs - missed.startMs) / 60_000))} min of listening</span>
+          <button
+            className="button small primary"
+            onClick={() => {
+              void listenFrom(pair.audioId, missed.endMs);
+              navigate({ name: "listen", editionId: pair.audioId }, { replace: true });
+            }}
+          >
+            Keep listening
+          </button>
+          <button className="icon-button" aria-label="Put the marking away" onClick={() => setMissed(null)}>
+            <CloseIcon width={18} height={18} />
+          </button>
+        </div>
+      )}
+      {pair && (
+        <VoiceBar
+          pair={pair}
+          following={following}
+          onVoice={onVoice}
+          onReturn={() => {
+            setFollowing(true);
+            if (voice) goWithVoice(voice);
+          }}
+        />
+      )}
 
       {total > 0 && (
         <div className="reader-bar bottom glass" data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
@@ -640,6 +733,11 @@ export function PdfReader({ work, edition, start, data }: Props) {
               <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
             </p>
           </div>
+          {pair && (
+            <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
+              <SpeakerIcon />
+            </button>
+          )}
           <button className="button small" onClick={() => turn(1)} aria-label="Next page">
             ›
           </button>
@@ -740,6 +838,13 @@ function asRow(locator: LocatorJson): ProgressRow {
   return { edition_id: "", locator, percent: 0, finished: false, updated_at: 0 };
 }
 
+interface PageWash {
+  kind: "voice" | "missed";
+  /** The page, as the map calls it. */
+  href: string;
+  boxes: Box[];
+}
+
 interface PagesProps {
   /** The pages of each row: one, or two side by side. */
   rows: number[][];
@@ -755,11 +860,12 @@ interface PagesProps {
   total: number;
   /** A search result to outline on its page. */
   found: Hit | null;
+  washes: PageWash[];
   editionId: string;
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, editionId }: PagesProps) {
+function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, washes, editionId }: PagesProps) {
   const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
@@ -845,6 +951,18 @@ function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlig
                 />
               )),
             )}
+            {washes
+              .filter((wash) => wash.href === `page=${number}`)
+              .flatMap((wash) =>
+                wash.boxes.map(([x, y, width, height], index) => (
+                  <i
+                    key={`${wash.kind}-${index}`}
+                    className="pdf-wash"
+                    data-kind={wash.kind}
+                    style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` }}
+                  />
+                )),
+              )}
             {found &&
               foundPage === number &&
               rectsOf(found.locator, size).map(([x, y, width, height], index) => (

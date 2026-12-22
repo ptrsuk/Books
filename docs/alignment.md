@@ -1,8 +1,8 @@
 # Switching between reading and listening
 
 To let someone stop reading on page 212 and carry on listening from the same
-sentence, the apps need a map between the text of an EPUB and the audio of
-its audiobook. This page says how that map is made, what it looks like, how
+sentence, the apps need a map between the text of an EPUB or PDF and the
+audio of its audiobook. This page says how that map is made, what it looks like, how
 well it works, and which approaches were looked at.
 
 Status: the server side is complete and has been run end to end on a real
@@ -95,8 +95,23 @@ python3 tools/align/align.py --epub book.epub --transcript 01.json 02.json \
     --durations-ms 3541000,3620000 --out map.json
 ```
 
-It refuses to store a map when less than half of the narration was found in
-the book, which is what the wrong book looks like.
+It refuses to store a map when almost nothing of the narration was found in
+the book, which is what the wrong book looks like. Run by hand it takes
+EPUBs only; the aligner also takes PDFs.
+
+## PDFs, and dramatised or shortened audiobooks
+
+**PDFs** are read page by page (`tools/align/pdf.py`, with PDFium). A PDF is
+lined up when its title has no EPUB; where there is one, that is used, as its
+text is cleaner. A scanned PDF is only pictures of pages: there is no text to
+match, and the job says so.
+
+**A dramatised, abridged or retold audiobook** says part of the book word for
+word and the rest differently. Two unrelated books share no phrases that the
+matching keeps, so whatever is found is real. A map is kept from 4% of the
+narration on (and at least 20 sentences), and marked `loose` while under
+half. The apps are exact where the two agree, go to the nearest matched place
+in between, and say when they did.
 
 ## How the matching works
 
@@ -171,6 +186,13 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
 - `resources` are the book's chapters in reading order. `href` is the same
   as in locators (path from the archive root, URL-encoded). `chars` is the
   length of the chapter's text.
+- In a PDF each page is a resource, with `href` `page=12`, as in the
+  fragment of a PDF locator. It may also have `lines`: one
+  `[start, x, y, width, height]` for each line, with the offset in the page's
+  text where the line starts and its box as fractions of the page as shown,
+  from the top left. That is how a sentence is marked on the page.
+- `loose: true` at the top level means the audiobook is another telling of
+  the book: the text up to the next point is then not all said before it.
 - Each point is `[resource index, character offset, audio milliseconds]`:
   the sentence that starts at that offset in that chapter is spoken at that
   time, counted from the start of the whole audiobook (as `position_ms` in
@@ -214,4 +236,7 @@ reading and listening" in [api.md](api.md).
   again; the sample library script does this. It is not yet wired into the
   server or the aligner, which would have to match the audio inside the EPUB
   to the audiobook edition.
-- PDFs are not covered; only EPUBs have text that can be located reliably.
+- Scanned PDFs would need their words recognised (OCR) first.
+- Running heads and page numbers of a PDF count as text of the page. They do
+  not match anything, but are marked along with a sentence that runs over
+  the page.

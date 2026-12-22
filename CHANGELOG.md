@@ -105,6 +105,8 @@ Mac that you build and install yourself.
 - Downloads for offline use.
 - One Read and Listen switch in the reader, the player and the library: at
   the same sentence for a lined-up pair, at a stated best guess otherwise.
+  PDFs line up as well as EPUBs, and so do dramatised and shortened
+  audiobooks, as far as they keep to the text.
 - "What did I miss?": the last few minutes of listening, marked in the text.
 - Time left in the chapter and the book, at your own reading pace.
 - Reading stats.

@@ -39,6 +39,7 @@ import urllib.error
 import urllib.request
 
 import align
+import pdf
 
 MODELS_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 SAMPLE_RATE = 16000
@@ -320,7 +321,10 @@ def run_job(server: Server, listener: Listener, job: dict):
             raise
 
     with server.open(f"/api/editions/{job['ebook_edition_id']}/file") as response:
-        resources = align.read_epub(io.BytesIO(response.read()))
+        data = response.read()
+    # Before the long part, so that a book that cannot be used says so at once.
+    resources = pdf.read_pdf(data) if data[:1024].find(b"%PDF-") >= 0 else align.read_epub(io.BytesIO(data))
+    del data
 
     heard: list = []
     offset = 0
@@ -346,7 +350,9 @@ def run_job(server: Server, listener: Listener, job: dict):
         f"narration found in the book"
     )
     log(job_id, summary)
-    if stats["audio_coverage"] < 0.5:
+    if map_.get("loose"):
+        summary += ", so it is another telling of it (dramatised or shortened)"
+    if not align.usable(map_):
         raise RuntimeError(
             f"only {stats['audio_coverage']:.0%} of the narration was found in the "
             "book: is this the same book, in the same language as the model?"
@@ -390,7 +396,7 @@ def main() -> int:
         log("could not fetch the speech model yet:", error, "(it is tried again with the first book)")
     while True:
         try:
-            job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name, "auto": auto})
+            job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name, "auto": auto, "pdf": True})
         except (urllib.error.URLError, OSError) as error:
             log("cannot reach the server:", error)
             job = None

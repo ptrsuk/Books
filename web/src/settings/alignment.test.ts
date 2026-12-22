@@ -21,14 +21,14 @@ const job = (status: AlignmentJob["status"], over: Partial<AlignmentJob> = {}): 
 });
 
 describe("pairs", () => {
-  it("are every EPUB with every audiobook of the same title, and nothing else", () => {
+  it("are every EPUB with every audiobook of the same title, or its PDF where there is none", () => {
     const works = [
       work("Zebra", [edition("e2", "epub"), edition("a2", "audio"), edition("a3", "audio")]),
       work("Apple", [edition("e", "epub"), edition("a", "audio"), edition("p", "pdf")]),
       work("Only text", [edition("x", "epub")]),
-      work("Only a PDF and sound", [edition("y", "pdf"), edition("z", "audio")]),
+      work("Beta, a PDF", [edition("y", "pdf"), edition("z", "audio")]),
     ];
-    expect(pairsOf(works).map((pair) => `${pair.ebook.id}+${pair.audio.id}`)).toEqual(["e+a", "e2+a2", "e2+a3"]);
+    expect(pairsOf(works).map((pair) => `${pair.ebook.id}+${pair.audio.id}`)).toEqual(["e+a", "y+z", "e2+a2", "e2+a3"]);
   });
 });
 

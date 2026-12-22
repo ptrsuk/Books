@@ -83,8 +83,10 @@ class _Text(html.parser.HTMLParser):
 
 @dataclass
 class Resource:
-    href: str  # path from the archive root, URL-encoded, as in locators
+    href: str  # path from the archive root, URL-encoded, as in locators; `page=12` in a PDF
     text: str
+    # A PDF's lines: where each starts in the text, and its box on the page.
+    lines: list | None = None
 
 
 def read_epub(source) -> list[Resource]:
@@ -337,6 +339,21 @@ def _drop_strays(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
 # --------------------------------------------------------------------- map
 
 
+# From this much of the narration found in the book, it is a plain reading.
+CLOSE = 0.5
+# Below it, this much still makes a useful map. Two different books share
+# nothing that `match` keeps, so what is found is real however little it is.
+LOOSE, LOOSE_POINTS = 0.04, 20
+
+
+def usable(map_: dict) -> bool:
+    """Whether enough was found to switch between the two."""
+    stats = map_["stats"]
+    return stats["audio_coverage"] >= CLOSE or (
+        stats["audio_coverage"] >= LOOSE and stats["points"] >= LOOSE_POINTS
+    )
+
+
 def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
     words = book_words(resources)
     pairs = match([w.norm for w in words], [w.norm for w in heard])
@@ -360,16 +377,23 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
         points.append([word.resource, word.char, ms])
 
     sentences = len({(w.resource, w.sentence_start) for w in words})
+    coverage = len(pairs) / max(1, len(heard))
     return {
         "version": 1,
-        "resources": [{"href": r.href, "chars": len(r.text)} for r in resources],
+        # Another telling of the book (dramatised, abridged): right where it
+        # matches, with long stretches in between that do not.
+        **({"loose": True} if coverage < CLOSE else {}),
+        "resources": [
+            {"href": r.href, "chars": len(r.text), **({"lines": r.lines} if r.lines else {})}
+            for r in resources
+        ],
         "points": points,
         "stats": {
             "book_words": len(words),
             "heard_words": len(heard),
             "matched_words": len(pairs),
             "book_coverage": round(len(pairs) / max(1, len(words)), 4),
-            "audio_coverage": round(len(pairs) / max(1, len(heard)), 4),
+            "audio_coverage": round(coverage, 4),
             "sentences": sentences,
             "points": len(points),
         },

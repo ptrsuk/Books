@@ -23,7 +23,7 @@ type Loaded =
       /** Set when `start` came from the audiobook. */
       startAt: Handover | undefined;
     }
-  | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; data: ArrayBuffer | undefined };
+  | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; startAt: Handover | undefined; data: ArrayBuffer | undefined };
 
 /** Opens an EPUB or PDF edition at the place the user left it. */
 export default function Reader({ editionId }: { editionId: string }) {
@@ -54,7 +54,7 @@ export default function Reader({ editionId }: { editionId: string }) {
           await pulled;
           const from = takeHandover(editionId);
           const start = from ? handedOver(editionId, from) : startFor(editionId);
-          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start, data: file });
+          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start, startAt: from ?? undefined, data: file });
           return;
         }
         const bytes = file
@@ -118,7 +118,7 @@ export default function Reader({ editionId }: { editionId: string }) {
           startAt={loaded.startAt}
         />
       ) : (
-        <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} data={loaded.data} />
+        <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} startAt={loaded.startAt} data={loaded.data} />
       )}
     </>
   );
@@ -138,7 +138,9 @@ function startFor(editionId: string): ProgressRow | undefined {
 function handedOver(editionId: string, place: Handover): ProgressRow {
   return {
     edition_id: editionId,
-    locator: place.href ? { href: place.href, type: "application/xhtml+xml", locations: { progression: place.progression ?? 0 } } : {},
+    locator: place.href?.startsWith("page=")
+      ? { href: "publication.pdf", type: "application/pdf", locations: { fragments: [place.href] } }
+      : place.href ? { href: place.href, type: "application/xhtml+xml", locations: { progression: place.progression ?? 0 } } : {},
     percent: place.percent ?? 0,
     finished: false,
     updated_at: Date.now(),

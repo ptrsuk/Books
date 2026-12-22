@@ -1,6 +1,6 @@
 import { useDialogFocus } from "../ui/dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { audioPlace as audioFor, showMissed, switchToReading, usePair, type Pair } from "../align/switching";
+import { audioPlace as audioFor, pdfPage, showMissed, switchToReading, usePair, type Pair } from "../align/switching";
 import { Cover, coverColour } from "../library/Cover";
 import { formatClock, formatDuration } from "../library/data";
 import { goBack } from "../router";
@@ -415,7 +415,8 @@ function BookmarkList({ editionId, pair, onPick }: { editionId: string; pair: Pa
   });
   const inBook = useAnnotations(pair?.exact ? pair.bookId : "").flatMap((mark) => {
     if (mark.kind !== "bookmark" || !pair) return [];
-    const at = mark.locator as { href?: string; locations?: { textOffset?: number; progression?: number } };
+    const page = pdfPage(mark.locator);
+    const at = (page ? { href: page } : mark.locator) as { href?: string; locations?: { textOffset?: number; progression?: number } };
     const href = at.href?.split("#")[0] ?? "";
     const chars = pair.exact?.map.resources.find((each) => each.href === href)?.chars;
     const offset = at.locations?.textOffset;

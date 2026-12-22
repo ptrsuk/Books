@@ -116,11 +116,11 @@ answers with a line of JSON that starts `{"name":"books-server"`.
 
 ## Reading and listening to the same book
 
-For a book you have both as an EPUB and as an audiobook, the apps can
+For a book you have both as an EPUB or PDF and as an audiobook, the apps can
 switch between the two at the same sentence. The server prepares that by
 itself; there is nothing to install or set up.
 
-1. Put the EPUB and the audiobook in the library. They pair up by
+1. Put the book and the audiobook in the library. They pair up by
    themselves when title and author agree. When they are only alike, the
    library page asks you, and on a book's own page you can link any two.
 2. Wait. The server listens to the audiobook once, which takes roughly a

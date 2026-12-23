@@ -1,4 +1,4 @@
-import type { AlignmentJob, Edition, Work } from "../api/types";
+import type { AlignmentJob, AlignmentJobs, BuiltInAligner, Edition, Work } from "../api/types";
 
 /** A book and an audiobook of the same title: what can be lined up for switching between reading and listening. */
 export interface Pair {
@@ -11,7 +11,9 @@ export function pairsOf(works: Work[]): Pair[] {
   const pairs: Pair[] = [];
   for (const work of works) {
     const audio = work.editions.filter((edition) => edition.kind === "audio");
-    for (const ebook of work.editions.filter((edition) => edition.kind === "epub")) {
+    // Every EPUB; a PDF only where there is no EPUB of the title.
+    const epubs = work.editions.filter((edition) => edition.kind === "epub");
+    for (const ebook of epubs.length > 0 ? epubs : work.editions.filter((edition) => edition.kind === "pdf")) {
       for (const recording of audio) pairs.push({ work, ebook, audio: recording });
     }
   }
@@ -25,6 +27,7 @@ export const SILENT_MS = 15 * 60_000;
 
 export type PairState =
   | { kind: "ready" }
+  | { kind: "differs" }
   | { kind: "none" }
   | { kind: "waiting"; job: AlignmentJob; unclaimed: boolean }
   | { kind: "running"; job: AlignmentJob; silent: boolean }
@@ -39,21 +42,26 @@ export function stateOf(pair: Pair, jobs: AlignmentJob[], now: number): PairStat
   if (job?.status === "running") return { kind: "running", job, silent: now - (job.heartbeat_at ?? job.started_at ?? job.created_at) > SILENT_MS };
   // A map is what counts: it may have been made by hand, or before the jobs were cleared.
   if (pair.ebook.aligned_with?.includes(pair.audio.id)) return { kind: "ready" };
+  if (pair.ebook.differs_from?.includes(pair.audio.id)) return { kind: "differs" };
   if (job?.status === "failed") return { kind: "failed", job };
   return { kind: "none" };
 }
 
 const percent = (fraction: number) => `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
 
-/** What to say under a pair's title. */
-export function describeState(state: PairState): string {
+/** What to say under a pair's title; `aligner` is what is known of the one that does the work. */
+export function describeState(state: PairState, aligner?: Aligner): string {
   switch (state.kind) {
     case "ready":
       return "Ready: you can switch between reading and listening at the same sentence.";
+    case "differs":
+      return "A different version: this audiobook tells the book too differently to follow it (a full-cast or rewritten one, or another language, say). Reading and listening each keep their own place.";
     case "none":
       return "Not lined up yet.";
     case "waiting":
-      return state.unclaimed ? "Waiting, and nothing has taken it up." : "Waiting for the aligner.";
+      if (aligner?.builtIn?.preparing) return "Waiting: the server is downloading what it needs to listen, about 200 MB. That happens once.";
+      if (aligner?.builtIn?.problem) return "Waiting: the server will try again by itself.";
+      return state.unclaimed && aligner?.seems !== "working" ? "Waiting, and nothing has taken it up." : "Waiting for its turn.";
     case "running":
       return state.silent
         ? `Stopped at ${percent(state.job.progress)}: the aligner has gone quiet. It is handed out again when one asks for work.`
@@ -62,6 +70,18 @@ export function describeState(state: PairState): string {
       return `Did not work: ${state.job.message ?? "no reason given"}`;
   }
 }
+
+/** The aligner, as far as the server's answer tells. */
+export interface Aligner {
+  seems: "working" | "missing" | "unknown";
+  /** The one built into the server; null when it is off, or on a server from before it had one. */
+  builtIn: BuiltInAligner | null;
+}
+
+export const alignerOf = (answer: AlignmentJobs, now: number): Aligner => ({
+  seems: alignerSeems(answer.jobs, now, answer.aligner_seen_at ?? null),
+  builtIn: answer.aligner ?? null,
+});
 
 /** An aligner asks for work every half minute, or reports on what it is doing. */
 const SEEN_MS = 3 * 60_000;

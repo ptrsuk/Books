@@ -297,7 +297,7 @@ struct CombineSheet: View {
                     ForEach(others) { other in
                         Button { chosen = other } label: {
                             HStack(spacing: 12) {
-                                CoverView(work: other).frame(width: 36, height: 54)
+                                CoverView(work: other, tiny: true).frame(width: 36, height: 54)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(other.title).foregroundStyle(.primary).lineLimit(2)
                                     Text(other.authorLine).font(.footnote).foregroundStyle(.secondary).lineLimit(1)

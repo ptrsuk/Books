@@ -580,6 +580,19 @@
 .pdf-mark[data-noted="true"] {
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
 }
+/* The sentence being read out, and what was missed: the same colours as in an EPUB (wash.ts). */
+.pdf-wash {
+  position: absolute;
+  margin: -2px;
+  padding: 2px;
+  box-sizing: content-box;
+  border-radius: 3px;
+  background: rgba(245, 184, 61, 0.38);
+  pointer-events: none;
+}
+.pdf-wash[data-kind="missed"] {
+  background: rgba(74, 163, 150, 0.26);
+}
 /* The search result that was picked. */
 .pdf-found {
   position: absolute;
@@ -646,6 +659,12 @@
   display: none;
 }
 
+@media (max-width: 430px) {
+  .reader-progress .roomy {
+    display: none;
+  }
+}
+
 /* Small phones: the PDF bar's five controls and page box must all fit. */
 @media (max-width: 400px) {
   .reader-bar {
@@ -655,6 +674,13 @@
   .reader-bar .icon-button {
     width: 40px;
     height: 44px;
+  }
+  .reader-bar.bottom {
+    gap: 8px;
+    padding: 0 8px;
+  }
+  .reader-progress p {
+    gap: 8px;
   }
   .page-jump {
     gap: 4px;
@@ -849,10 +875,30 @@
   .reader-bar.top[data-paired="true"] > .icon-button:first-child {
     margin-right: 0;
   }
+  /* How many pages there are is said at the foot; a PDF's bar has no room for it here as well. */
+  .reader-bar.top[data-paired="true"] .page-jump .of {
+    display: none;
+  }
+  .reader-bar.top[data-paired="true"] .page-jump input {
+    width: 42px;
+    padding-inline: 4px;
+  }
   .reader-bar .mode-switch button {
     padding: 0 10px;
   }
   .reader-bar .mode-switch button svg {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  /* A PDF's bar also holds the page number: the switch shows its pictures, not its words. */
+  .reader-bar:has(.page-jump) .mode-switch button {
+    padding: 0 9px;
+  }
+  .reader-bar:has(.page-jump) .mode-switch button svg {
+    display: block;
+  }
+  .reader-bar:has(.page-jump) .mode-switch button span {
     display: none;
   }
 }
@@ -994,6 +1040,9 @@
   padding-bottom: 110px;
 }
 
+.reader[data-chrome="true"] .reader-foot.over {
+  visibility: hidden;
+}
 .reader-bar.glass {
   background: var(--glass-strong);
 }

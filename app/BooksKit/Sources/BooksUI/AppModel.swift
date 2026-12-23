@@ -842,7 +842,10 @@ public final class AppModel {
                 alertMessage = "This audiobook has not been downloaded, and the server can't be reached."
                 return
             }
-            let saved = snapshot.progress[edition.id]
+            // Just signed in: the place kept on the server comes first, or starting
+            // from the beginning here would overwrite it.
+            if startAt == nil, snapshot.lastSyncAt == 0 { await sync?.syncNow() }
+            let saved = (try? db?.progress(editionID: edition.id)) ?? snapshot.progress[edition.id]
             var start = saved.flatMap { AudioLocator.positionMs($0.locator) } ?? 0
             if start == 0, let saved, let duration = detail.durationMs {
                 start = Int64(saved.percent * Double(duration))

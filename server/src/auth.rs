@@ -122,13 +122,36 @@ pub struct AuthUser {
     pub is_admin: bool,
 }
 
+/// The built-in aligner works for the first administrator. There is nothing
+/// to line up, nor anyone to do it for, before one exists.
+async fn aligner_user(state: &AppState) -> ApiResult<AuthUser> {
+    let (user_id, username, display_name): (String, String, String) = sqlx::query_as(
+        "SELECT id, username, display_name FROM user WHERE is_admin = 1
+         ORDER BY created_at, id LIMIT 1",
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+    Ok(AuthUser {
+        user_id,
+        device_id: "aligner".into(),
+        username,
+        display_name,
+        is_admin: true,
+    })
+}
+
 pub async fn authenticate_token(state: &AppState, token: &str) -> ApiResult<AuthUser> {
+    let hash = hash_token(token);
+    if state.config.aligner.is_some() && state.aligner.is_token(&hash) {
+        return aligner_user(state).await;
+    }
     let row: Option<(String, String, String, String, bool, i64)> = sqlx::query_as(
         "SELECT u.id, d.id, u.username, u.display_name, u.is_admin, d.last_seen_at
          FROM device d JOIN user u ON u.id = d.user_id
          WHERE d.token_hash = ? AND d.revoked_at IS NULL",
     )
-    .bind(hash_token(token))
+    .bind(hash)
     .fetch_optional(&state.db)
     .await?;
     let (user_id, device_id, username, display_name, is_admin, last_seen) =

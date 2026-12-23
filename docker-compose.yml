@@ -34,6 +34,9 @@ services:
       # Optional: fill in missing descriptions and covers from Open Library.
       # Sends titles and authors of such books to openlibrary.org.
       # METADATA_LOOKUP: "openlibrary"
+      # Optional: do not listen to audiobooks to line them up with their
+      # ebooks (docs/alignment.md).
+      # ALIGN: "false"
     volumes:
       # Your ebooks and audiobooks. Add ":ro" if the server should never
       # write here; uploads then answer that the folder is read-only.
@@ -41,9 +44,9 @@ services:
       # Database, covers and nightly database snapshots. Back this up.
       - /path/to/appdata/books:/config
 
-  # Optional: the aligner, which lines up ebooks with their audiobooks so the
-  # apps can switch between reading and listening (docs/alignment.md). It is
-  # heavy on the CPU while it works, so it only starts when asked for:
+  # Not needed: the server above lines up ebooks with their audiobooks by
+  # itself. This is for having a faster computer do that work instead: copy
+  # this part there, point BOOKS_SERVER at the server, and start it with
   #   docker compose --profile align up -d
   aligner:
     image: ghcr.io/ptrsuk/books-aligner:edge

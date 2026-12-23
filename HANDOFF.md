@@ -95,8 +95,13 @@ run on his real server has not been confirmed (see section 3).
   the session that ran them on the Mac), `app/scripts/selftest.sh` (the app
   drives itself against a server), simulator runs, and a build installed on
   the owner's iPad on 17 Dec from `main` at PR 120.
-- **Aligner** (`tools/align/`): optional container that transcribes an
-  audiobook (Whisper via sherpa-onnx, CPU) and maps it onto the EPUB. Unit
+- **Aligner** (`tools/align/`): lines up EPUBs, and PDFs page by
+  page (`pdf.py`), with their audiobooks; built into the server's image, started by
+  `server/src/aligner.rs` while there is a pair to line up; also a separate
+  image for another computer (the owner wants **one container**). Transcribes an
+  audiobook (Whisper via sherpa-onnx, CPU) and maps it onto the book. Under
+  half of the narration found: a different version (`differs_from`), which the
+  apps say and do not keep in step (the owner's rule: no guessing). Unit
   tests in the "Tools" workflow.
 
 ## 3. In progress, broken or untested

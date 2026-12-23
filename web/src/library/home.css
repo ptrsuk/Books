@@ -106,6 +106,16 @@
   min-width: 0;
   scroll-snap-align: start;
 }
+/* Covers of any shape stand on one line, as on a shelf. */
+.shelf-cover {
+  display: flex;
+  align-items: end;
+  aspect-ratio: 2 / 3;
+  min-height: 0;
+}
+.shelf-cover .cover {
+  max-height: 100%;
+}
 .shelf-book .cover {
   transition: transform 0.2s ease;
 }

@@ -18,7 +18,9 @@ Settings (environment variables):
   ALIGN_POLL_SECONDS  how often to look for work (default 30)
   ALIGN_AUTO        set to 0 to line up only the books somebody asks for; by
                     default every book with an audiobook is taken up
-  ALIGN_ONCE        set to 1 to stop when the queue is empty
+  ALIGN_ONCE        set to 1 to stop when the queue is empty (and with exit
+                    code 3 when the speech model cannot be fetched)
+  ALIGN_NAME        what to be called beside a job (default: the machine's name)
   PUID, PGID        when started as root (as in the container), the user and
                     group to work as and to own the models (default 1000)
 """
@@ -37,9 +39,12 @@ import urllib.error
 import urllib.request
 
 import align
+import pdf
 
 MODELS_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 SAMPLE_RATE = 16000
+# Exit code for "no speech model"; the server's `aligner.rs` knows it.
+NO_MODEL = 3
 
 
 def log(*parts):
@@ -224,6 +229,40 @@ def drop_privileges(folder: str):
     os.environ["HOME"] = "/tmp"
 
 
+# A stretch the voice detector left out is listened to as well when it is at
+# least this long and not silent: it misses most speech that has music under it.
+MISSED_SECONDS = 1.5
+SILENCE = 0.003  # of full scale
+# How long to wait for the detector to find something before listening anyway.
+PATIENCE_SECONDS = 40
+LONGEST_SECONDS = 15
+
+
+def cut_at_quiet(samples, rate: int, longest: float = LONGEST_SECONDS) -> list[tuple[int, int]]:
+    """Cuts a stretch of sound into pieces short enough to recognise, each
+    at the quietest moment of its second half, leaving out silent ones."""
+    import numpy
+
+    step = rate // 20
+    count = len(samples) // step
+    if count == 0:
+        return []
+    frames = numpy.asarray(samples[: count * step]).reshape(count, step)
+    loud = numpy.sqrt((frames.astype(numpy.float64) ** 2).mean(axis=1))
+    # Judged over a fifth of a second, so as not to cut at the stop of a "t".
+    smooth = numpy.convolve(loud, numpy.ones(4) / 4, mode="same")
+    most, pieces, start = int(longest * 20), [], 0
+    while start < count:
+        end = count
+        if count - start > most:
+            half = start + most // 2
+            end = half + int(smooth[half : start + most].argmin()) + 1
+        if numpy.quantile(loud[start:end], 0.9) > SILENCE:
+            pieces.append((start * step, end * step))
+        start = end
+    return pieces
+
+
 class Listener:
     """Whisper behind a voice detector that cuts the audio at pauses."""
 
@@ -253,21 +292,44 @@ class Listener:
         vad = self.sherpa.VoiceActivityDetector(config, buffer_size_in_seconds=120)
         window = config.silero_vad.window_size
 
+        import numpy
+
+        # The sound not yet listened to; its first sample is number `done`.
+        kept = numpy.zeros(0, dtype=numpy.float32)
+        done = 0
+
+        def listen(piece, start: int):
+            stream = self.recognizer.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, piece)
+            self.recognizer.decode_stream(stream)
+            begin = start * 1000 / SAMPLE_RATE
+            heard.extend(
+                align.HeardWord(w.norm, w.ms + offset_ms)
+                for w in align._spread(stream.result.text, begin, begin + len(piece) * 1000 / SAMPLE_RATE)
+            )
+
+        def pass_to(end: int):
+            """Goes on to `end`, listening to what the detector left out before it."""
+            nonlocal kept, done
+            left_out = kept[: max(0, end - done)]
+            if len(left_out) >= MISSED_SECONDS * SAMPLE_RATE:
+                for a, b in cut_at_quiet(left_out, SAMPLE_RATE):
+                    listen(left_out[a:b], done + a)
+            kept = kept[len(left_out):]
+            done += len(left_out)
+
         def drain():
+            nonlocal kept, done
             while not vad.empty():
                 piece = vad.front
-                stream = self.recognizer.create_stream()
-                stream.accept_waveform(SAMPLE_RATE, piece.samples)
-                self.recognizer.decode_stream(stream)
-                start = piece.start * 1000 / SAMPLE_RATE
-                end = start + len(piece.samples) * 1000 / SAMPLE_RATE
-                heard.extend(
-                    align.HeardWord(w.norm, w.ms + offset_ms)
-                    for w in align._spread(stream.result.text, start, end)
-                )
+                start, found = piece.start, numpy.asarray(piece.samples, dtype=numpy.float32)
                 vad.pop()
-
-        import numpy
+                pass_to(start)
+                found = found[max(0, done - start):]
+                if len(found):
+                    listen(found, done)
+                    kept = kept[len(found):]
+                    done += len(found)
 
         pending = numpy.zeros(0, dtype=numpy.float32)
         samples = 0
@@ -276,14 +338,22 @@ class Listener:
             for frame in container.decode(audio=0):
                 for out in resampler.resample(frame):
                     pending = numpy.concatenate([pending, out.to_ndarray().reshape(-1)])
+                fresh = []
                 while len(pending) >= window:
                     vad.accept_waveform(pending[:window])
+                    fresh.append(pending[:window])
                     pending = pending[window:]
                     samples += window
+                if fresh:
+                    kept = numpy.concatenate([kept, *fresh])
                     drain()
+                    if samples - done > PATIENCE_SECONDS * SAMPLE_RATE and not vad.is_speech_detected():
+                        # Short of the present: a word may just be beginning.
+                        pass_to(samples - SAMPLE_RATE)
                 tick(samples * 1000 // SAMPLE_RATE)
         vad.flush()
         drain()
+        pass_to(samples)
         return (samples + len(pending)) * 1000 // SAMPLE_RATE
 
 
@@ -316,7 +386,10 @@ def run_job(server: Server, listener: Listener, job: dict):
             raise
 
     with server.open(f"/api/editions/{job['ebook_edition_id']}/file") as response:
-        resources = align.read_epub(io.BytesIO(response.read()))
+        data = response.read()
+    # Before the long part, so that a book that cannot be used says so at once.
+    resources = pdf.read_pdf(data) if data[:1024].find(b"%PDF-") >= 0 else align.read_epub(io.BytesIO(data))
+    del data
 
     heard: list = []
     offset = 0
@@ -342,11 +415,11 @@ def run_job(server: Server, listener: Listener, job: dict):
         f"narration found in the book"
     )
     log(job_id, summary)
-    if stats["audio_coverage"] < 0.5:
-        raise RuntimeError(
-            f"only {stats['audio_coverage']:.0%} of the narration was found in the "
-            "book: is this the same book, in the same language as the model?"
-        )
+    if not heard:
+        raise RuntimeError("no speech was heard in the audiobook")
+    if map_.get("loose"):
+        # Stored all the same, so that the apps can say so.
+        summary += ", so it tells the book too differently to follow it"
     server.json(
         f"/api/alignments/{job['ebook_edition_id']}/{job['audio_edition_id']}",
         "PUT", {"format": align.FORMAT, "map": map_},
@@ -370,7 +443,7 @@ def main() -> int:
     poll = int(os.environ.get("ALIGN_POLL_SECONDS", "30"))
     # Take up every book that has an audiobook, without being asked for each.
     auto = os.environ.get("ALIGN_AUTO", "1") != "0"
-    name = socket.gethostname()
+    name = os.environ.get("ALIGN_NAME") or socket.gethostname()
     listener = None
     log(f"aligner started: server {server.base}, model {model}, {threads} threads")
     # Fetched now rather than with the first book, so that a machine that
@@ -379,10 +452,14 @@ def main() -> int:
         ensure_model(model, folder)
         log("speech model ready; waiting for books to line up")
     except Exception as error:
+        if once:
+            # Better to leave the books waiting than to fail each of them.
+            log("could not fetch the speech model:", error)
+            return NO_MODEL
         log("could not fetch the speech model yet:", error, "(it is tried again with the first book)")
     while True:
         try:
-            job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name, "auto": auto})
+            job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name, "auto": auto, "pdf": True})
         except (urllib.error.URLError, OSError) as error:
             log("cannot reach the server:", error)
             job = None

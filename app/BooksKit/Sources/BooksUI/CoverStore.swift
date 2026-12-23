@@ -75,6 +75,8 @@ struct CoverView: View {
     @Environment(AppModel.self) private var model
     let work: Work
     var thumb = true
+    /// The size of a stamp: a drawn cover is then only its colour, as its words would be scraps.
+    var tiny = false
     @State private var image: PlatformImage?
 
     var body: some View {
@@ -106,13 +108,13 @@ struct CoverView: View {
                                  startPoint: .top, endPoint: .bottom))
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 4) {
+                if !tiny { VStack(alignment: .leading, spacing: 4) {
                     Text(work.title).font(.system(thumb ? .caption : .title3, design: .serif).weight(.semibold))
                     Text(work.authorLine).font(thumb ? .caption2 : .subheadline).opacity(0.8)
                 }
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.leading)
-                .padding(thumb ? 8 : 16)
+                .padding(thumb ? 8 : 16) }
             }
     }
 }

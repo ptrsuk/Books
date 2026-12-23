@@ -1,8 +1,8 @@
 # Switching between reading and listening
 
 To let someone stop reading on page 212 and carry on listening from the same
-sentence, the apps need a map between the text of an EPUB and the audio of
-its audiobook. This page says how that map is made, what it looks like, how
+sentence, the apps need a map between the text of an EPUB or PDF and the
+audio of its audiobook. This page says how that map is made, what it looks like, how
 well it works, and which approaches were looked at.
 
 Status: the server side is complete and has been run end to end on a real
@@ -12,32 +12,53 @@ the last few minutes ("What did I miss?").
 
 ## Setting it up
 
-The listening is done by the **aligner**, a separate program, so that the
-server itself stays small and so that the heavy work can run on whichever
-machine is fastest. It is optional; without it nothing changes.
+The listening is done by the **aligner**. It is part of the server's Docker
+image: there is nothing to add, sign in to or fill in.
 
-1. Start the aligner. With Docker Compose it is already in the reference
-   file: fill in an administrator's name and password under `aligner`, then
-   `docker compose --profile align up -d`. On Unraid there is a template
-   for it ([install-unraid.md](install-unraid.md#reading-and-listening-to-the-same-book-optional)).
-   It can equally run on another computer, pointed at the server's address
-   (see below).
-2. See that the book and its audiobook are one title. The server joins them
+1. See that the book and its audiobook are one title. The server joins them
    when title and author agree. When it is only fairly sure, it asks
    administrators on the library page (Home in the app): "Are these the same
    book?". Any two can also be linked, or unlinked, from the book's own page.
-3. The aligner downloads its speech model when it first starts (base.en is
-   about 200 MB; its log says `speech model ready` when it has it), then
-   takes up every such pair by itself, books you have begun first. Progress
-   shows on the book's page and on the admin page, where you can also queue
-   a pair again or cancel one.
+2. The server starts on such pairs by itself within half a minute, books you
+   have begun first. The first time, it downloads a speech model from GitHub
+   (about 200 MB, kept in `/config/aligner`). Progress shows on the book's
+   page and under Settings, where you can also queue a pair again or cancel
+   one.
+
+The aligner runs only while there is a book to line up; in between it uses
+no processor time or memory. While it runs it uses half the processor's
+cores, four at most (more do not make it faster), at low priority, so that
+everything else goes first. It needs about 600 MB of memory then.
 
 How long it takes: on four cores of a cloud machine, Whisper `tiny.en`
 transcribed 24 minutes of narration in 94 seconds and `base.en` in 163
 seconds, so roughly a tenth of a book's running time. A 10-hour audiobook
 is about an hour of work, once. A NAS with a weaker CPU will take longer.
 
-### Settings of the aligner
+### Settings
+
+All optional, on the server's container:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ALIGN` | `true` | `false` turns the built-in aligner off. |
+| `ALIGN_MODEL` | `base.en` | `tiny.en`, `base.en`, `small.en`, `medium.en` for English; `tiny`, `base`, `small`, `medium` for other languages. Bigger is slower and a little more exact. |
+| `ALIGN_THREADS` | half the cores, at most 4 | CPU threads to use. |
+| `ALIGN_AUTO` | `true` | `false` to line up only the books someone asks for. |
+
+Without Docker the server has no aligner until `ALIGN_WORKER` names
+`tools/align/worker.py`, with `pip install -r tools/align/requirements.txt`
+done for the `python3` on the path (or the one in `ALIGN_PYTHON`).
+
+### On another computer
+
+If the server's machine is slow, a faster one can do the listening. Set
+`ALIGN=false` on the server, or leave it on to have both work, each on its
+own book. On the other computer run the `ghcr.io/ptrsuk/books-aligner:edge`
+image (`docker compose --profile align up -d` with the reference file), or
+without Docker: `pip install -r tools/align/requirements.txt`, then
+`BOOKS_SERVER=... BOOKS_TOKEN=... python3 tools/align/worker.py`, on Linux,
+macOS or Windows. Its settings:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -49,15 +70,12 @@ is about an hour of work, once. A NAS with a weaker CPU will take longer.
 | `ALIGN_POLL_SECONDS` | `30` | How often to look for work. |
 | `ALIGN_AUTO` | `1` | `0` to line up only the books someone asks for. |
 | `ALIGN_ONCE` | | Set to `1` to stop when the queue is empty. |
+| `ALIGN_NAME` | the machine's name | What the job list calls it. |
 | `PUID`, `PGID` | `1000` | In the container: the user and group that work and own the models folder. |
 
-The aligner waits for a server that is not up yet, tries a broken download
-again, and keeps its sign-in beside the models so that restarts do not add
-devices to the account.
-
-Without Docker: `pip install -r tools/align/requirements.txt`, then
-`BOOKS_SERVER=... BOOKS_TOKEN=... python3 tools/align/worker.py`. This works
-on Linux, macOS and Windows; models come from the
+It waits for a server that is not up yet, tries a broken download again, and
+keeps its sign-in beside the models so that restarts do not add devices to
+the account. Models come from the
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) project's releases on
 GitHub.
 
@@ -77,8 +95,28 @@ python3 tools/align/align.py --epub book.epub --transcript 01.json 02.json \
     --durations-ms 3541000,3620000 --out map.json
 ```
 
-It refuses to store a map when less than half of the narration was found in
-the book, which is what the wrong book looks like.
+An audiobook that tells the book too differently is stored as that, and the
+apps say so (see below). Run by hand the tool takes EPUBs only; the aligner
+also takes PDFs.
+
+## PDFs, and audiobooks that differ from the book
+
+**PDFs** are read page by page (`tools/align/pdf.py`, with PDFium). A PDF is
+lined up when its title has no EPUB; where there is one, that is used, as its
+text is cleaner. A scanned PDF is only pictures of pages: there is no text to
+match, and the job says so.
+
+**An audiobook that differs from the book** is not kept in step with it. When
+less than half of what is said is found in the book, it is a different version
+(a rewritten full-cast one, say), another book, or in another language. The
+apps then say so: Read and Listen open the other form where it was left, and
+nothing is guessed. A shortened reading in the book's own words does line up,
+as nearly all that is said is in the book.
+
+Two radio dramas of 1938 were tried against their novels: 25% of the words of
+*Dracula* and 28% of *Treasure Island* were found, so both count as different
+versions. A plain reading of *Moby-Dick* is far above the line. Matched
+against each other's novel, the dramas gave nothing.
 
 ## How the matching works
 
@@ -89,11 +127,14 @@ words that occur exactly once in both, keeps the ones that appear in the
 same order, and uses them as fixed points. It then repeats this with shorter
 phrases inside each stretch between two fixed points, and finishes with a
 word-by-word comparison of what is left. Matches that stand alone (a few
-words of the credits that also occur in a preface) are dropped. Text with no
+words of the credits that also occur in a preface) are dropped, unless they
+are a line of six words or more between two passages that are certain. Text with no
 counterpart stays unmatched and gets no entry in the map.
 
 The audio is cut at pauses into pieces of at most 15 seconds before it is
-transcribed, and the words of a piece are spread evenly over it. That is
+transcribed, and the words of a piece are spread evenly over it. The pauses
+come from a voice detector, which misses most speech that has music under it;
+so what it leaves out is transcribed as well, unless it is silent. That is
 exact enough to land on the right sentence.
 
 ## How well it works
@@ -153,6 +194,14 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
 - `resources` are the book's chapters in reading order. `href` is the same
   as in locators (path from the archive root, URL-encoded). `chars` is the
   length of the chapter's text.
+- In a PDF each page is a resource, with `href` `page=12`, as in the
+  fragment of a PDF locator. It may also have `lines`: one
+  `[start, x, y, width, height]` for each line, with the offset in the page's
+  text where the line starts and its box as fractions of the page as shown,
+  from the top left. That is how a sentence is marked on the page.
+- `loose: true` at the top level means less than half of the narration was
+  found in the book. The server then lists the pair under `differs_from`
+  instead of `aligned_with`, and the two are not kept in step.
 - Each point is `[resource index, character offset, audio milliseconds]`:
   the sentence that starts at that offset in that chapter is spoken at that
   time, counted from the start of the whole audiobook (as `position_ms` in
@@ -196,4 +245,7 @@ reading and listening" in [api.md](api.md).
   again; the sample library script does this. It is not yet wired into the
   server or the aligner, which would have to match the audio inside the EPUB
   to the audiobook edition.
-- PDFs are not covered; only EPUBs have text that can be located reliably.
+- Scanned PDFs would need their words recognised (OCR) first.
+- Running heads and page numbers of a PDF count as text of the page. They do
+  not match anything, but are marked along with a sentence that runs over
+  the page.

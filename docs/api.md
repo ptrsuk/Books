@@ -202,7 +202,7 @@ answers stays the same. If it changes between pages, start again.
       "file_hash": "6ac6...", "duration_ms": 39600000, "pages": null,
       "narrators": ["Andy Serkis"],
       "publisher": null, "published": "2020", "identifier": null,
-      "has_cover": true, "problem": null, "aligned_with": ["0193..."],
+      "has_cover": true, "problem": null, "aligned_with": ["0193..."], "differs_from": [],
       "added_at": 1765763000000, "updated_at": 1765763000000
     }]
   }]
@@ -224,6 +224,10 @@ answers stays the same. If it changes between pages, start again.
   such an edition as unavailable instead of offering to open or download
   it. Treat any other value as unusable too. The mark goes away when a scan
   finds the file replaced.
+- `differs_from`: the ids of those that were compared and tell the book too
+  differently to be kept in step with this one (a rewritten full-cast version,
+  say). Say so, and let each keep its own place. A stored map with
+  `"loose": true` puts a pair here instead of in `aligned_with`.
 - `aligned_with`: the ids of the editions of the other form (the audiobook
   for an ebook, and the reverse) that this one has a read-and-listen map
   with; empty when there is none. Storing or removing a map raises
@@ -477,18 +481,22 @@ gives the maps' formats and sizes.
 
 ### Alignment jobs
 
-Maps are made by the aligner, an optional worker that runs beside the server
-(see [alignment.md](alignment.md)). Administrators queue the work; the
+Maps are made by the aligner, a worker that the server runs itself, or that
+runs on another computer (see [alignment.md](alignment.md)). Administrators queue the work; the
 worker takes it from there. All of these need an administrator's token.
 
 - `POST /api/alignments/jobs` with `{"ebook_edition_id", "audio_edition_id"}`
-  queues one pair (the first must be an EPUB), or with `{"missing": true}`
-  every EPUB and audiobook of the same work that has no map yet. `201` with
+  queues one pair (the first an EPUB or a PDF), or with `{"missing": true}`
+  every ebook and audiobook of the same work that have no map yet (a PDF only
+  where the work has no EPUB). `201` with
   `{"jobs": [...]}`. A pair that is already waiting or running is not queued
   twice.
-- `GET /api/alignments/jobs`: `{"jobs": [...], "aligner_seen_at": ms}`,
+- `GET /api/alignments/jobs`: `{"jobs": [...], "aligner_seen_at": ms,
+  "aligner": {"preparing": false, "problem": null}}`,
   newest first. `aligner_seen_at` is when an aligner last asked for work, or
-  `null` when none has since the server started.
+  `null` when none has since the server started. `aligner` is the one built
+  into the server (`null` when it is off): `preparing` while it fetches its
+  speech model, `problem` a sentence when it cannot work for now.
   `GET /api/alignments/jobs/{id}`: one job. `DELETE` removes it; a pair whose
   unfinished job was removed is not taken up again until someone queues it.
 
@@ -504,7 +512,8 @@ For workers:
   waiting job, now `running`, or `204` when there is none. A running job
   whose worker has been silent for 15 minutes is handed out again. With
   `"auto": true` and nothing waiting, the server queues a pair that has never
-  been tried (books someone has begun first) and hands out that.
+  been tried (books someone has begun first) and hands out that. PDFs are
+  only given to a worker that says `"pdf": true`.
 - `POST /api/alignments/jobs/{id}/progress` with `{"progress", "message"}`:
   report at least every few minutes. `409` means the job is no longer yours
   (it was removed): stop.

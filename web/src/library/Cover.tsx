@@ -43,15 +43,31 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
   // A picture that would not load is not tried again until the cover changes.
   const address = getApi().coverUrl(work, !large);
   const [failedFor, setFailed] = useState<string | null>(null);
+  // A cover has the shape it was drawn in, within reason, so nothing printed near its edge is cut off.
+  const [shape, setShape] = useState<{ of: string; ratio: number } | null>(null);
   const url = failedFor === address ? null : address;
   const [from, to] = GRADIENTS[hash(work.id) % GRADIENTS.length]!;
   const kinds = new Set(work.editions.map((edition) => edition.kind));
   const audioOnly = kinds.size === 1 && kinds.has("audio");
 
+  const isSquare = square || (square === undefined && audioOnly);
+
   return (
-    <span className={`cover${square || (square === undefined && audioOnly) ? " square" : ""}`}>
+    <span
+      className={`cover${isSquare ? " square" : ""}`}
+      style={!isSquare && shape && shape.of === address ? { aspectRatio: shape.ratio } : undefined}
+    >
       {url ? (
-        <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(address)} />
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => {
+            if (w && h) setShape({ of: url, ratio: Math.min(1, Math.max(0.58, w / h)) });
+          }}
+          onError={() => setFailed(address)}
+        />
       ) : (
         <span className="placeholder" aria-hidden="true" style={{ background: `linear-gradient(180deg, ${from}, ${to})` }}>
           <b>{work.title}</b>

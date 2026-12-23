@@ -92,7 +92,12 @@ server. If that log is shared with anyone, turn off query logging for
 
 ## Outbound connections
 
-The server makes none by itself, with two opt-in exceptions: single sign-on
+When the library first holds a book together with its audiobook, the server
+downloads a speech model (about 200 MB) from the sherpa-onnx project's
+releases on GitHub. Nothing about you or your books is sent, the listening
+happens on your machine, and `ALIGN=false` turns it off.
+
+Otherwise it makes none by itself, with two opt-in exceptions: single sign-on
 talks to the provider you configure, and `METADATA_LOOKUP=openlibrary` sends
 the title and first author of books that lack a description or cover to
 openlibrary.org, and downloads cover pictures from there (which may redirect

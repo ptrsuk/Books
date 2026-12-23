@@ -2,9 +2,9 @@
 //! worker picks up, and the lookups the apps use to jump from a place in the
 //! book to the matching time in the audiobook and back.
 //!
-//! The server never listens to audio itself. A separate, optional worker
-//! (`tools/align`) claims jobs, transcribes, and stores a `books-align-1`
-//! map; see `docs/alignment.md`.
+//! The listening is done by a worker (`tools/align`) that claims jobs,
+//! transcribes, and stores a `books-align-1` map: the one this server starts
+//! itself (`aligner`), or any other pointed at it. See `docs/alignment.md`.
 
 use std::sync::atomic::Ordering;
 
@@ -17,10 +17,21 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    aligner,
     auth::{AdminUser, AuthUser},
     error::{ApiError, ApiResult},
     new_id, now_ms, AppState,
 };
+
+/// The ebooks worth lining up: every EPUB, and a PDF where its title has no
+/// EPUB. `e` is the edition.
+macro_rules! readable {
+    () => {
+        "(e.kind = 'epub' OR (e.kind = 'pdf' AND NOT EXISTS
+            (SELECT 1 FROM edition o WHERE o.work_id = e.work_id AND o.kind = 'epub'
+               AND o.missing_since IS NULL AND o.problem IS NOT 'unreadable')))"
+    };
+}
 
 /// The map layout this server can read.
 pub const FORMAT: &str = "books-align-1";
@@ -64,7 +75,7 @@ async fn load_job(state: &AppState, id: &str) -> ApiResult<Job> {
 struct JobIn {
     ebook_edition_id: Option<String>,
     audio_edition_id: Option<String>,
-    /// Queue every EPUB and audiobook of the same work that has no map yet.
+    /// Queue every ebook and audiobook of the same work that have no map yet.
     #[serde(default)]
     missing: bool,
 }
@@ -75,6 +86,8 @@ struct Queued {
     /// When an aligner last asked for work or reported on it; `null` when
     /// none has since the server started.
     aligner_seen_at: Option<i64>,
+    /// The aligner built into this server; `null` when it is off.
+    aligner: Option<aligner::Status>,
 }
 
 impl Queued {
@@ -83,11 +96,17 @@ impl Queued {
         Self {
             jobs,
             aligner_seen_at: (seen > 0).then_some(seen),
+            aligner: state
+                .config
+                .aligner
+                .as_ref()
+                .map(|_| state.aligner.status()),
         }
     }
 }
 
-fn aligner_seen(state: &AppState) {
+/// An aligner is there: it asked for work, or this server's own is ready.
+pub(crate) fn seen(state: &AppState) {
     state.aligner_seen_at.store(now_ms(), Ordering::Relaxed);
 }
 
@@ -157,9 +176,10 @@ async fn create_jobs(
 ) -> ApiResult<(StatusCode, Json<Queued>)> {
     let pairs: Vec<(String, String)> = match (&body.ebook_edition_id, &body.audio_edition_id) {
         (Some(ebook), Some(audio)) => {
-            // Only EPUBs have text that can be located reliably.
-            if kind_of(&state, ebook).await? != "epub" {
-                return Err(ApiError::bad_request("ebook_edition_id must be an EPUB"));
+            if kind_of(&state, ebook).await? == "audio" {
+                return Err(ApiError::bad_request(
+                    "ebook_edition_id must be an EPUB or a PDF",
+                ));
             }
             if kind_of(&state, audio).await? != "audio" {
                 return Err(ApiError::bad_request(
@@ -169,14 +189,16 @@ async fn create_jobs(
             vec![(ebook.clone(), audio.clone())]
         }
         (None, None) if body.missing => {
-            sqlx::query_as(
+            sqlx::query_as(concat!(
                 "SELECT e.id, a.id FROM edition e
                  JOIN edition a ON a.work_id = e.work_id AND a.kind = 'audio'
-                 WHERE e.kind = 'epub' AND e.missing_since IS NULL AND a.missing_since IS NULL
+                 WHERE ",
+                readable!(),
+                " AND e.missing_since IS NULL AND a.missing_since IS NULL
                    AND NOT EXISTS (SELECT 1 FROM alignment m
                                    WHERE m.ebook_edition_id = e.id AND m.audio_edition_id = a.id)
-                 ORDER BY e.added_at, e.id, a.id",
-            )
+                 ORDER BY e.added_at, e.id, a.id"
+            ))
             .fetch_all(&state.db)
             .await?
         }
@@ -190,6 +212,7 @@ async fn create_jobs(
     for (ebook, audio) in pairs {
         jobs.push(queue(&state, &ebook, &audio).await?);
     }
+    state.aligner.wake();
     Ok((StatusCode::CREATED, Json(Queued::new(&state, jobs))))
 }
 
@@ -245,14 +268,21 @@ struct ClaimIn {
     /// been lined up yet.
     #[serde(default)]
     auto: bool,
+    /// The worker can read PDFs. One from before that would only fail them.
+    #[serde(default)]
+    pdf: bool,
 }
 
-/// A pair nobody has queued: an EPUB and an audiobook of one work with no
+/// A pair nobody has queued: an ebook and an audiobook of one work with no
 /// map, that was not cancelled, and that has not been tried since either
 /// changed. Books somebody is in the middle of come first, then the newest.
-const UNTRIED: &str = "SELECT e.id, a.id FROM edition e
+/// The one thing to bind: whether PDFs count.
+const UNTRIED: &str = concat!(
+    "SELECT e.id, a.id FROM edition e
      JOIN edition a ON a.work_id = e.work_id AND a.kind = 'audio'
-     WHERE e.kind = 'epub' AND e.missing_since IS NULL AND a.missing_since IS NULL
+     WHERE (e.kind = 'epub' OR ?) AND ",
+    readable!(),
+    " AND e.missing_since IS NULL AND a.missing_since IS NULL
        AND e.problem IS NOT 'unreadable' AND a.problem IS NOT 'unreadable'
        AND NOT EXISTS (SELECT 1 FROM alignment m
                        WHERE m.ebook_edition_id = e.id AND m.audio_edition_id = a.id)
@@ -264,7 +294,65 @@ const UNTRIED: &str = "SELECT e.id, a.id FROM edition e
      ORDER BY COALESCE((SELECT MAX(p.updated_at) FROM progress p
                         WHERE p.edition_id IN (e.id, a.id) AND p.finished = 0), 0) DESC,
               MAX(e.added_at, a.added_at) DESC, e.id, a.id
-     LIMIT 1";
+     LIMIT 1"
+);
+
+/// Whether a worker asking now would be given something to do.
+pub(crate) async fn has_work(state: &AppState, auto: bool) -> sqlx::Result<bool> {
+    // Before there is an administrator nobody could sign in to do it.
+    let admin = "SELECT 1 FROM user WHERE is_admin = 1 LIMIT 1";
+    if sqlx::query(admin)
+        .fetch_optional(&state.db)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let waiting = sqlx::query(
+        "SELECT 1 FROM align_job
+         WHERE status = 'queued'
+            OR (status = 'running' AND COALESCE(heartbeat_at, started_at, 0) < ?)
+         LIMIT 1",
+    )
+    .bind(now_ms() - STALE_AFTER_MS)
+    .fetch_optional(&state.db)
+    .await?;
+    if waiting.is_some() || !auto {
+        return Ok(waiting.is_some());
+    }
+    Ok(sqlx::query(UNTRIED)
+        .bind(true)
+        .fetch_optional(&state.db)
+        .await?
+        .is_some())
+}
+
+/// Put back what `worker` was doing when it was cut off.
+pub(crate) async fn requeue(state: &AppState, worker: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE align_job SET status = 'queued', worker = NULL, progress = 0,
+                              message = 'the server was restarted; queued again'
+         WHERE status = 'running' AND worker = ?",
+    )
+    .bind(worker)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+/// Give up what `worker` was doing, because it ended without a word.
+pub(crate) async fn fail_running(state: &AppState, worker: &str, why: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE align_job SET status = 'failed', message = ?, finished_at = ?
+         WHERE status = 'running' AND worker = ?",
+    )
+    .bind(why)
+    .bind(now_ms())
+    .bind(worker)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
 
 /// Hand the oldest waiting job to a worker. `204` when there is none.
 async fn claim_job(
@@ -272,8 +360,8 @@ async fn claim_job(
     _admin: AdminUser,
     body: Option<Json<ClaimIn>>,
 ) -> ApiResult<Result<Json<Job>, StatusCode>> {
-    aligner_seen(&state);
-    let ClaimIn { worker, auto } = body.map(|b| b.0).unwrap_or_default();
+    seen(&state);
+    let ClaimIn { worker, auto, pdf } = body.map(|b| b.0).unwrap_or_default();
     let worker = worker
         .map(|w| w.trim().chars().take(64).collect::<String>())
         .filter(|w| !w.is_empty())
@@ -290,13 +378,18 @@ async fn claim_job(
     .execute(&mut *tx)
     .await?;
     let mut next: Option<(String,)> = sqlx::query_as(
-        "SELECT id FROM align_job WHERE status = 'queued' ORDER BY created_at, id LIMIT 1",
+        "SELECT j.id FROM align_job j JOIN edition e ON e.id = j.ebook_edition_id
+         WHERE j.status = 'queued' AND (e.kind = 'epub' OR ?)
+         ORDER BY j.created_at, j.id LIMIT 1",
     )
+    .bind(pdf)
     .fetch_optional(&mut *tx)
     .await?;
     if next.is_none() && auto {
-        let pair: Option<(String, String)> =
-            sqlx::query_as(UNTRIED).fetch_optional(&mut *tx).await?;
+        let pair: Option<(String, String)> = sqlx::query_as(UNTRIED)
+            .bind(pdf)
+            .fetch_optional(&mut *tx)
+            .await?;
         if let Some((ebook, audio)) = pair {
             let id = new_id();
             sqlx::query(
@@ -353,7 +446,7 @@ async fn job_progress(
     if !body.progress.is_finite() {
         return Err(ApiError::bad_request("progress must be a number"));
     }
-    aligner_seen(&state);
+    seen(&state);
     let done = sqlx::query(
         "UPDATE align_job SET progress = ?, message = ?, heartbeat_at = ?
          WHERE id = ? AND status = 'running'",
@@ -568,7 +661,8 @@ async fn position(
     Query(q): Query<PositionQuery>,
 ) -> ApiResult<Json<Place>> {
     let (format, map): (String, Vec<u8>) = sqlx::query_as(
-        "SELECT format, map FROM alignment WHERE ebook_edition_id = ? AND audio_edition_id = ?",
+        "SELECT format, map FROM alignment
+         WHERE ebook_edition_id = ? AND audio_edition_id = ? AND NOT differs",
     )
     .bind(&ebook)
     .bind(&audio)

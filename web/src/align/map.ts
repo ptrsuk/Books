@@ -6,7 +6,13 @@ export const FORMAT = "books-align-1";
 export interface AlignmentMap {
   version: number;
   /** The book's chapters in reading order, with the length of each one's text. */
-  resources: { href: string; chars: number }[];
+  resources: {
+    /** A chapter's file; in a PDF each page is one, called `page=12`. */
+    href: string;
+    chars: number;
+    /** A PDF page's lines: where each starts in the text, and its box as fractions of the page from its top left. */
+    lines?: [start: number, x: number, y: number, width: number, height: number][];
+  }[];
   /** [chapter index, character offset, audio milliseconds], rising in both. */
   points: [resource: number, offset: number, ms: number][];
 }
@@ -158,4 +164,66 @@ export function heardBetween(map: AlignmentMap, startMs: number, endMs: number):
     if (sentence) add(sentence);
   }
   return passages.filter((each) => each.to > each.from);
+}
+
+/** A PDF's map: its resources are pages. */
+export const isPaged = (map: AlignmentMap): boolean => map.resources[0]?.href.startsWith("page=") ?? false;
+
+const starts = new WeakMap<AlignmentMap, number[]>();
+/** How many characters of the book come before each resource. */
+function startsOf(map: AlignmentMap): number[] {
+  let known = starts.get(map);
+  if (!known) {
+    let total = 0;
+    known = map.resources.map((each) => (total += each.chars) - each.chars);
+    starts.set(map, known);
+  }
+  return known;
+}
+
+const between = (value: number, from: number, to: number) => (to > from ? Math.min(1, Math.max(0, (value - from) / (to - from))) : 0);
+
+/** When a place is said, judged by the matched sentences on either side of it. Null only when nothing matched at all. */
+export function nearAudio(map: AlignmentMap, href: string, progression: number): number | null {
+  const resource = map.resources.findIndex((each) => each.href === href);
+  if (resource < 0 || map.points.length === 0) return null;
+  const begin = startsOf(map);
+  const at = begin[resource]! + Math.min(1, Math.max(0, progression)) * map.resources[resource]!.chars;
+  const placeOf = (point: AlignmentMap["points"][number]) => begin[point[0]]! + point[1];
+  const index = lastWhere(map.points, (point) => placeOf(point) <= at);
+  const before = map.points[index];
+  const after = map.points[index + 1];
+  if (!before) return after![2];
+  if (!after) return before[2];
+  return Math.round(before[2] + between(at, placeOf(before), placeOf(after)) * (after[2] - before[2]));
+}
+
+/** Where in the book a moment falls, judged the same way. */
+export function nearBook(map: AlignmentMap, ms: number): BookPlace | null {
+  if (map.points.length === 0) return null;
+  const begin = startsOf(map);
+  const index = lastWhere(map.points, ([, , at]) => at <= ms);
+  const before = map.points[index] ?? map.points[0]!;
+  const after = map.points[index + 1] ?? before;
+  const from = begin[before[0]]! + before[1];
+  const to = begin[after[0]]! + after[1];
+  const at = from + between(ms, before[2], after[2]) * (to - from);
+  let resource = before[0];
+  while (resource < after[0] && begin[resource + 1]! <= at) resource += 1;
+  const { href, chars } = map.resources[resource]!;
+  return { href, progression: chars > 0 ? Math.min(1, (at - begin[resource]!) / chars) : 0 };
+}
+
+export type Box = [x: number, y: number, width: number, height: number];
+
+/** Where a stretch of a PDF page's text is on the page, a box for each line. */
+export function boxesOf(map: AlignmentMap, { href, from, to }: Passage): Box[] {
+  const resource = map.resources.find((each) => each.href === href);
+  const lines = resource?.lines ?? [];
+  return lines.flatMap(([start, x, y, width, height], index): Box[] => {
+    const end = lines[index + 1]?.[0] ?? resource!.chars;
+    const left = between(from, start, end);
+    const right = between(to, start, end);
+    return right > left ? [[x + left * width, y, (right - left) * width, height]] : [];
+  });
 }

@@ -33,7 +33,7 @@ highlights and notes in step between devices.
 | **Server** ([`server/`](server/)) | Rust, one binary in one Docker image. Scans the library, extracts metadata and covers, serves downloads and audio, does accounts and sync. Has a small admin page. |
 | **Web reader** ([`web/`](web/)) | Served by the server at its own address. Library, EPUB reader with typography controls, PDF viewer and audiobook player in any modern browser; downloaded books work offline. |
 | **Apple app** ([`app/`](app/)) | SwiftUI for iPhone, iPad and Mac. In progress. |
-| **Aligner** ([`tools/align/`](tools/align/)) | Optional container that listens to audiobooks to line them up with their ebooks. |
+| **Aligner** ([`tools/align/`](tools/align/)) | Listens to audiobooks to line them up with their ebooks. Built into the server's image; can also run on another computer. |
 
 Nothing depends on a particular network or host. The server does its own
 sign-in and runs anywhere Docker does: on a home network, on Tailscale, or

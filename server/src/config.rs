@@ -67,6 +67,8 @@ pub struct Config {
     /// Serve KOReader's progress sync protocol under `/kosync`.
     /// `KOSYNC_ENABLED`, off by default.
     pub kosync_enabled: bool,
+    /// The aligner built into the server; `None` when it is off.
+    pub aligner: Option<AlignerConfig>,
     /// Path of the PDFium shared library. `PDFIUM_LIB_PATH`, optional.
     pub pdfium_lib_path: Option<PathBuf>,
     /// Folder holding the built web reader, served at the root. `WEB_DIR`,
@@ -107,6 +109,43 @@ pub struct OidcConfig {
     /// Extra addresses a finished sign-in may be handed to, as prefixes.
     /// `OIDC_REDIRECTS`, comma separated.
     pub redirects: Vec<String>,
+}
+
+/// The aligner this server runs itself, see `aligner`.
+#[derive(Debug, Clone)]
+pub struct AlignerConfig {
+    /// The worker's script. `ALIGN_WORKER`, set in the Docker image.
+    pub worker: PathBuf,
+    /// The Python to run it with. `ALIGN_PYTHON`, default `python3`.
+    pub python: String,
+    /// The speech model. `ALIGN_MODEL`, default `base.en`.
+    pub model: String,
+    /// CPU threads. `ALIGN_THREADS`, default half of what there is,
+    /// at most 4: Whisper measured no faster with more.
+    pub threads: usize,
+    /// Take up every book with an audiobook unasked. `ALIGN_AUTO`, default true.
+    pub auto: bool,
+}
+
+/// `None` when turned off (`ALIGN=false`), or when the worker is not part of
+/// this installation.
+fn aligner_from_env() -> anyhow::Result<Option<AlignerConfig>> {
+    let worker = match var("ALIGN_WORKER") {
+        Some(worker) if bool_var("ALIGN", true)? => PathBuf::from(worker),
+        _ => return Ok(None),
+    };
+    let threads = match var("ALIGN_THREADS") {
+        Some(v) => v.parse().context("ALIGN_THREADS must be a number")?,
+        None => 0,
+    };
+    let some = || std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(4));
+    Ok(Some(AlignerConfig {
+        worker,
+        python: var("ALIGN_PYTHON").unwrap_or_else(|| "python3".into()),
+        model: var("ALIGN_MODEL").unwrap_or_else(|| "base.en".into()),
+        threads: if threads == 0 { some() } else { threads },
+        auto: bool_var("ALIGN_AUTO", true)?,
+    }))
 }
 
 /// `BASE_URL` as a whole URL, if it is one.
@@ -277,6 +316,7 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             lookup_delay: std::time::Duration::from_millis(1000),
+            aligner: aligner_from_env()?,
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),
             web_dir: var("WEB_DIR").map(PathBuf::from),
             cors_origins: var("CORS_ORIGINS")
@@ -316,6 +356,7 @@ impl Config {
             openlibrary_url: "https://openlibrary.org".into(),
             openlibrary_covers_url: "https://covers.openlibrary.org".into(),
             lookup_delay: std::time::Duration::ZERO,
+            aligner: None,
             // PDFium is bound once per process, by whichever scan runs first,
             // so every test server must agree on where it is.
             pdfium_lib_path: var("PDFIUM_LIB_PATH").map(PathBuf::from),

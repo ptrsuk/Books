@@ -187,3 +187,72 @@ test("pages turn one at a time, by key, button and tap, and keep their place", a
   await expect.poll(shown).toEqual(["4"]);
   await display(page, "Pages side by side", "Auto");
 });
+
+test.describe("with an audiobook", () => {
+  // WebKit hides the requests of a page a service worker controls from the test's routes.
+  test.use({ serviceWorkers: "block" });
+
+  test("the voice marks its sentence, turns the pages, and Listen and Read keep the page", async ({ page, request }) => {
+    const login = await (
+      await request.post("api/auth/login", {
+        data: { username: userFor(test.info().project.name), password: "correct-horse", device_name: "pdf voice" },
+      })
+    ).json();
+    const headers = { authorization: `Bearer ${login.token}` };
+    const works = (await (await request.get("api/works", { headers })).json()).works as { title: string; editions: { id: string }[] }[];
+    const of = (title: string) => works.find((work) => work.title === title)!.editions[0]!.id;
+    const [book, audio] = [of("Field Notes"), of("Night Crossing")];
+    // Two sentences a page, six seconds a page, from page 3 on.
+    const pages = Array.from({ length: 14 }, (_, index) => ({
+      href: `page=${index + 1}`,
+      chars: 200,
+      lines: [
+        [0, 0.1, 0.1, 0.8, 0.02],
+        [100, 0.1, 0.2, 0.8, 0.02],
+      ],
+    }));
+    const points = [2, 3, 4, 5].flatMap((index, n) => [
+      [index, 0, n * 6000],
+      [index, 100, n * 6000 + 3000],
+    ]);
+    await page.route(/\/api\/editions\/[^/]+\/alignments$/, (route) =>
+      route.fulfill({ json: [{ ebook_edition_id: book, audio_edition_id: audio, format: "books-align-1" }] }),
+    );
+    await page.route(/\/api\/alignments\/[^/]+\/[^/]+$/, (route) =>
+      route.fulfill({ json: { format: "books-align-1", map: { version: 1, resources: pages, points } } }),
+    );
+    await page.reload();
+    const jump = page.getByLabel("Go to page");
+    await expect(jump).toBeVisible({ timeout: 30_000 });
+    await jump.fill("3");
+    await jump.press("Enter");
+    await showBars(page);
+    // Everything in the bar is inside it, also on a phone.
+    const tooWide = () => page.locator(".reader-bar.top").evaluate((bar) => bar.scrollWidth - bar.clientWidth);
+    expect(await tooWide()).toBeLessThanOrEqual(0);
+    const screen = page.viewportSize()!;
+    if (screen.width < 500) {
+      for (const width of [393, 360]) {
+        await page.setViewportSize({ ...screen, width });
+        await expect.poll(tooWide, `${width} wide`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: test.info().outputPath(`bar-${width}.png`), clip: { x: 0, y: 0, width, height: 90 } });
+      }
+      await page.setViewportSize(screen);
+      await showBars(page);
+    }
+    await page.getByRole("button", { name: "Read aloud from this page" }).click();
+    await expect(page.locator('.pdf-page[data-page="3"] .pdf-wash[data-kind="voice"]')).toBeInViewport({ timeout: 15_000 });
+    // The voice goes on to the next page, and the book with it.
+    await expect(page.locator('.pdf-page[data-page="4"] .pdf-wash[data-kind="voice"]')).toBeInViewport({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Stop reading aloud" }).click();
+    await expect(page.locator(".pdf-wash")).toHaveCount(0);
+
+    await showBars(page);
+    const at = await jump.inputValue();
+    await page.getByRole("button", { name: "Listen from here" }).click();
+    await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Pause" }).click();
+    await page.getByRole("button", { name: "Read from here" }).click();
+    await expect(jump).toHaveValue(at, { timeout: 30_000 });
+  });
+});

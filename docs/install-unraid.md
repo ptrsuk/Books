@@ -114,40 +114,27 @@ answers with a line of JSON that starts `{"name":"books-server"`.
 - **The iPhone and iPad app**: enter the same address on its first screen
   and sign in.
 
-## Reading and listening to the same book (optional)
+## Reading and listening to the same book
 
-For a book you have both as an EPUB and as an audiobook, the apps can
-switch between the two at the same sentence once the pair has been lined
-up. That is done by a second container, `books-aligner`, which is also
-private, so step 2 must still hold.
+For a book you have both as an EPUB or PDF and as an audiobook, the apps can
+switch between the two at the same sentence. The server prepares that by
+itself; there is nothing to install or set up.
 
-1. Fetch its template, as in step 3:
+1. Put the book and the audiobook in the library. They pair up by
+   themselves when title and author agree. When they are only alike, the
+   library page asks you, and on a book's own page you can link any two.
+2. Wait. The server listens to the audiobook once, which takes roughly a
+   tenth of its length on a desktop processor and longer on a small NAS.
+   Progress shows on the book's page. The first time it also downloads
+   about 200 MB.
+3. Open the book: one switch goes between **Read** and **Listen**.
 
-   ```sh
-   curl -fL -H "Authorization: Bearer TOKEN" -H "Accept: application/vnd.github.raw+json" \
-     -o /boot/config/plugins/dockerMan/templates-user/my-books-aligner.xml \
-     https://api.github.com/repos/ptrsuk/Books/contents/deploy/unraid/books-aligner.xml
-   ```
+An audiobook that tells the book too differently, such as a rewritten
+full-cast one, cannot be followed in the text. The book's page then says it is
+a different version, and reading and listening each keep their own place.
 
-2. **Docker**, **Add Container**, **Template**: **books-aligner**. Fill in
-   **Server address** (`http://<your Unraid address>:8080`, not
-   `localhost`), and the **Administrator** name and **Password** you made
-   in step 5. **Apply**.
-3. Its log (container icon, **Logs**) shows the speech model downloading,
-   about 200 MB, and then `speech model ready; waiting for books to line
-   up`.
-4. Put the EPUB and the audiobook in the library. They pair up by
-   themselves when title and author agree; when they are only alike, the
-   library page asks you, and on a book's own page you can link any two by
-   hand. The aligner then starts on them without being asked. Progress shows
-   on the book's page and on `http://<address>:8080/admin/`, under
-   **Read and listen**. Expect roughly a tenth of the audiobook's length
-   on a desktop CPU, longer on a small NAS.
-5. When it says done, open the book in the web reader: one switch goes
-   between **Read** and **Listen**.
-
-The container does nothing between jobs, so it can stay running, or be
-stopped until the next pair. More: [alignment.md](alignment.md).
+If you added the separate `books-aligner` container earlier, you can remove
+it. More: [alignment.md](alignment.md).
 
 ## Later
 

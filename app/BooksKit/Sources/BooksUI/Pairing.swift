@@ -79,8 +79,8 @@ struct PairPrompt: View {
         if let first = model.suggestions.first, !later {
             HStack(alignment: .center, spacing: 16) {
                 HStack(alignment: .bottom, spacing: -14) {
-                    CoverView(work: first.ebook).frame(width: 58, height: 86)
-                    CoverView(work: first.audiobook).frame(width: 58, height: 58)
+                    CoverView(work: first.ebook, tiny: true).frame(width: 58, height: 86)
+                    CoverView(work: first.audiobook, tiny: true).frame(width: 58, height: 58)
                 }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
@@ -155,7 +155,7 @@ struct PairingCard: View {
             if let first = likely.first {
                 let other = hasBook ? first.audiobook : first.ebook
                 HStack(spacing: 12) {
-                    CoverView(work: other).frame(width: 44, height: 60)
+                    CoverView(work: other, tiny: true).frame(width: 44, height: 60)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Is this its \(form)?").font(.headline)
                         Text(other.title).font(.subheadline).lineLimit(2)
@@ -187,12 +187,15 @@ struct PairingCard: View {
     }
 
     @ViewBuilder private var linked: some View {
-        if let book = work.editions.first(where: { $0.kind == .epub }), let audio = work.editions.first(where: { $0.kind == .audio }) {
+        if let book = work.editions.first(where: { $0.kind == .epub }) ?? work.editions.first(where: { $0.kind == .pdf }), let audio = work.editions.first(where: { $0.kind == .audio }) {
             let job = jobs?.jobs.first { $0.ebookEditionID == book.id && $0.audioEditionID == audio.id }
             let active = job?.status == "queued" || job?.status == "running"
             HStack(spacing: 12) {
                 if model.isLinedUp(book), !active {
                     Label("Reading and listening are lined up, sentence by sentence.", systemImage: "checkmark.circle")
+                } else if model.isDifferentVersion(book), !active {
+                    Label("A different version: this audiobook tells the book too differently to follow it. Reading and listening each keep their own place.",
+                          systemImage: "arrow.triangle.branch")
                 } else if let job, active {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(job.status == "running" ? "Lining up the book and its audiobook" : "Waiting to be lined up with its audiobook")
@@ -261,7 +264,7 @@ private struct LinkSheet: View {
                     link(other)
                 } label: {
                     HStack(spacing: 12) {
-                        CoverView(work: other).frame(width: 36, height: 54)
+                        CoverView(work: other, tiny: true).frame(width: 36, height: 54)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(other.title).foregroundStyle(.primary).lineLimit(2)
                             Text(other.authorLine).font(.footnote).foregroundStyle(.secondary).lineLimit(1)

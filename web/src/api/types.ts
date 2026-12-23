@@ -74,6 +74,8 @@ export interface Edition {
   has_cover: boolean;
   /** Editions of the other form (audiobook for a book, and the reverse) this one has a read-and-listen map with. */
   aligned_with?: string[];
+  /** Those that tell the book too differently to be kept in step with this one. */
+  differs_from?: string[];
   added_at: number;
   updated_at: number;
   tracks?: Track[];
@@ -287,10 +289,19 @@ export interface PairSuggestion {
   reason: string;
 }
 
+export interface BuiltInAligner {
+  /** At work, but fetching its speech model first. */
+  preparing: boolean;
+  /** Why it is not working, if it is not; it tries again by itself. */
+  problem: string | null;
+}
+
 export interface AlignmentJobs {
   jobs: AlignmentJob[];
   /** When an aligner last asked for work; missing on older servers. */
   aligner_seen_at?: number | null;
+  /** The aligner built into the server: null when it is off, missing on older servers. */
+  aligner?: BuiltInAligner | null;
 }
 
 export interface AlignmentJob {

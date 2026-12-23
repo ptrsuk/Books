@@ -91,6 +91,13 @@ struct StatsView: View {
                 .foregroundStyle(by: .value("Kind", bar.kind))
         }
         .chartXScale(domain: start...(Calendar.current.date(byAdding: .day, value: 1, to: end) ?? end))
+        // Far enough from the right-hand edge for the last date to be read whole.
+        .chartXAxis {
+            AxisMarks(values: [2, 9, 16, 23].compactMap { Calendar.current.date(byAdding: .day, value: $0, to: start) }) {
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+            }
+        }
         .chartYAxisLabel("minutes")
     }
 

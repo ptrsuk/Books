@@ -2,3 +2,4 @@
 sherpa-onnx>=1.12
 av>=13
 numpy>=1.26
+pypdfium2>=4.30

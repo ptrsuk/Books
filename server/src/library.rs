@@ -70,6 +70,9 @@ pub struct EditionOut {
     /// Editions of the other form (ebook for an audiobook and the reverse)
     /// that this one has a read-and-listen map with.
     pub aligned_with: Vec<String>,
+    /// Editions of the other kind that tell the book too differently to be
+    /// kept in step with this one.
+    pub differs_from: Vec<String>,
     pub added_at: i64,
     pub updated_at: i64,
     /// Only on single-work and single-edition responses.
@@ -135,6 +138,7 @@ struct EditionRow {
     has_cover: bool,
     problem: Option<String>,
     aligned_with: String,
+    differs_from: String,
     added_at: i64,
     updated_at: i64,
 }
@@ -143,10 +147,19 @@ const EDITION_COLUMNS: &str =
     "id, work_id, kind, mime, size, file_hash, duration_ms, pages, narrators, \
      publisher, published, identifier, has_cover, problem, added_at, updated_at, \
      (SELECT json_group_array(other) FROM ( \
-        SELECT audio_edition_id AS other FROM alignment WHERE ebook_edition_id = edition.id \
+        SELECT audio_edition_id AS other FROM alignment \
+            WHERE ebook_edition_id = edition.id AND NOT differs \
         UNION \
-        SELECT ebook_edition_id FROM alignment WHERE audio_edition_id = edition.id)) \
-     AS aligned_with";
+        SELECT ebook_edition_id FROM alignment \
+            WHERE audio_edition_id = edition.id AND NOT differs)) \
+     AS aligned_with, \
+     (SELECT json_group_array(other) FROM ( \
+        SELECT audio_edition_id AS other FROM alignment \
+            WHERE ebook_edition_id = edition.id AND differs \
+        UNION \
+        SELECT ebook_edition_id FROM alignment \
+            WHERE audio_edition_id = edition.id AND differs)) \
+     AS differs_from";
 
 fn string_list(json: &str) -> Vec<String> {
     serde_json::from_str(json).unwrap_or_default()
@@ -170,6 +183,7 @@ impl From<EditionRow> for EditionOut {
             has_cover: r.has_cover,
             problem: r.problem,
             aligned_with: string_list(&r.aligned_with),
+            differs_from: string_list(&r.differs_from),
             added_at: r.added_at,
             updated_at: r.updated_at,
             tracks: None,
@@ -775,7 +789,7 @@ async fn edition_alignments(
 ) -> ApiResult<Json<Vec<AlignmentMeta>>> {
     let rows = sqlx::query_as(
         "SELECT ebook_edition_id, audio_edition_id, format, LENGTH(map) AS size, updated_at
-         FROM alignment WHERE ebook_edition_id = ?1 OR audio_edition_id = ?1
+         FROM alignment WHERE (ebook_edition_id = ?1 OR audio_edition_id = ?1) AND NOT differs
          ORDER BY updated_at DESC",
     )
     .bind(&id)
@@ -855,16 +869,18 @@ async fn put_alignment(
         ));
     }
     sqlx::query(
-        "INSERT INTO alignment (ebook_edition_id, audio_edition_id, format, map, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO alignment (ebook_edition_id, audio_edition_id, format, map, updated_at, differs)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (ebook_edition_id, audio_edition_id) DO UPDATE SET
-            format = excluded.format, map = excluded.map, updated_at = excluded.updated_at",
+            format = excluded.format, map = excluded.map, updated_at = excluded.updated_at,
+            differs = excluded.differs",
     )
     .bind(&ebook)
     .bind(&audio)
     .bind(body.format.trim())
     .bind(body.map.to_string().into_bytes())
     .bind(crate::now_ms())
+    .bind(body.map.get("loose") == Some(&serde_json::Value::Bool(true)))
     .execute(&state.db)
     .await?;
     // Editions say what they are lined up with, so the library changed.

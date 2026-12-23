@@ -45,6 +45,7 @@ All settings are environment variables and all are optional.
 | `KOSYNC_ENABLED` | `false` | Serve KOReader's progress sync protocol under `/kosync`, so e-readers running KOReader keep their place with an Earmark account, and with the Earmark apps for books this library holds. See "KOReader progress sync" in [api.md](api.md). |
 | `METADATA_LOOKUP` | off | `openlibrary` fills in missing descriptions and covers from Open Library. This sends titles and authors to openlibrary.org; see [Online metadata lookup](#online-metadata-lookup). |
 | `PAIR_FORMATS` | `true` | After each scan, join an ebook and its audiobook that sit in different folders under slightly different titles into one title. See [Library layout](#library-layout). |
+| `ALIGN` | `true` in the image | Listen to audiobooks to line them up with their ebooks. The first time, this downloads a speech model of about 200 MB from GitHub. `ALIGN_MODEL`, `ALIGN_THREADS` and `ALIGN_AUTO` tune it: see [alignment.md](alignment.md#settings). |
 | `BACKUP_KEEP` | `7` | Daily database snapshots kept in `/config/backups`. `0` turns them off. |
 | `PDFIUM_LIB_PATH` | set in the image | PDFium library for PDF covers and tables of contents. Only of interest when running the server outside Docker (see `server/README.md`); without it PDFs keep title, author and page count but have no cover. |
 | `WEB_DIR` | set in the image | Folder holding the built web reader, served at the server's address. Unset, the server is API only. |
@@ -272,13 +273,13 @@ same environment variables. See [server/README.md](../server/README.md). For
 the web reader, run `npm ci && npm run build` in `web/` and set `WEB_DIR` to
 `web/dist`.
 
-## Reading and listening in step (optional)
+## Reading and listening in step
 
-A second, optional container, the aligner, lines up ebooks with their
-audiobooks so that the apps can switch between the two at the same sentence.
-It is in the reference `docker-compose.yml` under the `align` profile and
-does not start unless asked for. How to turn it on, what it costs in CPU
-time and how well it works: [alignment.md](alignment.md).
+The server lines up ebooks with their audiobooks by itself, so that the apps
+can switch between the two at the same sentence. It works on this only while
+there is a new pair, at low priority and on half the cores or fewer. How to tune it,
+turn it off or have another computer do it, and how well it works:
+[alignment.md](alignment.md).
 
 ## Large libraries
 

@@ -5,12 +5,17 @@ import Foundation
 /// reader's `align/map.ts`, so both switch to the same place.
 public struct AlignmentMap: Codable, Equatable, Sendable {
     public struct Resource: Codable, Equatable, Sendable {
+        /// A chapter's file; in a PDF each page is one, called `page=12`.
         public var href: String
         /// The length of the chapter's text.
         public var chars: Double
-        public init(href: String, chars: Double) {
+        /// A PDF page's lines: where each starts in the text, then its left,
+        /// top, width and height as fractions of the page from its top left.
+        public var lines: [[Double]]?
+        public init(href: String, chars: Double, lines: [[Double]]? = nil) {
             self.href = href
             self.chars = chars
+            self.lines = lines
         }
     }
 
@@ -31,7 +36,9 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
     public var isUsable: Bool { !resources.isEmpty && !points.isEmpty && points.allSatisfy { $0.count >= 3 } }
 
     /// The index of the last point for which `before` holds, or -1. Points are sorted.
-    fileprivate func lastWhere(_ before: ([Double]) -> Bool) -> Int {
+    fileprivate func lastWhere(_ before: ([Double]) -> Bool) -> Int { Self.last(in: points, where: before) }
+
+    private static func last(in points: [[Double]], where before: ([Double]) -> Bool) -> Int {
         var low = 0
         var high = points.count
         while low < high {
@@ -109,6 +116,11 @@ public struct SpokenSentence: Equatable, Sendable {
     public var text: Passage
     public var startMs: Int64
     public var endMs: Int64
+    public init(text: Passage, startMs: Int64, endMs: Int64) {
+        self.text = text
+        self.startMs = startMs
+        self.endMs = endMs
+    }
 
     /// The character being said at a moment, so that a sentence running over
     /// the foot of the page turns it part way through.
@@ -149,6 +161,100 @@ extension AlignmentMap {
         }
         return passages.filter { $0.to > $0.from }
     }
+}
+
+// A PDF.
+extension AlignmentMap {
+    /// A PDF's map: its resources are pages. A page with nothing matched on it
+    /// lies between two that did match, so it still gets a place.
+    public var isPaged: Bool { resources.first?.href.hasPrefix("page=") == true }
+
+    /// How many characters of the book come before each resource.
+    private var starts: [Double] {
+        var total = 0.0
+        return resources.map { each in
+            defer { total += each.chars }
+            return total
+        }
+    }
+
+    private static func share(_ value: Double, _ from: Double, _ to: Double) -> Double {
+        to > from ? min(1, max(0, (value - from) / (to - from))) : 0
+    }
+
+    /// When a place is said, judged by the matched sentences on either side of it.
+    public func nearAudio(href: String, progression: Double) -> Int64? {
+        guard let resource = resourceIndex(href), isUsable else { return nil }
+        let starts = starts
+        let at = starts[resource] + min(1, max(0, progression)) * resources[resource].chars
+        func place(_ point: [Double]) -> Double { starts[min(Int(point[0]), starts.count - 1)] + point[1] }
+        let index = Self.last(in: points) { place($0) <= at }
+        guard index >= 0 else { return Int64(points[0][2]) }
+        let before = points[index]
+        guard index + 1 < points.count else { return Int64(before[2]) }
+        let after = points[index + 1]
+        return Int64((before[2] + Self.share(at, place(before), place(after)) * (after[2] - before[2])).rounded())
+    }
+
+    /// Where in the book a moment falls, judged the same way.
+    public func nearBook(ms: Int64) -> BookPlace? {
+        guard isUsable else { return nil }
+        let starts = starts
+        let index = Self.last(in: points) { $0[2] <= Double(ms) }
+        let before = points[max(0, index)]
+        let after = index + 1 < points.count ? points[index + 1] : before
+        guard resources.indices.contains(Int(before[0])), resources.indices.contains(Int(after[0])) else { return nil }
+        let from = starts[Int(before[0])] + before[1]
+        let at = from + Self.share(Double(ms), before[2], after[2]) * (starts[Int(after[0])] + after[1] - from)
+        var resource = Int(before[0])
+        while resource < Int(after[0]), starts[resource + 1] <= at { resource += 1 }
+        let chars = resources[resource].chars
+        return BookPlace(href: resources[resource].href, progression: chars > 0 ? min(1, (at - starts[resource]) / chars) : 0)
+    }
+
+    /// Where a stretch of a PDF page's text is on the page, a box for each line.
+    public func boxes(of passage: Passage) -> [PageBox] {
+        guard let resource = resources.first(where: { $0.href == passage.href }), let lines = resource.lines else { return [] }
+        return lines.enumerated().compactMap { index, line in
+            guard line.count == 5 else { return nil }
+            let end = index + 1 < lines.count ? lines[index + 1].first ?? resource.chars : resource.chars
+            let left = Self.share(Double(passage.from), line[0], end)
+            let right = Self.share(Double(passage.to), line[0], end)
+            return right > left ? PageBox(x: line[1] + left * line[3], y: line[2], width: (right - left) * line[3], height: line[4]) : nil
+        }
+    }
+}
+
+/// Part of a PDF page, as fractions of the page as it is shown, from its top left.
+public struct PageBox: Equatable, Sendable {
+    public var x, y, width, height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    /// The same on a page that is stored turned by so many degrees clockwise:
+    /// fractions of the page before it is turned.
+    public func unturned(_ degrees: Int) -> PageBox {
+        switch ((degrees % 360) + 360) % 360 {
+        case 90: PageBox(x: y, y: 1 - x - width, width: height, height: width)
+        case 180: PageBox(x: 1 - x - width, y: 1 - y - height, width: width, height: height)
+        case 270: PageBox(x: 1 - y - height, y: x, width: height, height: width)
+        default: self
+        }
+    }
+}
+
+/// How a map and a locator name the pages of a PDF: `page=12`.
+public enum PageHref {
+    public static func number(_ href: String?) -> Int? {
+        guard let href, href.hasPrefix("page=") else { return nil }
+        return Int(href.dropFirst(5))
+    }
+
+    public static func of(_ page: Int) -> String { "page=\(page)" }
 }
 
 /// A place in a book, as a fraction of a chapter's text.
@@ -302,21 +408,49 @@ public struct ReadListenPair: Sendable {
         if let offset = place.offset, let index = map.resourceIndex(href), map.resources[index].chars > 0 {
             progression = Double(offset) / map.resources[index].chars
         }
+        // A place in a PDF is a whole page.
+        let until = until ?? (map.isPaged ? 1 : nil)
         if let until, let heard, map.heardOnPage(ms: heard, href: href, from: progression, to: until) { return heard }
-        return until.flatMap { map.firstOnPage(href: href, from: progression, to: $0) } ?? map.toAudio(href: href, progression: progression)
+        if let first = until.flatMap({ map.firstOnPage(href: href, from: progression, to: $0) }) { return first }
+        return map.isPaged ? map.nearAudio(href: href, progression: progression) : map.toAudio(href: href, progression: progression)
+    }
+
+    /// Whether the audiobook says words that are on a page, rather than being
+    /// near them; nothing is said about this in a plain reading.
+    public func says(href: String?, from: Double, until: Double?) -> Bool {
+        guard let map, map.isPaged else { return isExact }
+        return href.map { map.firstOnPage(href: $0, from: from, to: until ?? 1) != nil } ?? false
+    }
+
+    /// Whether what is said at a moment is in the book, word for word.
+    public func isInBook(ms: Int64) -> Bool { map?.toBook(ms: ms) != nil }
+
+    /// How far through the book a place is, for the saved progress.
+    public func percent(href: String?, ms: Int64) -> Double? {
+        // A PDF is as far on as its page.
+        if let map, map.isPaged, let page = PageHref.number(href) { return Double(page - 1) / Double(max(1, map.resources.count)) }
+        return durationMs > 0 ? min(1, Double(ms) / Double(durationMs)) : nil
     }
 
     /// The place in the book of what the audiobook is saying, or nil when it is not in the book.
     public func bookPlace(ms: Int64) -> BookPlace? {
         guard let map else { return RoughMatch.book(anchors, ms: ms, durationMs: durationMs) }
-        var place = map.toBook(ms: ms)
-        if durationMs > 0 { place?.percent = min(1, Double(ms) / Double(durationMs)) }
+        var place = map.toBook(ms: ms) ?? (map.isPaged ? map.nearBook(ms: ms) : nil)
+        if let found = place { place?.percent = percent(href: found.href, ms: ms) }
         return place
     }
 
     /// The same place as stored for syncing: a Readium locator.
     public static func locator(_ place: BookPlace) -> JSON? {
         guard let href = place.href else { return nil }
+        if let page = PageHref.number(href) {
+            var locations: [String: JSON] = ["fragments": .array([.string(href)]), "position": .number(Double(page))]
+            if let percent = place.percent {
+                locations["progression"] = .number(percent)
+                locations["totalProgression"] = .number(percent)
+            }
+            return .object(["href": .string("publication.pdf"), "type": .string("application/pdf"), "locations": .object(locations)])
+        }
         var locations: [String: JSON] = ["progression": .number(place.progression)]
         if let offset = place.offset { locations["textOffset"] = .number(Double(offset)) }
         if let percent = place.percent { locations["totalProgression"] = .number(percent) }
@@ -325,7 +459,14 @@ public struct ReadListenPair: Sendable {
 
     /// The place a stored locator speaks of.
     public static func place(_ locator: JSON, percent: Double) -> BookPlace {
-        BookPlace(href: locator["href"]?.stringValue.map { String($0.prefix { $0 != "#" }) },
+        if locator["type"]?.stringValue == "application/pdf" {
+            var page = locator["locations"]?["position"]?.intValue
+            if case .array(let fragments)? = locator["locations"]?["fragments"] {
+                page = fragments.lazy.compactMap { PageHref.number($0.stringValue) }.first ?? page
+            }
+            return BookPlace(href: page.map(PageHref.of), progression: 0, percent: percent)
+        }
+        return BookPlace(href: locator["href"]?.stringValue.map { String($0.prefix { $0 != "#" }) },
                   progression: locator["locations"]?["progression"]?.doubleValue ?? 0,
                   offset: locator["locations"]?["textOffset"]?.intValue, percent: percent)
     }

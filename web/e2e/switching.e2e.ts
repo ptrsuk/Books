@@ -88,6 +88,7 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   await bookReady(page);
   await goToChapter(page, /Chapter 3/);
   const clock = page.locator(".times span").first();
+  const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   for (const turns of [0, 3]) {
     for (let turn = 0; turn < turns; turn += 1) await turnOn(page);
     await expect.poll(() => pageLabel(page)).toMatch(/^Page \d+ of \d+$/);
@@ -95,8 +96,9 @@ test("Listen goes to the words on the page, and Read comes back to the same page
     await showBars(page);
     await page.getByRole("button", { name: "Listen from here" }).click();
     await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
-    if (turns === 0) await expect(clock).toHaveText(/^0:0[0-3]$/);
-    else await expect.poll(async () => Number((await clock.textContent())!.split(":")[1])).toBeGreaterThan(5);
+    // A second try finds the page listened to already, and goes on from there.
+    if (turns === 0 && test.info().retry === 0) await expect(clock).toHaveText(/^0:0[0-3]$/);
+    else await expect.poll(seconds).toBeGreaterThan(5);
     await page.getByRole("button", { name: "Pause" }).click();
     await page.getByRole("button", { name: "Read from here" }).click();
     await bookReady(page);
@@ -104,7 +106,6 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   }
 
   // Back to listening with no page turned: on from the last words heard, not from the top of the page.
-  const seconds = async () => Number((await clock.textContent())!.split(":")[1]);
   await showBars(page);
   await page.getByRole("button", { name: "Listen from here" }).click();
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
@@ -115,6 +116,7 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   await page.getByRole("button", { name: "Read from here" }).click();
   await bookReady(page);
   await showBars(page);
+  // At once: the page may still be on its way to its place in the chapter.
   await page.getByRole("button", { name: "Listen from here" }).click();
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   await expect.poll(seconds).toBeGreaterThanOrEqual(left);
@@ -198,7 +200,7 @@ test("What did I miss? opens the book where the last minute began, with it marke
   await page.getByRole("button", { name: "Listen from here" }).click();
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   const clock = page.locator(".times span").first();
-  const seconds = async () => Number((await clock.textContent())!.split(":")[1]);
+  const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   await expect.poll(seconds).toBeGreaterThan(5);
   await page.getByRole("button", { name: "Pause" }).click();
   const left = await seconds();
@@ -227,17 +229,21 @@ test("What did I miss? opens the book where the last minute began, with it marke
   expect(await seconds()).toBeLessThan(left + 12);
 });
 
-test("a book and audiobook nobody has lined up still switch, and say the place is a guess", async ({ page }) => {
-  const { book, audio, headers } = await editions(page);
+async function asOneTitle(page: Page, book: string, audio: string, headers: Record<string, string>, extra: object = {}) {
   // As if both files were in one folder: one title with two editions.
   const other = (await (await page.request.get(`api/editions/${audio}`, { headers })).json()) as { id: string };
   await page.route(/\/api\/works$/, async (route) => {
     const answer = await route.fetch();
     const body = (await answer.json()) as { works: { editions: { id: string }[] }[] };
     body.works = body.works.filter((work) => !work.editions.some((each) => each.id === audio));
-    for (const work of body.works) if (work.editions.some((each) => each.id === book)) work.editions.push({ ...other });
+    for (const work of body.works) if (work.editions.some((each) => each.id === book)) work.editions = [...work.editions.map((each) => ({ ...each, ...extra })), { ...other }];
     await route.fulfill({ response: answer, json: body });
   });
+}
+
+test("a book and audiobook nobody has lined up still switch, and say the place is a guess", async ({ page }) => {
+  const { book, audio, headers } = await editions(page);
+  await asOneTitle(page, book, audio, headers);
   await signIn(page);
   await openTitle(page, "The River Book", "Read");
   await bookReady(page);
@@ -253,6 +259,36 @@ test("a book and audiobook nobody has lined up still switch, and say the place i
   await page.getByRole("button", { name: "Read from here" }).click();
   await bookReady(page);
   await expect.poll(async () => Number(/Page (\d+)/.exec(await pageLabel(page))?.[1]) / Number(/of (\d+)/.exec(await pageLabel(page))?.[1])).toBeGreaterThan(0.42);
+});
+
+test("a different version of the book says so, and each keeps its own place", async ({ page }) => {
+  const { book, audio, headers } = await editions(page);
+  await asOneTitle(page, book, audio, headers, { differs_from: [audio] });
+  await page.route(new RegExp(`/api/editions/${book}$`), async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...((await answer.json()) as object), differs_from: [audio] } });
+  });
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 4/);
+  await expect.poll(() => pageLabel(page)).toMatch(/^Page \d+ of \d+$/);
+  const before = await pageLabel(page);
+  await showBars(page);
+  await expect(page.getByRole("button", { name: "Listen from here" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Read aloud from this page" })).toHaveCount(0);
+  const pulled = await (await page.request.get("api/sync/pull?since=0", { headers })).json();
+  const row = (pulled.progress as { edition_id: string; percent: number }[]).find((each) => each.edition_id === audio);
+  await page.getByRole("button", { name: "Listen from here" }).click();
+  await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".toast", { hasText: "A different version" })).toBeVisible();
+  // Where listening was left, not half way through like the book.
+  const through = async () => parseInt((await page.locator(".times .whole").textContent())!, 10);
+  await expect.poll(async () => Math.abs((await through()) - (row?.percent ?? 0) * 100)).toBeLessThan(5);
+  await expect(page.getByRole("button", { name: "Missed it?" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Read from here" }).click();
+  await bookReady(page);
+  await expect.poll(() => pageLabel(page)).toBe(before);
 });
 
 test("a bookmark folds the corner of its own page only, survives a change of text size, and can be named", async ({ page }) => {

@@ -29,6 +29,7 @@ struct ReaderScreen: View {
     /// Set when the reader came with "What did I miss?".
     @State private var missed: AppModel.Missed?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
@@ -111,6 +112,7 @@ struct ReaderScreen: View {
                 model?.saveInk(editionID: editionID, page: page, drawing: drawing, preview: preview)
             })
             created.systemIsDark = colorScheme == .dark
+            created.map = pair?.map
             reader = created
             if let asked = model.startMissed.removeValue(forKey: editionID) {
                 missed = asked
@@ -120,7 +122,10 @@ struct ReaderScreen: View {
             if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
-        .task { pair = await model.pair(for: reading.edition) }
+        .task {
+            pair = await model.pair(for: reading.edition)
+            reader?.map = pair?.map
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { reader?.putDown() } }
         .onAppear { window.readerIsUp = true }
         .onDisappear {
@@ -270,12 +275,17 @@ struct ReaderScreen: View {
     private func controls(_ reader: ReaderModel) -> some View {
         VStack {
             if reader.showControls {
-                HStack(spacing: 12) {
+                // A PDF has the most buttons, more than fit across a phone at the usual distance.
+                let tight = reader.isPDF && horizontalSizeClass == .compact
+                HStack(spacing: tight ? 2 : 12) {
                     Button(action: close) { Image(systemName: "chevron.down").frame(width: 28, height: 28) }
                         .accessibilityLabel("Close book")
-                    Spacer()
-                    Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
-                        .accessibilityLabel("Search in this book")
+                    Spacer(minLength: 0)
+                    // Makes room for the eraser.
+                    if !(tight && reader.isDrawing) {
+                        Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
+                            .accessibilityLabel("Search in this book")
+                    }
                     Button { reader.toggleBookmark() } label: {
                         Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: 28, height: 28)
                     }
@@ -303,7 +313,7 @@ struct ReaderScreen: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
-                .padding(.horizontal)
+                .padding(.horizontal, tight ? 10 : 16)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
             Spacer()
@@ -361,7 +371,7 @@ private struct VoiceBar: View {
                     Button {
                         player.pause()
                         isUp = false
-                        reader.follow(nil, at: 0)
+                        reader.follow(nil, at: 0, playing: false)
                     } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
                         .accessibilityLabel("Stop reading aloud")
                 }
@@ -380,7 +390,7 @@ private struct VoiceBar: View {
     }
 
     private func tell(_ ms: Int64, _ mine: Bool) {
-        reader.follow(isUp && mine ? pair.map?.sentence(at: ms) : nil, at: ms)
+        reader.follow(isUp && mine ? pair.map?.sentence(at: ms) : nil, at: ms, playing: isUp && mine)
     }
 }
 

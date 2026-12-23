@@ -1,7 +1,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::{fill_library, TestServer};
+use common::{copy_fixture, fill_library, write_epub, TestServer};
 use serde_json::{json, Value};
 
 struct Fixture {
@@ -338,4 +338,129 @@ async fn an_aligner_finds_its_own_work_and_respects_a_no() {
     // Asking again lifts that.
     s.post("/api/alignments/jobs", Some(&f.admin), pair).await;
     assert_eq!(claim(true).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_pdf_is_lined_up_where_there_is_no_epub() {
+    let server = TestServer::new().await;
+    let admin = server.setup_admin().await;
+    let folder = server.library().join("Ann Author/Field Talk");
+    copy_fixture("paper.pdf", &folder.join("Field Talk.pdf"));
+    copy_fixture("book.m4b", &folder.join("Field Talk.m4b"));
+    std::fs::write(
+        folder.join("metadata.json"),
+        r#"{"title": "Field Talk", "authors": ["Ann Author"]}"#,
+    )
+    .unwrap();
+    server.scan().await;
+    let works = server.get("/api/works", &admin).await.json();
+    let id_of = |kind: &str| {
+        works["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|w| w["editions"].as_array().unwrap())
+            .find(|e| e["kind"] == kind)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (pdf, audio) = (id_of("pdf"), id_of("audio"));
+    let claim = |body: Value| server.post("/api/alignments/jobs/claim", Some(&admin), body);
+    let missing = || {
+        server.post(
+            "/api/alignments/jobs",
+            Some(&admin),
+            json!({ "missing": true }),
+        )
+    };
+
+    // A worker from before PDFs could be read is not given one, found or queued.
+    let old = claim(json!({ "auto": true })).await;
+    assert_eq!(old.status, StatusCode::NO_CONTENT);
+    let queued = missing().await.json();
+    assert_eq!(queued["jobs"][0]["ebook_edition_id"], json!(pdf));
+    let old = claim(json!({ "auto": true })).await;
+    assert_eq!(old.status, StatusCode::NO_CONTENT);
+
+    let job = claim(json!({ "auto": true, "pdf": true })).await.json();
+    assert_eq!(job["ebook_edition_id"], json!(pdf));
+    assert_eq!(job["audio_edition_id"], json!(audio));
+    let path = format!("/api/alignments/jobs/{}", job["id"].as_str().unwrap());
+    server.call(Method::DELETE, &path, Some(&admin), None).await;
+
+    // With an EPUB of the same title there, that is the one to line up.
+    write_epub(&folder.join("Field Talk.epub"), "Field Talk", "Ann Author");
+    server.scan().await;
+    let jobs = missing().await.json()["jobs"].clone();
+    let works = server.get("/api/works", &admin).await.json();
+    let together = works["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["editions"].as_array().unwrap().len() == 3);
+    assert!(together, "{works}");
+    assert_eq!(jobs.as_array().unwrap().len(), 1, "{jobs}");
+    assert_ne!(jobs[0]["ebook_edition_id"], json!(pdf));
+}
+
+#[tokio::test]
+async fn a_different_version_is_said_to_be_one_and_not_kept_in_step() {
+    let f = fixture().await;
+    let s = &f.server;
+    let path = format!("/api/alignments/{}/{}", f.epub, f.audio);
+    let reader = &f.reader;
+    let edition = |id: &str| {
+        let url = format!("/api/editions/{id}");
+        async move { s.get(&url, reader).await.json() }
+    };
+    let store = |map: Value| {
+        s.call(
+            Method::PUT,
+            &path,
+            Some(&f.admin),
+            Some(json!({ "format": "books-align-1", "map": map })),
+        )
+    };
+    let mut loose = the_map();
+    loose["loose"] = json!(true);
+    assert_eq!(store(loose).await.status, StatusCode::NO_CONTENT);
+    for (one, other) in [(&f.epub, &f.audio), (&f.audio, &f.epub)] {
+        let said = edition(one).await;
+        assert_eq!(said["aligned_with"], json!([]));
+        assert_eq!(said["differs_from"], json!([other]));
+        let maps = s
+            .get(&format!("/api/editions/{one}/alignments"), &f.reader)
+            .await;
+        assert_eq!(maps.json(), json!([]));
+    }
+    let place = s
+        .get(&format!("{path}/position?audio_ms=100000"), &f.reader)
+        .await;
+    assert_eq!(place.status, StatusCode::NOT_FOUND);
+
+    // It has been looked at: nothing is missing, and no aligner takes it up again.
+    let missing = s
+        .post(
+            "/api/alignments/jobs",
+            Some(&f.admin),
+            json!({ "missing": true }),
+        )
+        .await;
+    assert_eq!(missing.json()["jobs"], json!([]));
+    let taken = s
+        .post(
+            "/api/alignments/jobs/claim",
+            Some(&f.admin),
+            json!({ "auto": true, "pdf": true }),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::NO_CONTENT);
+
+    // A map that does follow the book takes its place.
+    assert_eq!(store(the_map()).await.status, StatusCode::NO_CONTENT);
+    let said = edition(&f.epub).await;
+    assert_eq!(said["aligned_with"], json!([f.audio]));
+    assert_eq!(said["differs_from"], json!([]));
 }

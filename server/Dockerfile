@@ -56,17 +56,31 @@ COPY docs/https.md /src/docs/https.md
 RUN npx vite build
 
 
+# What the built-in aligner needs. The same Python as in the final stage
+# (trixie has 3.13), as the packages are built for one version.
+FROM python:3.13-slim-trixie AS aligner
+COPY tools/align/requirements.txt /requirements.txt
+RUN pip install --no-cache-dir --no-compile --target /packages -r /requirements.txt
+
+
 FROM debian:trixie-slim
 
-# Nothing to install: the server is self-contained. Chapter markers in M4B
-# and MP3 files are read natively; ffprobe is used as a fallback for other
-# containers only if you add it (apt-get install ffmpeg) in a derived image.
+# The server is self-contained; Python is only for the aligner, which the
+# server runs while there is an audiobook to line up with its ebook. Chapter
+# markers in M4B and MP3 files are read natively; ffprobe is used as a
+# fallback for other containers only if you add it (apt-get install ffmpeg)
+# in a derived image.
+# The certificate authorities are for single sign-on and for fetching the
+# speech model.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=aligner /packages /opt/aligner/packages
+COPY tools/align/align.py tools/align/pdf.py tools/align/worker.py /opt/aligner/
 
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
 COPY --from=build /pdfium/LICENSE /usr/share/doc/pdfium/LICENSE
 COPY --from=build /books-server /usr/local/bin/books-server
-# Certificate authorities, for single sign-on: the server calls the provider.
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=web /src/web/dist /usr/share/books/web
 COPY server/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
@@ -75,6 +89,8 @@ ENV PORT=8080 \
     CONFIG_DIR=/config \
     PDFIUM_LIB_PATH=/usr/local/lib/libpdfium.so \
     WEB_DIR=/usr/share/books/web \
+    ALIGN_WORKER=/opt/aligner/worker.py \
+    PYTHONPATH=/opt/aligner/packages \
     PUID=1000 \
     PGID=1000
 

@@ -74,9 +74,9 @@ repository cloned.
     the same book in the browser: it should offer the place you reached.
     The admin page lists both under **Devices**.
 
-Later the same evening, for a book you have as both EPUB and audiobook:
-add the `books-aligner` container and press one button on the admin page
-([five short steps](install-unraid.md#reading-and-listening-to-the-same-book-optional)).
+For a book you have as both EPUB and audiobook, the server lines the two up
+by itself; its page shows how far it is
+([more](install-unraid.md#reading-and-listening-to-the-same-book)).
 
 If a step fails: the table at the end of
 [install.md](install.md#if-something-is-wrong), and "Later" in

@@ -82,13 +82,14 @@ test.describe("read and listen, for an administrator", () => {
     // As the real server answers with this library.
     await signInAs(page, "reader");
     await page.getByRole("button", { name: "Settings" }).click();
-    await expect(page.getByRole("region", { name: "Read and listen" })).toContainText("No book here has both an EPUB and an audiobook");
+    await expect(page.getByRole("region", { name: "Read and listen" })).toContainText("No book here has an audiobook too");
   });
 
   test("pairs are listed with where each stands, and work can be queued and cancelled", async ({ page }) => {
     // The River Book is given an audiobook, and the queue is played by the test.
     type Job = { id: string; ebook_edition_id: string; audio_edition_id: string; status: string; progress: number; message: string | null; created_at: number; started_at: number | null; heartbeat_at: number | null; finished_at: number | null; worker: string | null };
     let jobs: Job[] = [];
+    let aligner: { preparing: boolean; problem: string | null } | null = null;
     let ebook = "";
     await page.route("**/api/works*", async (route) => {
       const answer = await route.fetch();
@@ -111,7 +112,7 @@ test.describe("read and listen, for an administrator", () => {
         jobs = jobs.filter((job) => !request.url().endsWith(`/${job.id}`));
         return route.fulfill({ status: 204, body: "" });
       }
-      return route.fulfill({ json: { jobs } });
+      return route.fulfill({ json: { jobs, aligner } });
     });
     await signInAs(page, "reader");
     await page.getByRole("button", { name: "Settings" }).click();
@@ -121,7 +122,7 @@ test.describe("read and listen, for an administrator", () => {
     await check(page, "the read and listen card");
 
     await card.getByRole("button", { name: "Line up: The River Book" }).click();
-    await expect(card).toContainText("Waiting for the aligner.");
+    await expect(card).toContainText("Waiting for its turn.");
 
     // An aligner takes it and reports as it goes.
     jobs = jobs.map((job) => ({ ...job, status: "running", progress: 0.42, message: "transcribing", started_at: Date.now(), heartbeat_at: Date.now(), worker: "nas" }));
@@ -133,11 +134,19 @@ test.describe("read and listen, for an administrator", () => {
 
     // Queued again, and this time nothing takes it: the card says what is missing.
     await card.getByRole("button", { name: "Line up: The River Book" }).click();
-    await expect(card).toContainText("Waiting for the aligner.");
+    await expect(card).toContainText("Waiting for its turn.");
     jobs = jobs.map((job) => ({ ...job, created_at: Date.now() - 5 * 60_000 }));
-    await expect(card).toContainText("The aligner does not seem to be running", { timeout: 15_000 });
-    await expect(card).toContainText("docker compose --profile align up -d");
+    await expect(card).toContainText("Nothing is lining books up", { timeout: 15_000 });
     await check(page, "the read and listen card with the aligner missing");
+
+    // A server with one built in says itself what is going on.
+    aligner = { preparing: true, problem: null };
+    await expect(card).toContainText("the server is downloading what it needs to listen", { timeout: 15_000 });
+    await expect(card).not.toContainText("Nothing is lining books up");
+    aligner = { preparing: false, problem: "the speech model could not be downloaded" };
+    await expect(card).toContainText("The server says: the speech model could not be downloaded.", { timeout: 15_000 });
+    await check(page, "the read and listen card with trouble");
+    aligner = null;
 
     // It fails, with the aligner's reason.
     jobs = jobs.map((job) => ({ ...job, status: "failed", message: "the audiobook has no sound", finished_at: Date.now() }));

@@ -8,6 +8,7 @@ import unittest
 import zipfile
 
 import align
+import pdf
 
 CONTAINER = """<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -108,7 +109,90 @@ def narrate(rng, book, skip=(), error_rate=0.06):
     return {"segments": segments}, truth
 
 
+def make_pdf(pages) -> bytes:
+    """A PDF with the given lines of text on its pages, an inch from the edges."""
+    objects = ["<</Type/Catalog/Pages 2 0 R>>", None, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    kids = []
+    for lines in pages:
+        drawn = "".join(f"1 0 0 1 72 {720 - 20 * n} Tm ({line}) Tj " for n, line in enumerate(lines))
+        stream = f"BT /F1 12 Tf {drawn}ET"
+        objects.append(f"<</Length {len(stream)}>>\nstream\n{stream}\nendstream")
+        objects.append(
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {len(objects)} 0 R"
+            "/Resources<</Font<</F1 3 0 R>>>>>>"
+        )
+        kids.append(f"{len(objects)} 0 R")
+    objects[1] = f"<</Type/Pages/Count {len(kids)}/Kids[{' '.join(kids)}]>>"
+    out, offsets = "%PDF-1.4\n", []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{body}\nendobj\n"
+    start = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n"
+    out += "".join(f"{at:010} 00000 n \n" for at in offsets)
+    out += f"trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n"
+    return out.encode("latin-1")
+
+
+class PdfTest(unittest.TestCase):
+    def test_lines_become_running_text(self):
+        # (left, bottom, right, top), top of the page first.
+        lines = [
+            ("The sea was won-", (72, 700, 500, 712)),
+            ("derful that day.", (72, 685, 200, 697)),
+            ("A well-", (72, 670, 498, 682)),
+            ("Known man", (72, 655, 499, 667)),
+        ]
+        text, starts = pdf.flow(lines)
+        self.assertEqual(text, "The sea was wonderful that day.\nA well- Known man")
+        self.assertEqual([text[at:][:3] for at in starts], ["The", "der", "A w", "Kno"])
+
+    def test_the_pages_of_a_pdf_line_up_with_its_narration(self):
+        rng = random.Random(11)
+        book = make_book(rng, chapters=8, sentences_per_chapter=12)
+        pages = []
+        for chapter in book:
+            words = " ".join(" ".join(s).capitalize() + "." for s in chapter).split()
+            pages.append([" ".join(words[at : at + 9]) for at in range(0, len(words), 9)])
+        transcript, _ = narrate(rng, book)
+        resources = pdf.read_pdf(make_pdf(pages))
+        self.assertEqual([r.href for r in resources], [f"page={n}" for n in range(1, 9)])
+        start, x, y, width, height = resources[2].lines[1]
+        self.assertTrue(resources[2].text[start:].startswith(pages[2][1]))
+        self.assertAlmostEqual(x, 72 / 612, delta=0.01)
+        self.assertAlmostEqual(y + height, 1 - 700 / 792, delta=0.01)
+        self.assertGreater(width, 0.2)
+        map_ = align.build_map(resources, align.read_transcript(transcript))
+        self.assertGreater(map_["stats"]["audio_coverage"], 0.85)
+        self.assertNotIn("loose", map_)
+        self.assertEqual(map_["resources"][2]["lines"], resources[2].lines)
+        self.assertEqual({p[0] for p in map_["points"]}, set(range(8)))
+
+    def test_pictures_of_pages_are_refused(self):
+        with self.assertRaises(pdf.NoText):
+            pdf.read_pdf(make_pdf([["Scanned"], []]))
+
+
 class AlignTest(unittest.TestCase):
+    def test_a_dramatised_version_is_known_for_what_it_is(self):
+        rng = random.Random(5)
+        book = make_book(rng, chapters=6, sentences_per_chapter=120)
+        vocab = vocabulary(random.Random(6))
+        # A scene from the book, then a longer one in words of its own.
+        told = [
+            [s if n // 10 % 4 == 0 else rng.choices(vocab, k=len(s)) for n, s in enumerate(chapter)]
+            for chapter in book
+        ]
+        transcript, truth = narrate(rng, told)
+        resources = align.read_epub(io.BytesIO(make_epub(book)))
+        map_ = align.build_map(resources, align.read_transcript(transcript))
+        self.assertTrue(map_["loose"])
+        wrong = 0
+        for resource, char, ms in map_["points"]:
+            sentence = min(truth, key=lambda k: abs(truth[k] - ms / 1000))
+            wrong += sentence[1] // 10 % 4 != 0
+        self.assertLess(wrong / len(map_["points"]), 0.03)
+
     def test_a_noisy_narration_is_placed_sentence_by_sentence(self):
         rng = random.Random(7)
         book = make_book(rng)
@@ -187,9 +271,37 @@ class AlignTest(unittest.TestCase):
         other = make_book(random.Random(2), chapters=4, sentences_per_chapter=80)
         transcript, _ = narrate(rng, other)
         resources = align.read_epub(io.BytesIO(make_epub(book)))
-        stats = align.build_map(resources, align.read_transcript(transcript))["stats"]
+        map_ = align.build_map(resources, align.read_transcript(transcript))
+        self.assertTrue(map_["loose"])
+        stats = map_["stats"]
         self.assertLess(stats["audio_coverage"], 0.1)
         self.assertLess(stats["points"], 5)
+
+    def test_a_line_kept_in_a_rewritten_scene_counts(self):
+        book = [f"b{n}" for n in range(400)]
+        heard = book[:20] + [f"x{n}" for n in range(60)] + book[200:207] + [f"y{n}" for n in range(60)] + book[380:]
+        found = align.match(book, heard)
+        self.assertIn((200, 80), found)
+        # With nothing sure on either side, a line proves nothing.
+        self.assertEqual(align.match(book, heard[20:147]), [])
+
+    def test_all_sound_is_cut_into_pieces_at_quiet_moments(self):
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("numpy is only needed for listening")
+        import worker
+
+        rate = 16000
+        sound = numpy.full(rate * 40, 0.1, dtype=numpy.float32)
+        sound[rate * 12 : rate * 12 + rate // 2] = 0.005
+        pieces = worker.cut_at_quiet(sound, rate)
+        self.assertEqual(pieces[0][0], 0)
+        self.assertTrue(12 * rate <= pieces[0][1] <= 12.5 * rate)
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(pieces, pieces[1:])))
+        self.assertEqual(pieces[-1][1], len(sound))
+        self.assertTrue(all(b - a <= 15 * rate for a, b in pieces))
+        self.assertEqual(worker.cut_at_quiet(numpy.zeros(rate * 5, dtype=numpy.float32), rate), [])
 
     def test_transcript_layouts(self):
         whisper_cpp = {

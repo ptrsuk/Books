@@ -83,8 +83,10 @@ class _Text(html.parser.HTMLParser):
 
 @dataclass
 class Resource:
-    href: str  # path from the archive root, URL-encoded, as in locators
+    href: str  # path from the archive root, URL-encoded, as in locators; `page=12` in a PDF
     text: str
+    # A PDF's lines: where each starts in the text, and its box on the page.
+    lines: list | None = None
 
 
 def read_epub(source) -> list[Resource]:
@@ -311,30 +313,46 @@ def match(book: list[str], heard: list[str]) -> list[tuple[int, int]]:
     return _drop_strays(pairs)
 
 
+def _runs(pairs: list[tuple[int, int]], apart: int) -> list[list[tuple[int, int]]]:
+    """Matches in groups, each no more than so many words from the next."""
+    runs: list[list[tuple[int, int]]] = []
+    for pair in pairs:
+        if runs and pair[0] - runs[-1][-1][0] <= apart and pair[1] - runs[-1][-1][1] <= apart:
+            runs[-1].append(pair)
+        else:
+            runs.append([pair])
+    return runs
+
+
 def _drop_strays(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Remove matches that stand alone.
 
     Real alignment comes in long stretches. A few words of the credits that
     happen to occur in the preface ("in the public domain") match too, but
     with nothing around them; such islands are chance.
+
+    Between two such stretches a shorter one counts as well, if its words are
+    close together on both sides: a line that a dramatised version kept, in a
+    scene it rewrote.
     """
-    kept: list[tuple[int, int]] = []
-    run: list[tuple[int, int]] = []
-
-    def close():
-        if len(run) >= 12:
-            kept.extend(run)
-
-    for pair in pairs:
-        if run and (pair[0] - run[-1][0] > 30 or pair[1] - run[-1][1] > 30):
-            close()
-            run = []
-        run.append(pair)
-    close()
-    return kept
+    long = [run for run in _runs(pairs, 30) if len(run) >= 12]
+    if not long:
+        return []
+    kept = {pair for run in long for pair in run}
+    first, last = long[0][0], long[-1][-1]
+    for run in _runs([pair for pair in pairs if first < pair < last and pair not in kept], 8):
+        (b0, a0), (b1, a1) = run[0], run[-1]
+        if len(run) >= 6 and len(run) >= 0.6 * max(b1 - b0 + 1, a1 - a0 + 1):
+            kept.update(run)
+    return sorted(kept)
 
 
 # --------------------------------------------------------------------- map
+
+
+# With less of the narration than this found in the book, it is another version
+# of it (a rewritten full-cast one, say), or another book.
+CLOSE = 0.5
 
 
 def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
@@ -360,16 +378,22 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
         points.append([word.resource, word.char, ms])
 
     sentences = len({(w.resource, w.sentence_start) for w in words})
+    coverage = len(pairs) / max(1, len(heard))
     return {
         "version": 1,
-        "resources": [{"href": r.href, "chars": len(r.text)} for r in resources],
+        # Too far from the book: the apps say so and do not keep the two in step.
+        **({"loose": True} if coverage < CLOSE else {}),
+        "resources": [
+            {"href": r.href, "chars": len(r.text), **({"lines": r.lines} if r.lines else {})}
+            for r in resources
+        ],
         "points": points,
         "stats": {
             "book_words": len(words),
             "heard_words": len(heard),
             "matched_words": len(pairs),
             "book_coverage": round(len(pairs) / max(1, len(words)), 4),
-            "audio_coverage": round(len(pairs) / max(1, len(heard)), 4),
+            "audio_coverage": round(coverage, 4),
             "sentences": sentences,
             "points": len(points),
         },

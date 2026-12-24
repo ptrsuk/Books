@@ -326,7 +326,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         lookTask?.cancel()
         lookTask = Task { [weak self] in
             // Once now, and once more when a chapter that has only just arrived has settled.
-            for wait in [60, 400] {
+            // On a slow device it may not answer yet; it is asked until it has, or the page
+            // would go uncounted and what was missed unmarked until the next turn.
+            var answers = 0
+            for wait in [60, 400, 600, 1000, 2000, 3000, 4000] where answers < 2 {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
                 guard case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.here() : ''"),
@@ -338,6 +341,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.shownHref = locator.href.string
                 self.shownFor = locator
                 await self.paintMissed()
+                answers += 1
             }
         }
     }

@@ -55,6 +55,8 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var columns: Columns = .auto
     /// Slide from page to page on a tap, rather than cutting straight to it.
     public var animatePageTurns: Bool = true
+    /// Pages turn with a swipe up instead of a swipe sideways.
+    public var turnsDown: Bool = false
     public var hyphenate: Bool = true
     /// Extra space between paragraphs, in lines; 0 keeps first-line indents only.
     public var paragraphSpacing: Double = 0
@@ -79,6 +81,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         publisherStyles = try c.decodeIfPresent(Bool.self, forKey: .publisherStyles) ?? true
         columns = (try? c.decodeIfPresent(Columns.self, forKey: .columns)) ?? .auto
         animatePageTurns = try c.decodeIfPresent(Bool.self, forKey: .animatePageTurns) ?? true
+        turnsDown = try c.decodeIfPresent(Bool.self, forKey: .turnsDown) ?? false
         hyphenate = try c.decodeIfPresent(Bool.self, forKey: .hyphenate) ?? true
         paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? 0
         letterSpacing = try c.decodeIfPresent(Double.self, forKey: .letterSpacing) ?? 0
@@ -132,6 +135,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         next.scroll = scroll
         next.columns = columns
         next.animatePageTurns = animatePageTurns
+        next.turnsDown = turnsDown
         return next
     }
 
@@ -161,5 +165,30 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
 
     public func save(to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    }
+}
+
+/// How the reader moves through a book.
+public enum PageMovement: String, CaseIterable, Sendable {
+    /// A page at a time, swiped sideways.
+    case sideways
+    /// A page at a time, swiped up.
+    case down
+    /// One long strip.
+    case scroll
+
+    public var label: String {
+        switch self {
+        case .sideways: "Sideways"
+        case .down: "Down"
+        case .scroll: "Scroll"
+        }
+    }
+    public var symbol: String {
+        switch self {
+        case .sideways: "arrow.left.arrow.right"
+        case .down: "arrow.up.arrow.down"
+        case .scroll: "scroll"
+        }
     }
 }

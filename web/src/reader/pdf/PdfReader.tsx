@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
@@ -15,7 +15,8 @@ import { navigate } from "../../router";
 import { VoiceBar } from "../VoiceBar";
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
-import { resolveTheme, useReaderPrefs } from "../prefs";
+import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
+import { glideIn, glides, settleBack, swipeWay } from "../glide";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel";
@@ -281,15 +282,26 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     (way: 1 | -1) => {
       const at = rows.findIndex((row) => row.includes(pageRef.current));
       const next = rows[at + way];
-      if (next) jump(next[0]!);
+      if (!next) return;
+      if (paged) turned.current = way;
+      jump(next[0]!);
     },
-    [jump, rows],
+    [jump, paged, rows],
   );
+  /** The way the page now being shown was turned to, until it has been brought in. */
+  const turned = useRef<1 | -1 | 0>(0);
+  const rowOnShow = () => scroller.current?.querySelector<HTMLElement>('.pdf-row:not([data-away="true"])') ?? null;
+  useLayoutEffect(() => {
+    if (turned.current) glideIn(rowOnShow(), turned.current, readerPrefs.get().turnsDown);
+    turned.current = 0;
+  }, [page]);
   // A swipe turns the page, unless the page is zoomed in and is being moved about instead.
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
   const swiped = useRef(0);
   const wheeled = useRef(0);
   const roomy = () => {
+    // A page still gliding into place reaches past the edge, but there is nothing there to scroll to.
+    if (zoom === "page") return true;
     const box = scroller.current;
     return !box || (box.scrollWidth <= box.clientWidth + 2 && box.scrollHeight <= box.clientHeight + 2);
   };
@@ -602,23 +614,45 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         <div
           className="pdf-scroll"
           data-paged={paged}
+          data-whole={paged && zoom === "page"}
           ref={scroller}
           onScroll={onScroll}
           onTouchStart={(event) => {
             const finger = event.touches[0];
             touch.current = paged && event.touches.length === 1 && finger && roomy() ? { x: finger.clientX, y: finger.clientY, at: Date.now() } : null;
           }}
+          onTouchMove={(event) => {
+            const from = touch.current;
+            const finger = event.touches[0];
+            const row = rowOnShow();
+            if (!from || !finger || !row || !glides()) return;
+            if (event.touches.length > 1 || window.getSelection()?.toString()) {
+              touch.current = null;
+              return settleBack(row);
+            }
+            // The page goes with the finger, the way pages are turned.
+            row.style.translate = prefs.turnsDown ? `0px ${finger.clientY - from.y}px` : `${finger.clientX - from.x}px 0px`;
+          }}
+          onTouchCancel={() => {
+            touch.current = null;
+            const row = rowOnShow();
+            if (row) settleBack(row);
+          }}
           onTouchEnd={(event) => {
             const from = touch.current;
             const finger = event.changedTouches[0];
             touch.current = null;
+            const row = rowOnShow();
+            const at = rows.findIndex((each) => each.includes(pageRef.current));
+            const way = from && finger ? swipeWay(finger.clientX - from.x, finger.clientY - from.y, Date.now() - from.at, prefs.turnsDown) : 0;
+            if (row && way && rows[at + way]) row.style.translate = "";
+            else if (row) settleBack(row);
             if (!from || !finger || window.getSelection()?.toString()) return;
-            const across = finger.clientX - from.x;
-            if (Math.abs(across) < 45 || Math.abs(across) < Math.abs(finger.clientY - from.y) * 1.4 || Date.now() - from.at > 900) return;
+            if (!way) return;
             swiped.current = Date.now();
             moved.current = true;
             setChrome(false);
-            turn(across < 0 ? 1 : -1);
+            turn(way);
           }}
           onWheel={(event) => {
             if (!paged || event.ctrlKey || !roomy()) return;

@@ -188,27 +188,86 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         PDFPreferences(offsetFirstPage: true, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
     }
 
-    /// Turns a page of a PDF shown page by page, sliding it across.
-    private func turnPDF(_ way: Int, animated: Bool) {
-        guard pdfPaged, !isDrawing, let view = pdf?.pdfView else { return }
-        let rightToLeft = view.displaysRTL
-        guard way > 0 ? view.canGoToNextPage : view.canGoToPreviousPage else { return }
-        if animated, settings.animatePageTurns, !UIAccessibility.isReduceMotionEnabled {
-            let slide = CATransition()
-            slide.type = .push
-            slide.subtype = (way > 0) != rightToLeft ? .fromRight : .fromLeft
-            slide.duration = 0.22
-            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            view.layer.add(slide, forKey: "turn")
+    // MARK: Turning pages
+
+    /// Sideways, down, or one long strip.
+    var movement: PageMovement {
+        get {
+            if isPDF ? !pdfPaged : settings.scroll { return .scroll }
+            return settings.turnsDown ? .down : .sideways
         }
-        if way > 0 { view.goToNextPage(nil) } else { view.goToPreviousPage(nil) }
+        set {
+            if isPDF { pdfPaged = newValue != .scroll }
+            var next = settings
+            if !isPDF { next.scroll = newValue == .scroll }
+            if newValue != .scroll { next.turnsDown = newValue == .down }
+            settings = next
+        }
     }
 
-    @objc private func swipedPDF(_ swipe: UISwipeGestureRecognizer) {
-        // Two pages side by side are turned by Readium; a page zoomed into is moved about, not turned.
-        guard !pdfSpread, let view = pdf?.pdfView, view.scaleFactor <= view.scaleFactorForSizeToFit * 1.05 else { return }
-        let forward = (swipe.direction == .left) != view.displaysRTL
-        turnPDF(forward ? 1 : -1, animated: true)
+    /// Goes to the next page (1) or the one before (-1).
+    func turnPage(_ way: Int) { turner?.go(way, axis: movement) }
+
+    /// The same for the arrow keys and the space bar, which move a long strip along too.
+    private func turnByKey(_ way: Int) {
+        guard movement == .scroll else { return turnPage(way) }
+        let options = NavigatorGoOptions(animated: settings.animatePageTurns)
+        Task { [weak self] in
+            guard let navigator = self?.navigator else { return }
+            _ = way > 0 ? await navigator.goForward(options: options) : await navigator.goBackward(options: options)
+        }
+    }
+
+    private func setUpTurning(of navigator: any UIViewController & VisualNavigator) {
+        let turner = PageTurner(page: navigator.view) { [weak self] way in await self?.stepPage(way) ?? false }
+        turner.dragAxis = { [weak self] in
+            guard let self, !self.isDrawing else { return nil }
+            switch self.movement {
+            case .scroll: return nil
+            // Readium turns the pages of an EPUB under the finger itself.
+            case .sideways: return self.isPDF ? .sideways : nil
+            case .down: return .down
+            }
+        }
+        turner.rightToLeft = { [weak self] in self?.isRightToLeft ?? false }
+        turner.animates = { [weak self] in self?.settings.animatePageTurns == true && !UIAccessibility.isReduceMotionEnabled }
+        turner.background = { [weak self] in self?.pageBackground ?? .systemBackground }
+        turner.hasPage = { [weak self] way in
+            guard let view = self?.pdf?.pdfView else { return true }
+            return way > 0 ? view.canGoToNextPage : view.canGoToPreviousPage
+        }
+        turner.mayDrag = { [weak self] way, point in self?.mayDragPage(way, from: point) ?? false }
+        self.turner = turner
+    }
+
+    private var isRightToLeft: Bool {
+        pdf?.pdfView?.displaysRTL ?? (navigator?.presentation.readingProgression == .rtl)
+    }
+
+    private func stepPage(_ way: Int) async -> Bool {
+        if let view = pdf?.pdfView {
+            guard way > 0 ? view.canGoToNextPage : view.canGoToPreviousPage else { return false }
+            if way > 0 { view.goToNextPage(nil) } else { view.goToPreviousPage(nil) }
+            // A moment to be drawn before it is uncovered.
+            try? await Task.sleep(for: .milliseconds(40))
+            return true
+        }
+        guard let epub else { return false }
+        let options = NavigatorGoOptions(animated: false)
+        return way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options)
+    }
+
+    private func mayDragPage(_ way: Int, from point: CGPoint) -> Bool {
+        // The ends of selected text are dragged to select more.
+        func near(_ box: CGRect?) -> Bool { box.map { !$0.isEmpty && $0.insetBy(dx: -36, dy: -36).contains(point) } ?? false }
+        guard let pdf else { return !near(epub?.currentSelection?.frame) }
+        guard let view = pdf.pdfView else { return false }
+        // A page zoomed into is moved about, not turned.
+        guard view.scaleFactor <= view.scaleFactorForSizeToFit * 1.05 else { return false }
+        if let selected = view.currentSelection {
+            for page in selected.pages where near(view.convert(view.convert(selected.bounds(for: page), from: page), to: pdf.view)) { return false }
+        }
+        return true
     }
 
     var pdfPageCount: Int { pdf?.pdfView?.document?.pageCount ?? 0 }
@@ -260,6 +319,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
         guard isReflowable, let script = Self.script else { return }
         userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // A chapter can be loaded anew without the place changing, and comes back without its marking.
+        userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
+                                                         injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        userContentController.add(LoadedListener { [weak self] in self?.chapterLoaded() }, name: "earmarkLoaded")
     }
 
     private func look() {
@@ -267,7 +330,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         lookTask?.cancel()
         lookTask = Task { [weak self] in
             // Once now, and once more when a chapter that has only just arrived has settled.
-            for wait in [60, 400] {
+            // On a slow device it may not answer yet; it is asked until it has, or the page
+            // would go uncounted and what was missed unmarked until the next turn.
+            var answers = 0
+            for wait in [60, 400, 600, 1000, 2000, 3000, 4000] where answers < 2 {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
                 guard case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.here() : ''"),
@@ -279,6 +345,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.shownHref = locator.href.string
                 self.shownFor = locator
                 await self.paintMissed()
+                answers += 1
             }
         }
     }
@@ -517,6 +584,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         didSet { Task { await paintMissed() } }
     }
 
+    @ObservationIgnored private var loadedTask: Task<Void, Never>?
+
+    /// A chapter file has loaded: the one being read, or one beside it made ready.
+    private func chapterLoaded() {
+        guard !missed.isEmpty else { return }
+        loadedTask?.cancel()
+        loadedTask = Task { [weak self] in
+            // Again a little later, by when it is certainly the chapter on the screen.
+            for wait in [0, 500, 1500] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard !Task.isCancelled else { return }
+                await self?.paintMissed()
+            }
+        }
+    }
+
     private func paintMissed() async {
         if isPDF { return paintPDF() }
         guard isReflowable, let epub, let here = currentHref else { return }
@@ -741,7 +824,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (JSON, Double, Bool) -> Void
     @ObservationIgnored private var publication: Publication?
-    @ObservationIgnored private var pageTurns: DirectionalNavigationAdapter?
+    @ObservationIgnored fileprivate var turner: PageTurner?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var latest: Locator?
     @ObservationIgnored private var location: Locator?
@@ -775,6 +858,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func close() {
         jumpTask?.cancel()
         lookTask?.cancel()
+        loadedTask?.cancel()
         voiceTask?.cancel()
     }
 
@@ -797,11 +881,6 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             // drawings on the pages are not reliably shown.
             view.usePageViewController(false)
             view.displayMode = .singlePage
-            for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
-                let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipedPDF))
-                swipe.direction = direction
-                view.addGestureRecognizer(swipe)
-            }
         }
         let ink = self.ink ?? InkController(save: saveInk)
         self.ink = ink
@@ -920,10 +999,6 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     )
                 )
                 made.delegate = self
-                // The arrow keys and the space bar turn pages; taps and swipes are handled here.
-                let pageTurns = DirectionalNavigationAdapter(pointerPolicy: .init(types: []))
-                pageTurns.bind(to: made)
-                self.pageTurns = pageTurns
                 pdf = made
                 navigator = made
             } else {
@@ -952,21 +1027,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
                     self.editing = row
                 }
-                let pageTurns = DirectionalNavigationAdapter(animatedTransition: settings.animatePageTurns)
-                pageTurns.bind(to: made)
-                self.pageTurns = pageTurns
                 epub = made
                 navigator = made
             }
             // A tap in the middle of the page shows or hides the controls.
-            // At the sides of a PDF shown page by page it turns the page, as in other books.
+            // At the sides it turns the page, unless the book is one long strip.
             navigator.addObserver(.tap { [weak self, weak navigator] event in
                 guard let self else { return false }
-                if self.isPDF, self.pdfPaged, !self.isDrawing, let width = navigator?.view.bounds.width {
-                    let edge = max(64, width * 0.24)
+                if self.movement != .scroll, !self.isDrawing, let width = navigator?.view.bounds.width {
+                    let edge = self.isPDF ? max(64, width * 0.24) : max(80, width * 0.3)
                     let side = event.location.x < edge ? -1 : event.location.x > width - edge ? 1 : 0
                     if side != 0 {
-                        self.turnPDF(self.pdf?.pdfView?.displaysRTL == true ? -side : side, animated: true)
+                        self.turnPage(self.isRightToLeft ? -side : side)
                         return true
                     }
                 }
@@ -974,7 +1046,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.showControls.toggle()
                 return true
             })
+            // So do the arrow keys and the space bar.
+            navigator.addObserver(.key { [weak self] event in
+                guard let self, event.modifiers.isEmpty else { return false }
+                switch event.key {
+                case .arrowDown, .space: self.turnByKey(1)
+                case .arrowUp: self.turnByKey(-1)
+                case .arrowRight: self.turnByKey(self.isRightToLeft ? -1 : 1)
+                case .arrowLeft: self.turnByKey(self.isRightToLeft ? 1 : -1)
+                default: return false
+                }
+                return true
+            })
             let host = ReaderHostController(navigator: navigator)
+            setUpTurning(of: navigator)
             host.model = self
             self.host = host
             watchAnnotations()
@@ -1419,7 +1504,6 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     private func applySettings() {
         userTouchedControls = true
-        pageTurns?.animatedTransition = settings.animatePageTurns
         epub?.submitPreferences(preferences())
     }
 
@@ -1531,6 +1615,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 }
 
+/// Passes on that a chapter has loaded. The web view keeps hold of this, and must not keep the reader.
+private final class LoadedListener: NSObject, WKScriptMessageHandler {
+    private let loaded: @MainActor () -> Void
+    init(_ loaded: @escaping @MainActor () -> Void) { self.loaded = loaded }
+    func userContentController(_: WKUserContentController, didReceive _: WKScriptMessage) { loaded() }
+}
+
 private enum ChapterFile {
     /// The same file, however its address is escaped and whatever part of it is meant.
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
@@ -1627,6 +1718,13 @@ public enum ReaderDebug {
         c.follow(page.map { SpokenSentence(text: Passage(href: PageHref.of($0), from: 0, to: 100), startMs: 0, endMs: 1000) }, at: 0, playing: page != nil)
     }
     public static func washCount(onPage page: Int) -> Int { current?.washCount(onPage: page) ?? 0 }
+    /// Where the marking of what was missed stands, for the self-test's log.
+    public static func missedState() async -> String {
+        guard let c = current, let epub = c.epub else { return "no book" }
+        var page = "no answer"
+        if case .success(let answer) = await epub.evaluateJavaScript("[!!window.earmark, location.pathname.split('/').pop(), document.readyState].join(' ')") { page = "\(answer)" }
+        return "at \(c.currentHref ?? "nowhere"), missed \(c.missed.map { "\($0.href) \($0.from)-\($0.to)" }), page: \(page)"
+    }
     public static var missedCount: Int { current?.missed.count ?? 0 }
     public static var timeLeft: [String] { [current?.timeLeftInChapter, current?.timeLeftInBook].compactMap { $0 } }
     public static func returnToVoice() { current?.returnToVoice() }
@@ -1642,6 +1740,15 @@ public enum ReaderDebug {
     public static func goToPage(_ number: Int) { current?.goToPage(number) }
     /// The first words on the page, as the script in the page reports them; nil when it is not running.
     public static var firstWords: String? { current?.firstWords }
+    /// Turns a page as a tap at the side would.
+    public static func turn(_ way: Int) { current?.turnPage(way) }
+    public static var isTurning: Bool { current?.turner?.isTurning ?? false }
+    public static func setMovement(_ movement: PageMovement) { current?.movement = movement }
+    /// Drags a page part of the way as a finger would, holds it, and lets go.
+    public static func drag(_ way: Int, to progress: CGFloat, holding: Duration, turning: Bool) async {
+        guard let c = current else { return }
+        await c.turner?.testDrag(way, axis: c.movement, to: progress, pause: holding, turning: turning)
+    }
     public static var isPaged: Bool { current?.pdf?.pdfView?.displayMode == .singlePage }
     /// Highlights a match of some words well into the open PDF, standing in for a finger.
     public static func highlightPDF(_ words: String, color: String, note: String? = nil) -> Bool {

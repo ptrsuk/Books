@@ -1012,6 +1012,12 @@
   place-items: safe center;
   padding: calc(8px + var(--safe-top)) 12px calc(36px + var(--safe-bottom));
   touch-action: pan-x pan-y pinch-zoom;
+  overscroll-behavior: none;
+}
+/* With the whole page on show there is nothing to scroll: a finger turns pages. */
+.pdf-scroll[data-paged="true"][data-whole="true"] {
+  touch-action: pinch-zoom;
+  overflow: hidden;
 }
 .pdf-scroll[data-paged="true"] .pdf-row {
   margin: 0;

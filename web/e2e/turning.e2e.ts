@@ -1,0 +1,82 @@
+import { expect, type Page } from "@playwright/test";
+import { bookReady, goToChapter, openTitle, showBars, signIn, test } from "./helpers";
+
+// Swiping pages, sideways or down. Only Chromium lets a test move a real finger.
+
+test.beforeEach(async ({ page }) => {
+  test.skip(test.info().project.name !== "phone-chromium", "needs a finger");
+  await signIn(page);
+});
+
+async function choose(page: Page, way: "Swipe down" | "Swipe sideways") {
+  await showBars(page);
+  await page.getByRole("button", { name: "Display settings" }).click();
+  await page.getByRole("button", { name: way }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+async function swipe(page: Page, across: number, down: number, letGo = true) {
+  const { width, height } = page.viewportSize()!;
+  const [x, y] = [width / 2 - across / 2, height / 2 - down / 2];
+  const finger = await page.context().newCDPSession(page);
+  await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let part = 1; part <= 6; part++) {
+    await finger.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (across * part) / 6, y: y + (down * part) / 6 }] });
+  }
+  const lift = () => finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  if (letGo) await lift();
+  return lift;
+}
+
+test("a PDF page follows the finger and turns, sideways or down", async ({ page }) => {
+  await openTitle(page, "Field Notes", "Read");
+  await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
+  const jump = page.getByLabel("Go to page");
+  await jump.fill("5");
+  await jump.press("Enter");
+  const row = page.locator('.pdf-row:not([data-away="true"])');
+  const shown = () => row.locator(".pdf-page").first().getAttribute("data-page");
+  await expect.poll(shown).toBe("5");
+
+  await swipe(page, -180, 0);
+  await expect.poll(shown).toBe("6");
+  await swipe(page, 180, 0);
+  await expect.poll(shown).toBe("5");
+  // The way that is not chosen does nothing.
+  await swipe(page, 0, -200);
+  await page.waitForTimeout(500);
+  expect(await shown()).toBe("5");
+
+  // Held half-way, the page is where the finger is; it goes back if it is not turned.
+  const lift = await swipe(page, -40, 0, false);
+  await expect.poll(() => row.evaluate((each) => each.style.translate)).toMatch(/^-(3\d|40)/);
+  await lift();
+  await expect.poll(() => row.evaluate((each) => each.style.translate)).toBe("");
+  expect(await shown()).toBe("5");
+
+  await choose(page, "Swipe down");
+  await swipe(page, 0, -200);
+  await expect.poll(shown).toBe("6");
+  await swipe(page, 0, 200);
+  await expect.poll(shown).toBe("5");
+  await swipe(page, -180, 0);
+  await page.waitForTimeout(500);
+  expect(await shown()).toBe("5");
+});
+
+test("a book's pages turn with a swipe up once that is chosen", async ({ page }) => {
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 3\./);
+  await choose(page, "Swipe down");
+  const at = () =>
+    page.locator("iframe.readium-navigator-iframe:visible").first().evaluate((each) => (each as HTMLIFrameElement).contentDocument!.scrollingElement!.scrollLeft);
+  await expect.poll(at).toBe(0);
+  await swipe(page, 0, -220);
+  await expect.poll(at).toBeGreaterThan(100);
+  await swipe(page, 0, 220);
+  await expect.poll(at).toBe(0);
+  // The bars have not come up: a swipe is not a tap.
+  await expect(page.locator(".reader")).toHaveAttribute("data-chrome", "false");
+});

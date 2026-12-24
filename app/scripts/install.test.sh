@@ -17,7 +17,8 @@ printf '// mine\nDEVELOPMENT_TEAM = ABCDE12345\nBUNDLE_ID = com.somebody.books /
 grep -q '"devices"' "$work/real.json" || { echo "FAIL: devicectl's list has changed"; exit 1; }
 for sub in "install app" "process launch"; do
   # shellcheck disable=SC2086
-  "$REAL_XCRUN" devicectl device $sub --help | grep -q -- --device || { echo "FAIL: devicectl $sub"; exit 1; }
+  help="$("$REAL_XCRUN" devicectl device $sub --help)"
+  case "$help" in *--device*--timeout*|*--timeout*--device*) ;; *) echo "FAIL: devicectl $sub"; exit 1 ;; esac
 done
 
 cat > "$work/bin/xcrun" <<'SH'
@@ -32,6 +33,9 @@ if [ "$2" = list ]; then
  {"hardwareProperties":{"deviceType":"iPhone","udid":"FAR-AWAY","reality":"physical"},"deviceProperties":{"name":"Other"},"connectionProperties":{"transportType":"localNetwork"}},
  {"hardwareProperties":{"deviceType":"appleWatch","udid":"WATCH"},"connectionProperties":{"transportType":"wired"}}]}}
 JSON
+elif [ "$3" = install ] && [ ! -e "$CALLS.tried" ]; then
+  # The first try fails, as it can over Wi-Fi.
+  touch "$CALLS.tried"; echo "Operation timed out"; exit 1
 elif [ "$4" = launch ]; then
   echo "its profile has not been explicitly trusted by the user"; exit 1
 fi
@@ -62,7 +66,8 @@ want() { grep -qF -- "$1" "$2" && echo "PASS: $1" || { echo "FAIL: $1"; bad=1; }
 [ "$code" = 0 ] || { echo "FAIL: exit $code"; bad=1; }
 want "id=PLUGGED-IN" "$CALLS"
 want "DEVELOPMENT_TEAM=ABCDE12345" "$CALLS"
-want "device install app --device PLUGGED-IN" "$CALLS"
+want "device install app --timeout 240 --device PLUGGED-IN" "$CALLS"
+want "Trying again" "$work/out"
 want "process launch --device PLUGGED-IN com.somebody.books" "$CALLS"
 want "VPN & Device Management" "$work/out"
 grep -q "FAR-AWAY\|WATCH" "$CALLS" && { echo "FAIL: touched another device"; bad=1; }

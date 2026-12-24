@@ -84,12 +84,22 @@ install_on() {
   local id; id="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" || return 1
 
   say "$name: installing (keep it unlocked)"
-  xcrun devicectl device install app --device "$udid" "$app" >"$LOG" 2>&1 </dev/null || {
-    tail -15 "$LOG"; return 1
+  # More than once: over Wi-Fi the first try can time out while the iPad wakes up.
+  local try installed=0 log="$HOME_OF_BUILD/install.log"
+  for try in 1 2 3; do
+    if xcrun devicectl device install app --timeout 240 --device "$udid" "$app" >"$log" 2>&1 </dev/null; then
+      installed=1; break
+    fi
+    [ "$try" = 3 ] || { echo "The connection to $name failed. Trying again..."; sleep 5; }
+  done
+  [ "$installed" = 1 ] || {
+    tail -15 "$log"
+    echo "Plug $name into this Mac with a cable, unlock it, and run this again."
+    return 1
   }
-  if xcrun devicectl device process launch --device "$udid" "$id" >"$LOG" 2>&1 </dev/null; then
+  if xcrun devicectl device process launch --device "$udid" "$id" >"$log" 2>&1 </dev/null; then
     say "$name: done, Earmark is open"
-  elif grep -qiE "explicitly trusted|invalid code signature" "$LOG"; then
+  elif grep -qiE "explicitly trusted|invalid code signature" "$log"; then
     say "$name: installed, one thing left"
     echo "On it: Settings > General > VPN & Device Management > your Apple ID > Trust. Then open Earmark."
   else

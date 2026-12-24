@@ -319,6 +319,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
         guard isReflowable, let script = Self.script else { return }
         userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // A chapter can be loaded anew without the place changing, and comes back without its marking.
+        userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
+                                                         injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        userContentController.add(LoadedListener { [weak self] in self?.chapterLoaded() }, name: "earmarkLoaded")
     }
 
     private func look() {
@@ -580,6 +584,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         didSet { Task { await paintMissed() } }
     }
 
+    @ObservationIgnored private var loadedTask: Task<Void, Never>?
+
+    /// A chapter file has loaded: the one being read, or one beside it made ready.
+    private func chapterLoaded() {
+        guard !missed.isEmpty else { return }
+        loadedTask?.cancel()
+        loadedTask = Task { [weak self] in
+            // Again a little later, by when it is certainly the chapter on the screen.
+            for wait in [0, 500, 1500] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard !Task.isCancelled else { return }
+                await self?.paintMissed()
+            }
+        }
+    }
+
     private func paintMissed() async {
         if isPDF { return paintPDF() }
         guard isReflowable, let epub, let here = currentHref else { return }
@@ -838,6 +858,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func close() {
         jumpTask?.cancel()
         lookTask?.cancel()
+        loadedTask?.cancel()
         voiceTask?.cancel()
     }
 
@@ -1594,6 +1615,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 }
 
+/// Passes on that a chapter has loaded. The web view keeps hold of this, and must not keep the reader.
+private final class LoadedListener: NSObject, WKScriptMessageHandler {
+    private let loaded: @MainActor () -> Void
+    init(_ loaded: @escaping @MainActor () -> Void) { self.loaded = loaded }
+    func userContentController(_: WKUserContentController, didReceive _: WKScriptMessage) { loaded() }
+}
+
 private enum ChapterFile {
     /// The same file, however its address is escaped and whatever part of it is meant.
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
@@ -1690,6 +1718,13 @@ public enum ReaderDebug {
         c.follow(page.map { SpokenSentence(text: Passage(href: PageHref.of($0), from: 0, to: 100), startMs: 0, endMs: 1000) }, at: 0, playing: page != nil)
     }
     public static func washCount(onPage page: Int) -> Int { current?.washCount(onPage: page) ?? 0 }
+    /// Where the marking of what was missed stands, for the self-test's log.
+    public static func missedState() async -> String {
+        guard let c = current, let epub = c.epub else { return "no book" }
+        var page = "no answer"
+        if case .success(let answer) = await epub.evaluateJavaScript("[!!window.earmark, location.pathname.split('/').pop(), document.readyState].join(' ')") { page = "\(answer)" }
+        return "at \(c.currentHref ?? "nowhere"), missed \(c.missed.map { "\($0.href) \($0.from)-\($0.to)" }), page: \(page)"
+    }
     public static var missedCount: Int { current?.missed.count ?? 0 }
     public static var timeLeft: [String] { [current?.timeLeftInChapter, current?.timeLeftInBook].compactMap { $0 } }
     public static func returnToVoice() { current?.returnToVoice() }

@@ -605,7 +605,7 @@ enum SelfTest {
         _ = await wait("the missed part to be shown", seconds: 45) { ReaderDebug.isOpen && ReaderDebug.missedCount > 0 }
         await pause(5)
         let missed = await ReaderDebug.washed("missed")
-        note("missed: \(ReaderDebug.missedCount) passages, \"\(missed.prefix(80))\"")
+        note("missed: \(ReaderDebug.missedCount) passages, \"\(missed.prefix(80))\" (\(await ReaderDebug.missedState()))")
         check("what was missed is marked in the text, and the voice waits", !missed.isEmpty && !model.player.isPlaying)
         shot("17-missed")
     }

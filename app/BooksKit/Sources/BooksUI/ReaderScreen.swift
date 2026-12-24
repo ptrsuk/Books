@@ -424,9 +424,10 @@ private struct PDFLayoutMenu: View {
 
     var body: some View {
         Menu {
-            Picker("Layout", selection: $reader.pdfPaged) {
-                Label("Pages", systemImage: "book.pages").tag(true)
-                Label("Scroll", systemImage: "scroll").tag(false)
+            Picker("Turn pages", selection: $reader.movement) {
+                Label("Swipe sideways", systemImage: PageMovement.sideways.symbol).tag(PageMovement.sideways)
+                Label("Swipe down", systemImage: PageMovement.down.symbol).tag(PageMovement.down)
+                Label("Scroll", systemImage: PageMovement.scroll.symbol).tag(PageMovement.scroll)
             }
             Toggle("Two pages side by side", systemImage: "rectangle.split.2x1", isOn: $reader.pdfSpread)
             if reader.pdfPaged { Toggle("Slide between pages", isOn: $reader.settings.animatePageTurns) }
@@ -895,7 +896,10 @@ private struct ReaderSettingsView: View {
                 }
                 Section {
                     slider("Margins", "rectangle.portrait.inset.filled", \.pageMargins, ReaderSettings.pageMarginsRange)
-                    Toggle("Scroll instead of pages", isOn: $reader.settings.scroll)
+                    Picker("Turn pages", selection: $reader.movement) {
+                        ForEach(PageMovement.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                     if !reader.settings.scroll {
                         Picker("Columns", selection: $reader.settings.columns) {
                             ForEach(ReaderSettings.Columns.allCases, id: \.self) { Text($0.label).tag($0) }

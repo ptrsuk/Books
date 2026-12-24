@@ -207,6 +207,22 @@ enum SelfTest {
                 } else {
                     check("pages are counted", false)
                 }
+                // Turning pages, both ways of doing it: the words on the page change and come back.
+                ReaderDebug.setControls(false)
+                for movement in [PageMovement.sideways, .down] {
+                    ReaderDebug.setMovement(movement)
+                    await pause(2)
+                    let words = ReaderDebug.firstWords
+                    ReaderDebug.turn(1)
+                    let turned = await wait("a page to turn \(movement)", seconds: 8) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
+                    await ReaderDebug.drag(1, to: 0.4, holding: .milliseconds(400), turning: false)
+                    _ = await wait("the page to be put back", seconds: 8) { !ReaderDebug.isTurning }
+                    ReaderDebug.turn(-1)
+                    let back = await wait("the page to turn back \(movement)", seconds: 8) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+                    check("a page of a book turns \(movement) and back", turned && back)
+                }
+                ReaderDebug.setMovement(.sideways)
+                await pause(1)
                 // Search, highlight, note, bookmark.
                 ReaderDebug.search("the")
                 _ = await wait("search to finish", seconds: 20) { !ReaderDebug.isSearching }
@@ -253,6 +269,31 @@ enum SelfTest {
                 await pause(1)
                 shot("05g-pdf")
                 check("a PDF opens a page at a time", ReaderDebug.isPaged && (ReaderDebug.pageCount ?? 0) > 0)
+                ReaderDebug.setControls(false)
+                ReaderDebug.go(fraction: 0.3)
+                await pause(1.5)
+                for movement in [PageMovement.sideways, .down] {
+                    ReaderDebug.setMovement(movement)
+                    await pause(1)
+                    let from = ReaderDebug.page ?? 0
+                    ReaderDebug.turn(1)
+                    let turned = await wait("a PDF page to turn \(movement)", seconds: 5) { !ReaderDebug.isTurning && ReaderDebug.page == from + 1 }
+                    // Pulled part of the way and let go: the same page again.
+                    Task { await ReaderDebug.drag(1, to: 0.4, holding: .seconds(2), turning: false) }
+                    await pause(1.2)
+                    shot("05g-pdf-turning-\(movement)")
+                    _ = await wait("the page to be put back", seconds: 8) { !ReaderDebug.isTurning }
+                    await pause(0.5)
+                    let kept = ReaderDebug.page == from + 1
+                    await ReaderDebug.drag(-1, to: 0.5, holding: .zero, turning: true)
+                    let back = await wait("the PDF page to turn back", seconds: 5) { !ReaderDebug.isTurning && ReaderDebug.page == from }
+                    // Faster than the pages move: none is lost.
+                    ReaderDebug.turn(1); ReaderDebug.turn(1); ReaderDebug.turn(-1)
+                    let quick = await wait("three quick turns", seconds: 5) { !ReaderDebug.isTurning && ReaderDebug.page == from + 1 }
+                    note("pdf turning \(movement): turned=\(turned) kept=\(kept) back=\(back) quick=\(quick)")
+                    check("a PDF page turns \(movement), and a page let go of goes back", turned && kept && back && quick)
+                }
+                ReaderDebug.setMovement(.sideways)
                 ReaderDebug.go(fraction: 0.6)
                 await pause(2)
                 let place = ReaderDebug.percent

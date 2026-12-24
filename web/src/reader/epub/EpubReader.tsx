@@ -37,7 +37,8 @@ import { markHeadings } from "../headings";
 import { tidyHeadings } from "../pagebreaks";
 import { readingActivity } from "../../stats";
 import { closeHelp, helpKey } from "../../ui/shortcuts";
-import { resolveTheme, toReadium, useReaderPrefs } from "../prefs";
+import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
+import { glideIn, swipesDown } from "../glide";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
@@ -375,6 +376,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         // where it was, which would undo a turn made meanwhile.
         const answered = (moved: boolean) => {
           if (!moved) shakingUntil.current = performance.now() + 200;
+          else if (!direction.vertical && !readiumRef.current.scroll) glideIn(container.current, way, readerPrefs.get().turnsDown, direction.rightToLeft);
         };
         if (way > 0) nav.goForward(false, answered);
         else nav.goBackward(false, answered);
@@ -522,6 +524,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           frame.addEventListener("resize", () => fitTables(frame));
         }
         frame.addEventListener("keydown", onKey);
+        if (!direction.vertical && !fixedLayout) swipesDown(frame, turn);
         if (direction.vertical) {
           // A mouse wheel turns up and down; a vertical book runs sideways.
           const towards = direction.vertical === "rl" ? -1 : 1;

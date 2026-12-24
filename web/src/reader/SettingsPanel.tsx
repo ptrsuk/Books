@@ -78,6 +78,7 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
                   Scroll
                 </button>
               </div>
+              {paged && <Turning />}
             </Group>
             <Group label="Zoom">
               <div className="segmented">
@@ -179,6 +180,7 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
                     Scroll
                   </button>
                 </div>
+                {!prefs.scroll && <Turning />}
                 {!prefs.scroll && (
                   <div className="segmented">
                     {(["auto", 1, 2] as const).map((columns) => (
@@ -250,6 +252,24 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
       <h3>{label}</h3>
       {children}
     </section>
+  );
+}
+
+/** Which way pages are swiped, and whether they glide. */
+function Turning() {
+  const { turnsDown, glide } = useReaderPrefs();
+  return (
+    <>
+      <div className="segmented" role="group" aria-label="Turn pages">
+        <button aria-pressed={!turnsDown} onClick={() => updatePrefs({ turnsDown: false })}>
+          Swipe sideways
+        </button>
+        <button aria-pressed={turnsDown} onClick={() => updatePrefs({ turnsDown: true })}>
+          Swipe down
+        </button>
+      </div>
+      <Toggle label="Glide between pages" checked={glide} onChange={(glide) => updatePrefs({ glide })} />
+    </>
   );
 }
 

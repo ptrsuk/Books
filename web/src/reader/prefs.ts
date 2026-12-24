@@ -70,6 +70,10 @@ export interface ReaderPrefs {
   hyphens: boolean | null;
   columns: "auto" | 1 | 2;
   scroll: boolean;
+  /** Pages turn with a swipe up instead of a swipe sideways. */
+  turnsDown: boolean;
+  /** A new page glides into place rather than just being there. */
+  glide: boolean;
   /** PDF, scrolling: fit the page's width, fit the whole page, or a zoom factor. */
   pdfZoom: "fit" | "page" | number;
   /** PDF: one page at a time, or all of them in one long scroll. */
@@ -98,6 +102,8 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   hyphens: null,
   columns: "auto",
   scroll: false,
+  turnsDown: false,
+  glide: true,
   pdfZoom: "fit",
   pdfPaged: true,
   pdfPageZoom: "page",

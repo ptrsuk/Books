@@ -28,6 +28,18 @@ open Books.xcodeproj
 Pick an iPhone or iPad (or "My Mac (Designed for iPad)") and run. On first
 launch the app asks for your server's address and a sign-in.
 
+### In one command
+
+With a `Signing.xcconfig` filled in once, plug in the iPad or iPhone, unlock
+it, and run this in Terminal on the Mac. It fetches the newest version,
+builds, signs, installs and opens it, without opening Xcode:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ptrsuk/Books/main/app/scripts/install.sh | bash
+```
+
+Run it again to update, or when a free Apple account's seven days are up.
+
 ## Tests
 
 ```sh

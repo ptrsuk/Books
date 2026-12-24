@@ -16,6 +16,10 @@ on:
         description: Also run the app (Mac, iPhone and iPad simulators) and have it test itself
         type: boolean
         default: false
+      install:
+        description: Also try the one-command install (app/scripts/install.sh) with a pretend iPad
+        type: boolean
+        default: false
 
 concurrency:
   group: app-${{ github.ref }}
@@ -100,6 +104,18 @@ jobs:
         if: failure()
         working-directory: app
         run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log
+
+  install:
+    name: The install command
+    if: inputs.install
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install on a pretend iPad
+        env:
+          EARMARK_BRANCH: ${{ github.ref_name }}
+        run: app/scripts/install.test.sh
 
   selftest:
     name: The app tests itself (${{ matrix.on }})

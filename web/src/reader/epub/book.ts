@@ -1,3 +1,4 @@
+import { noteText } from "../footnote";
 import { Link, Locator, Manifest, Publication, Resource, type Fetcher } from "@readium/shared";
 import { unzipSync } from "fflate";
 import { computePositions, EpubError, readPackage, type Archive, type PackageInfo } from "./package";
@@ -125,6 +126,8 @@ export interface OpenBook {
   text(href: string): string;
   /** How much text a chapter holds, counted as in sentence.ts. */
   size(href: string): number;
+  /** The words of the footnote with this id in a file of the book; empty when it is not one. */
+  note(href: string, id: string): string;
   /** Frees the blob URLs made for this book. */
   close(): void;
 }
@@ -161,6 +164,11 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     return found;
   };
 
+  const note = (href: string, id: string): string => {
+    const bytes = archive.read(hrefToPath(href));
+    return bytes ? noteText(parseChapter(new TextDecoder().decode(bytes)), id) : "";
+  };
+
   const sizes = new Map<string, number>();
   const size = (href: string): number => {
     let found = sizes.get(href);
@@ -187,7 +195,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     if (found.length > toc.length) toc.splice(0, toc.length, ...found);
   }
 
-  return { publication, positions, toc, text, size, close: () => fetcher.close() };
+  return { publication, positions, toc, text, size, note, close: () => fetcher.close() };
 }
 
 /** A table of contents from the headings in the chapters. */

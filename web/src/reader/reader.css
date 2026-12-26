@@ -1074,3 +1074,62 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ------------------------------------------------ trimmed pages, warm light */
+
+.pdf-trim {
+  flex: none;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.22);
+}
+.pdf-trim .pdf-page {
+  box-shadow: none;
+  border-radius: 0;
+}
+.reader[data-dark-pages="true"] .pdf-trim {
+  background: #1a1a1a;
+}
+.warm-page {
+  position: absolute;
+  z-index: 30;
+  inset: 0;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  transition: background 0.6s ease;
+}
+
+/* --------------------------------------------------------------- footnotes */
+
+.footnote {
+  position: absolute;
+  left: 50%;
+  bottom: calc(20px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  max-height: 55%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-radius: 22px;
+  background: var(--glass-strong);
+  color: var(--text);
+}
+.footnote:focus {
+  outline: none;
+}
+.footnote-text {
+  overflow: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.footnote-text p {
+  margin: 0 0 0.6em;
+}
+.footnote-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

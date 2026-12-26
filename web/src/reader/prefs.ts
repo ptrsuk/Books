@@ -1,6 +1,7 @@
 import type { IEpubPreferences } from "@readium/navigator";
 import { TextAlignment } from "@readium/navigator";
 import { persistentStore, useStore } from "../store";
+import type { Warmth } from "./warmth";
 
 // How the page looks. `null` always means "as the publisher set it".
 
@@ -84,6 +85,11 @@ export interface ReaderPrefs {
   pdfSpread: "auto" | "single" | "double";
   /** PDF: invert pages in dark themes. */
   pdfDarkPages: boolean;
+  /** PDF: leave out the empty edges of the pages. */
+  pdfTrim: boolean;
+  /** Warmer pages, for the eyes at night. */
+  warmth: Warmth;
+  warmthStrength: number;
 }
 
 export const DEFAULT_PREFS: ReaderPrefs = {
@@ -109,6 +115,9 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   pdfPageZoom: "page",
   pdfSpread: "auto",
   pdfDarkPages: false,
+  pdfTrim: true,
+  warmth: "off",
+  warmthStrength: 0.6,
 };
 
 export const readerPrefs = persistentStore<ReaderPrefs>("books.reader", DEFAULT_PREFS);

@@ -27,7 +27,8 @@ import {
   wash,
   type Color,
 } from "../annotations";
-import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { Contents, Corner, Footnote, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
+import { isNoteMark } from "../footnote";
 import { ModeSwitch } from "../ModeSwitch";
 import { VoiceBar } from "../VoiceBar";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
@@ -134,6 +135,8 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const searchIn = useCallback<Search>((query, signal, onHits) => searchBook(book, query, signal, onHits), [book]);
   /** The search result being shown on the page. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
+  /** The footnote being shown over the page, and the way to where it is printed. */
+  const [footnote, setFootnote] = useState<{ text: string; go: () => void } | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
   /** The contents entry on screen, as Readium reports it. */
   const [section, setSection] = useState<string | null>(null);
@@ -512,6 +515,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     };
     retake.current = takeSelection;
 
+    let noteMark = 0;
     const listeners: Partial<EpubNavigatorListeners> = {
       frameLoaded: (frame) => {
         void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
@@ -524,6 +528,15 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           frame.addEventListener("resize", () => fitTables(frame));
         }
         frame.addEventListener("keydown", onKey);
+        // Which link a tap is on, and whether it is a footnote's: Readium says only where it leads.
+        frame.addEventListener(
+          "pointerdown",
+          (event) => {
+            const link = (event.target as Element | null)?.closest?.("a[href]");
+            noteMark = link && isNoteMark(link) ? Date.now() : 0;
+          },
+          true,
+        );
         if (!direction.vertical && !fixedLayout) swipesDown(frame, turn);
         if (direction.vertical) {
           // A mouse wheel turns up and down; a vertical book runs sideways.
@@ -605,6 +618,15 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       { preferences: readiumRef.current, defaults: {} },
     );
     navigator.current = nav;
+    const go = nav.go.bind(nav);
+    nav.go = (target, animated, done) => {
+      const [file, hash] = splitFragment(target.href);
+      const id = hash || target.locations?.fragments?.[0];
+      const text = id && Date.now() - noteMark < 1500 ? book.note(file, decodeURIComponent(id)) : "";
+      noteMark = 0;
+      if (!text) return go(target, animated, done);
+      setFootnote({ text, go: () => go(target, animated, done) });
+    };
     nav
       .load()
       // The book can be called loaded a moment before any page of it is
@@ -1060,6 +1082,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
 
   return (
     <div className="reader" {...themeProps(theme)} data-chrome={chrome}>
+      <WarmPage />
       <ReaderTop
         title={work.title}
         visible={chrome}
@@ -1292,6 +1315,16 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           onDelete={() => {
             deleteAnnotation(active);
             setActiveId(null);
+          }}
+        />
+      )}
+      {footnote && (
+        <Footnote
+          text={footnote.text}
+          onClose={() => setFootnote(null)}
+          onGo={() => {
+            setFootnote(null);
+            footnote.go();
           }}
         />
       )}

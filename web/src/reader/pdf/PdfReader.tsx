@@ -13,7 +13,7 @@ import { audioPlace, switchToListening, usePair } from "../../align/switching";
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { navigate } from "../../router";
 import { VoiceBar } from "../VoiceBar";
-import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps } from "../Chrome";
+import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
 import { glideIn, glides, settleBack, swipeWay } from "../glide";
@@ -24,6 +24,8 @@ import type { Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
 import { findOutline } from "./headings";
 import { searchPdf } from "./search";
+import { inkOf, samplePages, trimFor, usualOf, WHOLE, type Trim, type Usual } from "./trim";
+import { persistentStore } from "../../store";
 
 /** PDF.js's worker, shared by every PDF opened in this page. */
 let pdfWorker: Worker | undefined;
@@ -41,6 +43,12 @@ interface Props {
 interface Size {
   width: number;
   height: number;
+}
+
+/** What the pages of a PDF were found to fit in, so that next time it opens trimmed. */
+const knownTrims = persistentStore<Record<string, Usual>>("books.trims", {});
+function rememberTrim(editionId: string, usual: Usual) {
+  knownTrims.set((all) => ({ ...Object.fromEntries(Object.entries(all).filter(([id]) => id !== editionId).slice(-60)), [editionId]: usual }));
 }
 
 /** Pages kept drawn at once; the rest are blank boxes of the right size. */
@@ -135,6 +143,47 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     // `start` is only where to open; a later change must not reload the file.
   }, [edition.id]);
 
+  // Where the printing is on the pages looked at so far, and what is usual in this book.
+  const [inks, setInks] = useState<ReadonlyMap<number, Trim | null>>(new Map());
+  const [usual, setUsual] = useState<Usual | null>(() => knownTrims.get()[edition.id] ?? null);
+  const trimming = prefs.pdfTrim !== false;
+  const inked = useCallback((number: number, ink: Trim | null) => setInks((all) => (all.has(number) ? all : new Map(all).set(number, ink))), []);
+  useEffect(() => {
+    if (!pdf || !trimming || usual) return;
+    let alive = true;
+    void (async () => {
+      const found = new Map<number, Trim | null>();
+      for (const number of samplePages(pdf.numPages)) {
+        if (!alive) return;
+        try {
+          const page = await pdf.getPage(number);
+          const viewport = page.getViewport({ scale: LOOK / page.getViewport({ scale: 1 }).width });
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+          await page.render({ canvas, viewport }).promise;
+          found.set(number, lookAt(canvas));
+        } catch {
+          // A page that cannot be drawn has no say.
+        }
+      }
+      const learnt = usualOf(found);
+      if (!alive || !learnt) return;
+      rememberTrim(edition.id, learnt);
+      setInks((all) => new Map([...found, ...all]));
+      setUsual(learnt);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [pdf, trimming, usual, edition.id]);
+  const drawnOn = useInk(edition.id);
+  /** The part of a page that is shown. A drawing covers its page from corner to corner, so that page is left whole. */
+  const trimOf = useCallback(
+    (number: number): Trim => (trimming && !drawnOn.has(number - 1) ? trimFor(number, usual, inks.get(number)) : WHOLE),
+    [trimming, drawnOn, usual, inks],
+  );
+
   // The server's outline is the same one every app shows.
   useEffect(() => {
     const entries = (edition.chapters ?? [])
@@ -172,11 +221,17 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   }, [pdf, paged]);
 
   const total = pdf?.numPages ?? 0;
+  const shownSize = (number: number): Size | undefined => {
+    const size = sizes[number - 1];
+    const trim = trimOf(number);
+    return size && { width: size.width * (trim.right - trim.left), height: size.height * (trim.bottom - trim.top) };
+  };
   const two = twoAcross(prefs.pdfSpread, total, sizes[0], width, height);
   const zoom = paged ? (prefs.pdfPageZoom ?? "page") : prefs.pdfZoom;
   // Turning pages, each is fitted on its own; in the long scroll all share the first one's scale.
-  const measuredBy = sizes[(paged ? page : 1) - 1];
-  const scale = useMemo(() => scaleFor(zoom, measuredBy, width, height, two), [measuredBy, width, height, zoom, two]);
+  // (Trimmed, the cover is not like the rest, so the page after it is asked.)
+  const measuredBy = shownSize(paged ? page : usual && trimming ? Math.min(2, total) : 1);
+  const scale = scaleFor(zoom, measuredBy, width, height, two);
   const rows = useMemo(() => rowsOf(sizes.length, two), [sizes.length, two]);
 
   const save = useRef<number | undefined>(undefined);
@@ -205,7 +260,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         if (target !== pageRef.current) box?.scrollTo({ top: 0, left: 0, behavior: "instant" });
         return arrive(target);
       }
-      box?.querySelector<HTMLElement>(`[data-page="${target}"]`)?.scrollIntoView({ block: "start" });
+      box?.querySelector<HTMLElement>(`[data-page="${target}"]`)?.closest(".pdf-trim")?.scrollIntoView({ block: "start" });
     },
     [arrive, paged],
   );
@@ -226,7 +281,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     let rowTop = NaN;
     let row: number[] = [];
     for (const node of element.querySelectorAll<HTMLElement>("[data-page]")) {
-      const top = node.getBoundingClientRect().top;
+      const top = Math.round(node.closest(".pdf-row")!.getBoundingClientRect().top);
       if (top > line) break;
       // Side by side, the page being read is the left one of the pair...
       if (top !== rowTop) {
@@ -569,6 +624,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
 
   return (
     <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages} data-chrome={chrome}>
+      <WarmPage />
       <ReaderTop
         title={work.title}
         visible={chrome}
@@ -696,6 +752,8 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               scale={scale}
               root={scroller}
               onMeasured={measured}
+              onInk={inked}
+              trimOf={trimOf}
               highlights={highlights}
               total={total}
               found={shownHit}
@@ -890,6 +948,10 @@ interface PagesProps {
   scale: number;
   root: React.RefObject<HTMLDivElement | null>;
   onMeasured: (index: number, size: Size) => void;
+  /** Told where the printing is on a page that has been drawn. */
+  onInk: (page: number, ink: Trim | null) => void;
+  /** The part of a page to show. */
+  trimOf: (page: number) => Trim;
   highlights: Annotation[];
   total: number;
   /** A search result to outline on its page. */
@@ -899,7 +961,7 @@ interface PagesProps {
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlights, total, found, washes, editionId }: PagesProps) {
+function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, onInk, trimOf, highlights, total, found, washes, editionId }: PagesProps) {
   const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
@@ -942,19 +1004,26 @@ function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlig
           {row.map((number) => {
         const index = number - 1;
         const size = sizes[index]!;
+        const trim = trimOf(number);
+        const [across, down] = [Math.floor(size.width * scale), Math.floor(size.height * scale)];
         return (
           <div
             key={number}
+            className="pdf-trim"
+            data-trimmed={trim !== WHOLE}
+            style={{ width: Math.floor(across * (trim.right - trim.left)), height: Math.floor(down * (trim.bottom - trim.top)) }}
+          >
+          <div
             className="pdf-page"
             data-page={number}
             ref={(element) => {
               if (element) boxes.current.set(number, element);
               else boxes.current.delete(number);
             }}
-            style={{ width: Math.floor(size.width * scale), height: Math.floor(size.height * scale) }}
+            style={{ width: across, height: down, marginLeft: -Math.round(across * trim.left), marginTop: -Math.round(down * trim.top) }}
           >
             {(only !== null || near.includes(number)) && (
-              <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} />
+              <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} onInk={onInk} />
             )}
             {ink.has(index) && (
               // Handwriting made with a Pencil on another device, as the picture that device sent.
@@ -1011,6 +1080,7 @@ function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, highlig
                   }}
                 />
               ))}
+          </div>
           </div>
         );
           })}
@@ -1106,9 +1176,23 @@ interface CanvasProps {
   number: number;
   scale: number;
   onMeasured: (index: number, size: Size) => void;
+  onInk: (page: number, ink: Trim | null) => void;
 }
 
-function PageCanvas({ pdf, pdfjs, number, scale, onMeasured }: CanvasProps) {
+/** How wide a picture is big enough to see where the printing is. */
+const LOOK = 160;
+function lookAt(page: HTMLCanvasElement): Trim | null {
+  let small = page;
+  if (page.width > LOOK * 1.5) {
+    small = document.createElement("canvas");
+    small.width = LOOK;
+    small.height = Math.max(16, Math.round((LOOK * page.height) / page.width));
+    small.getContext("2d")!.drawImage(page, 0, 0, small.width, small.height);
+  }
+  return inkOf(small.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, small.width, small.height).data, small.width, small.height);
+}
+
+function PageCanvas({ pdf, pdfjs, number, scale, onMeasured, onInk }: CanvasProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
 
@@ -1135,6 +1219,7 @@ function PageCanvas({ pdf, pdfjs, number, scale, onMeasured }: CanvasProps) {
         });
         await task.promise;
         if (!alive || !text.current) return;
+        onInk(number, lookAt(target));
         text.current.replaceChildren();
         text.current.style.setProperty("--total-scale-factor", String(scale));
         layer = new pdfjs.TextLayer({
@@ -1152,7 +1237,7 @@ function PageCanvas({ pdf, pdfjs, number, scale, onMeasured }: CanvasProps) {
       task?.cancel();
       layer?.cancel();
     };
-  }, [pdf, pdfjs, number, scale, onMeasured]);
+  }, [pdf, pdfjs, number, scale, onMeasured, onInk]);
 
   return (
     <>

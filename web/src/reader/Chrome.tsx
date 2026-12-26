@@ -1,3 +1,4 @@
+import { useWarmTint } from "./warmth";
 import { useDialogFocus } from "../ui/dialog";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Annotation } from "../api/types";
@@ -311,6 +312,44 @@ export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete, onE
           <TrashIcon />
         </button>
       )}
+    </div>
+  );
+}
+
+/** Takes some of the blue out of the page of an evening: white becomes cream, black stays black. */
+export function WarmPage() {
+  const tint = useWarmTint();
+  return tint ? <div className="warm-page" aria-hidden="true" style={{ background: tint }} /> : null;
+}
+
+/** A footnote, over the page it is mentioned on. */
+export function Footnote({ text, onGo, onClose }: { text: string; onGo: () => void; onClose: () => void }) {
+  const box = useDialogFocus<HTMLElement>();
+  return (
+    <div
+      className="scrim clear"
+      onClick={(event) => event.target === event.currentTarget && onClose()}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <section className="footnote glass" role="dialog" ref={box} aria-label="Footnote" tabIndex={-1}>
+        <div className="footnote-text">
+          {text.split("\n").map((line, index) => (
+            <p key={index}>{line}</p>
+          ))}
+        </div>
+        <div className="footnote-buttons">
+          <button className="button small" onClick={onGo}>
+            Go to it
+          </button>
+          <button className="button small primary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

@@ -19,6 +19,16 @@ The first release: a server you run yourself for your ebooks and
 audiobooks, a web reader that comes with it, and an app for iPhone, iPad and
 Mac that you build and install yourself.
 
+### Comfort (web and app)
+
+- PDFs are shown without their empty edges, so the words are bigger. Pages
+  with handwriting stay whole, and it can be turned off.
+- Pages turn warmer in the evening, by themselves or always.
+- A tap on a footnote shows it in a small window instead of leaving the page.
+- After a sleep timer has stopped an audiobook, the next day offers to go
+  back to where the timer was set.
+- In the app, a swipe up or down the left edge changes the brightness.
+
 ### Server
 
 - Library scanning for EPUB, PDF and audiobooks (M4B, MP3, M4A, FLAC, Opus),

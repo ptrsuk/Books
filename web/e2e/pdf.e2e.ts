@@ -81,6 +81,9 @@ async function display(page: Page, group: string, choice: string) {
   await page.keyboard.press("Escape");
 }
 
+/** The part of a page that is on show, without the edges that are trimmed off. */
+const shown = (page: Page, number: number) => page.locator(".pdf-trim", { has: page.locator(`[data-page="${number}"]`) });
+
 test("a wide screen shows two pages side by side, a narrow one shows one", async ({ page }) => {
   const size = page.viewportSize()!;
   const wide = size.width >= 1000;
@@ -90,8 +93,8 @@ test("a wide screen shows two pages side by side, a narrow one shows one", async
     expect(await pagesInRow(page, 1)).toEqual(["1"]);
     await goToPage(page, 2);
     expect(await pagesInRow(page, 2)).toEqual(["2", "3"]);
-    const left = (await page.locator('.pdf-page[data-page="2"]').boundingBox())!;
-    const right = (await page.locator('.pdf-page[data-page="3"]').boundingBox())!;
+    const left = (await shown(page, 2).boundingBox())!;
+    const right = (await shown(page, 3).boundingBox())!;
     expect(right.x).toBeGreaterThan(left.x + left.width);
     expect(right.x + right.width).toBeLessThanOrEqual(size.width);
 
@@ -109,7 +112,7 @@ test("a wide screen shows two pages side by side, a narrow one shows one", async
   await display(page, "Pages side by side", wide ? "One" : "Two");
   await expect.poll(() => pagesInRow(page, 2)).toEqual(wide ? ["2"] : ["2", "3"]);
   if (!wide) {
-    const right = (await page.locator('.pdf-page[data-page="3"]').boundingBox())!;
+    const right = (await shown(page, 3).boundingBox())!;
     expect(right.x + right.width).toBeLessThanOrEqual(size.width + 1);
   }
   await display(page, "Pages side by side", "Auto");
@@ -123,7 +126,7 @@ test("fit page shows a whole page at once, fit width fills the screen", async ({
   const jump = page.getByLabel("Go to page");
   await jump.fill("4");
   await jump.press("Enter");
-  const sheet = page.locator('.pdf-page[data-page="4"]');
+  const sheet = shown(page, 4);
   await expect(sheet.locator("canvas")).toBeVisible();
   await expect
     .poll(async () => {

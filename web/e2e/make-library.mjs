@@ -38,8 +38,11 @@ const chapterFile = (index) => {
     for (let line = 0; line < 5; line += 1) lines.push(sentence(index * 211 + paragraph * 13 + line * 3));
     // One phrase that appears exactly once in the book, for the search test.
     if (index === 3 && paragraph === 6) lines.push("A lantern swung from the kingfisher's crooked post.");
+    // Two footnotes for comfort.e2e.ts: one in a file of its own, one at the foot of the chapter.
+    if (index === 5 && paragraph === 0) lines.splice(1, 0, 'Salt<sup><a href="notes.xhtml#n1">1</a></sup> and tide<a href="#n2">*</a>.');
     body += `<p>${lines.join(" ")}</p>\n`;
   }
+  if (index === 5) body += '<p id="n2">* The tide turns twice a day.</p>\n';
   return `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><title>${chapters[index]}</title></head>
 <body>${body}</body></html>`;
@@ -55,6 +58,7 @@ const opf = `<?xml version="1.0" encoding="utf-8"?>
 <manifest>
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 ${chapters.map((_, index) => `<item id="c${index + 1}" href="c${index + 1}.xhtml" media-type="application/xhtml+xml"/>`).join("\n")}
+<item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
 </manifest>
 <spine>${chapters.map((_, index) => `<itemref idref="c${index + 1}"/>`).join("")}</spine>
 </package>`;
@@ -73,6 +77,9 @@ const files = {
   ),
   "OEBPS/content.opf": strToU8(opf),
   "OEBPS/nav.xhtml": strToU8(nav),
+  "OEBPS/notes.xhtml": strToU8(
+    '<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><title>Notes</title></head><body><h1>Notes</h1><p id="n1"><a href="c6.xhtml">1</a>. Measured at the harbour wall.</p></body></html>',
+  ),
 };
 chapters.forEach((_, index) => {
   files[`OEBPS/c${index + 1}.xhtml`] = strToU8(chapterFile(index));

@@ -530,3 +530,19 @@ input[type="range"]::-moz-range-thumb {
   font-size: 15px;
   margin-bottom: 14px;
 }
+
+/* The morning after a sleep timer. */
+.slept {
+  display: grid;
+  gap: 8px;
+}
+.slept p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+.slept p .icon-button {
+  margin-left: auto;
+}

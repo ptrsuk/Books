@@ -11,6 +11,7 @@ devices.
 | `BooksKit/Sources/BooksCore` | No UI: API client, local SQLite database (GRDB), sync engine, downloads, audio player. Builds and is tested on macOS as well as iOS. |
 | `BooksKit/Sources/BooksUI` | Every screen. The EPUB reader uses the Readium Swift Toolkit and is compiled for iOS and iPadOS. |
 | `Books/` | The app target: the `@main` entry point and assets. |
+| `BooksWatch/` | The Apple Watch app: a remote for the audiobook on the phone. Built only with `project-watch.yml`. |
 | `project.yml` | The Xcode project definition, for [XcodeGen](https://github.com/yonaskolb/XcodeGen). |
 | `Config/` | Build settings. Your signing settings go in `Config/Signing.xcconfig`, which is not committed. |
 
@@ -73,6 +74,28 @@ Without a Mac, the App workflow does the same on GitHub:
   is closed. An audiobook downloads track by track.
 - **Positions** are Readium locators for books and milliseconds from the
   start of the whole audiobook for audio, as in `docs/api.md`.
+
+## Apple Watch
+
+The Watch app is a remote for the audiobook on the iPhone: play and pause,
+skip, change chapter, set the sleep timer, and carry on with another
+audiobook. The iPhone has to be nearby; the watch keeps no books of its own.
+
+It is left out of the usual build, because it needs an identifier of its own
+from Apple and a free account gets only a few a week. To include it:
+
+```sh
+xcodegen generate --spec project-watch.yml
+```
+
+or, in one command, with the iPhone plugged in and its watch nearby:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ptrsuk/Books/main/app/scripts/install.sh | EARMARK_WATCH=1 bash
+```
+
+If it does not appear on the watch, open the Watch app on the iPhone and
+install Earmark under "Available Apps".
 
 ## CarPlay
 

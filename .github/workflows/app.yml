@@ -111,6 +111,30 @@ jobs:
         working-directory: app
         run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log
 
+  watch:
+    name: Watch app
+    if: "!inputs.jumps"
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: app/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      - name: Build it inside the iPhone app, and take its picture
+        run: app/scripts/watch.sh "$RUNNER_TEMP/watch"
+      - name: Picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watch
+          path: ${{ runner.temp }}/watch
+          if-no-files-found: ignore
+          retention-days: 7
+
   install:
     name: The install command
     if: inputs.install

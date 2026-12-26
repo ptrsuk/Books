@@ -40,6 +40,8 @@ Mac that you build and install yourself.
 - Comics (CBZ) are listed and read like any book, manga from right to left.
 - Books without an audiobook can be read aloud by a voice of the device, with
   each sentence marked and the pages turning along.
+- An Apple Watch app, a remote for the audiobook on the iPhone. It is built
+  only when asked for: see `app/README.md`.
 
 ### Server
 

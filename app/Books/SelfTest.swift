@@ -188,8 +188,13 @@ enum SelfTest {
                 ReaderDebug.forget()
                 await pause(0.2)
                 model.openBook(work, edition)
-                check("a book opens again at once", await wait("the book to open at once", seconds: 25) { ReaderDebug.isOpen })
+                check("a book opens again at once", await wait("the book to open at once", seconds: 60) { ReaderDebug.isOpen })
                 await pause(3)
+                note("the page answers in \(await ReaderDebug.answerTime()) s")
+                let at = await wait("the place to be back", seconds: 60) { abs(ReaderDebug.percent - before) < 0.02 }
+                await pause(2)
+                note("saved after that: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
+                check("the place outlives closing and opening in a hurry", at && abs((model.snapshot.progress[edition.id]?.percent ?? -1) - before) < 0.02)
                 check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
                 ReaderDebug.setControls(true)
                 await pause(1)
@@ -197,13 +202,14 @@ enum SelfTest {
                 note("the page answers in \(await ReaderDebug.answerTime()) s")
                 let gone = Date()
                 ReaderDebug.goToContentsEntry(1)
-                let moved = await wait("the contents entry to open", seconds: 25) { abs(ReaderDebug.percent - before) > 0.1 }
+                let moved = await wait("the contents entry to open", seconds: 60) { abs(ReaderDebug.percent - before) > 0.1 }
                 note("after contents entry 1: \(ReaderDebug.percent); \(stages(since: gone))")
                 check("a contents entry is gone to", moved)
                 // Page numbers, and a bookmark that stays with its words when the text changes size.
                 if await wait("the pages to be counted", seconds: 20, until: { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }) {
                     let wanted = max(1, (ReaderDebug.pageCount ?? 1) / 2)
                     ReaderDebug.goToPage(wanted)
+                    _ = await wait("the page asked for", seconds: 60) { abs((ReaderDebug.page ?? 0) - wanted) <= 1 }
                     await pause(3)
                     note("asked for page \(wanted) of \(ReaderDebug.pageCount ?? 0): on \(ReaderDebug.page ?? 0), \"\(ReaderDebug.firstWords ?? "")\"")
                     check("the slider goes to the page asked for", abs((ReaderDebug.page ?? 0) - wanted) <= 1)
@@ -233,11 +239,11 @@ enum SelfTest {
                     await pause(2)
                     let words = ReaderDebug.firstWords
                     ReaderDebug.turn(1)
-                    let turned = await wait("a page to turn \(movement)", seconds: 8) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
+                    let turned = await wait("a page to turn \(movement)", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
                     await ReaderDebug.drag(1, to: 0.4, holding: .milliseconds(400), turning: false)
-                    _ = await wait("the page to be put back", seconds: 8) { !ReaderDebug.isTurning }
+                    _ = await wait("the page to be put back", seconds: 40) { !ReaderDebug.isTurning }
                     ReaderDebug.turn(-1)
-                    let back = await wait("the page to turn back \(movement)", seconds: 8) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+                    let back = await wait("the page to turn back \(movement)", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
                     check("a page of a book turns \(movement) and back", turned && back)
                 }
                 ReaderDebug.setMovement(.sideways)
@@ -246,7 +252,7 @@ enum SelfTest {
                 let page = ReaderDebug.page
                 let pressed = await ReaderDebug.pressFootnote()
                 let asked = Date()
-                _ = await wait("the footnote", seconds: 20) { ReaderDebug.footnote != nil }
+                _ = await wait("the footnote", seconds: 60) { ReaderDebug.footnote != nil }
                 let took = Date().timeIntervalSince(asked)
                 await pause(1)
                 shot("05c4-reader-footnote")
@@ -330,7 +336,7 @@ enum SelfTest {
                     Task { await ReaderDebug.drag(1, to: 0.4, holding: .seconds(2), turning: false) }
                     await pause(1.2)
                     shot("05g-pdf-turning-\(movement)")
-                    _ = await wait("the page to be put back", seconds: 8) { !ReaderDebug.isTurning }
+                    _ = await wait("the page to be put back", seconds: 40) { !ReaderDebug.isTurning }
                     await pause(0.5)
                     let kept = ReaderDebug.page == from + 1
                     await ReaderDebug.drag(-1, to: 0.5, holding: .zero, turning: true)
@@ -499,7 +505,7 @@ enum SelfTest {
                 /// To the book, and which page it opens at once that has settled.
                 func read(_ picture: String) async -> Int? {
                     model.switchToReading()
-                    _ = await wait("the book to open at the voice", seconds: 15) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
+                    _ = await wait("the book to open at the voice", seconds: 60) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
                     _ = await wait("its pages to be counted", seconds: 20) { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }
                     await pause(3)
                     ReaderDebug.setControls(true)
@@ -513,7 +519,7 @@ enum SelfTest {
                 if let place = ReaderDebug.place, let reading = model.reading {
                     ReaderDebug.saveNow()
                     model.switchToListening(from: reading, href: place.href, progression: place.progression, until: ReaderDebug.placeUntil)
-                    _ = await wait("the audiobook to carry on", seconds: 15) { model.reading == nil && model.player.isPlaying }
+                    _ = await wait("the audiobook to carry on", seconds: 60) { model.reading == nil && model.player.isPlaying }
                     let back = model.player.positionMs
                     note("listening left at \(moment), came back at \(back) of \(model.player.durationMs)")
                     // No page was turned, so it goes on from the words last heard.

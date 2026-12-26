@@ -419,6 +419,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 let fell = (self.location?.locations.progression ?? 1) < 0.001
                 if now.away != 0, fell || now.at != layout { _ = await self.showText(at: offset) }
                 layout = now.at
+                // Readium hears nothing of a move made while it still counts the chapter as
+                // loading, and would show and save the chapter's beginning as the place. The
+                // page is on show, so it is made to say again where it stands.
+                if now.away == 0, self.shownHref == href, let shown = self.shown, offset < shown.from || offset >= shown.to {
+                    _ = await epub.evaluateJavaScript("window.dispatchEvent(new Event('scroll'))")
+                }
             }
         }
     }
@@ -694,11 +700,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// Counted from the length of every chapter, once the book is open.
     private(set) var pages: PageMap?
 
+    /// The page last gone to by its number, and where it begins.
+    private var asked: (page: Int, href: String, offset: Int)?
+
     /// The page on the screen, counted from 1.
     var page: Int? {
         if isPDF { return currentPosition }
         guard let href = currentHref, let pages else { return nil }
-        if let shown, shownHref == href { return pages.page(href: href, offset: shown.from) }
+        if let shown, shownHref == href {
+            // A wide screen can hold more than one page. Of those it is the one that was asked for.
+            if let asked, asked.href == href, asked.offset >= shown.from, asked.offset < shown.to { return asked.page }
+            return pages.page(href: href, offset: shown.from)
+        }
         return location?.locations.progression.flatMap { pages.page(href: href, fraction: $0) }
     }
 
@@ -755,6 +768,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func goToPage(_ number: Int) {
         if isPDF { return goToPDFPage(number - 1) }
         guard let place = pages?.place(page: number), let href = place.href else { return }
+        asked = (number, href, place.offset ?? 0)
         land(href: href, offset: place.offset ?? 0)
     }
 

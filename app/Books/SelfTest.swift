@@ -775,7 +775,8 @@ enum SelfTest {
         model.startDownload(edition)
         _ = await wait("the book's download", seconds: 60) { model.download(edition)?.isComplete == true }
         model.openBook(work, edition)
-        _ = await wait("the book to open and be counted", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }
+        // (Its cover may be a picture, so there need be no words yet.)
+        _ = await wait("the book to open and be counted", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
         guard let pages = ReaderDebug.pageCount else { check("the pages are counted", false); return finish() }
         // The same "random" places every time.
         var seed: UInt64 = 42
@@ -793,7 +794,7 @@ enum SelfTest {
                 model.reading = nil
                 await pause(1)
                 model.openBook(work, edition)
-                _ = await wait("the book to reopen", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }
+                _ = await wait("the book to reopen", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
             }
             // Now and then to the ends, where the chapters are short and many.
             let page = turn % 4 == 0 ? 1 : turn % 9 == 1 ? pages : 1 + roll(pages)

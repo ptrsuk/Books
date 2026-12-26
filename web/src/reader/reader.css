@@ -947,6 +947,31 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.aloud-bar select {
+  min-height: 40px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.aloud-bar .voices {
+  max-width: 96px;
+  text-overflow: ellipsis;
+}
+.aloud-bar .chevron {
+  width: 10px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 2.5px 2.5px 0 0;
+  transform: translateX(-2px) rotate(45deg);
+}
+.aloud-bar .chevron.back {
+  transform: translateX(2px) rotate(-135deg);
+}
 .voice-play {
   background: var(--accent);
   color: var(--accent-text);

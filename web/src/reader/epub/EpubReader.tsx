@@ -32,6 +32,8 @@ import { Contents, Corner, Footnote, MarkBar, NoteEditor, ReaderTop, themeProps,
 import { isNoteMark } from "../footnote";
 import { ModeSwitch } from "../ModeSwitch";
 import { VoiceBar } from "../VoiceBar";
+import { AloudBar } from "../aloud/AloudBar";
+import { canSpeak, Speaker } from "../aloud/speaker";
 import { QuoteCard } from "../../notes/QuoteCard";
 import type { Quote } from "../../notes/cardPicture";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
@@ -174,6 +176,16 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   /** This book's audiobook, when the library has it. */
   const pair = usePair(work, edition);
   const [shown, setShown] = useState<Shown | null>(null);
+  /** The device's own voice, for a book with no audiobook to play. */
+  const language = book.publication.metadata.languages?.[0] ?? "en";
+  const silent = !work.editions.some((each) => each.kind === "audio") || Boolean(pair?.differs);
+  const speaker = useMemo(
+    () =>
+      silent && !fixedLayout && canSpeak()
+        ? new Speaker({ hrefs: book.publication.readingOrder.items.map((link) => link.href.split("#")[0]!), text: book.spoken, language })
+        : null,
+    [silent, fixedLayout, book, language],
+  );
   /** Whether the pages turn with the voice, while the audiobook plays over the book. */
   const [following, setFollowing] = useState(true);
   const followingNow = useRef(following);
@@ -315,6 +327,16 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   };
   /** Plays the audiobook from the top of this page, staying in the book. */
   const readAloud = () => {
+    if (speaker) {
+      if (speaker.state.get().status !== "off") return speaker.toggle();
+      const place = readingPlace();
+      if (!place) return;
+      pause();
+      setFollowing(true);
+      lastFollow.current = performance.now();
+      void speaker.start(place.href, Math.floor(place.progression * book.size(place.href)));
+      return setChrome(false);
+    }
     if (!pair) return;
     if (playingNow(pair.audioId)) return pause();
     const place = readingPlace();
@@ -1008,6 +1030,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     lastFollow.current = performance.now();
     landOn(sentence.href, word);
   };
+  const returnToVoice = () => {
+    setFollowing(true);
+    lastFollow.current = 0;
+    if (voiceAt.current) landOn(voiceAt.current.href, voiceAt.current.from);
+  };
   const onWord = (word: { href: string; at: number } | null) => {
     const frame = frameOnScreen();
     if (!word) for (const each of frames.current) markPassage(each, "word", null);
@@ -1155,17 +1182,23 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           </button>
         </div>
       )}
-      {pair && (
+      {speaker && (
+        <AloudBar
+          speaker={speaker}
+          language={language}
+          following={following}
+          onVoice={onVoice}
+          onWord={prefs.markWords ? onWord : undefined}
+          onReturn={returnToVoice}
+        />
+      )}
+      {pair && !speaker && (
         <VoiceBar
           pair={pair}
           following={following}
           onVoice={onVoice}
           onWord={prefs.markWords && !fixedLayout ? onWord : undefined}
-          onReturn={() => {
-            setFollowing(true);
-            lastFollow.current = 0;
-            if (voiceAt.current) landOn(voiceAt.current.href, voiceAt.current.from);
-          }}
+          onReturn={returnToVoice}
         />
       )}
 
@@ -1205,7 +1238,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
             </p>
           )}
         </div>
-        {pair && !pair.differs && (
+        {(speaker || (pair && !pair.differs)) && (
           <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
             <SpeakerIcon />
           </button>

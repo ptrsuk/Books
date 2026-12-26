@@ -93,7 +93,7 @@ export interface Loaded {
 // Reading a page's words is the slow part, so they are kept for the next search.
 const loaded = new WeakMap<PDFDocumentProxy, Map<number, Loaded>>();
 
-async function load(pdf: PDFDocumentProxy, number: number, scan: Scan | null): Promise<Loaded> {
+export async function load(pdf: PDFDocumentProxy, number: number, scan: Scan | null): Promise<Loaded> {
   let pages = loaded.get(pdf);
   if (!pages) loaded.set(pdf, (pages = new Map()));
   const known = pages.get(number);

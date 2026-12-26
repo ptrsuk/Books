@@ -13,6 +13,9 @@ import { audioPlace, switchToListening, usePair } from "../../align/switching";
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { navigate } from "../../router";
 import { VoiceBar } from "../VoiceBar";
+import { AloudBar } from "../aloud/AloudBar";
+import { canSpeak, Speaker } from "../aloud/speaker";
+import { pdfSpeech } from "./aloud";
 import { QuoteCard } from "../../notes/QuoteCard";
 import type { Quote } from "../../notes/cardPicture";
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
@@ -95,6 +98,13 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   );
   const paged = prefs.pdfPaged !== false;
   const pair = usePair(work, edition);
+  /** The device's own voice, for a book with no audiobook to play. */
+  const silent = !work.editions.some((each) => each.kind === "audio") || Boolean(pair?.differs);
+  const speech = useMemo(() => {
+    if (!pdf || !silent || !canSpeak()) return null;
+    const source = pdfSpeech(pdf, () => fetched.current, work.language ?? navigator.language ?? "en");
+    return { source, speaker: new Speaker(source) };
+  }, [pdf, silent, work.language]);
   /** The sentence being read out, while the audiobook plays over the book, and whether the pages turn with it. */
   const [card, setCard] = useState<Quote | null>(null);
   const [voice, setVoice] = useState<Sentence | null>(null);
@@ -605,6 +615,14 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   listenKey.current = listenInstead;
   /** Plays the audiobook from the top of this page, staying in the book. */
   const readAloud = () => {
+    if (speech) {
+      if (speech.speaker.state.get().status !== "off") return speech.speaker.toggle();
+      pause();
+      setFollowing(true);
+      followed.current = performance.now();
+      void speech.speaker.start(`page=${page}`, 0);
+      return setChrome(false);
+    }
     if (!pair) return;
     if (playingNow(pair.audioId)) return pause();
     const ms = audioPlace(pair, readingPlace());
@@ -633,6 +651,10 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     // Back on the voice's own page: go along with it again.
     else if (shownPages().includes(Number(sentence.href.replace("page=", "")))) setFollowing(true);
   };
+  const returnToVoice = () => {
+    setFollowing(true);
+    if (voice) goWithVoice(voice);
+  };
   const commitScrub = () => {
     if (scrub === null) return;
     jump(scrub);
@@ -643,11 +665,12 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const washes = useMemo(() => {
     const map = pair?.exact?.map;
     const marks: PageWash[] = [];
+    if (speech && voice) return [{ kind: "voice" as const, href: voice.href, boxes: speech.source.boxes(voice.href, voice.from, voice.to) }];
     if (!map) return marks;
     if (missed) for (const passage of heardBetween(map, missed.startMs, missed.endMs)) marks.push({ kind: "missed", href: passage.href, boxes: boxesOf(map, passage) });
     if (voice) marks.push({ kind: "voice", href: voice.href, boxes: boxesOf(map, voice) });
     return marks;
-  }, [pair, missed, voice]);
+  }, [pair, missed, voice, speech]);
 
   if (failure) {
     return (
@@ -826,16 +849,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           </button>
         </div>
       )}
-      {pair && (
-        <VoiceBar
-          pair={pair}
-          following={following}
-          onVoice={onVoice}
-          onReturn={() => {
-            setFollowing(true);
-            if (voice) goWithVoice(voice);
-          }}
-        />
+      {speech && <AloudBar speaker={speech.speaker} language={speech.source.language} following={following} onVoice={onVoice} onReturn={returnToVoice} />}
+      {pair && !speech && (
+        <VoiceBar pair={pair} following={following} onVoice={onVoice} onReturn={returnToVoice} />
       )}
 
       {total > 0 && (
@@ -865,7 +881,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
             </p>
           </div>
-          {pair && !pair.differs && (
+          {(speech || (pair && !pair.differs)) && (
             <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
               <SpeakerIcon />
             </button>

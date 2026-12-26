@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: f23e437ac6597334
+// Sources: 150c6b4da6fb5bf4
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -36,9 +36,11 @@
 		const letters = {
 			nodes: [],
 			node: [],
-			at: []
+			at: [],
+			parted: /* @__PURE__ */ new Set()
 		};
 		let gap = false;
+		let block = false;
 		const visit = (parent) => {
 			for (let child = parent.firstChild; child; child = child.nextSibling) if (child.nodeType === 3 || child.nodeType === 4) {
 				const text = child.data;
@@ -50,19 +52,20 @@
 						continue;
 					}
 					if (gap && letters.node.length > 0) {
+						if (block) letters.parted.add(letters.node.length);
 						letters.node.push(letters.node[letters.node.length - 1]);
 						letters.at.push(letters.at[letters.at.length - 1]);
 					}
-					gap = false;
+					gap = block = false;
 					letters.node.push(index);
 					letters.at.push(at);
 				}
 			} else if (child.nodeType === 1) {
 				const name = child.localName.toLowerCase();
 				if (SKIP.has(name)) continue;
-				if (BLOCK.has(name)) gap = true;
+				if (BLOCK.has(name)) gap = block = true;
 				visit(child);
-				if (BLOCK.has(name)) gap = true;
+				if (BLOCK.has(name)) gap = block = true;
 			}
 		};
 		visit(root);

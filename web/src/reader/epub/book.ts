@@ -4,7 +4,7 @@ import { unzipSync } from "fflate";
 import { computePositions, EpubError, readPackage, type Archive, type PackageInfo } from "./package";
 import { hrefToPath, typeFromPath } from "./paths";
 import { headingsIn } from "../headings";
-import { offsetOf, textLength } from "./sentence";
+import { offsetOf, textLength, textOf } from "./sentence";
 import { rewriteCss, rewriteHtml } from "./rewrite";
 
 /** A zip archive held in memory; entries are unpacked one at a time, on demand. */
@@ -124,6 +124,8 @@ export interface OpenBook {
   toc: TocEntry[];
   /** The readable text of a chapter, as the page shows it, for searching. */
   text(href: string): string;
+  /** The text of a chapter for a voice to read out, a character for each offset of sentence.ts. */
+  spoken(href: string): string;
   /** How much text a chapter holds, counted as in sentence.ts. */
   size(href: string): number;
   /** The words of the footnote with this id in a file of the book; empty when it is not one. */
@@ -169,6 +171,12 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     return bytes ? noteText(parseChapter(new TextDecoder().decode(bytes)), id) : "";
   };
 
+  const spoken = (href: string): string => {
+    const bytes = archive.read(hrefToPath(href));
+    const body = bytes && parseChapter(new TextDecoder().decode(bytes)).body;
+    return body ? textOf(body) : "";
+  };
+
   const sizes = new Map<string, number>();
   const size = (href: string): number => {
     let found = sizes.get(href);
@@ -195,7 +203,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     if (found.length > toc.length) toc.splice(0, toc.length, ...found);
   }
 
-  return { publication, positions, toc, text, size, note, close: () => fetcher.close() };
+  return { publication, positions, toc, text, spoken, size, note, close: () => fetcher.close() };
 }
 
 /** A table of contents from the headings in the chapters. */

@@ -1658,6 +1658,33 @@ private final class LoadedListener: NSObject, WKScriptMessageHandler {
 }
 
 #if DEBUG
+extension ReaderModel {
+    /// Where the reader thinks it is and what Readium is busy with.
+    func debugStanding(goingTo page: Int) -> String {
+        let c = self
+        let place = c.pages?.place(page: page)
+        func inside(_ any: Any?, _ names: String...) -> Any? {
+            var at = any
+            for name in names {
+                guard let it = at else { return nil }
+                var mirror: Mirror? = Mirror(reflecting: it)
+                var found: Any?
+                while let m = mirror, found == nil { found = m.children.first { $0.label == name }?.value; mirror = m.superclassMirror }
+                at = found.flatMap { value in Mirror(reflecting: value).displayStyle == .optional ? Mirror(reflecting: value).children.first?.value : value }
+            }
+            return at
+        }
+        let state = inside(c.epub, "state").map { String("\($0)".prefix(90)) } ?? "?"
+        let index = inside(c.epub, "paginationView", "currentIndex").map { "\($0)" } ?? "?"
+        return "to \(place?.href ?? "?") \(place?.offset ?? -1); at \(c.currentHref ?? "nowhere") \(location?.locations.progression ?? -1), shown \(c.shownHref ?? "-") \(c.shown?.from ?? -1)-\(c.shown?.to ?? -1), page \(c.page ?? -1); Readium \(state), view \(index)"
+    }
+    func debugWhereabouts(goingTo page: Int) async -> String {
+        guard let epub, let offset = pages?.place(page: page)?.offset else { return "no book" }
+        guard case .success(let answer) = await epub.evaluateJavaScript("[location.pathname.split('/').pop(), document.visibilityState, scrollX, document.scrollingElement.scrollWidth, innerWidth, window.earmark ? earmark.here() : 'none', window.earmark ? earmark.away(\(offset)) : ''].join(' ')") else { return "failed" }
+        return "\(answer)"
+    }
+}
+
 private final class StageListener: NSObject, WKScriptMessageHandler {
     private let heard: @MainActor (String) -> Void
     init(_ heard: @escaping @MainActor (String) -> Void) { self.heard = heard }
@@ -1809,30 +1836,8 @@ public enum ReaderDebug {
     public static func clearSearch() { current?.clearSearch() }
     /// Every chapter's way from an empty web view to being drawn, for the self-test's log.
     public private(set) static var stages: [(at: Date, what: String)] = []
-    /// Where the reader thinks it is and what Readium is busy with.
-    public static func standing(goingTo page: Int) -> String {
-        guard let c = current else { return "no book" }
-        let place = c.pages?.place(page: page)
-        func inside(_ any: Any?, _ names: String...) -> Any? {
-            var at = any
-            for name in names {
-                guard let it = at else { return nil }
-                var mirror: Mirror? = Mirror(reflecting: it)
-                var found: Any?
-                while let m = mirror, found == nil { found = m.children.first { $0.label == name }?.value; mirror = m.superclassMirror }
-                at = found.flatMap { value in Mirror(reflecting: value).displayStyle == .optional ? Mirror(reflecting: value).children.first?.value : value }
-            }
-            return at
-        }
-        let state = inside(c.epub, "state").map { String("\($0)".prefix(90)) } ?? "?"
-        let index = inside(c.epub, "paginationView", "currentIndex").map { "\($0)" } ?? "?"
-        return "to \(place?.href ?? "?") \(place?.offset ?? -1); at \(c.currentHref ?? "nowhere") \(c.location?.locations.progression ?? -1), shown \(c.shownHref ?? "-") \(c.shown?.from ?? -1)-\(c.shown?.to ?? -1), page \(c.page ?? -1); Readium \(state), view \(index)"
-    }
-    public static func whereabouts(goingTo page: Int) async -> String {
-        guard let c = current, let epub = c.epub, let offset = c.pages?.place(page: page)?.offset else { return "no book" }
-        guard case .success(let answer) = await epub.evaluateJavaScript("[location.pathname.split('/').pop(), document.visibilityState, scrollX, document.scrollingElement.scrollWidth, innerWidth, window.earmark ? earmark.here() : 'none', window.earmark ? earmark.away(\(offset)) : ''].join(' ')") else { return "failed" }
-        return "\(answer)"
-    }
+    public static func standing(goingTo page: Int) -> String { current?.debugStanding(goingTo: page) ?? "no book" }
+    public static func whereabouts(goingTo page: Int) async -> String { await current?.debugWhereabouts(goingTo: page) ?? "no book" }
     private static let webViews = NSHashTable<WKUserContentController>.weakObjects()
     /// How many web views exist: those of the chapter shown and its neighbours, unless some are not let go.
     public static var webViewCount: Int { webViews.allObjects.count }

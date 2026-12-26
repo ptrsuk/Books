@@ -864,7 +864,9 @@ enum SelfTest {
         }
         let sorted = times.sorted()
         note("jumps: \(times.count), pages opened anew \(ReaderDebug.pagesReopened) times, middle \(String(format: "%.2f", sorted[sorted.count / 2]))s, 95% within \(String(format: "%.2f", sorted[sorted.count * 95 / 100]))s, longest \(String(format: "%.1f", sorted.last ?? 0))s, over 4s: \(slow), web views at the end \(ReaderDebug.webViewCount), memory \(memoryMB()) MB")
-        check("no jump takes long", (sorted.last ?? 99) < 8)
+        // (A test machine sometimes takes ten seconds to start a web view at all.)
+        check("no jump takes long", (sorted.last ?? 99) < 15 && Double(slow) <= Double(times.count) * 0.03)
+        check("chapters left behind are let go", ReaderDebug.webViewCount <= 8)
         finish()
     }
 

@@ -70,10 +70,13 @@ FROM debian:trixie-slim
 # markers in M4B and MP3 files are read natively; ffprobe is used as a
 # fallback for other containers only if you add it (apt-get install ffmpeg)
 # in a derived image.
+# Tesseract reads the words off the pages of scanned books, in English; for
+# another language add its data in a derived image (tesseract-ocr-deu, say)
+# and set ALIGN_LANGUAGES.
 # The certificate authorities are for single sign-on and for fetching the
 # speech model.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates python3 \
+    && apt-get install -y --no-install-recommends ca-certificates python3 tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=aligner /packages /opt/aligner/packages
 COPY tools/align/align.py tools/align/pdf.py tools/align/worker.py /opt/aligner/

@@ -4,6 +4,12 @@
 #   docker build -t books-aligner tools/align
 FROM python:3.13-slim
 
+# Reads the words off the pages of scanned books. For another language add
+# its data in a derived image (tesseract-ocr-deu, say) and set ALIGN_LANGUAGES.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

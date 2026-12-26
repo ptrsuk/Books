@@ -297,17 +297,8 @@ const UNTRIED: &str = concat!(
      LIMIT 1"
 );
 
-/// Whether a worker asking now would be given something to do.
+/// Whether a worker asking now would be given a book to listen to.
 pub(crate) async fn has_work(state: &AppState, auto: bool) -> sqlx::Result<bool> {
-    // Before there is an administrator nobody could sign in to do it.
-    let admin = "SELECT 1 FROM user WHERE is_admin = 1 LIMIT 1";
-    if sqlx::query(admin)
-        .fetch_optional(&state.db)
-        .await?
-        .is_none()
-    {
-        return Ok(false);
-    }
     let waiting = sqlx::query(
         "SELECT 1 FROM align_job
          WHERE status = 'queued'

@@ -737,14 +737,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         washes = []
         guard let document = pdf?.pdfView?.document else { return }
         var parts: [(page: Int?, boxes: [PageBox], tint: UIColor)] = []
+        let byDevice = map == nil || aloud.map { $0.status != .off } == true
         if let map {
             parts = missed.map { (PageHref.number($0.href), map.boxes(of: $0), UIColor(red: 0.29, green: 0.64, blue: 0.59, alpha: 0.3)) }
-            if let text = spoken?.text {
+            if !byDevice, let text = spoken?.text {
                 parts.append((PageHref.number(text.href), map.boxes(of: text), UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45)))
             }
         }
         if let foundOnScan { parts.append((foundOnScan.page, foundOnScan.boxes, UIColor.systemOrange.withAlphaComponent(0.45))) }
-        if map == nil || aloud?.status == .playing || aloud?.status == .paused, let text = spoken?.text { paintSpoken(text, in: document) }
+        if byDevice, let text = spoken?.text { paintSpoken(text, in: document) }
         for (number, boxes, tint) in parts {
             guard let number, let page = document.page(at: number - 1) else { continue }
             let crop = page.bounds(for: .cropBox)

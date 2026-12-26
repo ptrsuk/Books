@@ -540,6 +540,8 @@
   padding: calc(78px + var(--safe-top)) 12px 96px;
   background: color-mix(in srgb, var(--page) 88%, var(--ink));
   scroll-behavior: auto;
+  /* PdfReader keeps the place itself, in every browser alike. */
+  overflow-anchor: none;
 }
 .pdf-page {
   position: relative;

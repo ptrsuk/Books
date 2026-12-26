@@ -145,6 +145,9 @@ struct ReaderScreen: View {
                     .presentationDetents([.medium, .large])
             }
         }
+        .sheet(item: footnoteBinding) { note in
+            FootnoteView(note: note) { reader?.goToFootnote() }
+        }
         .sheet(isPresented: $showSettings) {
             if let reader {
                 ReaderSettingsView(reader: reader)
@@ -174,6 +177,10 @@ struct ReaderScreen: View {
             },
             set: { if !$0 { model.clearIncomingProgress() } }
         )
+    }
+
+    private var footnoteBinding: Binding<ReaderModel.Footnote?> {
+        Binding(get: { reader?.footnote }, set: { reader?.footnote = $0 })
     }
 
     private var editingBinding: Binding<AnnotationRow?> {
@@ -431,6 +438,14 @@ private struct PDFLayoutMenu: View {
             }
             Toggle("Two pages side by side", systemImage: "rectangle.split.2x1", isOn: $reader.pdfSpread)
             if reader.pdfPaged { Toggle("Slide between pages", isOn: $reader.settings.animatePageTurns) }
+            Toggle("Trim empty edges", systemImage: "crop", isOn: $reader.settings.trimsPDF)
+            Picker("Warm pages", systemImage: "sun.horizon", selection: $reader.settings.warmth) {
+                ForEach(PageWarmth.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            if UIDevice.current.userInterfaceIdiom != .mac {
+                Toggle("Swipe left edge for brightness", systemImage: "sun.max", isOn: $reader.settings.edgeBrightness)
+            }
         } label: {
             Image(systemName: reader.pdfPaged ? "book.pages" : "scroll").frame(width: 28, height: 28)
         }
@@ -908,6 +923,7 @@ private struct ReaderSettingsView: View {
                     }
                     slider("Boldness", "bold", \.fontWeight, ReaderSettings.fontWeightRange)
                 }
+                PageLightSection(reader: reader)
                 Section {
                     Toggle("Use the book's own layout", isOn: $reader.settings.publisherStyles)
                     if !reader.settings.publisherStyles {

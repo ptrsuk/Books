@@ -1,4 +1,5 @@
 import { screenSpan, offsetRange, textLength, wordsAt, type Flow } from "./epub/sentence";
+import { isNoteMark, noteText } from "./footnote";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
 import { markPassage, type Wash } from "./wash";
@@ -14,6 +15,9 @@ const vertical = () => style().writingMode.startsWith("vertical");
 const scrolls = () => root.style.getPropertyValue("--USER__view").trim() === "readium-scroll-on";
 const flow = (): Flow => (scrolls() ? "down" : style().direction === "rtl" ? "left" : "right");
 let total = 0;
+/** The link pressed last, which the app asks about before it goes anywhere. */
+let pressed: Element | null = null;
+addEventListener("click", (event) => { pressed = (event.target as Element | null)?.closest?.("a[href]") ?? null; }, true);
 
 const earmark = {
   /** The stretch of the chapter's text on the screen, and its first words, as JSON; empty when there is none. */
@@ -49,6 +53,14 @@ const earmark = {
     if (!box) return "";
     if (scrolls()) return JSON.stringify({ away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0, at: Math.round(scrollY) });
     return JSON.stringify({ away: Math.floor((box.left + 1) / innerWidth), at: Math.round(scrollX) });
+  },
+  /** Whether the link just pressed is a footnote's mark. */
+  onNoteMark(): boolean {
+    return pressed !== null && isNoteMark(pressed);
+  },
+  /** The words of a note, in this chapter or in the file given; empty when it is not one. */
+  note(id: string, html?: string): string {
+    return noteText(html === undefined ? document : new DOMParser().parseFromString(html, "text/html"), id);
   },
 };
 Object.assign(window, { earmark });

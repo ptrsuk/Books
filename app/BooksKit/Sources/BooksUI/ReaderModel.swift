@@ -66,7 +66,7 @@ extension AnnotationRow {
 
 /// Wraps Readium's page view so the "Highlight" and "Add note" items of the
 /// text selection menu have somewhere to land.
-final class ReaderHostController: UIViewController {
+final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate {
     weak var model: ReaderModel?
 
     init(navigator: UIViewController) {
@@ -80,6 +80,66 @@ final class ReaderHostController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Warm pages
+
+    private let warmth = WarmthView()
+    private var warmthTimer: Timer?
+
+    func warm(_ settings: ReaderSettings) {
+        if warmth.superview == nil {
+            warmth.frame = view.bounds
+            warmth.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(warmth)
+        }
+        warmthTimer?.invalidate()
+        warmth.amount = settings.warmth.amount(at: Date()) * settings.warmthStrength
+        guard settings.warmth == .evenings else { return }
+        // It gets later while someone reads.
+        warmthTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.warmth.amount = settings.warmth.amount(at: Date()) * settings.warmthStrength }
+        }
+    }
+
+    // MARK: Brightness
+
+    private static let edge: CGFloat = 36
+    private var brightnessAtStart: CGFloat = 0
+    private let brightnessLabel = BrightnessLabel()
+
+    /// A finger moved up or down along the left edge makes the screen brighter or darker.
+    func addBrightnessSwipe() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(brightnessDragged))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+    }
+
+    func isOnBrightnessEdge(_ point: CGPoint) -> Bool { model?.settings.edgeBrightness == true && point.x < Self.edge }
+
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = recognizer as? UIPanGestureRecognizer, model?.isDrawing == false else { return false }
+        let speed = pan.velocity(in: view), moved = pan.translation(in: view), now = pan.location(in: view)
+        return abs(speed.y) > abs(speed.x) * 1.5 && isOnBrightnessEdge(CGPoint(x: now.x - moved.x, y: now.y - moved.y))
+    }
+
+    /// Everything else that scrolls waits to hear that a drag is not for the brightness.
+    func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other is UIPanGestureRecognizer && model?.settings.edgeBrightness == true
+    }
+
+    @objc private func brightnessDragged(_ pan: UIPanGestureRecognizer) {
+        guard let screen = view.window?.windowScene?.screen else { return }
+        if pan.state == .began {
+            brightnessAtStart = screen.brightness
+            brightnessLabel.show(in: view)
+        }
+        screen.brightness = min(max(brightnessAtStart - pan.translation(in: view).y / (view.bounds.height * 0.7), 0), 1)
+        brightnessLabel.value = screen.brightness
+        if pan.state != .began, pan.state != .changed { brightnessLabel.hide() }
+    }
+
+    deinit { warmthTimer?.invalidate() }
 
     @objc func highlightSelection() { model?.highlightSelection(thenEdit: false) }
     @objc func noteSelection() { model?.highlightSelection(thenEdit: true) }
@@ -260,6 +320,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func mayDragPage(_ way: Int, from point: CGPoint) -> Bool {
         // The ends of selected text are dragged to select more.
         func near(_ box: CGRect?) -> Bool { box.map { !$0.isEmpty && $0.insetBy(dx: -36, dy: -36).contains(point) } ?? false }
+        if host?.isOnBrightnessEdge(point) == true, movement == .down { return false }
         guard let pdf else { return !near(epub?.currentSelection?.frame) }
         guard let view = pdf.pdfView else { return false }
         // A page zoomed into is moved about, not turned.
@@ -268,6 +329,51 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             for page in selected.pages where near(view.convert(view.convert(selected.bounds(for: page), from: page), to: pdf.view)) { return false }
         }
         return true
+    }
+
+    /// Where the printing is on each page; nil until it has been looked for.
+    @ObservationIgnored private var pageInks: [PageTrim.Box?]?
+    @ObservationIgnored private var trimTask: Task<Void, Never>?
+    private var showsWholePages: Bool { isDrawing || !settings.trimsPDF }
+
+    /// Looks for the empty edges of the pages, once, away from the main thread.
+    private func measureEdges() {
+        guard isPDF, settings.trimsPDF, trimTask == nil else { return }
+        let file = file
+        trimTask = Task { [weak self] in
+            let inks = await Task.detached(priority: .userInitiated) { PDFEdges.measure(file) }.value
+            guard !Task.isCancelled, let self else { return }
+            self.pageInks = inks
+            self.applyTrim()
+        }
+    }
+
+    /// Shows the pages with or without their empty edges. The page's own box
+    /// stays as it is, as highlights and drawings are placed by it.
+    private func applyTrim() {
+        guard let view = pdf?.pdfView, let document = view.document else { return }
+        let whole = showsWholePages || pageInks == nil
+        guard !whole || view.displayBox != .cropBox else { return }
+        if let pageInks, !whole {
+            for (index, part) in PageTrim.boxes(for: pageInks).enumerated() {
+                guard let page = document.page(at: index) else { continue }
+                let box = page.bounds(for: .cropBox)
+                // A drawing covers its page from corner to corner, so its page is left whole.
+                let part = page.rotation != 0 || ink?.hasDrawing(on: index) == true ? .whole : part
+                page.setBounds(CGRect(x: box.minX + part.left * box.width, y: box.minY + (1 - part.bottom) * box.height,
+                                      width: part.width * box.width, height: part.height * box.height), for: .trimBox)
+            }
+        }
+        let page = view.currentPage
+        view.displayBox = whole ? .cropBox : .trimBox
+        view.layoutDocumentView()
+        if pdfPaged {
+            // Readium fits the page to the screen when it hears this.
+            NotificationCenter.default.post(name: .PDFViewVisiblePagesChanged, object: view)
+        } else {
+            view.scaleFactor = view.scaleFactorForSizeToFit
+        }
+        if let page { view.go(to: page) }
     }
 
     var pdfPageCount: Int { pdf?.pdfView?.document?.pageCount ?? 0 }
@@ -783,6 +889,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// While on, touches on a PDF page draw instead of turning pages.
     var isDrawing = false {
         didSet {
+            applyTrim()
             ink?.isDrawing = isDrawing
             if isDrawing {
                 userTouchedControls = true
@@ -813,6 +920,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         didSet {
             guard settings != oldValue else { return }
             settings.save()
+            if settings.trimsPDF != oldValue.trimsPDF {
+                measureEdges()
+                applyTrim()
+            }
+            if settings.warmth != oldValue.warmth || settings.warmthStrength != oldValue.warmthStrength { host?.warm(settings) }
             applySettings()
         }
     }
@@ -860,6 +972,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         lookTask?.cancel()
         loadedTask?.cancel()
         voiceTask?.cancel()
+        trimTask?.cancel()
     }
 
     deinit {
@@ -1061,6 +1174,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             let host = ReaderHostController(navigator: navigator)
             setUpTurning(of: navigator)
             host.model = self
+            host.warm(settings)
+            if UIDevice.current.userInterfaceIdiom == .phone || UIDevice.current.userInterfaceIdiom == .pad { host.addBrightnessSwipe() }
             self.host = host
             watchAnnotations()
             state = .ready
@@ -1152,6 +1267,53 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
+
+    // MARK: Footnotes
+
+    /// A footnote being shown over the page.
+    struct Footnote: Identifiable, Equatable {
+        let id = UUID()
+        let text: String
+        let link: ReadiumShared.Link
+        static func == (a: Footnote, b: Footnote) -> Bool { a.id == b.id }
+    }
+    var footnote: Footnote?
+
+    /// A link in the text was pressed. A footnote is shown where the reader is;
+    /// any other link is gone to.
+    func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
+        guard isReflowable, let mark = link.href.firstIndex(of: "#") else { return true }
+        let id = String(link.href[link.href.index(after: mark)...])
+        Task { [weak self] in
+            guard let self else { return }
+            let text = await self.noteText(link, id: id.removingPercentEncoding ?? id)
+            if text.isEmpty { self.travel(to: link.href) { await $0.go(to: link) } } else { self.footnote = Footnote(text: text, link: link) }
+        }
+        return false
+    }
+
+    private func noteText(_ link: ReadiumShared.Link, id: String) async -> String {
+        guard let epub, let here = currentHref, case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.onNoteMark() : false"),
+              answer as? Bool == true else { return "" }
+        func quoted(_ text: String) -> String {
+            (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "''"
+        }
+        var script = "earmark.note(\(quoted(id)))"
+        if !ChapterFile.same(link.href, here) {
+            guard let publication, let file = publication.readingOrder.first(where: { ChapterFile.same($0.href, link.href) }) ?? publication.resources.first(where: { ChapterFile.same($0.href, link.href) }),
+                  let data = try? await publication.get(file)?.read().get(), data.count < 4_000_000 else { return "" }
+            script = "earmark.note(\(quoted(id)), \(quoted(String(decoding: data, as: UTF8.self))))"
+        }
+        guard case .success(let text) = await epub.evaluateJavaScript(script) else { return "" }
+        return (text as? String) ?? ""
+    }
+
+    /// From the footnote on the screen to the page it is printed on.
+    func goToFootnote() {
+        guard let link = footnote?.link else { return }
+        footnote = nil
+        travel(to: link.href) { await $0.go(to: link) }
+    }
 
     // MARK: Bookmarks, highlights and notes
 
@@ -1583,7 +1745,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             location = locator
             drawPDFHighlights()
             paintPDF()
+            measureEdges()
         }
+        // The pages were laid out anew, in a view that shows them whole.
+        if isPDF, pageInks != nil, !showsWholePages, pdf?.pdfView?.displayBox == .cropBox { applyTrim() }
         location = locator
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
@@ -1628,6 +1793,35 @@ private enum ChapterFile {
     private static func plain(_ href: String) -> String {
         let file = String(href.prefix { $0 != "#" })
         return file.removingPercentEncoding ?? file
+    }
+}
+
+/// Looks at small pictures of a PDF's pages for where the printing is.
+private enum PDFEdges {
+    static func measure(_ file: URL) -> [PageTrim.Box?] {
+        guard let document = PDFDocument(url: file) else { return [] }
+        return (0..<document.pageCount).map { index in
+            // Past this, a page is taken to be like the others.
+            guard index < 1200, !Task.isCancelled else { return nil }
+            return autoreleasepool { document.page(at: index).flatMap(ink) }
+        }
+    }
+
+    private static func ink(on page: PDFPage) -> PageTrim.Box? {
+        guard let page = page.pageRef else { return nil }
+        let box = page.getBoxRect(.cropBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        let width = 160, height = min(480, max(16, Int((160 * box.height / box.width).rounded())))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.scaleBy(x: CGFloat(width) / box.width, y: CGFloat(height) / box.height)
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.interpolationQuality = .medium
+        context.drawPDFPage(page)
+        guard let data = context.data else { return nil }
+        return PageTrim.ink(Array(UnsafeRawBufferPointer(start: data, count: width * height)), width: width, height: height)
     }
 }
 
@@ -1763,6 +1957,25 @@ public enum ReaderDebug {
     public static var pagesWithInk: Int { current?.ink?.pagesWithInk ?? -1 }
     public static func setDrawing(_ on: Bool) { current?.isDrawing = on }
     public static func editFirstHighlight() { current?.editing = current?.highlights.first }
+    /// Puts a footnote in the chapter and presses its mark, as a finger would.
+    public static func pressFootnote() async -> Bool {
+        guard let epub = current?.epub, case .success(let found) = await epub.evaluateJavaScript("""
+        (() => {
+          const p = document.querySelector('p'); if (!p) return false;
+          p.insertAdjacentHTML('beforeend', '<sup><a href="#test-note">7</a></sup>');
+          document.body.insertAdjacentHTML('beforeend', '<p id="test-note">7. The words of the note.</p>');
+          p.querySelector('a[href="#test-note"]').click(); return true })()
+        """) else { return false }
+        return found as? Bool == true
+    }
+    public static var footnote: String? { current?.footnote?.text }
+    public static func closeFootnote() { current?.footnote = nil }
+    /// How much of the open PDF's page is shown, across and down, and how wide it is on the screen.
+    public static var shownPart: (width: Double, height: Double, onScreen: Double)? {
+        guard let view = current?.pdf?.pdfView, let page = view.currentPage else { return nil }
+        let shown = page.bounds(for: view.displayBox), all = page.bounds(for: .cropBox)
+        return (shown.width / all.width, shown.height / all.height, view.convert(shown, from: page).width / view.bounds.width)
+    }
     public static func clearSearch() { current?.clearSearch() }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }
 }

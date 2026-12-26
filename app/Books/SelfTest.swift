@@ -223,6 +223,22 @@ enum SelfTest {
                 }
                 ReaderDebug.setMovement(.sideways)
                 await pause(1)
+                // A footnote opens over the page it is on.
+                let page = ReaderDebug.page
+                let pressed = await ReaderDebug.pressFootnote()
+                _ = await wait("the footnote", seconds: 8) { ReaderDebug.footnote != nil }
+                await pause(1)
+                shot("05c4-reader-footnote")
+                note("footnote: pressed=\(pressed) \"\(ReaderDebug.footnote ?? "none")\", page \(page ?? 0) to \(ReaderDebug.page ?? 0)")
+                check("a footnote opens over its page", ReaderDebug.footnote == "The words of the note." && ReaderDebug.page == page)
+                ReaderDebug.closeFootnote()
+                await pause(1)
+                // Warm pages: the paper turns to cream, the ink stays dark.
+                ReaderDebug.change { $0.theme = .auto; $0.warmth = .always; $0.warmthStrength = 1 }
+                await pause(2.5)
+                shot("05c3-reader-warm")
+                ReaderDebug.change { $0.warmth = .off; $0.theme = .sepia }
+                await pause(1)
                 // Search, highlight, note, bookmark.
                 ReaderDebug.search("the")
                 _ = await wait("search to finish", seconds: 20) { !ReaderDebug.isSearching }
@@ -268,6 +284,11 @@ enum SelfTest {
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05g-pdf")
+                _ = await wait("the page's edges to be trimmed", seconds: 20) { (ReaderDebug.shownPart?.width ?? 1) < 0.95 }
+                await pause(1)
+                shot("05g2-pdf-trimmed")
+                note("pdf page shown: \(String(describing: ReaderDebug.shownPart))")
+                check("a PDF is shown without its empty edges", (ReaderDebug.shownPart?.width ?? 1) < 0.95 && (ReaderDebug.shownPart?.onScreen ?? 0) > 0.5)
                 check("a PDF opens a page at a time", ReaderDebug.isPaged && (ReaderDebug.pageCount ?? 0) > 0)
                 ReaderDebug.setControls(false)
                 ReaderDebug.go(fraction: 0.3)
@@ -328,6 +349,8 @@ enum SelfTest {
                 ReaderDebug.setDrawing(true)
                 await pause(1.5)
                 shot("05i-pdf-ink")
+                note("pdf page shown while drawing: \(String(describing: ReaderDebug.shownPart))")
+                check("a page is whole while it is drawn on", ReaderDebug.shownPart?.width == 1)
                 ReaderDebug.setDrawing(false)
                 note("pdf reopened at \(ReaderDebug.percent) (\(abs(ReaderDebug.percent - place) < 0.13 ? "SAME PAGE" : "MOVED"))")
                 check("a PDF reopens at the same page", abs(ReaderDebug.percent - place) < 0.13)

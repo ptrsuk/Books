@@ -188,6 +188,13 @@ test("pages turn one at a time, by key, button and tap, and keep their place", a
   await expect(page.locator('.pdf-page[data-page="4"]')).toBeInViewport();
   await display(page, "Reading", "Pages");
   await expect.poll(shown).toEqual(["4"]);
+
+  // Scrolled to the very end, it is the last page that is being read.
+  await display(page, "Reading", "Scroll");
+  await page.locator(".pdf-scroll").evaluate((box) => box.scrollTo(0, box.scrollHeight));
+  await expect(page.locator(".reader-foot")).toContainText("Page 14 of 14");
+  await display(page, "Reading", "Pages");
+  await expect.poll(shown).toEqual(["14"]);
   await display(page, "Pages side by side", "Auto");
 });
 

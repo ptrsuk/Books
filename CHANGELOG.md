@@ -163,3 +163,4 @@ Mac that you build and install yourself.
   KOReader's own code running without a screen).
 - The Open Library lookup against the live service.
 - The aligner running as a container on a NAS.
+- The Apple Watch app on a real watch: only its picture in a simulator.

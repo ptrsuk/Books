@@ -401,6 +401,9 @@ work may have no cover, or the cover of its other edition.
 
 ### Files
 - `GET /api/editions/{id}/file`: the EPUB or PDF, or a single-file audiobook.
+  A comic (CBZ) is handed out as a PDF with a picture on each page: its
+  edition has kind `pdf` and the `size` of that PDF. A manga's PDF says, in
+  its viewer preferences, that it is read from right to left (`/Direction /R2L`).
 - `GET /api/editions/{id}/tracks/{index}`: one audio track.
 
 Both support `Range` requests (`206` with `Content-Range`, and

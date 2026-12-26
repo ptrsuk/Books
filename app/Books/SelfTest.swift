@@ -107,6 +107,7 @@ enum SelfTest {
         _ = await wait("library", seconds: 90) { !model.snapshot.works.isEmpty }
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
         if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
+        if env["BOOKS_SELFTEST_MODE"] == "jumps" { return await runJumps(model) }
         await pause(2.5)
         shot("02-home")
         note("home: continuing \(model.continuing.count), wanted \(model.wanted.count), recently added \(model.recentlyAdded.count)")
@@ -792,6 +793,62 @@ enum SelfTest {
         }
         await pause(2)
         note("corpus done, memory \(memoryMB()) MB")
+        finish()
+    }
+
+    /// Goes from place to place in a book for minutes on end, changing the text
+    /// now and then, and says how long each took and where the slow ones stood.
+    private static func runJumps(_ model: AppModel) async {
+        let minutes = Double(env["BOOKS_SELFTEST_REPEAT"].flatMap { $0.isEmpty ? nil : $0 } ?? "") ?? 8
+        guard let work = model.snapshot.works.first(where: { $0.title.contains("Children") }) ?? model.snapshot.works.first(where: { $0.edition(.epub) != nil }),
+              let edition = work.edition(.epub) else { check("there is a book to go about in", false); return finish() }
+        model.startDownload(edition)
+        _ = await wait("the book's download", seconds: 60) { model.download(edition)?.isComplete == true }
+        model.openBook(work, edition)
+        // (Its cover may be a picture, so there need be no words yet.)
+        _ = await wait("the book to open and be counted", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+        guard let pages = ReaderDebug.pageCount else { check("the pages are counted", false); return finish() }
+        // The same "random" places every time.
+        var seed: UInt64 = 42
+        func roll(_ below: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(max(1, below))) }
+        var times: [Double] = []
+        var slow = 0
+        let until = Date().addingTimeInterval(minutes * 60)
+        while Date() < until {
+            let turn = times.count
+            if turn % 7 == 3 {
+                ReaderDebug.change { $0.fontSize = [0.9, 1.0, 1.3, 1.6][roll(4)]; $0.theme = [.sepia, .green, .gray][roll(3)] }
+                await pause(0.3)
+            }
+            if turn % 25 == 24 {
+                model.reading = nil
+                await pause(1)
+                model.openBook(work, edition)
+                _ = await wait("the book to reopen", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+            }
+            // Now and then to the ends, where the chapters are short and many.
+            let page = turn % 4 == 0 ? 1 : turn % 9 == 1 ? pages : 1 + roll(pages)
+            let began = Date()
+            ReaderDebug.goToPage(page)
+            while Date().timeIntervalSince(began) < 20, abs((ReaderDebug.page ?? -9) - page) > 1 { await pause(0.05) }
+            let took = Date().timeIntervalSince(began)
+            times.append(took)
+            if took > 4 {
+                slow += 1
+                note("jump \(turn) to page \(page) took \(String(format: "%.1f", took))s, \(ReaderDebug.webViewCount) web views: "
+                    + ReaderDebug.stages.suffix(16).map { "\(String(format: "%.1f", $0.at.timeIntervalSince(began))) \($0.what)" }.joined(separator: ", "))
+                let answer = Task { await ReaderDebug.whereabouts(goingTo: page) }
+                let limit = Task { await pause(3); answer.cancel() }
+                note("   " + ReaderDebug.standing(goingTo: page))
+                if slow <= 4 { shot("jump-\(turn)") }
+                _ = limit
+                Task { note("   the page itself, asked at jump \(turn): " + (await answer.value)) }
+            }
+            await pause(turn % 3 == 0 ? 0.1 : 0.8)
+        }
+        let sorted = times.sorted()
+        note("jumps: \(times.count), middle \(String(format: "%.2f", sorted[sorted.count / 2]))s, 95% within \(String(format: "%.2f", sorted[sorted.count * 95 / 100]))s, longest \(String(format: "%.1f", sorted.last ?? 0))s, over 4s: \(slow), web views at the end \(ReaderDebug.webViewCount), memory \(memoryMB()) MB")
+        check("no jump takes long", (sorted.last ?? 99) < 8)
         finish()
     }
 

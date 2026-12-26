@@ -1460,6 +1460,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         guard let publication, let old = epub, let made = try? makeEPUB(publication, at: place) else { return }
         #if DEBUG
         ReaderDebug.reopenings += 1
+        trace("pages opened anew")
         #endif
         old.delegate = nil
         epub = made
@@ -1535,6 +1536,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             while refusals < 40 {
                 guard !Task.isCancelled, let self, let navigator = self.navigator else { return }
                 let answer = await self.ask(navigator, move)
+                self.trace("asked: \(answer.map { "\($0)" } ?? "no answer")")
                 if Task.isCancelled { return }
                 if answer == true {
                     guard let place, !self.isPDF else { break }
@@ -1575,11 +1577,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     continue
                 }
                 if let mark, await self.isOnScreen(mark) {
+                    self.trace("the mark is on the screen, the place not known")
                     held += 1
                     continue
                 }
                 held = 0
                 undone += 1
+                self.trace("undone, \(undone)")
                 if isFar || mark != nil, undone == 6 {
                     self.reopenPages(at: place)
                 } else {
@@ -1603,6 +1607,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
           return !!box && box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
         })()
         """) as? Bool == true
+    }
+
+    /// For the self-test: what became of a move, and when.
+    private func trace(_ what: String) {
+        #if DEBUG
+        ReaderDebug.traced(what)
+        #endif
     }
 
     /// On a chapter's first page, when the place wanted is further on than that page goes.
@@ -2132,6 +2143,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         // The pages were laid out anew, in a view that shows them whole.
         if isPDF, pageInks != nil, !showsWholePages, pdf?.pdfView?.displayBox == .cropBox { applyTrim() }
         location = locator
+        trace("at \(locator.locations.progression ?? -1)")
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
         chapterTitle = locator.title ?? soleContentsTitle(for: locator)
@@ -2420,6 +2432,13 @@ public enum ReaderDebug {
     public static var pagesReopened: Int { reopenings }
     /// Every chapter's way from an empty web view to being drawn, for the self-test's log.
     public private(set) static var stages: [(at: Date, what: String)] = []
+    static func traced(_ what: String) { stages.append((Date(), what)) }
+    /// How long the page on the screen takes to answer at all.
+    public static func answerTime() async -> TimeInterval {
+        let began = Date()
+        _ = await current?.epub?.evaluateJavaScript("1")
+        return Date().timeIntervalSince(began)
+    }
     public static func standing(goingTo page: Int) -> String { current?.debugStanding(goingTo: page) ?? "no book" }
     public static func whereabouts(goingTo page: Int) async -> String { await current?.debugWhereabouts(goingTo: page) ?? "no book" }
     private static let webViews = NSHashTable<WKWebView>.weakObjects()

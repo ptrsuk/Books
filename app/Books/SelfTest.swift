@@ -69,6 +69,12 @@ enum SelfTest {
         note("shot \(name) \(Int(bounds.width))x\(Int(bounds.height)) windows=\(windows.count) presenting=\(presented)")
     }
 
+    /// What the reader and its pages did, with the seconds from a moment on.
+    private static func stages(since moment: Date) -> String {
+        ReaderDebug.stages.filter { $0.at > moment.addingTimeInterval(-6) }
+            .map { String(format: "%.1f ", $0.at.timeIntervalSince(moment)) + $0.what }.joined(separator: ", ")
+    }
+
     private static func wait(_ what: String, seconds: Double = 20, until done: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
@@ -188,9 +194,11 @@ enum SelfTest {
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05c-reader-reopened")
+                note("the page answers in \(await ReaderDebug.answerTime()) s")
+                let gone = Date()
                 ReaderDebug.goToContentsEntry(1)
                 let moved = await wait("the contents entry to open", seconds: 25) { abs(ReaderDebug.percent - before) > 0.1 }
-                note("after contents entry 1: \(ReaderDebug.percent)")
+                note("after contents entry 1: \(ReaderDebug.percent); \(stages(since: gone))")
                 check("a contents entry is gone to", moved)
                 // Page numbers, and a bookmark that stays with its words when the text changes size.
                 if await wait("the pages to be counted", seconds: 20, until: { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }) {
@@ -242,6 +250,7 @@ enum SelfTest {
                 let took = Date().timeIntervalSince(asked)
                 await pause(1)
                 shot("05c4-reader-footnote")
+                if took > 5 { note("before the footnote: \(stages(since: asked.addingTimeInterval(-30)))") }
                 note("footnote: pressed=\(pressed) after \(took) s \"\(ReaderDebug.footnote ?? "none")\", page \(page ?? 0) to \(ReaderDebug.page ?? 0)")
                 check("a footnote opens over its page", ReaderDebug.footnote == "The words of the note." && ReaderDebug.page == page)
                 ReaderDebug.closeFootnote()

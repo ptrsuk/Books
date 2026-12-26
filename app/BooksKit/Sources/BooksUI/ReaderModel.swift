@@ -1423,6 +1423,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func travel(to place: Locator? = nil, _ move: @escaping @MainActor (any VisualNavigator) async -> Bool, then: (@MainActor () -> Void)? = nil) {
         jumpTask?.cancel()
         restoreTarget = nil
+        let before = location
         jumpTask = Task { [weak self] in
             var refusals = 0
             while refusals < 40 {
@@ -1445,6 +1446,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             if !Task.isCancelled { then?() }
+            // Within a chapter that is being laid out anew the move can be undone just
+            // after: found back at the very place it was made from, it is made again.
+            guard let place, let before, before.href.string == place.href.string else { return }
+            for _ in 0..<6 {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
+                guard now.href.string == before.href.string, now.locations.progression == before.locations.progression else { continue }
+                _ = await self.ask(navigator, move)
+            }
         }
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
@@ -2180,6 +2190,11 @@ public enum ReaderDebug {
     public static var missedCount: Int { current?.missed.count ?? 0 }
     public static var timeLeft: [String] { [current?.timeLeftInChapter, current?.timeLeftInBook].compactMap { $0 } }
     public static func returnToVoice() { current?.returnToVoice() }
+    /// Marks a word of the sentence being said, as a map that knows when each is said would.
+    public static func markWord() {
+        guard let c = current, let text = c.spoken?.text else { return }
+        c.mark(SpokenWord(href: text.href, at: text.from))
+    }
     /// The words washed with colour on the page, asked of the page itself.
     public static func washed(_ kind: String) async -> String {
         guard let epub = current?.epub,

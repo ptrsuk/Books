@@ -323,6 +323,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
                                                          injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         userContentController.add(LoadedListener { [weak self] in self?.chapterLoaded() }, name: "earmarkLoaded")
+        #if DEBUG
+        ReaderDebug.watchLoading(userContentController)
+        #endif
     }
 
     private func look() {
@@ -1622,6 +1625,14 @@ private final class LoadedListener: NSObject, WKScriptMessageHandler {
     func userContentController(_: WKUserContentController, didReceive _: WKScriptMessage) { loaded() }
 }
 
+#if DEBUG
+private final class StageListener: NSObject, WKScriptMessageHandler {
+    private let heard: @MainActor (String) -> Void
+    init(_ heard: @escaping @MainActor (String) -> Void) { self.heard = heard }
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) { heard("\(message.body)") }
+}
+#endif
+
 private enum ChapterFile {
     /// The same file, however its address is escaped and whatever part of it is meant.
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
@@ -1764,6 +1775,29 @@ public enum ReaderDebug {
     public static func setDrawing(_ on: Bool) { current?.isDrawing = on }
     public static func editFirstHighlight() { current?.editing = current?.highlights.first }
     public static func clearSearch() { current?.clearSearch() }
+    /// Every chapter's way from an empty web view to being drawn, for the self-test's log.
+    public private(set) static var stages: [(at: Date, what: String)] = []
+    public static func clearStages() { stages = [] }
+    private static let webViews = NSHashTable<WKUserContentController>.weakObjects()
+    /// How many web views exist: those of the chapter shown and its neighbours, unless some are not let go.
+    public static var webViewCount: Int { webViews.allObjects.count }
+    private static var webViewsMade = 0
+    static func watchLoading(_ controller: WKUserContentController) {
+        webViewsMade += 1
+        let number = webViewsMade
+        webViews.add(controller)
+        stages.append((Date(), "\(number) made"))
+        let script = """
+        (() => {
+          const tell = (what) => window.webkit.messageHandlers.earmarkStage.postMessage(what + ' ' + location.pathname.split('/').pop() + ' ' + document.visibilityState);
+          tell('start');
+          document.addEventListener('DOMContentLoaded', () => tell('parsed'));
+          addEventListener('load', () => { tell('loaded'); requestAnimationFrame(() => tell('drawn')); setTimeout(() => tell('timer'), 0) });
+        })()
+        """
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.add(StageListener { stages.append((Date(), "\(number) \($0)")) }, name: "earmarkStage")
+    }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }
 }
 #endif

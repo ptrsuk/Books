@@ -535,6 +535,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             if let page = PageHref.number(href) { goToPDFPage(page - 1) }
             return
         }
+        // The book is ready a moment before its saved place is gone to: a reader who
+        // has already jumped or turned a page meanwhile is not taken back.
+        if opening, jumpTask != nil || touched != .distantPast { return }
         jumpTask?.cancel()
         if !opening { restoreTarget = nil }
         landingUntil = Date().addingTimeInterval(8)

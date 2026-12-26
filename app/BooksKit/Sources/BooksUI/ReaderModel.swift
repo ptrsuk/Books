@@ -1562,8 +1562,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             // A move of less than a few pages may rightly end where it began.
             let isFar = place.locations.fragments.isEmpty
                 && (before?.href.string != place.href.string || abs(want - (before?.locations.progression ?? 0)) > 0.02)
+            // A link can lead to a mark in the chapter, and only the page knows where that is.
+            let mark = place.locations.fragments.first
             var held = 0, undone = 0
-            while held < 6, undone < (isFar ? 12 : 6) {
+            while held < 6, undone < (isFar || mark != nil ? 12 : 6) {
                 try? await Task.sleep(for: .milliseconds(800))
                 guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
                 guard self.touched < made else { return }
@@ -1572,17 +1574,36 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                     held += 1
                     continue
                 }
+                if let mark, await self.isOnScreen(mark) {
+                    held += 1
+                    continue
+                }
                 held = 0
                 undone += 1
-                if isFar, undone == 6 {
+                if isFar || mark != nil, undone == 6 {
                     self.reopenPages(at: place)
                 } else {
                     _ = await self.ask(navigator, move)
+                    // Readium may not have heard that the page moved.
+                    _ = await self.answer(to: "window.dispatchEvent(new Event('scroll'))")
                 }
             }
         }
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
+
+    /// Whether a mark in the chapter is on the page shown. The page is made to say where
+    /// it stands as well, in case it was not heard when it moved.
+    private func isOnScreen(_ mark: String) async -> Bool {
+        guard let data = try? JSONEncoder().encode(mark.removingPercentEncoding ?? mark), let id = String(data: data, encoding: .utf8) else { return false }
+        return await answer(to: """
+        (() => {
+          window.dispatchEvent(new Event('scroll'));
+          const box = document.getElementById(\(id))?.getBoundingClientRect();
+          return !!box && box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
+        })()
+        """) as? Bool == true
+    }
 
     /// On a chapter's first page, when the place wanted is further on than that page goes.
     private func isStuckAtStart(_ now: Locator, short want: Double, of href: String) -> Bool {
@@ -2274,6 +2295,8 @@ private enum PDFHeadings {
 public enum ReaderDebug {
     static weak var current: ReaderModel?
     public static var isOpen: Bool { current?.state == .ready }
+    /// The book was closed: its reader can live on for a moment, and is not to be taken for the next one.
+    public static func forget() { current = nil }
     /// The message shown when the open book could not be opened; nil otherwise.
     public static var failure: String? { if case .failed(let message)? = current?.state { return message } else { return nil } }
     public static var hasReader: Bool { current != nil }

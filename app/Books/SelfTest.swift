@@ -161,13 +161,14 @@ enum SelfTest {
                 await pause(2.5)
                 let before = ReaderDebug.percent
                 model.reading = nil
+                ReaderDebug.forget()
                 await pause(2)
                 let savedRow = model.snapshot.progress[edition.id]
                 note("closed at \(before); saved \(savedRow?.percent ?? -1) \(savedRow?.locator.text ?? "")")
                 // More than once: how long the chapter takes to settle differs, and it once mattered.
                 var reopened: [Double] = []
                 for again in 0..<5 {
-                    if again > 0 { model.reading = nil; await pause(1.5) }
+                    if again > 0 { model.reading = nil; ReaderDebug.forget(); await pause(1.5) }
                     model.openBook(work, edition)
                     _ = await wait("reader to reopen", seconds: 15) { ReaderDebug.isOpen }
                     await pause(3)
@@ -840,6 +841,7 @@ enum SelfTest {
             }
             if turn % 25 == 24 {
                 model.reading = nil
+                ReaderDebug.forget()
                 await pause(1)
                 model.openBook(work, edition)
                 _ = await wait("the book to reopen", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }

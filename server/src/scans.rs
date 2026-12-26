@@ -30,7 +30,8 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// which a book that was taken counts as given up.
 const UNREAD: &str = "SELECT e.id FROM edition e
      LEFT JOIN page_text t ON t.edition_id = e.id
-     WHERE e.kind = 'pdf' AND e.missing_since IS NULL AND e.problem IS NOT 'unreadable'
+     WHERE e.kind = 'pdf' AND e.made_size IS NULL AND e.missing_since IS NULL
+       AND e.problem IS NOT 'unreadable'
        AND (t.edition_id IS NULL OR (t.state = 'taken' AND t.updated_at < ?))
      ORDER BY EXISTS (SELECT 1 FROM edition a WHERE a.work_id = e.work_id AND a.kind = 'audio') DESC,
               COALESCE((SELECT MAX(p.updated_at) FROM progress p

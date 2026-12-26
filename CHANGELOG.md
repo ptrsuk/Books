@@ -37,6 +37,7 @@ Mac that you build and install yourself.
 - The lock screen shows the chapter and how long the book still takes.
 - Scanned PDFs can be searched and lined up with their audiobooks: the server
   reads the words off the pictures of their pages.
+- Comics (CBZ) are listed and read like any book, manga from right to left.
 - Books without an audiobook can be read aloud by a voice of the device, with
   each sentence marked and the pages turning along.
 

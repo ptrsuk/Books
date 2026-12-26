@@ -745,6 +745,9 @@
   width: max-content;
   max-width: none;
 }
+.pdf-scroll[data-leftwards] .pdf-row {
+  flex-direction: row-reverse;
+}
 .pdf-row .pdf-page {
   margin: 0;
   flex: none;

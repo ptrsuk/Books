@@ -24,10 +24,10 @@ use crate::{
 };
 
 /// The ebooks worth lining up: every EPUB, and a PDF where its title has no
-/// EPUB. `e` is the edition.
+/// EPUB. Nobody reads a comic out. `e` is the edition.
 macro_rules! readable {
     () => {
-        "(e.kind = 'epub' OR (e.kind = 'pdf' AND NOT EXISTS
+        "(e.kind = 'epub' OR (e.kind = 'pdf' AND e.made_size IS NULL AND NOT EXISTS
             (SELECT 1 FROM edition o WHERE o.work_id = e.work_id AND o.kind = 'epub'
                AND o.missing_since IS NULL AND o.problem IS NOT 'unreadable')))"
     };

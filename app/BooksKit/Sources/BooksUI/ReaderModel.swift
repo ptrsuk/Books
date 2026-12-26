@@ -246,8 +246,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
     }
 
+    /// Manga is read from right to left, and says so in the file.
+    @ObservationIgnored private var pdfLeftwards = false
+
+    private static func readsLeftwards(_ file: URL) -> Bool {
+        var viewer: CGPDFDictionaryRef?
+        var direction: UnsafePointer<CChar>?
+        guard let catalog = CGPDFDocument(file as CFURL)?.catalog,
+              CGPDFDictionaryGetDictionary(catalog, "ViewerPreferences", &viewer), let viewer,
+              CGPDFDictionaryGetName(viewer, "Direction", &direction), let direction else { return false }
+        return String(cString: direction) == "R2L"
+    }
+
     private var pdfPreferences: PDFPreferences {
-        PDFPreferences(offsetFirstPage: true, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
+        PDFPreferences(offsetFirstPage: true, readingProgression: pdfLeftwards ? .rtl : nil, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
     }
 
     // MARK: Turning pages
@@ -1220,6 +1232,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         do {
             let navigator: any UIViewController & VisualNavigator
             if publication.conforms(to: .pdf) {
+                pdfLeftwards = Self.readsLeftwards(file)
                 let made = try PDFNavigatorViewController(
                     publication: publication,
                     initialLocation: start,

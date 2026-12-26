@@ -53,7 +53,10 @@ pub fn from_path(root: &Path, item: &Path, item_is_dir: bool) -> (String, Option
     };
     (
         title,
-        author.map(|a| clean_name(&a)).filter(|a| !a.is_empty()),
+        // Where the app puts what it is given; nobody's name.
+        author
+            .map(|a| clean_name(&a))
+            .filter(|a| !a.is_empty() && a != "Imported"),
     )
 }
 

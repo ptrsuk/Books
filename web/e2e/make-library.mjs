@@ -107,6 +107,15 @@ for (const [first, second] of [["THE SCAN", ""], ["The lighthouse keeper climbed
 }
 await page.setContent(`<style>body{margin:0}img{display:block;width:210mm;height:296.8mm}</style>${sheets.map((data) => `<img src="data:image/jpeg;base64,${data}">`).join("")}`);
 await page.pdf({ path: join(folder("Sam Tide", "The Scan"), "The Scan.pdf"), format: "A4", printBackground: true });
+// A comic that is read from right to left: three pictures and what they are called.
+const comic = {
+  "ComicInfo.xml": strToU8("<?xml version=\"1.0\"?><ComicInfo><Title>Last Stop</Title><Series>The Night Bus</Series><Number>2</Number><Writer>Sam Tide</Writer><Manga>YesAndRightToLeft</Manga></ComicInfo>"),
+};
+for (const [index, tint] of ["#c0392b", "#27ae60", "#2c5aa0"].entries()) {
+  await printed.setContent(`<body style="margin:0;background:${tint};color:#fff;font:90px sans-serif"><p style="padding:80px">${index + 1}</p>`);
+  comic[`page${index + 1}.png`] = new Uint8Array(await printed.screenshot());
+}
+writeFileSync(join(folder("Sam Tide", "The Night Bus"), "The Night Bus 002.cbz"), zipSync(comic));
 await browser.close();
 
 // ----------------------------------------------------------------- audio

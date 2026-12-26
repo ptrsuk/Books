@@ -99,7 +99,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const paged = prefs.pdfPaged !== false;
   const pair = usePair(work, edition);
   /** The device's own voice, for a book with no audiobook to play. */
-  const silent = !work.editions.some((each) => each.kind === "audio") || Boolean(pair?.differs);
+  const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
   const speech = useMemo(() => {
     if (!pdf || !silent || !canSpeak()) return null;
     const source = pdfSpeech(pdf, () => fetched.current, work.language ?? navigator.language ?? "en");
@@ -117,6 +117,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const pageRef = useRef(page);
 
   // ----------------------------------------------------------------- load
+  const [leftwards, setLeftwards] = useState(false);
+  const right: 1 | -1 = leftwards ? -1 : 1;
+  const left: 1 | -1 = leftwards ? 1 : -1;
   useEffect(() => {
     let alive = true;
     let task: ReturnType<typeof import("pdfjs-dist").getDocument> | null = null;
@@ -147,6 +150,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         if (!alive) return void task.destroy().catch(() => {});
         const document = await task.promise;
         if (!alive) return;
+        // Manga is read from right to left, and its pages lie the other way round.
+        const told = await document.getViewerPreferences().catch(() => null);
+        if (alive) setLeftwards(told?.get("Direction") === "R2L");
         const first = await document.getPage(1);
         const view = first.getViewport({ scale: 1 });
         if (!alive) return;
@@ -396,9 +402,10 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const turned = useRef<1 | -1 | 0>(0);
   const rowOnShow = () => scroller.current?.querySelector<HTMLElement>('.pdf-row:not([data-away="true"])') ?? null;
   useLayoutEffect(() => {
-    if (turned.current) glideIn(rowOnShow(), turned.current, readerPrefs.get().turnsDown);
+    const down = readerPrefs.get().turnsDown;
+    if (turned.current) glideIn(rowOnShow(), leftwards && !down ? (turned.current === 1 ? -1 : 1) : turned.current, down);
     turned.current = 0;
-  }, [page]);
+  }, [page, leftwards]);
   // A swipe turns the page, unless the page is zoomed in and is being moved about instead.
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
   const swiped = useRef(0);
@@ -457,11 +464,11 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
       } else if (letter === "p") {
         voiceKey.current();
       } else if (event.key === "ArrowRight") {
-        if (paged) turn(1);
-        else jump(pageRef.current + 1);
+        if (paged) turn(right);
+        else jump(pageRef.current + right);
       } else if (event.key === "ArrowLeft") {
-        if (paged) turn(-1);
-        else jump(pageRef.current - 1);
+        if (paged) turn(left);
+        else jump(pageRef.current + left);
       } else if (paged && ["PageDown", "PageUp", " "].includes(event.key)) {
         // On a button, Space presses that button.
         if (event.key === " " && (event.target as HTMLElement).closest("button, a, summary")) return;
@@ -471,7 +478,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [jump, paged, turn]);
+  }, [jump, paged, turn, left, right]);
 
   // ------------------------------------------------- another device moved
   useEffect(() => {
@@ -732,6 +739,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         <div
           className="pdf-scroll"
           data-paged={paged}
+          data-leftwards={leftwards || undefined}
           data-whole={paged && zoom === "page"}
           ref={scroller}
           onScroll={onScroll}
@@ -762,7 +770,8 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
             touch.current = null;
             const row = rowOnShow();
             const at = rows.findIndex((each) => each.includes(pageRef.current));
-            const way = from && finger ? swipeWay(finger.clientX - from.x, finger.clientY - from.y, Date.now() - from.at, prefs.turnsDown) : 0;
+            const swipe = from && finger ? swipeWay(finger.clientX - from.x, finger.clientY - from.y, Date.now() - from.at, prefs.turnsDown) : 0;
+            const way = swipe === 0 || prefs.turnsDown ? swipe : swipe === 1 ? right : left;
             if (row && way && rows[at + way]) row.style.translate = "";
             else if (row) settleBack(row);
             if (!from || !finger || window.getSelection()?.toString()) return;
@@ -774,7 +783,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           }}
           onWheel={(event) => {
             if (!paged || event.ctrlKey || !roomy()) return;
-            const way = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            const way = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX * right : event.deltaY;
             // One flick of a wheel or trackpad is many events; it turns one page.
             const quiet = Date.now() - wheeled.current;
             if (Math.abs(way) < 8 || quiet < 350) return;
@@ -793,7 +802,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
             const across = (event.clientX - box.left) / box.width;
             if (paged && (across < 0.2 || across > 0.8)) {
               setChrome(false);
-              return turn(across < 0.5 ? -1 : 1);
+              return turn(across < 0.5 ? left : right);
             }
             setChrome((shown) => !shown);
           }}

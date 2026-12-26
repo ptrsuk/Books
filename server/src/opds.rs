@@ -17,7 +17,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::{auth, covers, error::ApiError, library, AppState};
+use crate::{auth, comics, covers, error::ApiError, library, AppState};
 
 const PAGE: i64 = 50;
 const NAVIGATION: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
@@ -272,7 +272,7 @@ async fn titles(
     let ids = serde_json::to_string(&works.iter().map(|w| &w.id).collect::<Vec<_>>())
         .unwrap_or_else(|_| "[]".into());
     let editions: Vec<EditionRow> = sqlx::query_as(
-        "SELECT id, work_id, kind, size, has_cover, publisher, published FROM edition
+        "SELECT id, work_id, kind, COALESCE(made_size, size) AS size, has_cover, publisher, published FROM edition
          WHERE work_id IN (SELECT value FROM json_each(?)) AND missing_since IS NULL
            AND kind IN ('epub', 'pdf')
          ORDER BY CASE kind WHEN 'epub' THEN 0 ELSE 1 END, added_at, id",
@@ -593,16 +593,16 @@ async fn download(
     Path((id, _name)): Path<(String, String)>,
     request: Request,
 ) -> Result<Response, ApiError> {
-    let (path, kind, title): (String, String, String) = sqlx::query_as(
-        "SELECT e.path, e.kind, w.title FROM edition e JOIN work w ON w.id = e.work_id
+    let (path, kind, title, hash): (String, String, String, String) = sqlx::query_as(
+        "SELECT e.path, e.kind, w.title, e.file_hash FROM edition e JOIN work w ON w.id = e.work_id
          WHERE e.id = ? AND e.kind IN ('epub', 'pdf') AND e.missing_since IS NULL",
     )
     .bind(&id)
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let mut response =
-        library::serve_file(std::path::Path::new(&path), kind_mime(&kind), request).await?;
+    let file = comics::file_of(&state, path, hash).await?;
+    let mut response = library::serve_file(&file, kind_mime(&kind), request).await?;
     // Readers name the saved file from this; keep it to plain characters.
     let name: String = file_name(&title, &kind)
         .chars()

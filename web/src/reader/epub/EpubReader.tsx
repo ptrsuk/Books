@@ -178,7 +178,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [shown, setShown] = useState<Shown | null>(null);
   /** The device's own voice, for a book with no audiobook to play. */
   const language = book.publication.metadata.languages?.[0] ?? "en";
-  const silent = !work.editions.some((each) => each.kind === "audio") || Boolean(pair?.differs);
+  const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
   const speaker = useMemo(
     () =>
       silent && !fixedLayout && canSpeak()

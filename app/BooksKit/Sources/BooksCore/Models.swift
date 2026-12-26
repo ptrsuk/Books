@@ -33,7 +33,7 @@ public struct UploadAnswer: Codable, Equatable, Sendable {
 /// Naming and sorting files a person wants to add to the library.
 public enum BookImport {
     /// File endings the server takes as books or audiobooks.
-    public static let bookExtensions: Set<String> = ["epub", "pdf"]
+    public static let bookExtensions: Set<String> = ["epub", "pdf", "cbz"]
     public static let audioExtensions: Set<String> = ["m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav"]
 
     public static func isImportable(_ name: String) -> Bool {

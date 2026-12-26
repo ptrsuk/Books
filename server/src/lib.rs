@@ -6,6 +6,7 @@ pub mod align;
 pub mod aligner;
 pub mod auth;
 pub mod backup;
+pub mod comics;
 pub mod config;
 pub mod covers;
 pub mod db;

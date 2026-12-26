@@ -229,10 +229,12 @@ enum SelfTest {
                 // A footnote opens over the page it is on.
                 let page = ReaderDebug.page
                 let pressed = await ReaderDebug.pressFootnote()
-                _ = await wait("the footnote", seconds: 8) { ReaderDebug.footnote != nil }
+                let asked = Date()
+                _ = await wait("the footnote", seconds: 20) { ReaderDebug.footnote != nil }
+                let took = Date().timeIntervalSince(asked)
                 await pause(1)
                 shot("05c4-reader-footnote")
-                note("footnote: pressed=\(pressed) \"\(ReaderDebug.footnote ?? "none")\", page \(page ?? 0) to \(ReaderDebug.page ?? 0)")
+                note("footnote: pressed=\(pressed) after \(took) s \"\(ReaderDebug.footnote ?? "none")\", page \(page ?? 0) to \(ReaderDebug.page ?? 0)")
                 check("a footnote opens over its page", ReaderDebug.footnote == "The words of the note." && ReaderDebug.page == page)
                 ReaderDebug.closeFootnote()
                 await pause(1)

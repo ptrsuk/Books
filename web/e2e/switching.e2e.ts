@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
-import { bookReady, expectInBook, goToChapter, openTitle, showBars, signIn, test, userFor } from "./helpers";
+import { bookReady, expectInBook, goToChapter, openTitle, quietVoice, showBars, signIn, test, userFor } from "./helpers";
 
 // Going between a book and its audiobook. The test library has no real pair,
 // so the page is told that The River Book has been lined up with Night
@@ -97,7 +97,8 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   for (const turns of [0, 3]) {
     for (let turn = 0; turn < turns; turn += 1) await turnOn(page);
-    await expect.poll(() => pageLabel(page)).toMatch(/^Page \d+ of \d+$/);
+    // Not still the book's first page, which it opened on.
+    await expect.poll(() => pageLabel(page)).toMatch(/^Page (?!1 )\d+ of \d+$/);
     const before = await pageLabel(page);
     await showBars(page);
     await page.getByRole("button", { name: "Listen from here" }).click();
@@ -275,6 +276,7 @@ test("a book and audiobook nobody has lined up still switch, and say the place i
 });
 
 test("a different version of the book says so, and each keeps its own place", async ({ page }) => {
+  await quietVoice(page);
   const { book, audio, headers } = await editions(page);
   await asOneTitle(page, book, audio, headers, { differs_from: [audio] });
   await page.route(new RegExp(`/api/editions/${book}$`), async (route) => {
@@ -289,7 +291,13 @@ test("a different version of the book says so, and each keeps its own place", as
   const before = await pageLabel(page);
   await showBars(page);
   await expect(page.getByRole("button", { name: "Listen from here" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Read aloud from this page" })).toHaveCount(0);
+  // The audiobook says other words than the book, so it is the device that reads this one out.
+  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await expect(page.getByRole("region", { name: "Reading aloud" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Audiobook" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop reading aloud" }).click();
+  await expect.poll(() => pageLabel(page)).toBe(before);
+  await showBars(page);
   const pulled = await (await page.request.get("api/sync/pull?since=0", { headers })).json();
   const row = (pulled.progress as { edition_id: string; percent: number }[]).find((each) => each.edition_id === audio);
   await page.getByRole("button", { name: "Listen from here" }).click();

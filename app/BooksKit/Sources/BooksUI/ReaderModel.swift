@@ -1505,15 +1505,29 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
             if !Task.isCancelled { then?() }
             // Within a chapter that is being laid out anew the move can be undone just
-            // after: found back at the very place it was made from, it is made again.
+            // after, or come to nothing, for as long as that takes: found at the very
+            // place it was made from, it is made again, until it has held for a while.
             guard let place, let before, before.href.string == place.href.string else { return }
             let made = Date()
-            for _ in 0..<6 {
+            // A move of less than a few pages may rightly end where it began.
+            let isFar = place.locations.fragments.isEmpty
+                && abs((place.locations.progression ?? 0) - (before.locations.progression ?? 0)) > 0.02
+            var held = 0, undone = 0
+            while held < 6, undone < (isFar ? 12 : 6) {
                 try? await Task.sleep(for: .milliseconds(800))
                 guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
                 guard self.touched < made else { return }
-                guard now.href.string == before.href.string, now.locations.progression == before.locations.progression else { continue }
-                _ = await self.ask(navigator, move)
+                guard now.href.string == before.href.string, now.locations.progression == before.locations.progression else {
+                    held += 1
+                    continue
+                }
+                held = 0
+                undone += 1
+                if isFar, undone == 6 {
+                    self.reopenPages(at: place)
+                } else {
+                    _ = await self.ask(navigator, move)
+                }
             }
         }
     }

@@ -541,7 +541,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         jumpTask?.cancel()
         if !opening { restoreTarget = nil }
         landingUntil = Date().addingTimeInterval(8)
+        let since = Date()
+        goal = about(href, offset).map { (href, $0.locations.progression ?? 0, since) }
         jumpTask = Task { [weak self] in
+            defer { self?.arrived(since) }
             guard let self, self.epub != nil else { return }
             // The chapter may still be loading; the script answers once it is there.
             var landed = false
@@ -1321,6 +1324,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
         restoreTarget = start
         restoreDeadline = Date().addingTimeInterval(8)
+        goal = start.map { ($0.href.string, $0.locations.progression ?? 0, Date()) }
 
         do {
             let navigator: any UIViewController & VisualNavigator
@@ -1531,7 +1535,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         jumpTask?.cancel()
         restoreTarget = nil
         let before = location
+        let since = Date()
+        goal = place.map { ($0.href.string, $0.locations.progression ?? 0, since) }
         jumpTask = Task { [weak self] in
+            defer { self?.arrived(since) }
             var refusals = 0
             while refusals < 40 {
                 guard !Task.isCancelled, let self, let navigator = self.navigator else { return }
@@ -1621,6 +1628,21 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         guard ChapterFile.same(now.href.string, href), (now.locations.progression ?? 0) < 0.005, want > 0.02 else { return false }
         guard let shown, shownHref == now.href.string, shown.total > 0 else { return true }
         return Double(shown.to) / Double(shown.total) < want - 0.02
+    }
+
+    /// A move is over, unless another has been asked for since: where the book stands now is the place.
+    private func arrived(_ since: Date) {
+        guard goal?.since == since else { return }
+        takeHeldBack()
+        goal = nil
+        if latest != nil { saveSoon() }
+    }
+
+    /// A chapter of one page is at its start wherever in it one goes: seen once its words are known.
+    private func takeHeldBack() {
+        guard heldBack, let location, !isPassing(location) else { return }
+        heldBack = false
+        latest = location
     }
 
     private func arrives(at place: Locator) async -> Bool {
@@ -2116,6 +2138,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return true
     }
 
+    /// Where the pages are being taken, until they have been seen to stay there.
+    @ObservationIgnored private var goal: (href: String, progression: Double, since: Date)?
+    /// The last place reported was not taken for the reader's.
+    @ObservationIgnored private var heldBack = false
+
+    private func isPassing(_ locator: Locator) -> Bool {
+        guard let goal, !isPDF, touched < goal.since, Date().timeIntervalSince(goal.since) < 40 else { return false }
+        guard ChapterFile.same(locator.href.string, goal.href) else { return true }
+        return goal.progression > 0.02 && (locator.locations.progression ?? 0) < 0.005
+            && !(shown.map { shownHref == locator.href.string && $0.total > 0 && Double($0.to) / Double($0.total) >= goal.progression } ?? false)
+    }
+
     /// The contents entry for the file being read, when exactly one points
     /// into it. (Several chapters in one file cannot be told apart by place.)
     private func soleContentsTitle(for locator: Locator) -> String? {
@@ -2132,7 +2166,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         if isFalseStart(locator) { return }
-        latest = locator
+        // On the way to a place, the start of its chapter or another chapter may be
+        // reported first. Saved, it would be where the book opens if closed just then.
+        let passing = isPassing(locator)
+        heldBack = passing
+        if !passing { latest = locator }
         // The PDF's pages exist only once it has loaded; draw its highlights then.
         if isPDF, location == nil {
             location = locator
@@ -2149,6 +2187,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         chapterTitle = locator.title ?? soleContentsTitle(for: locator)
         currentHref = locator.href.string
         look()
+        saveSoon()
+    }
+
+    private func saveSoon() {
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
@@ -2162,6 +2204,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         ink?.flushAll()
         pendingSave?.cancel()
         pendingSave = nil
+        takeHeldBack()
         guard let latest, let text = try? latest.jsonString(), var json = JSON(text: text) else { return }
         self.latest = nil
         if let shown, shownFor == latest { json = withTextOffset(json, shown.from) }

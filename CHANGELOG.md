@@ -35,6 +35,8 @@ Mac that you build and install yourself.
 - An app installed with a free Apple account says until when it works, and can
   remind you the day before.
 - The lock screen shows the chapter and how long the book still takes.
+- Scanned PDFs can be searched and lined up with their audiobooks: the server
+  reads the words off the pictures of their pages.
 
 ### Server
 

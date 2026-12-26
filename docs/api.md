@@ -521,6 +521,21 @@ For workers:
   `POST /api/alignments/jobs/{id}/finish` with `{"message"}`, or with
   `{"error": "why"}` if it failed.
 
+### Scanned PDFs
+
+- `GET /api/editions/{id}/scan`: the words of a PDF whose pages are pictures,
+  `{"pages": [{"page": 12, "lines": [["the words", x, y, width, height]]}]}`.
+  Pages count from 1; places are fractions of the page from its top left. Pages
+  without words are left out. `404` for a PDF that has words of its own, or has not
+  been read yet.
+
+For workers, administrators only:
+
+- `POST /api/scans/claim` with `{"worker": "a name"}`: a PDF nobody has looked
+  at, as `{"edition_id"}`, or `204`.
+- `PUT /api/scans/{edition_id}` with `{"pages": [...]}` as above, with
+  `{"pages": null}` if it has words of its own, or with `{"error": "why"}`.
+
 ### `POST /api/library/upload?path={relative path}`
 
 Administrators only. On by default; `"uploads": false` in `/api/info` means

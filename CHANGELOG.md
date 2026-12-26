@@ -9,7 +9,7 @@ this file will say so.
 
 Nothing yet. Changes made after 0.1.0 go here.
 
-## 0.1.0 (not yet released)
+## 0.1.0 (2026-12-26)
 
 Known as Books until December 2026, when it became **Earmark**, with a new
 logo and look. The repository, the Docker image and the app's identifiers

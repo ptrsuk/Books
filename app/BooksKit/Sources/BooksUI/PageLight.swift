@@ -132,6 +132,7 @@ struct PageLightSection: View {
                     Slider(value: $reader.settings.warmthStrength, in: 0.2...1).frame(maxWidth: 220)
                 }
             }
+            Toggle("Mark each word as it is said", isOn: $reader.settings.marksWords)
             if UIDevice.current.userInterfaceIdiom != .mac {
                 Toggle("Swipe the left edge for brightness", isOn: $reader.settings.edgeBrightness)
             }

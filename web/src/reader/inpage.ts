@@ -1,4 +1,4 @@
-import { screenSpan, offsetRange, textLength, wordsAt, type Flow } from "./epub/sentence";
+import { screenSpan, offsetRange, textLength, wordRange, wordsAt, type Flow } from "./epub/sentence";
 import { isNoteMark, noteText } from "./footnote";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
@@ -45,6 +45,10 @@ const earmark = {
   /** Washes a passage with colour: the sentence being read out, or what was missed. `to` at or before `from` takes it away. */
   wash(kind: Wash, from: number, to: number): void {
     markPassage(window, kind, to > from ? offsetRange(document, from, to) : null);
+  },
+  /** Marks the word that starts at a character, which is being said; below 0 for none. */
+  word(offset: number): void {
+    markPassage(window, "word", offset < 0 ? null : wordRange(document, offset));
   },
   /** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
   away(offset: number): string {

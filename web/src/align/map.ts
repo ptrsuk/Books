@@ -15,6 +15,8 @@ export interface AlignmentMap {
   }[];
   /** [chapter index, character offset, audio milliseconds], rising in both. */
   points: [resource: number, offset: number, ms: number][];
+  /** For each point, the later words of its sentence: pairs of characters on and milliseconds on, each from the pair before. */
+  words?: number[][];
 }
 
 /** True if this looks like a map this app can use. */
@@ -138,6 +140,23 @@ export function sentenceAt(map: AlignmentMap, ms: number): Sentence | null {
     startMs: point[2],
     endMs: next ? next[2] : point[2] + 10_000,
   };
+}
+
+/** Where the word being said starts, in a map that knows its words. */
+export function wordAt(map: AlignmentMap, ms: number): { href: string; at: number } | null {
+  const index = lastWhere(map.points, ([, , at]) => at <= ms);
+  const point = map.points[index];
+  const resource = point && map.resources[point[0]];
+  const steps = map.words?.[index];
+  if (!resource || !steps) return null;
+  let [, at, time] = point;
+  for (let step = 0; step + 1 < steps.length; step += 2) {
+    if (time + steps[step + 1]! > ms) break;
+    at += steps[step]!;
+    time += steps[step + 1]!;
+  }
+  // Long after the last word: a pause, or something that is not in the book.
+  return ms - time > 4000 ? null : { href: resource.href, at };
 }
 
 /** A stretch of one chapter's text. */

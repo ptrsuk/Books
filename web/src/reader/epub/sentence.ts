@@ -85,6 +85,17 @@ export function offsetRange(doc: Document, from: number, to: number): Range | nu
   return range;
 }
 
+/** The word that starts at an offset, without the punctuation after it. */
+export function wordRange(doc: Document, offset: number): Range | null {
+  const { node, at, nodes } = lettersIn(doc);
+  if (offset < 0 || offset >= node.length) return null;
+  let end = offset + 1;
+  // A gap between words is counted with the letter before it.
+  while (end < node.length && !(node[end] === node[end - 1] && at[end] === at[end - 1])) end += 1;
+  while (end > offset + 1 && !/[\p{L}\p{N}]/u.test(nodes[node[end - 1]!]!.data[at[end - 1]!]!)) end -= 1;
+  return offsetRange(doc, offset, end);
+}
+
 /** Which way the text runs off the screen: down when scrolling, else towards the next page. */
 export type Flow = "right" | "left" | "down";
 

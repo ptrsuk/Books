@@ -88,13 +88,22 @@ public final class AudioPlayer {
     public var skipSilence: Bool = UserDefaults.standard.bool(forKey: "player.skipSilence") {
         didSet {
             UserDefaults.standard.set(skipSilence, forKey: "player.skipSilence")
-            if skipSilence {
-                watchCurrentItem()
-            } else {
-                player.currentItem?.audioMix = nil
-                endHurry()
-            }
+            if !skipSilence { endHurry() }
+            watchCurrentItem()
         }
+    }
+    /// Lift a quiet narrator, and even out loud and soft.
+    public var voiceBoost: Bool = UserDefaults.standard.bool(forKey: "player.voiceBoost") {
+        didSet {
+            UserDefaults.standard.set(voiceBoost, forKey: "player.voiceBoost")
+            watchCurrentItem()
+        }
+    }
+    /// Where playback is this very moment; `positionMs` moves twice a second.
+    public var exactPositionMs: Int64 {
+        let seconds = player.currentTime().seconds
+        guard book != nil, seconds.isFinite, offsets.indices.contains(trackIndex) else { return positionMs }
+        return offsets[trackIndex] + Int64(seconds * 1000)
     }
     /// How much listening time skipping pauses has saved since the app started.
     public private(set) var silenceSavedMs: Int64 = 0
@@ -111,8 +120,13 @@ public final class AudioPlayer {
     static func hurryRate(for rate: Float) -> Float { min(max(rate * 3, 3), 4) }
 
     private func watchCurrentItem() {
-        guard skipSilence, let item = player.currentItem else { return }
-        let watcher = SilenceWatcher { [weak self, weak item] quiet in
+        guard let item = player.currentItem else { return }
+        guard skipSilence || voiceBoost else {
+            item.audioMix = nil
+            return
+        }
+        let boost = voiceBoost
+        let watcher = SilenceWatcher(boost: boost) { [weak self, weak item] quiet in
             Task { @MainActor in
                 guard let self, let item, self.player.currentItem === item else { return }
                 quiet ? self.beginHurry() : self.endHurry()
@@ -121,7 +135,7 @@ public final class AudioPlayer {
         Task { [weak self, weak item] in
             guard let item else { return }
             let mix = await watcher.mix(for: item.asset)
-            guard let self, self.skipSilence, self.player.currentItem === item else { return }
+            guard let self, self.skipSilence || self.voiceBoost, self.voiceBoost == boost, self.player.currentItem === item else { return }
             item.audioMix = mix
         }
     }
@@ -452,7 +466,7 @@ public final class AudioPlayer {
         positionMs = min(offsets[trackIndex] + Int64(seconds * 1000), max(durationMs, 1))
 
         // The lock screen names the chapter and counts within it.
-        if currentChapterIndex != chapterBefore { updateNowPlaying() }
+        if currentChapterIndex != chapterBefore || timeLeftText != timeLeftShown { updateNowPlaying() }
 
         switch sleepTimer {
         case .until(let date) where Date() >= date:
@@ -576,13 +590,21 @@ public final class AudioPlayer {
         center.previousTrackCommand.isEnabled = false
     }
 
+    /// How long the book still takes at this speed, for the lock screen.
+    private var timeLeftText: String {
+        let left = Int64(Double(durationMs - positionMs) / Double(max(0.1, rate)))
+        return left < 60_000 ? "" : left.durationText + " left"
+    }
+    @ObservationIgnored private var timeLeftShown = ""
+
     private func updateNowPlaying() {
         guard let book else { return }
+        timeLeftShown = timeLeftText
         let range = chapterRange
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: currentChapter?.title ?? book.work.title,
             MPMediaItemPropertyAlbumTitle: book.work.title,
-            MPMediaItemPropertyArtist: book.work.authorLine,
+            MPMediaItemPropertyArtist: [book.work.authorLine, timeLeftShown].filter { !$0.isEmpty }.joined(separator: " · "),
             MPMediaItemPropertyPlaybackDuration: Double(range.upperBound - range.lowerBound) / 1000,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(max(0, positionMs - range.lowerBound)) / 1000,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,

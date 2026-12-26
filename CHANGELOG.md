@@ -28,6 +28,9 @@ Mac that you build and install yourself.
 - After a sleep timer has stopped an audiobook, the next day offers to go
   back to where the timer was set.
 - In the app, a swipe up or down the left edge changes the brightness.
+- Voice boost lifts a quiet narrator and evens out loud and soft.
+- Each word is marked as the audiobook says it, in books lined up from now on.
+- The lock screen shows the chapter and how long the book still takes.
 
 ### Server
 

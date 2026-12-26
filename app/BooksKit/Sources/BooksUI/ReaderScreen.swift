@@ -394,6 +394,21 @@ private struct VoiceBar: View {
         .onChange(of: mine && player.isPlaying, initial: true) { _, playing in if playing { isUp = true } }
         .onChange(of: player.positionMs, initial: true) { _, ms in tell(ms, mine) }
         .onChange(of: isUp) { _, _ in tell(player.positionMs, mine) }
+        .task(id: [isUp, mine, player.isPlaying, reader.settings.marksWords]) { await markWords(mine) }
+    }
+
+    /// A word lasts a fraction of a second, so it is looked for more often than the place moves.
+    private func markWords(_ mine: Bool) async {
+        guard isUp, mine, reader.settings.marksWords, !reader.isPDF, let map = pair.map, map.words != nil else { return reader.mark(nil) }
+        var last: SpokenWord?
+        repeat {
+            let word = map.word(at: model.player.exactPositionMs)
+            if word != last {
+                last = word
+                reader.mark(word)
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+        } while !Task.isCancelled && model.player.isPlaying
     }
 
     private func tell(_ ms: Int64, _ mine: Bool) {

@@ -42,7 +42,13 @@ async function linedUp(page: Page) {
   resources.forEach(({ text }, resource) => {
     for (const start of [0, ...[...text.matchAll(/\. (?=[AT])/g)].map((match) => match.index + 2)]) points.push([resource, start, points.length * STEP]);
   });
-  const map = { version: 1, resources: resources.map(({ href, text }) => ({ href, chars: text.length })), points };
+  // Half a second a word, from the start of each sentence.
+  const words = points.map(([resource, start], index) => {
+    const next = points[index + 1];
+    const sentence = resources[resource!]!.text.slice(start, next && next[0] === resource ? next[1] : undefined);
+    return [...sentence.matchAll(/\S+/g)].slice(1).flatMap((word, at, all) => [word.index - (at ? all[at - 1]!.index : 0), 500]);
+  });
+  const map = { version: 1, resources: resources.map(({ href, text }) => ({ href, chars: text.length })), points, words };
   await page.route(/\/api\/editions\/[^/]+\/alignments$/, (route) =>
     route.fulfill({
       json: route.request().url().includes(book) || route.request().url().includes(audio)
@@ -64,19 +70,19 @@ async function turnOn(page: Page) {
 }
 
 /** The words washed as being read out, and whether they start on the screen. */
-const voice = (page: Page) =>
+const voice = (page: Page, kind = "voice") =>
   Promise.all(
     page.frames().map((frame) =>
       frame
-        .evaluate(() => {
+        .evaluate((kind) => {
           const element = window.frameElement as HTMLElement | null;
           if (!element || element.style.visibility === "hidden") return null;
-          const mark = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get("earmark-voice");
+          const mark = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get(`earmark-${kind}`);
           const range = mark && [...mark][0];
           if (!range) return null;
           const boxes = [...range.getClientRects()].filter((box) => box.width > 0);
           return { text: range.toString().replace(/\s+/g, " "), seen: boxes.some((box) => box.left >= -1 && box.left < innerWidth) };
-        })
+        }, kind)
         .catch(() => null),
     ),
   ).then((all) => all.find(Boolean) ?? null);
@@ -154,6 +160,7 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
   const pages = new Set<string>();
   let seen = 0;
   let looks = 0;
+  const said = new Set<string>();
   // How much fits on a page depends on the machine's fonts: go on, within reason, until one has been turned.
   while (looks < 40 || (pages.size < 2 && looks < 110)) {
     looks += 1;
@@ -164,9 +171,14 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
       expect(sentences.has(now.text.trim()), now.text).toBe(true);
       if (now.seen) seen += 1;
     }
+    const word = await voice(page, "word");
+    if (word) said.add(word.text);
     pages.add((await pageLabel(page)) + (await page.locator(".reader-progress p").first().textContent()));
   }
   expect(heard.size).toBeGreaterThan(5);
+  // One word at a time, without what stands around it.
+  expect(said.size).toBeGreaterThan(2);
+  for (const word of said) expect(word).toMatch(/^[\p{L}\p{N}][^\s.,]*$/u);
   expect(pages.size, "the pages turned").toBeGreaterThan(1);
   expect(seen / looks, "share of the time the voice was on the page shown").toBeGreaterThan(0.8);
 
@@ -183,6 +195,7 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
   await page.getByRole("button", { name: "Stop reading aloud" }).click();
   await expect(page.getByRole("region", { name: "Audiobook" })).toHaveCount(0);
   await expect.poll(() => voice(page)).toBe(null);
+  await expect.poll(() => voice(page, "word")).toBe(null);
 });
 
 test("What did I miss? opens the book where the last minute began, with it marked, and goes back to listening", async ({ page, browserName }) => {

@@ -596,6 +596,8 @@ enum SelfTest {
         let marked = await ReaderDebug.washed("voice")
         note("reading along: \"\(marked)\" at \(model.player.positionMs)")
         check("the sentence being said is marked", !marked.isEmpty)
+        // The map knows when each word is said only where the narration was lined up by the aligner.
+        note("the word being said: \"\(await ReaderDebug.washed("word"))\"")
         shot("14-reading-along")
 
         // The voice goes far ahead: the pages go after it.

@@ -53,7 +53,7 @@ import { fractionFor, progressionFor } from "./place";
 import { pagesAway } from "./reveal";
 import { fitTables } from "./repair";
 import { searchBook, type Hit } from "./search";
-import { offsetRange, screenSpan, wordsAt, type Flow } from "./sentence";
+import { offsetRange, screenSpan, wordRange, wordsAt, type Flow } from "./sentence";
 
 interface Props {
   work: Work;
@@ -1004,6 +1004,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     lastFollow.current = performance.now();
     landOn(sentence.href, word);
   };
+  const onWord = (word: { href: string; at: number } | null) => {
+    const frame = frameOnScreen();
+    if (!word) for (const each of frames.current) markPassage(each, "word", null);
+    else if (frame) markPassage(frame, "word", splitFragment(navigator.current?.currentLocator?.href ?? "")[0] === word.href ? wordRange(frame.document, word.at) : null);
+  };
   const goToAnnotation = (annotation: Annotation) => {
     const at = annotation.locator as { href?: string; locations?: { textOffset?: number } };
     const target = Locator.deserialize(annotation.locator);
@@ -1151,6 +1156,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           pair={pair}
           following={following}
           onVoice={onVoice}
+          onWord={prefs.markWords && !fixedLayout ? onWord : undefined}
           onReturn={() => {
             setFollowing(true);
             lastFollow.current = 0;

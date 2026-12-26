@@ -4,6 +4,8 @@ type Highlights = { set(name: string, value: unknown): void; delete(name: string
 const COLOURS = {
   /** The sentence being read out. */
   voice: "rgba(245,184,61,.38)",
+  /** The word being said, over its sentence. */
+  word: "rgba(245,184,61,.6)",
   /** What was said while the listener's mind was elsewhere. */
   missed: "rgba(74,163,150,.26)",
 };
@@ -24,5 +26,7 @@ export function markPassage(frame: Window, kind: Wash, range: Range | null) {
     style.textContent = `::highlight(${name}){background-color:${COLOURS[kind]}}`;
     head.append(style);
   }
-  marks.set(name, new inside.Highlight(range));
+  const mark = new inside.Highlight(range) as { priority: number };
+  if (kind === "word") mark.priority = 1;
+  marks.set(name, mark);
 }

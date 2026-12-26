@@ -426,5 +426,22 @@ class AlignTest(unittest.TestCase):
         self.assertEqual(align.book_place(map_, 61_000), (1, 0))
 
 
+class WordTimes(unittest.TestCase):
+    def test_words_are_counted_from_the_one_before(self):
+        text = "Call me Ishmael. Some years ago, never mind how long precisely. I went to sea."
+        said = [w for w in align._WORD.findall(text)]
+        heard = [align.HeardWord(align.normalise(w), 1000 + 300 * n) for n, w in enumerate(said)]
+        map_ = align.build_map([align.Resource("a.xhtml", text)], heard)
+        self.assertEqual(len(map_["words"]), len(map_["points"]))
+        found = {}
+        for (_, char, ms), steps in zip(map_["points"], map_["words"]):
+            found[char] = ms
+            for on, later in zip(steps[::2], steps[1::2]):
+                char, ms = char + on, ms + later
+                found[char] = ms
+        true = {m.start(): 1000 + 300 * n for n, m in enumerate(align._WORD.finditer(text))}
+        self.assertEqual(found, true)
+
+
 if __name__ == "__main__":
     unittest.main()

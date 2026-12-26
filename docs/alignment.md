@@ -207,6 +207,11 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
   time, counted from the start of the whole audiobook (as `position_ms` in
   an audio locator). Points are sorted, and rise in both book order and
   time.
+- `words`, when there, has one list for each point: the later words of its
+  sentence as flat pairs `[characters on, milliseconds on, ...]`, each counted
+  from the pair before it and the first from the point. The apps mark the
+  word being said with them. Maps made before December 2026 have none, and
+  words the transcript heard differently are left out.
 - There is about one point per sentence. Sentences that could not be placed
   have none.
 - Offsets count characters of the chapter's text with tags removed and
@@ -238,8 +243,8 @@ reading and listening" in [api.md](api.md).
 - Other languages: the matching is language-neutral except for word
   splitting, which assumes spaces between words (so not Chinese, Japanese or
   Thai yet).
-- Word-by-word highlighting while listening would need the more exact CTC
-  pass as a second stage.
+- Word-by-word marking uses the transcript's own word times, which can be
+  some tenths of a second off. The CTC pass would make them more exact.
 - EPUBs that already carry Media Overlays (from Storyteller, for example)
   can be converted with `align.read_media_overlays` instead of being aligned
   again; the sample library script does this. It is not yet wired into the

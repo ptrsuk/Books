@@ -71,3 +71,42 @@ private func picture(_ box: PageTrim.Box?, paper: UInt8 = 250, speck: Bool = fal
     // A short timer has only one place to go back to.
     #expect(SleepMark(editionID: "a", from: 0, to: 300_000, at: now).choices.map(\.positionMs) == [0])
 }
+
+@Test func aQuietVoiceIsLiftedAndALoudOneLeftAlone() {
+    var quiet = VoiceBoost(), loud = VoiceBoost()
+    for _ in 0..<200 {
+        _ = quiet.next(rms: 0.06, seconds: 0.05)
+        _ = loud.next(rms: 0.25, seconds: 0.05)
+    }
+    #expect(abs(quiet.gain - VoiceBoost.target / 0.06) < 0.1)
+    #expect(loud.gain == 1)
+    // A pause does not turn the hiss up.
+    let before = quiet.gain
+    _ = quiet.next(rms: 0.001, seconds: 3)
+    #expect(quiet.gain == before)
+    // Nothing gets past full scale, and ordinary sound is not bent.
+    #expect(VoiceBoost.limit(3) <= 1 && VoiceBoost.limit(-3) >= -1 && VoiceBoost.limit(0.5) == 0.5)
+}
+
+@Test func liftingWorksOnTheSoundItself() {
+    var boost = VoiceBoost()
+    var last: Float = 0
+    for _ in 0..<100 {
+        var samples = (0..<2205).map { 0.08 * sinf(Float($0) * 0.06) }
+        samples.withUnsafeMutableBufferPointer { boost.lift([$0], seconds: 0.05) }
+        last = samples.map(abs).max() ?? 0
+    }
+    #expect(last > 0.24 && last < 0.34, "peak \(last)")
+}
+
+@Test func theWordBeingSaidIsFound() {
+    var map = AlignmentMap(resources: [.init(href: "one.xhtml", chars: 60)], points: [[0, 0, 1000], [0, 30, 9000]], words: [[6, 400, 7, 500], []])
+    #expect(map.word(at: 500) == nil)
+    #expect(map.word(at: 1000) == SpokenWord(href: "one.xhtml", at: 0))
+    #expect(map.word(at: 1400)?.at == 6)
+    #expect(map.word(at: 1950)?.at == 13)
+    #expect(map.word(at: 7000) == nil)
+    #expect(map.word(at: 9100)?.at == 30)
+    map.words = nil
+    #expect(map.word(at: 1000) == nil)
+}

@@ -70,6 +70,8 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var warmthStrength: Double = 0.6
     /// PDFs are shown without the empty edges of their pages.
     public var trimsPDF: Bool = true
+    /// Marks each word as the audiobook says it.
+    public var marksWords: Bool = true
     /// A finger moved up or down the left edge of the page changes the brightness.
     public var edgeBrightness: Bool = true
 
@@ -96,6 +98,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         fontWeight = try c.decodeIfPresent(Double.self, forKey: .fontWeight) ?? 1.0
         warmth = (try? c.decodeIfPresent(PageWarmth.self, forKey: .warmth)) ?? .off
         warmthStrength = try c.decodeIfPresent(Double.self, forKey: .warmthStrength) ?? 0.6
+        marksWords = try c.decodeIfPresent(Bool.self, forKey: .marksWords) ?? true
         trimsPDF = try c.decodeIfPresent(Bool.self, forKey: .trimsPDF) ?? true
         edgeBrightness = try c.decodeIfPresent(Bool.self, forKey: .edgeBrightness) ?? true
     }
@@ -150,6 +153,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         next.warmth = warmth
         next.warmthStrength = warmthStrength
         next.trimsPDF = trimsPDF
+        next.marksWords = marksWords
         next.edgeBrightness = edgeBrightness
         return next
     }

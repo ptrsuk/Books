@@ -26,10 +26,14 @@ public struct AlignmentMap: Codable, Equatable, Sendable {
     public var resources: [Resource]
     /// [chapter index, character offset, audio milliseconds], rising in both.
     public var points: [[Double]]
+    /// For each point, the later words of its sentence: pairs of characters on
+    /// and milliseconds on, each from the pair before. Older maps have none.
+    public var words: [[Int]]?
 
-    public init(resources: [Resource], points: [[Double]]) {
+    public init(resources: [Resource], points: [[Double]], words: [[Int]]? = nil) {
         self.resources = resources
         self.points = points
+        self.words = words
     }
 
     /// False for a map this app cannot read.
@@ -111,6 +115,13 @@ public struct Passage: Equatable, Sendable {
     }
 }
 
+/// A word of the book as it is spoken.
+public struct SpokenWord: Equatable, Sendable {
+    public var href: String
+    /// The character of the chapter's text that it starts at.
+    public var at: Int
+}
+
 /// A sentence of the book, and when it is spoken.
 public struct SpokenSentence: Equatable, Sendable {
     public var text: Passage
@@ -140,6 +151,22 @@ extension AlignmentMap {
         let end = next?[0] == found[0] ? next![1] : resource.chars
         return SpokenSentence(text: Passage(href: resource.href, from: Int(found[1]), to: Int(end)),
                               startMs: Int64(found[2]), endMs: Int64(next?[2] ?? found[2] + 10_000))
+    }
+
+    /// Where the word being said starts, in a map that knows its words.
+    public func word(at ms: Int64) -> SpokenWord? {
+        let index = lastWhere { $0[2] <= Double(ms) }
+        guard let found = point(index), let words, words.indices.contains(index), resources.indices.contains(Int(found[0])) else { return nil }
+        let steps = words[index]
+        var at = Int(found[1]), time = Int64(found[2])
+        var step = 0
+        while step + 1 < steps.count, time + Int64(steps[step + 1]) <= ms {
+            at += steps[step]
+            time += Int64(steps[step + 1])
+            step += 2
+        }
+        // Long after the last word: a pause, or something that is not in the book.
+        return ms - time > 4000 ? nil : SpokenWord(href: resources[Int(found[0])].href, at: at)
     }
 
     /// The text said between two moments, whole sentences, chapter by chapter;

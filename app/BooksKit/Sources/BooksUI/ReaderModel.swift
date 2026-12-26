@@ -572,6 +572,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
     }
 
+    /// Marks the word being said, over its sentence; nil for none.
+    func mark(_ word: SpokenWord?) {
+        guard isReflowable, let epub else { return }
+        let here = word.map { said in currentHref.map { ChapterFile.same($0, said.href) } == true } ?? false
+        Task { _ = await epub.evaluateJavaScript("window.earmark && earmark.word(\(here ? word!.at : -1))") }
+    }
+
     private func beginVoice() {
         guard !voiceIsUp else { return }
         voiceIsUp = true

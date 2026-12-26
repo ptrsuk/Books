@@ -7,6 +7,7 @@ struct StatsView: View {
     @Environment(AppModel.self) private var model
     @State private var stats: ReadingStats?
     @State private var loaded = false
+    @State private var goalFailed = false
 
     private static let span = 30
 
@@ -22,6 +23,7 @@ struct StatsView: View {
                         LabeledContent("Longest streak", value: Self.days(streak.longest))
                     }
                 }
+                if let goals = stats.goals { goalsSection(goals) }
                 if stats.days.isEmpty {
                     Section {
                         Text("Nothing read or listened to in the last \(Self.span) days. Time is counted while a book is open and pages are turning, or while an audiobook is playing.")
@@ -60,6 +62,51 @@ struct StatsView: View {
         .inlineTitle()
         .task { await load() }
         .refreshable { await load() }
+    }
+
+    private func goalsSection(_ goals: ReadingGoals) -> some View {
+        Section {
+            goalRow(goals.dayText, part: goals.dayPart, title: "Each day", value: goals.minutesADay,
+                    choices: [5, 10, 15, 20, 30, 45, 60, 90, 120], unit: "minutes") { set($0, goals.booksAYear) }
+            goalRow(goals.yearText, part: goals.yearPart, title: "This year", value: goals.booksAYear,
+                    choices: [3, 6, 10, 12, 20, 25, 30, 40, 52, 75, 100], unit: "books") { set(goals.minutesADay, $0) }
+        } header: {
+            Text("Goals")
+        } footer: {
+            if goalFailed { Text("The goal was not saved: the server cannot be reached.") }
+        }
+    }
+
+    private func goalRow(_ text: String, part: Double, title: String, value: Int?, choices: [Int], unit: String,
+                         change: @escaping (Int?) -> Void) -> some View {
+        Picker(selection: Binding(get: { value }, set: change)) {
+            Text("No goal").tag(Int?.none)
+            ForEach(Array(Set(choices + [value].compactMap { $0 })).sorted(), id: \.self) { Text("\($0) \(unit)").tag(Int?.some($0)) }
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(.quaternary, lineWidth: 4)
+                    Circle().trim(from: 0, to: part).stroke(Color.accentColor, style: .init(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(text).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func set(_ minutes: Int?, _ books: Int?) {
+        let before = stats
+        stats?.goals?.minutesADay = minutes
+        stats?.goals?.booksAYear = books
+        Task {
+            goalFailed = await !model.setGoals(minutesADay: minutes, booksAYear: books)
+            // How many days meet a new goal is for the server to say.
+            if goalFailed { stats = before } else { await load() }
+        }
     }
 
     private func load() async {

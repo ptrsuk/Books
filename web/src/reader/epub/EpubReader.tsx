@@ -22,6 +22,7 @@ import {
   changeAnnotation,
   createAnnotation,
   deleteAnnotation,
+  quoteOf,
   quoteFromRange,
   quoteLocator,
   wash,
@@ -31,6 +32,8 @@ import { Contents, Corner, Footnote, MarkBar, NoteEditor, ReaderTop, themeProps,
 import { isNoteMark } from "../footnote";
 import { ModeSwitch } from "../ModeSwitch";
 import { VoiceBar } from "../VoiceBar";
+import { QuoteCard } from "../../notes/QuoteCard";
+import type { Quote } from "../../notes/cardPicture";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
 import { markPassage } from "../wash";
 import { installFontsInFrame } from "../fonts";
@@ -136,6 +139,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   /** The search result being shown on the page. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
   /** The footnote being shown over the page, and the way to where it is printed. */
+  const [card, setCard] = useState<Quote | null>(null);
   const [footnote, setFootnote] = useState<{ text: string; go: () => void } | null>(null);
   const [scrub, setScrub] = useState<number | null>(null);
   /** The contents entry on screen, as Readium reports it. */
@@ -1318,6 +1322,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           hasNote={Boolean(active.text)}
           onColor={(color) => changeAnnotation(active, { color })}
           onNote={() => setNoteId(active.id)}
+          onCard={() => setCard({ text: quoteOf(active), title: work.title, author: work.authors.join(", ") })}
           onDelete={() => {
             deleteAnnotation(active);
             setActiveId(null);
@@ -1334,6 +1339,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           }}
         />
       )}
+      {card && <QuoteCard quote={card} onClose={() => setCard(null)} />}
       {noted && (
         <NoteEditor
           annotation={noted}

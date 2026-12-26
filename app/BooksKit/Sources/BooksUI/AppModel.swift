@@ -557,6 +557,12 @@ public final class AppModel {
         return try? await api.stats(from: SessionTracker.dayText(from), to: today, today: today)
     }
 
+    /// False when the server could not be told.
+    public func setGoals(minutesADay: Int?, booksAYear: Int?) async -> Bool {
+        guard let api else { return false }
+        return (try? await api.setGoals(minutesADay: minutesADay, booksAYear: booksAYear)) != nil
+    }
+
     public func saveProgress(editionID: String, locator: JSON, percent: Double, finished: Bool) {
         // A saved place in a book is a page turn: the reader is reading.
         // While the audiobook reads it out, that time is already counted as listening.

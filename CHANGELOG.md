@@ -30,6 +30,10 @@ Mac that you build and install yourself.
 - In the app, a swipe up or down the left edge changes the brightness.
 - Voice boost lifts a quiet narrator and evens out loud and soft.
 - Each word is marked as the audiobook says it, in books lined up from now on.
+- Goals for each day and each year, next to the streak in the stats.
+- A highlight can be made into a picture to share.
+- An app installed with a free Apple account says until when it works, and can
+  remind you the day before.
 - The lock screen shows the chapter and how long the book still takes.
 
 ### Server

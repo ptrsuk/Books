@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatTime } from "./index";
-import { byWeek, fillDays, scaleTop } from "./Stats";
+import { byWeek, fillDays, goalLine, scaleTop } from "./Stats";
 
 describe("reading stats", () => {
   it("fills the quiet days in, oldest first, ending today", () => {
@@ -35,5 +35,14 @@ describe("reading stats", () => {
     expect(formatTime(20_000)).toBe("under a minute");
     expect(formatTime(25 * 60_000)).toBe("25 min");
     expect(formatTime(185 * 60_000)).toBe("3 h 05 min");
+  });
+});
+
+describe("reading goals", () => {
+  const goals = { minutes_a_day: 20, books_a_year: 12, today_ms: 7.6 * 60_000, days_met: 3, books_this_year: 9 };
+  it("says how far along they are", () => {
+    expect(goalLine(goals)).toEqual({ day: "7 of 20 minutes today. 3 days in a row.", year: "9 of 12 books this year" });
+    expect(goalLine({ ...goals, today_ms: 20 * 60_000, days_met: 1, books_this_year: 12 })).toEqual({ day: "Done for today.", year: "Reached: 12 books this year" });
+    expect(goalLine({ ...goals, minutes_a_day: null, books_a_year: null }).day).toBe("No goal");
   });
 });

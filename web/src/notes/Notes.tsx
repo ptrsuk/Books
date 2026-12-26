@@ -12,10 +12,13 @@ import { COLORS, deleteAnnotation, quoteOf, tint } from "../reader/annotations";
 import { NoteEditor } from "../reader/Chrome";
 import { goBack, navigate } from "../router";
 import { getSync } from "../sync";
+import type { Quote } from "./cardPicture";
+import { QuoteCard } from "./QuoteCard";
 import {
   BackIcon,
   BookmarkIcon,
   NoteIcon,
+  QuoteCardIcon,
   SearchIcon,
   TrashIcon,
 } from "../ui/icons";
@@ -73,6 +76,7 @@ export function Notes() {
   const { works } = useLibrary();
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [limit, setLimit] = useState(PAGE);
+  const [card, setCard] = useState<Quote | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const editing = editingId
     ? (all[editingId] as Annotation | undefined)
@@ -265,6 +269,22 @@ export function Notes() {
                                   <NoteIcon />
                                 </button>
                               )}
+                              {each.annotation.kind !== "bookmark" && (
+                                <button
+                                  className="icon-button"
+                                  aria-label={`Make a quote card${about ? `: ${about}` : ""}`}
+                                  title="Make a quote card"
+                                  onClick={() =>
+                                    setCard({
+                                      text: quoteOf(each.annotation),
+                                      title: group.work?.title ?? "",
+                                      author: group.work?.authors.join(", ") ?? "",
+                                    })
+                                  }
+                                >
+                                  <QuoteCardIcon />
+                                </button>
+                              )}
                               <button
                                 className="icon-button"
                                 aria-label={`${each.annotation.kind === "bookmark" ? "Remove bookmark" : "Delete highlight"}${about ? `: ${about}` : ""}`}
@@ -299,6 +319,7 @@ export function Notes() {
           )}
         </div>
       </main>
+      {card && <QuoteCard quote={card} onClose={() => setCard(null)} />}
       {editing && !editing.deleted && (
         <NoteEditor annotation={editing} onClose={() => setEditingId(null)} />
       )}

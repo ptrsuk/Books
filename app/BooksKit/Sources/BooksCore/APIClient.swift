@@ -389,6 +389,17 @@ public final class APIClient: Sendable {
         ]))
     }
 
+    private struct Goals: Encodable {
+        var minutesADay: Int?
+        var booksAYear: Int?
+        enum CodingKeys: String, CodingKey { case minutesADay = "minutes_a_day", booksAYear = "books_a_year" }
+    }
+
+    /// Sets both reading goals; nil takes one away.
+    public func setGoals(minutesADay: Int?, booksAYear: Int?) async throws {
+        _ = try await send("PUT", "/stats/goals", body: Goals(minutesADay: minutesADay, booksAYear: booksAYear))
+    }
+
     /// The drawing on one page, as the bytes that were pushed.
     public func ink(editionID: String, page: Int) async throws -> Data {
         try await send("GET", "/editions/\(editionID)/ink/\(page)")

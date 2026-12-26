@@ -182,6 +182,12 @@ export const OverleafIcon = (p: P) => (
     <path d="M13 4.5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h7M8 9h5M8 12.5h12M16.5 9l3.5 3.5-3.5 3.5" />
   </Icon>
 );
+export const QuoteCardIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="4.5" y="3.5" width="15" height="17" rx="3" />
+    <path d="M8.5 11.5v-1a2 2 0 0 1 1.5-2M13.5 11.5v-1a2 2 0 0 1 1.5-2M8.5 11.5h1.6M13.5 11.5h1.6M8.5 16.5h7" />
+  </Icon>
+);
 export const TrashIcon = (p: P) => (
   <Icon {...p}>
     <path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7M10.5 11v5M13.5 11v5" />

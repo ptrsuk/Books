@@ -930,7 +930,8 @@ figures once it has synced. All times are milliseconds.
   "books": [
     { "work_id": "0193...", "title": "Moby-Dick", "read_ms": 3900000, "listen_ms": 2700000, "last_at": 1765791000000 }
   ],
-  "streak": { "current": 3, "longest": 3, "last_day": "2026-12-15" }
+  "streak": { "current": 3, "longest": 3, "last_day": "2026-12-15" },
+  "goals": { "minutes_a_day": 20, "books_a_year": 12, "today_ms": 1500000, "days_met": 3, "books_this_year": 9 }
 }
 ```
 
@@ -945,6 +946,15 @@ figures once it has synced. All times are milliseconds.
 - `streak` is over all time, not the range: days in a row with any reading
   or listening. `current` is still alive when today has nothing yet but
   yesterday had.
+
+- `goals` are the person's own, `null` where they have none. `days_met` is how
+  many days in a row the daily one was met, up to today or yesterday.
+  `books_this_year` counts what stands as finished since 1 January.
+
+#### `PUT /api/stats/goals`
+
+`{"minutes_a_day": 20, "books_a_year": 12}`. Sets both; one left out or `null`
+is taken away. Answers `204`.
 
 #### `GET /api/works/{id}/stats`
 

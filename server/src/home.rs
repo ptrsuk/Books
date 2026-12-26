@@ -164,6 +164,16 @@ pub struct Shelf {
     pub total: i64,
 }
 
+/// How many books the person has finished since a moment.
+pub(crate) async fn finished_since(
+    state: &AppState,
+    user: &AuthUser,
+    since: i64,
+) -> sqlx::Result<i64> {
+    let finished = Person::load(state, user).await?.standing_at("finished");
+    Ok(finished.iter().filter(|(_, at)| *at >= since).count() as i64)
+}
+
 struct Person {
     positions: HashMap<String, Vec<Position>>,
     states: HashMap<String, StateRow>,

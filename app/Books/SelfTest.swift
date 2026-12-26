@@ -265,6 +265,11 @@ enum SelfTest {
                 ReaderDebug.editFirstHighlight()
                 await pause(1.5)
                 shot("05f-highlight-editor")
+                let long = Array(repeating: "And as they walked on together he told her everything that had happened.", count: 9).joined(separator: " ")
+                let cards = QuoteCardDebug.pictures("“It is a far better thing that I do.”", title: work.title, author: work.authorLine)
+                    + QuoteCardDebug.pictures(long, title: work.title, author: work.authorLine).prefix(1).map { ("long", $0.1) }
+                for (look, picture) in cards { try? picture.pngData()?.write(to: folder!.appendingPathComponent("05f2-card-\(look).png")) }
+                check("a highlight becomes a picture to share", cards.count == 5 && cards.allSatisfy { $0.1.size.width > 300 })
                 ReaderDebug.change { $0 = ReaderSettings() }
                 model.reading = nil
                 await pause(1.5)

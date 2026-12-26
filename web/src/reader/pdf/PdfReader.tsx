@@ -7,12 +7,14 @@ import { OfferGate, offerDetail } from "../../sync/offers";
 import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
 import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
-import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
+import { changeAnnotation, createAnnotation, deleteAnnotation, quoteOf, tint, type Color } from "../annotations";
 import { boxesOf, heardBetween, type Box, type Handover, type Sentence } from "../../align";
 import { audioPlace, switchToListening, usePair } from "../../align/switching";
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { navigate } from "../../router";
 import { VoiceBar } from "../VoiceBar";
+import { QuoteCard } from "../../notes/QuoteCard";
+import type { Quote } from "../../notes/cardPicture";
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
@@ -81,6 +83,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const paged = prefs.pdfPaged !== false;
   const pair = usePair(work, edition);
   /** The sentence being read out, while the audiobook plays over the book, and whether the pages turn with it. */
+  const [card, setCard] = useState<Quote | null>(null);
   const [voice, setVoice] = useState<Sentence | null>(null);
   const [following, setFollowing] = useState(true);
   const followed = useRef(0);
@@ -906,12 +909,14 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           hasNote={Boolean(active.text)}
           onColor={(color) => changeAnnotation(active, { color })}
           onNote={() => setNoteId(active.id)}
+          onCard={() => setCard({ text: quoteOf(active), title: work.title, author: work.authors.join(", ") })}
           onDelete={() => {
             deleteAnnotation(active);
             setActiveId(null);
           }}
         />
       )}
+      {card && <QuoteCard quote={card} onClose={() => setCard(null)} />}
       {noted && (
         <NoteEditor
           annotation={noted}

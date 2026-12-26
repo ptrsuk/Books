@@ -319,3 +319,54 @@ async fn wrong_sessions_are_refused_one_by_one() {
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{bad}");
     }
 }
+
+#[tokio::test]
+async fn goals_are_kept_for_the_person_and_counted() {
+    let f = fixture().await;
+    push(
+        &f,
+        &f.phone,
+        vec![
+            session(1, &f.epub, "read", DEC_15 - 3 * DAY + 3_600_000, 5),
+            session(2, &f.epub, "read", DEC_15 - 2 * DAY + 3_600_000, 20),
+            session(3, &f.audio, "listen", DEC_15 - DAY + 7_200_000, 25),
+            session(4, &f.other, "listen", DEC_15 + 3_600_000, 10),
+        ],
+    )
+    .await;
+    let before = stats(&f, "?today=2026-12-15").await;
+    assert_eq!(
+        before["goals"],
+        json!({ "minutes_a_day": null, "books_a_year": null, "today_ms": 600_000, "days_met": 0, "books_this_year": 0 })
+    );
+
+    let set = |body: Value| {
+        f.server.call(
+            axum::http::Method::PUT,
+            "/api/stats/goals",
+            Some(&f.tablet),
+            Some(body),
+        )
+    };
+    let reply = set(json!({ "minutes_a_day": 20, "books_a_year": 12 })).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    let state = json!({ "states": [
+        { "work_id": f.work, "status": "finished", "finished_at": DEC_15, "updated_at": DEC_15 },
+    ] });
+    f.server.post("/api/sync/push", Some(&f.phone), state).await;
+    // Set on the tablet, seen on the phone. Today is not over, so two days still count.
+    let after = stats(&f, "?today=2026-12-15").await;
+    assert_eq!(
+        after["goals"],
+        json!({ "minutes_a_day": 20, "books_a_year": 12, "today_ms": 600_000, "days_met": 2, "books_this_year": 1 })
+    );
+
+    assert_eq!(
+        set(json!({ "minutes_a_day": 0 })).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    set(json!({ "books_a_year": 5 })).await;
+    let last = stats(&f, "?today=2027-01-02").await;
+    assert_eq!(last["goals"]["minutes_a_day"], Value::Null);
+    assert_eq!(last["goals"]["books_this_year"], 0);
+}

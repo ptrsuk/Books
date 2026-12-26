@@ -118,4 +118,39 @@ public struct ReadingStats: Codable, Equatable, Sendable {
     public var days: [Day]
     public var books: [Book]
     public var streak: Streak?
+    /// Nil on servers older than the goals.
+    public var goals: ReadingGoals?
+}
+
+/// What someone means to read, and how far they are.
+public struct ReadingGoals: Codable, Equatable, Sendable {
+    public var minutesADay: Int?
+    public var booksAYear: Int?
+    public var todayMs: Int64
+    public var daysMet: Int
+    public var booksThisYear: Int
+    enum CodingKeys: String, CodingKey {
+        case minutesADay = "minutes_a_day", booksAYear = "books_a_year", todayMs = "today_ms", daysMet = "days_met", booksThisYear = "books_this_year"
+    }
+    public init(minutesADay: Int?, booksAYear: Int?, todayMs: Int64, daysMet: Int, booksThisYear: Int) {
+        self.minutesADay = minutesADay
+        self.booksAYear = booksAYear
+        self.todayMs = todayMs
+        self.daysMet = daysMet
+        self.booksThisYear = booksThisYear
+    }
+
+    public var dayPart: Double { minutesADay.map { min(1, Double(todayMs) / 60_000 / Double(max(1, $0))) } ?? 0 }
+    public var yearPart: Double { booksAYear.map { min(1, Double(booksThisYear) / Double(max(1, $0))) } ?? 0 }
+
+    public var dayText: String {
+        guard let minutesADay else { return "No goal" }
+        let minutes = Int(todayMs / 60_000)
+        let run = daysMet > 1 ? " \(daysMet) days in a row." : ""
+        return (minutes < minutesADay ? "\(minutes) of \(minutesADay) minutes today." : "Done for today.") + run
+    }
+    public var yearText: String {
+        guard let booksAYear else { return "\(booksThisYear) finished this year" }
+        return booksThisYear < booksAYear ? "\(booksThisYear) of \(booksAYear) books this year" : "Reached: \(booksThisYear) books this year"
+    }
 }

@@ -110,3 +110,35 @@ private func picture(_ box: PageTrim.Box?, paper: UInt8 = 250, speck: Bool = fal
     map.words = nil
     #expect(map.word(at: 1000) == nil)
 }
+
+@Test func goalsSayHowFarAlongTheyAre() throws {
+    let json = #"{"minutes_a_day":20,"books_a_year":null,"today_ms":456000,"days_met":3,"books_this_year":9}"#
+    var goals = try JSONDecoder().decode(ReadingGoals.self, from: Data(json.utf8))
+    #expect(goals.dayText == "7 of 20 minutes today. 3 days in a row.")
+    #expect(goals.yearText == "9 finished this year")
+    goals.todayMs = 1_300_000
+    goals.daysMet = 1
+    goals.booksAYear = 9
+    #expect(goals.dayText == "Done for today." && goals.dayPart == 1)
+    #expect(goals.yearText == "Reached: 9 books this year")
+}
+
+@Test func aQuoteLosesTheMarksAroundIt() {
+    #expect(QuoteText.tidy("“Call me\n Ishmael.”") == "Call me Ishmael.")
+    #expect(QuoteText.tidy("“Yes,” he said. “No.”") == "“Yes,” he said. “No.”")
+}
+
+@Test func theDayThisCopyStopsIsReadFromItsProfile() throws {
+    let plist = """
+    <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>ExpirationDate</key><date>2026-12-31T12:00:00Z</date></dict></plist>
+    """
+    let profile = Data([0x30, 0x80, 0xFF]) + Data(plist.utf8) + Data([0x00, 0x31])
+    let date = try #require(AppExpiry.expiry(in: profile))
+    #expect(date.timeIntervalSince1970 == 1_798_718_400)
+    #expect(AppExpiry.expiry(in: Data("nothing".utf8)) == nil)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    #expect(AppExpiry.reminder(for: date, now: date.addingTimeInterval(-5 * 86_400), calendar: calendar) == date.addingTimeInterval(-18 * 3600))
+    #expect(AppExpiry.reminder(for: date, now: date.addingTimeInterval(-60), calendar: calendar) == nil)
+    #expect(AppExpiry.isNear(date, now: date.addingTimeInterval(-86_400)) && !AppExpiry.isNear(date, now: date.addingTimeInterval(-3 * 86_400)))
+}

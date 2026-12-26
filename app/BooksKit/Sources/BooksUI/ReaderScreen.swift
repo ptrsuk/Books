@@ -141,7 +141,7 @@ struct ReaderScreen: View {
         }
         .sheet(item: editingBinding) { row in
             if let reader {
-                AnnotationEditor(reader: reader, row: row)
+                AnnotationEditor(reader: reader, row: row, work: reading.work)
                     .presentationDetents([.medium, .large])
             }
         }
@@ -730,11 +730,14 @@ private struct UndoRemovedBar: View {
 private struct AnnotationEditor: View {
     let reader: ReaderModel
     let row: AnnotationRow
+    let work: Work
     @Environment(\.dismiss) private var dismiss
     @State private var color: HighlightColor
     @State private var note: String
+    @State private var card: QuoteCard.Quote?
 
-    init(reader: ReaderModel, row: AnnotationRow) {
+    init(reader: ReaderModel, row: AnnotationRow, work: Work) {
+        self.work = work
         self.reader = reader
         self.row = row
         _color = State(initialValue: HighlightColor.named(row.color))
@@ -771,6 +774,13 @@ private struct AnnotationEditor: View {
                 Section("Note") {
                     TextField("Add a note", text: $note, axis: .vertical).lineLimit(3...10)
                 }
+                if let quote = row.quote {
+                    Section {
+                        Button("Make a quote card", systemImage: "quote.opening") {
+                            card = .init(text: quote, title: work.title, author: work.authorLine)
+                        }
+                    }
+                }
                 Section {
                     Button("Remove highlight", role: .destructive) {
                         reader.remove(row)
@@ -779,6 +789,7 @@ private struct AnnotationEditor: View {
                 }
             }
             .navigationTitle("Highlight")
+            .sheet(item: $card) { QuoteCardSheet(quote: $0) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

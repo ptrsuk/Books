@@ -184,3 +184,25 @@
 .stats button.link {
   min-height: 32px;
 }
+
+.goal-ring {
+  flex: none;
+}
+.goal-ring circle {
+  fill: none;
+  stroke: var(--fill);
+  stroke-width: 5;
+}
+.goal-ring .done {
+  stroke: var(--series-read);
+  stroke-linecap: round;
+}
+
+.stats .row select {
+  flex: none;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
+}

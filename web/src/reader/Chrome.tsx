@@ -3,7 +3,7 @@ import { useDialogFocus } from "../ui/dialog";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Annotation } from "../api/types";
 import { goBack } from "../router";
-import { BackIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, PencilIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
+import { BackIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, PencilIcon, QuoteCardIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
 import { COLORS, changeAnnotation, deleteAnnotation, quoteOf, tint, whereOf, type Color } from "./annotations";
 import type { Theme } from "./prefs";
 
@@ -274,13 +274,15 @@ interface MarkBarProps {
   onColor: (color: Color) => void;
   onNote: () => void;
   onCopy?: () => void;
+  /** Makes a picture of it to share. */
+  onCard?: () => void;
   onDelete?: () => void;
   /** Carries a selection over onto the next page. */
   onExtend?: () => void;
 }
 
 /** The bar that appears for selected text or a tapped highlight. */
-export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete, onExtend }: MarkBarProps) {
+export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onCard, onDelete, onExtend }: MarkBarProps) {
   return (
     <div className="mark-bar glass" role="toolbar" aria-label={onDelete ? "Highlight" : "Selected text"}>
       {COLORS.map((each) => (
@@ -300,6 +302,11 @@ export function MarkBar({ color, hasNote, onColor, onNote, onCopy, onDelete, onE
       {onCopy && (
         <button className="icon-button" aria-label="Copy" onClick={onCopy}>
           <CopyIcon />
+        </button>
+      )}
+      {onCard && (
+        <button className="icon-button" aria-label="Make a quote card" title="Make a quote card" onClick={onCard}>
+          <QuoteCardIcon />
         </button>
       )}
       {onExtend && (

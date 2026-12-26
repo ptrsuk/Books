@@ -62,6 +62,8 @@ struct ReaderScreen: View {
                 case .ready:
                     if let host = reader.host {
                         NavigatorHost(controller: host)
+                            // Pages that were opened anew take the place of the old.
+                            .id(ObjectIdentifier(host))
                             // Moved before it is let out of the safe area: the other way round,
                             // a page that has moved no longer reaches the top, and drops by that too.
                             .offset(y: drop(reader, safeTop: safeTop))

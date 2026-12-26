@@ -155,7 +155,9 @@ enum SelfTest {
 
                 // Go somewhere, close, reopen: it must come back to the same place.
                 ReaderDebug.go(fraction: 0.62)
-                _ = await wait("the book to go most of the way through", seconds: 25) { ReaderDebug.percent > 0.4 }
+                let went = await wait("the book to go most of the way through", seconds: 25) { ReaderDebug.percent > 0.4 }
+                note("went there: \(went), pages opened anew \(ReaderDebug.pagesReopened) times; " + ReaderDebug.standing(goingTo: 1))
+                check("a place far off is gone to while the text settles", went)
                 await pause(2.5)
                 let before = ReaderDebug.percent
                 model.reading = nil
@@ -857,7 +859,7 @@ enum SelfTest {
             await pause(turn % 3 == 0 ? 0.1 : 0.8)
         }
         let sorted = times.sorted()
-        note("jumps: \(times.count), middle \(String(format: "%.2f", sorted[sorted.count / 2]))s, 95% within \(String(format: "%.2f", sorted[sorted.count * 95 / 100]))s, longest \(String(format: "%.1f", sorted.last ?? 0))s, over 4s: \(slow), web views at the end \(ReaderDebug.webViewCount), memory \(memoryMB()) MB")
+        note("jumps: \(times.count), pages opened anew \(ReaderDebug.pagesReopened) times, middle \(String(format: "%.2f", sorted[sorted.count / 2]))s, 95% within \(String(format: "%.2f", sorted[sorted.count * 95 / 100]))s, longest \(String(format: "%.1f", sorted.last ?? 0))s, over 4s: \(slow), web views at the end \(ReaderDebug.webViewCount), memory \(memoryMB()) MB")
         check("no jump takes long", (sorted.last ?? 99) < 8)
         finish()
     }

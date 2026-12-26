@@ -98,6 +98,15 @@ for (let section = 1; section <= 14; section += 1) {
 }
 await page.setContent(html);
 await page.pdf({ path: join(folder("Test Press", "Field Notes"), "Field Notes.pdf"), format: "A4", outline: true, tagged: true });
+// A scanned book: pictures of three pages, and not a word in the file.
+const printed = await browser.newPage({ viewport: { width: 620, height: 877 } });
+const sheets = [];
+for (const [first, second] of [["THE SCAN", ""], ["The lighthouse keeper climbed", "the stairs every evening."], ["The end.", ""]]) {
+  await printed.setContent(`<body style="margin:0;font:26px Georgia,serif"><p style="position:absolute;left:93px;top:172px;line-height:35px;margin:0">${first}<br>${second}</p>`);
+  sheets.push((await printed.screenshot({ type: "jpeg" })).toString("base64"));
+}
+await page.setContent(`<style>body{margin:0}img{display:block;width:210mm;height:296.8mm}</style>${sheets.map((data) => `<img src="data:image/jpeg;base64,${data}">`).join("")}`);
+await page.pdf({ path: join(folder("Sam Tide", "The Scan"), "The Scan.pdf"), format: "A4", printBackground: true });
 await browser.close();
 
 // ----------------------------------------------------------------- audio

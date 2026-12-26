@@ -32,6 +32,8 @@ enum HighlightColor: String, CaseIterable, Identifiable {
 struct SearchHit: Identifiable {
     let id: Int
     let locator: Locator
+    /// In a scanned book: its page, and where the words are on it.
+    var onScan: (page: Int, boxes: [PageBox])?
     var before: String { locator.text.before ?? "" }
     var match: String { locator.text.highlight ?? "" }
     var after: String { locator.text.after ?? "" }
@@ -667,13 +669,19 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func paintPDF() {
         for (page, mark) in washes { page.removeAnnotation(mark) }
         washes = []
-        guard let map, let document = pdf?.pdfView?.document else { return }
-        var parts = missed.map { ($0, UIColor(red: 0.29, green: 0.64, blue: 0.59, alpha: 0.3)) }
-        if let spoken { parts.append((spoken.text, UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45))) }
-        for (text, tint) in parts {
-            guard let number = PageHref.number(text.href), let page = document.page(at: number - 1) else { continue }
+        guard let document = pdf?.pdfView?.document else { return }
+        var parts: [(page: Int?, boxes: [PageBox], tint: UIColor)] = []
+        if let map {
+            parts = missed.map { (PageHref.number($0.href), map.boxes(of: $0), UIColor(red: 0.29, green: 0.64, blue: 0.59, alpha: 0.3)) }
+            if let text = spoken?.text {
+                parts.append((PageHref.number(text.href), map.boxes(of: text), UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45)))
+            }
+        }
+        if let foundOnScan { parts.append((foundOnScan.page, foundOnScan.boxes, UIColor.systemOrange.withAlphaComponent(0.45))) }
+        for (number, boxes, tint) in parts {
+            guard let number, let page = document.page(at: number - 1) else { continue }
             let crop = page.bounds(for: .cropBox)
-            for box in map.boxes(of: text).map({ $0.unturned(page.rotation) }) {
+            for box in boxes.map({ $0.unturned(page.rotation) }) {
                 let rect = CGRect(x: crop.minX + box.x * crop.width, y: crop.minY + (1 - box.y - box.height) * crop.height,
                                   width: box.width * crop.width, height: box.height * crop.height)
                 let mark = PDFAnnotation(bounds: rect.insetBy(dx: -1, dy: -1), forType: .highlight, withProperties: nil)
@@ -1658,6 +1666,21 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             return
         }
         isSearching = true
+        if isPDF, let scan {
+            searchTask = Task { [weak self] in
+                let found = await Task.detached(priority: .userInitiated) { scan.find(query) }.value
+                guard !Task.isCancelled, let self else { return }
+                let base = self.location
+                self.searchHits = found.enumerated().map { index, each in
+                    let locator = Locator(href: base?.href ?? AnyURL(string: "publication.pdf")!, mediaType: .pdf, title: "Page \(each.page)",
+                                          locations: .init(fragments: [PageHref.of(each.page)], position: each.page),
+                                          text: .init(after: each.after, before: each.before, highlight: each.match))
+                    return SearchHit(id: index, locator: locator, onScan: (each.page, each.boxes))
+                }
+                self.isSearching = false
+            }
+            return
+        }
         searchTask = Task { [weak self] in
             defer { if !Task.isCancelled { self?.isSearching = false } }
             guard case .success(let iterator) = await publication.search(query: query) else { return }
@@ -1679,10 +1702,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         searchedFor = ""
         isSearching = false
         epub?.apply(decorations: [], in: "search")
+        if foundOnScan != nil {
+            foundOnScan = nil
+            paintPDF()
+        }
     }
+
+    /// The words of a scanned book, for searching it.
+    @ObservationIgnored var scan: ScanText?
+    /// The search result that was gone to in one.
+    @ObservationIgnored private var foundOnScan: (page: Int, boxes: [PageBox])?
 
     /// Goes to a search result and marks the matching words on the page.
     func go(to hit: SearchHit) {
+        if let place = hit.onScan {
+            goToPDFPage(place.page - 1)
+            foundOnScan = place
+            return paintPDF()
+        }
         travel({ await $0.go(to: hit.locator) }, then: { [weak self] in
             self?.epub?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
                                                        style: .underline(tint: .systemOrange))], in: "search")

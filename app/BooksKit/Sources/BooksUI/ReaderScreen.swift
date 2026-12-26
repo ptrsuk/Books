@@ -126,6 +126,13 @@ struct ReaderScreen: View {
             pair = await model.pair(for: reading.edition)
             reader?.map = pair?.map
         }
+        .task {
+            guard reading.edition.kind == .pdf else { return }
+            let scan = await model.scanText(for: reading.edition)
+            // The book may still be opening.
+            while reader == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            reader?.scan = scan
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { reader?.putDown() } }
         .onAppear { window.readerIsUp = true }
         .onDisappear {

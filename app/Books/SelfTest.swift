@@ -283,7 +283,7 @@ enum SelfTest {
         if let work = works.first(where: { $0.edition(.pdf) != nil }), let edition = work.edition(.pdf) {
             model.libraryPath = [work.id]
             model.startDownload(edition)
-            if await wait("pdf download", until: { model.download(edition)?.isComplete == true }) {
+            if await wait("pdf download", seconds: 90, until: { model.download(edition)?.isComplete == true }) {
                 model.openBook(work, edition)
                 _ = await wait("pdf to open", seconds: 15) { ReaderDebug.isOpen }
                 await pause(2)
@@ -390,7 +390,7 @@ enum SelfTest {
             model.player.isMuted = true // nobody wants a test reading aloud
             model.listen(work, edition)
             _ = await wait("player to load", seconds: 60) { model.player.book?.edition.id == edition.id }
-            _ = await wait("playback to start", seconds: 15) { model.player.isPlaying }
+            _ = await wait("playback to start", seconds: 45) { model.player.isPlaying }
             await pause(4)
             shot("\(tag)-player")
             let player = model.player

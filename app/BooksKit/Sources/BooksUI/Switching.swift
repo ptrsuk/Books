@@ -116,6 +116,24 @@ extension AppModel {
         return stored
     }
 
+    /// The words of a scanned PDF: the copy on this device, or from the server.
+    func scanText(for edition: Edition) async -> ScanText? {
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("scans", isDirectory: true)
+        // Another file under the same name has other words.
+        let file = folder?.appendingPathComponent("\(edition.id)-\(edition.fileHash ?? "").json")
+        let stored = await Task.detached { () -> ScanText? in
+            guard let file, let data = try? Data(contentsOf: file) else { return nil }
+            return try? JSONDecoder().decode(ScanText.self, from: data)
+        }.value
+        if let stored { return stored }
+        guard let api, let fresh = try? await api.scanText(editionID: edition.id) else { return nil }
+        if let folder, let file, let data = try? JSONEncoder().encode(fresh) {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        return fresh
+    }
+
     // MARK: The switch
 
     /// From the open book to its audiobook: where listening was left if that is

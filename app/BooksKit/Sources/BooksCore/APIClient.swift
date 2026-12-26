@@ -259,6 +259,11 @@ public final class APIClient: Sendable {
         return try decode(Answer.self, await send("GET", "/alignments/\(ebook)/\(audio)")).map
     }
 
+    /// The words of a scanned book. Not found for any other, or when nobody has read them yet.
+    public func scanText(editionID: String) async throws -> ScanText {
+        try decode(ScanText.self, await send("GET", "/editions/\(editionID)/scan"))
+    }
+
     /// Where a moment of the audiobook is in the book.
     public func bookPlace(ebook: String, audio: String, audioMs: Int64) async throws -> JumpAnswer {
         try decode(JumpAnswer.self, await send("GET", "/alignments/\(ebook)/\(audio)/position",

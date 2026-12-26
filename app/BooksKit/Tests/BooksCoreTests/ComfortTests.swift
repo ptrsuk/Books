@@ -111,6 +111,18 @@ private func picture(_ box: PageTrim.Box?, paper: UInt8 = 250, speck: Bool = fal
     #expect(map.word(at: 1000) == nil)
 }
 
+@Test func aScannedBookIsSearchedByTheWordsReadOffItsPages() throws {
+    let json = #"{"pages":[{"page":2,"lines":[["The lighthouse keeper",0.1,0.2,0.42,0.03],["climbed the stairs.",0.1,0.24,0.38,0.03]]}]}"#
+    let scan = try JSONDecoder().decode(ScanText.self, from: Data(json.utf8))
+    #expect(try JSONDecoder().decode(ScanText.self, from: JSONEncoder().encode(scan)) == scan)
+    let hit = try #require(scan.find("Keeper  climbed").first)
+    #expect(hit.page == 2 && hit.match == "keeper climbed" && hit.before == "The lighthouse " && hit.after == " the stairs.")
+    #expect(hit.boxes.count == 2)
+    #expect(abs(hit.boxes[0].x - 0.4) < 0.001 && hit.boxes[0].y == 0.2)
+    #expect(hit.boxes[1].x == 0.1 && abs(hit.boxes[1].width - 0.14) < 0.001)
+    #expect(scan.find("whale").isEmpty && scan.find("  ").isEmpty && scan.find("(").isEmpty)
+}
+
 @Test func goalsSayHowFarAlongTheyAre() throws {
     let json = #"{"minutes_a_day":20,"books_a_year":null,"today_ms":456000,"days_met":3,"books_this_year":9}"#
     var goals = try JSONDecoder().decode(ReadingGoals.self, from: Data(json.utf8))

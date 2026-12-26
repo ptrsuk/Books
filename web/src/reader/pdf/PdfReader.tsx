@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
@@ -25,6 +25,7 @@ import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel"
 import type { Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
 import { findOutline } from "./headings";
+import { loadScan, type Scan, type ScanLine } from "./scan";
 import { searchPdf } from "./search";
 import { inkOf, samplePages, trimFor, usualOf, WHOLE, type Trim, type Usual } from "./trim";
 import { persistentStore } from "../../store";
@@ -76,8 +77,20 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
   /** The search result being shown on its page, until the next tap. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
+  /** The words of a scanned book, once they have been fetched. */
+  const [scan, setScan] = useState<Scan | null>(null);
+  const fetched = useRef<Promise<Scan | null>>(Promise.resolve(null));
+  useEffect(() => {
+    if (!pdf) return;
+    let alive = true;
+    fetched.current = loadScan(pdf, edition.id).catch(() => null);
+    void fetched.current.then((found) => alive && setScan(found));
+    return () => {
+      alive = false;
+    };
+  }, [pdf, edition.id]);
   const searchIn = useCallback<Search>(
-    (query, signal, onHits) => (pdf ? searchPdf(pdf, query, signal, onHits) : Promise.resolve([])),
+    async (query, signal, onHits) => (pdf ? searchPdf(pdf, query, signal, onHits, await fetched.current) : []),
     [pdf],
   );
   const paged = prefs.pdfPaged !== false;
@@ -777,6 +790,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               sizes={sizes}
               scale={scale}
               root={scroller}
+              scan={scan}
               onMeasured={measured}
               onInk={inked}
               trimOf={trimOf}
@@ -975,6 +989,7 @@ interface PagesProps {
   sizes: Size[];
   scale: number;
   root: React.RefObject<HTMLDivElement | null>;
+  scan: Scan | null;
   onMeasured: (index: number, size: Size) => void;
   /** Told where the printing is on a page that has been drawn. */
   onInk: (page: number, ink: Trim | null) => void;
@@ -989,7 +1004,7 @@ interface PagesProps {
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, onInk, trimOf, highlights, total, found, washes, editionId }: PagesProps) {
+function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, scan, onMeasured, onInk, trimOf, highlights, total, found, washes, editionId }: PagesProps) {
   const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
@@ -1051,7 +1066,10 @@ function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, onInk, 
             style={{ width: across, height: down, marginLeft: -Math.round(across * trim.left), marginTop: -Math.round(down * trim.top) }}
           >
             {(only !== null || near.includes(number)) && (
-              <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} onInk={onInk} />
+              <>
+                <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} onInk={onInk} />
+                {scan?.has(number) && <ScanLayer lines={scan.get(number)!} scale={scale} height={size.height} width={size.width} />}
+              </>
             )}
             {ink.has(index) && (
               // Handwriting made with a Pencil on another device, as the picture that device sent.
@@ -1218,6 +1236,36 @@ function lookAt(page: HTMLCanvasElement): Trim | null {
     small.getContext("2d")!.drawImage(page, 0, 0, small.width, small.height);
   }
   return inkOf(small.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, small.width, small.height).data, small.width, small.height);
+}
+
+let ruler: CanvasRenderingContext2D | null = null;
+
+/** The words read off a scanned page, unseen over their picture, to be selected like any others. */
+function ScanLayer({ lines, scale, width, height }: { lines: ScanLine[]; scale: number; width: number; height: number }) {
+  const fits = useMemo(() => {
+    ruler ??= document.createElement("canvas").getContext("2d");
+    return lines.map(([text, , , across, down]) => {
+      if (!ruler) return 1;
+      ruler.font = `${down * height}px serif`;
+      return (across * width) / (ruler.measureText(text).width || 1);
+    });
+  }, [lines, width, height]);
+  return (
+    <div className="textLayer scanned" style={{ "--total-scale-factor": scale } as React.CSSProperties}>
+      {lines.map(([text, x, y, , down], index) => (
+        <Fragment key={index}>
+          <span
+            style={
+              { left: `${x * 100}%`, top: `${y * 100}%`, fontFamily: "serif", "--font-height": `${down * height}px`, "--scale-x": fits[index] } as React.CSSProperties
+            }
+          >
+            {text}
+          </span>
+          <br />
+        </Fragment>
+      ))}
+    </div>
+  );
 }
 
 function PageCanvas({ pdf, pdfjs, number, scale, onMeasured, onInk }: CanvasProps) {

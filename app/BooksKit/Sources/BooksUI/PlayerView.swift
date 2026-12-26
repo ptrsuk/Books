@@ -52,6 +52,35 @@ struct MiniPlayer: View {
 
 /// The full player: cover, a scrubber for the current chapter, transport
 /// controls, speed, sleep timer and the chapter list.
+/// The morning after a sleep timer: ways back to what was last heard awake.
+private struct WakeUpBar: View {
+    let player: AudioPlayer
+    let slept: SleepMark
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Label("Did you fall asleep? Go back to:", systemImage: "moon.zzz").font(.subheadline).lineLimit(2)
+                Spacer(minLength: 8)
+                Button { player.wakeUp(at: nil) } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stay here")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(slept.choices, id: \.positionMs) { choice in
+                        Button(choice.label) { player.wakeUp(at: choice.positionMs) }
+                    }
+                }
+            }
+            .buttonStyle(.glass)
+            .font(.subheadline)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
 struct PlayerView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
@@ -88,6 +117,8 @@ struct PlayerView: View {
 
                     scrubber(player)
                     transport(player)
+
+                    if let slept = player.sleptAt { WakeUpBar(player: player, slept: slept) }
 
                     if let error = player.errorMessage {
                         Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)

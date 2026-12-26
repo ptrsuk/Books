@@ -79,8 +79,8 @@ To try a build the way it is deployed, run the server with
   that follows, chapters begin on a fresh page (`src/reader/pagebreaks.ts`),
   and a book or PDF without a contents list gets one made from them.
 - **The app's copy.** The iPhone, iPad and Mac app runs the same rules inside
-  its EPUB pages. After changing `inpage.ts`, `headings.ts`, `pagebreaks.ts`
-  or `epub/sentence.ts`, run `node scripts/make-inpage.mjs`; a unit test fails
+  its EPUB pages. After changing `inpage.ts`, `headings.ts`, `pagebreaks.ts`,
+  `footnote.ts` or `epub/sentence.ts`, run `node scripts/make-inpage.mjs`; a unit test fails
   if the app's copy is out of date.
 - **Read and Listen.** One switch in both the reader and the player. With an
   alignment map it goes to the same sentence. Without one it matches chapters

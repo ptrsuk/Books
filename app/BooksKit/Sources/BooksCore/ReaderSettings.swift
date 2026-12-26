@@ -65,6 +65,13 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var wordSpacing: Double = 0
     /// Heavier or lighter text; 1.0 is the typeface's normal weight.
     public var fontWeight: Double = 1.0
+    /// Warmer pages, for the eyes at night.
+    public var warmth: PageWarmth = .off
+    public var warmthStrength: Double = 0.6
+    /// PDFs are shown without the empty edges of their pages.
+    public var trimsPDF: Bool = true
+    /// A finger moved up or down the left edge of the page changes the brightness.
+    public var edgeBrightness: Bool = true
 
     public init() {}
 
@@ -87,6 +94,10 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         letterSpacing = try c.decodeIfPresent(Double.self, forKey: .letterSpacing) ?? 0
         wordSpacing = try c.decodeIfPresent(Double.self, forKey: .wordSpacing) ?? 0
         fontWeight = try c.decodeIfPresent(Double.self, forKey: .fontWeight) ?? 1.0
+        warmth = (try? c.decodeIfPresent(PageWarmth.self, forKey: .warmth)) ?? .off
+        warmthStrength = try c.decodeIfPresent(Double.self, forKey: .warmthStrength) ?? 0.6
+        trimsPDF = try c.decodeIfPresent(Bool.self, forKey: .trimsPDF) ?? true
+        edgeBrightness = try c.decodeIfPresent(Bool.self, forKey: .edgeBrightness) ?? true
     }
 
     public static let paragraphSpacingRange: ClosedRange<Double> = 0...2
@@ -136,6 +147,10 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         next.columns = columns
         next.animatePageTurns = animatePageTurns
         next.turnsDown = turnsDown
+        next.warmth = warmth
+        next.warmthStrength = warmthStrength
+        next.trimsPDF = trimsPDF
+        next.edgeBrightness = edgeBrightness
         return next
     }
 

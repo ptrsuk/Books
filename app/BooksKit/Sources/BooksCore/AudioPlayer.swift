@@ -39,6 +39,10 @@ public final class AudioPlayer {
     public private(set) var isWaiting = false
     public private(set) var positionMs: Int64 = 0
     public private(set) var sleepTimer: SleepTimer?
+    /// Where the book was when the sleep timer was set.
+    @ObservationIgnored private var sleepSetAt: Int64 = 0
+    /// Where a sleep timer stopped the book now open, while that is worth asking about.
+    public private(set) var sleptAt: SleepMark?
     public private(set) var errorMessage: String?
     public var rate: Float = UserDefaults.standard.object(forKey: "player.rate") as? Float ?? 1 {
         didSet {
@@ -276,6 +280,7 @@ public final class AudioPlayer {
         // Opening a finished book starts it again rather than at its last second.
         var start = startMs >= durationMs - 1000 ? 0 : startMs
         restingSince = start > 0 ? leftAt : nil
+        sleptAt = SleepMark.load().flatMap { $0.isWorthOffering(editionID: book.edition.id, positionMs: start) ? $0 : nil }
         if autoplay { start = placeAfterRest(start) }
         wantsToPlay = autoplay
         move(to: start, thenPlay: autoplay)
@@ -289,6 +294,7 @@ public final class AudioPlayer {
         book = nil
         wantsToPlay = false
         sleepTimer = nil
+        sleptAt = nil
         positionMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         #if os(iOS)
@@ -351,6 +357,10 @@ public final class AudioPlayer {
             if from < positionMs || broken { move(to: from, thenPlay: false) }
         }
         errorMessage = nil
+        // The app was left open overnight.
+        if sleptAt == nil, let book {
+            sleptAt = SleepMark.load().flatMap { $0.isWorthOffering(editionID: book.edition.id, positionMs: positionMs) ? $0 : nil }
+        }
         wantsToPlay = true
         configureSession()
         player.play()
@@ -405,10 +415,30 @@ public final class AudioPlayer {
 
     public func setSleepTimer(_ timer: SleepTimer?) {
         sleepTimer = timer
+        sleepSetAt = positionMs
+        if timer != nil { forgetSleep() }
     }
 
     public func setSleepTimer(minutes: Int) {
-        sleepTimer = .until(Date().addingTimeInterval(Double(minutes) * 60))
+        setSleepTimer(.until(Date().addingTimeInterval(Double(minutes) * 60)))
+    }
+
+    /// The timer has run out: whoever set it may not have heard the last of this.
+    private func fellAsleep() {
+        sleepTimer = nil
+        guard let book else { return }
+        SleepMark.save(SleepMark(editionID: book.edition.id, from: sleepSetAt, to: positionMs, at: Date()))
+    }
+
+    /// Goes back to before the listener slept, or stays (nil); either way it is not asked again.
+    public func wakeUp(at positionMs: Int64?) {
+        forgetSleep()
+        if let positionMs { seek(to: positionMs) }
+    }
+
+    private func forgetSleep() {
+        sleptAt = nil
+        SleepMark.save(nil)
     }
 
     // MARK: Player events
@@ -426,14 +456,16 @@ public final class AudioPlayer {
 
         switch sleepTimer {
         case .until(let date) where Date() >= date:
-            sleepTimer = nil
+            fellAsleep()
             pause()
         case .endOfChapter where isPlaying && chapterBefore != nil && currentChapterIndex != chapterBefore && positionMs > before:
-            sleepTimer = nil
+            fellAsleep()
             pause()
         default:
             break
         }
+        // Listened on for a few minutes: this is where they wanted to be.
+        if let slept = sleptAt, positionMs > slept.to + 180_000 || positionMs < slept.from { forgetSleep() }
         if isPlaying, let book { playingSink?(book.edition.id) }
         if isPlaying, Date().timeIntervalSince(lastSavedAt) >= 10 { saveProgress() }
     }
@@ -451,10 +483,10 @@ public final class AudioPlayer {
             let next = offsets[trackIndex + 1]
             if sleepTimer == .endOfChapter, chapters.contains(where: { abs(($0.startMs ?? Int64.min / 2) - next) < 1500 }) {
                 // A chapter ends with its file: stop at the boundary.
-                sleepTimer = nil
                 restingSince = Date()
                 wantsToPlay = false
                 move(to: offsets[trackIndex + 1], thenPlay: false)
+                fellAsleep()
                 saveProgress()
             } else {
                 move(to: offsets[trackIndex + 1], thenPlay: wantsToPlay)

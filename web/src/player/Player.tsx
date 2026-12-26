@@ -15,6 +15,7 @@ import {
   BookmarkIcon,
   TrashIcon,
   ChevronDownIcon,
+  CloseIcon,
   ListIcon,
   MoonIcon,
   NextIcon,
@@ -43,7 +44,9 @@ import {
   togglePlay,
   usePlayer,
   usePlayerPrefs,
+  wakeUp,
 } from "./playback";
+import { waysBack } from "./slept";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP_MINUTES = [5, 15, 30, 45, 60];
@@ -223,6 +226,24 @@ export default function Player({ editionId }: { editionId: string }) {
               <NextIcon />
             </button>
           </div>
+
+          {player.slept && (
+            <div className="slept" role="region" aria-label="After the sleep timer">
+              <p>
+                <MoonIcon /> Did you fall asleep? Go back to:
+                <button className="icon-button" aria-label="Stay here" onClick={() => wakeUp(null)}>
+                  <CloseIcon width={18} height={18} />
+                </button>
+              </p>
+              <div className="choices">
+                {waysBack(player.slept).map((way) => (
+                  <button key={way.positionMs} className="choice" onClick={() => wakeUp(way.positionMs)}>
+                    {way.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="player-tools">
             <button

@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 06f5ae6480853b2b
+// Sources: 3a16662b59a16ae1
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -120,6 +120,71 @@
 	function wordsAt(doc, from, length = 90) {
 		const text = offsetRange(doc, from, from + length)?.toString() ?? "";
 		return (text.length >= length ? text.replace(/\s+\S*$/, "") : text).trim();
+	}
+
+// src/reader/footnote.ts
+	const EPUB = "http://www.idpf.org/2007/ops";
+	const kind = (el) => `${el.getAttributeNS(EPUB, "type") ?? el.getAttribute("epub:type") ?? ""} ${el.getAttribute("role") ?? ""}`.toLowerCase();
+	const NUMBER = /^[[({]?\s*(\d{1,4}|[ivxlc]{1,6}|[a-z])\s*[\])}]?\.?$/i;
+	const SYMBOL = /^[[(]?\s*[*†‡§¶‖#]{1,4}\s*[\])]?$/;
+	const BRACKETED = /^[[({].*[\])}]$/;
+	/** Whether a link is a note's mark in the text, whether or not the book says so. */
+	function isNoteMark(link) {
+		const says = kind(link);
+		if (/noteref/.test(says)) return true;
+		if (/backlink|referrer/.test(says)) return false;
+		if (!(link.getAttribute("href") ?? "").includes("#")) return false;
+		if (link.closest("aside, [role=\"doc-footnote\"], [role=\"doc-endnote\"], [role=\"doc-endnotes\"], nav, ol, ul, dl, table")) return false;
+		const text = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+		if (SYMBOL.test(text)) return true;
+		if (!NUMBER.test(text)) return false;
+		if (BRACKETED.test(text) || link.closest("sup") || link.querySelector("sup")) return raisedOrInText(link);
+		for (const el of [
+			link,
+			link.parentElement,
+			link.firstElementChild
+		]) {
+			if (!el) continue;
+			const align = el.ownerDocument.defaultView?.getComputedStyle(el).verticalAlign ?? "";
+			if (/super|top/.test(align) || parseFloat(align) > 0) return raisedOrInText(link);
+		}
+		return false;
+	}
+	/** A number that starts its paragraph is the note itself, whose link leads back. */
+	function raisedOrInText(link) {
+		const block = link.closest("p, div, li, td, dd, h1, h2, h3, h4, h5, h6, blockquote");
+		if (!block) return true;
+		const range = link.ownerDocument.createRange();
+		range.setStart(block, 0);
+		range.setEndBefore(link);
+		return range.toString().trim() !== "";
+	}
+	const BLOCKS$1 = "p, li, div, aside, section, dd, dt, td, tr, blockquote, h1, h2, h3, h4, h5, h6, br";
+	const LONGEST = 4e3;
+	/** The words of the note with this id, a paragraph to a line; empty when it is not one: a chapter, say. */
+	function noteText(doc, id) {
+		let el = doc.getElementById(id) ?? doc.querySelector(`a[name="${CSS.escape(id)}"]`);
+		if (!el || el === doc.body) return "";
+		if (/^h[1-6]$/i.test(el.localName)) return "";
+		if (/^(a|sup|sub|span|b|i|em|strong|small|dt)$/i.test(el.localName)) el = (el.localName.toLowerCase() === "dt" ? el.nextElementSibling : el.closest("aside, li, p, dd, tr, blockquote, div")) ?? el;
+		if (el === doc.body || el.querySelector("h1, h2, h3")) return "";
+		let text = wordsOf(el);
+		const next = el.nextElementSibling;
+		if (text.length < 4 && next && !next.querySelector("h1, h2, h3")) text = wordsOf(next);
+		return text.length > LONGEST ? "" : text;
+	}
+	function wordsOf(el) {
+		const copy = el.cloneNode(true);
+		for (const gone of copy.querySelectorAll("script, style")) gone.remove();
+		for (const link of copy.querySelectorAll("a")) {
+			const text = (link.textContent ?? "").trim();
+			if (/backlink|referrer/.test(kind(link)) || /^[↩↑⏎^←\uFE0E\uFE0F\s]*$/.test(text) || /^(back|return)$/i.test(text)) link.remove();
+		}
+		for (const block of copy.querySelectorAll(BLOCKS$1)) {
+			block.before("\n");
+			block.after("\n");
+		}
+		return (copy.textContent ?? "").split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n").replace(/\s*[↩↑⏎]\uFE0E?\uFE0F?\s*$/, "").replace(/^(?:\[\s*\w{1,4}\s*\]|\(\s*\w{1,4}\s*\)|\d{1,4}\s*[.):]?|[*†‡§¶‖]{1,4})\s+(?=\S)/, "");
 	}
 
 // src/reader/headings.ts
@@ -266,6 +331,11 @@
 	const scrolls = () => root.style.getPropertyValue("--USER__view").trim() === "readium-scroll-on";
 	const flow = () => scrolls() ? "down" : style().direction === "rtl" ? "left" : "right";
 	let total = 0;
+	/** The link pressed last, which the app asks about before it goes anywhere. */
+	let pressed = null;
+	addEventListener("click", (event) => {
+		pressed = event.target?.closest?.("a[href]") ?? null;
+	}, true);
 	Object.assign(window, { earmark: {
 		/** The stretch of the chapter's text on the screen, and its first words, as JSON; empty when there is none. */
 		here() {
@@ -316,6 +386,14 @@
 				away: Math.floor((box.left + 1) / innerWidth),
 				at: Math.round(scrollX)
 			});
+		},
+		/** Whether the link just pressed is a footnote's mark. */
+		onNoteMark() {
+			return pressed !== null && isNoteMark(pressed);
+		},
+		/** The words of a note, in this chapter or in the file given; empty when it is not one. */
+		note(id, html) {
+			return noteText(html === void 0 ? document : new DOMParser().parseFromString(html, "text/html"), id);
 		}
 	} });
 	tidyHeadings(document);

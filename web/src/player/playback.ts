@@ -1,3 +1,4 @@
+import { worthOffering, type SleepMark } from "./slept";
 import { audible, SilenceSkipper, supported as silenceSupported } from "./silence";
 import type { AudioLocator, Chapter, Edition, ProgressRow, Work } from "../api/types";
 import { cachedWorks, findEdition, formatClock } from "../library/data";
@@ -34,6 +35,8 @@ export interface PlayerState {
   positionMs: number;
   durationMs: number;
   sleep: SleepTimer;
+  /** Where a sleep timer stopped this audiobook, while that is worth asking about. */
+  slept: SleepMark | null;
 }
 
 const IDLE: PlayerState = {
@@ -47,7 +50,23 @@ const IDLE: PlayerState = {
   positionMs: 0,
   durationMs: 0,
   sleep: null,
+  slept: null,
 };
+
+const sleptAt = persistentStore<SleepMark | null>("books.slept", null);
+/** Where the book was when the sleep timer was set. */
+let sleepSetAt = 0;
+const sleptThrough = (editionId: string, positionMs: number) => {
+  const mark = sleptAt.get();
+  return worthOffering(mark, editionId, positionMs) ? mark : null;
+};
+
+/** Goes back to before the listener slept, or stays (null); either way it is not asked again. */
+export function wakeUp(positionMs: number | null) {
+  sleptAt.set(null);
+  patch({ slept: null });
+  if (positionMs !== null) seek(positionMs);
+}
 
 export const playerPrefs = persistentStore("books.player", {
   rate: 1,
@@ -314,6 +333,7 @@ async function load(editionId: string, autoplay: boolean, placed: boolean): Prom
       positionMs,
       playing: false,
       sleep: null,
+      slept: sleptThrough(edition.id, positionMs),
     });
     const at = locate(positionMs);
     setTrack(at.track, at.offsetMs, autoplay);
@@ -383,6 +403,9 @@ export function play() {
   if (sleep?.kind === "time" && Date.now() >= sleep.endsAt) patch({ sleep: null });
   // Finished: again from the beginning, not from the start of the last file.
   if (positionMs >= durationMs - 500) seek(0, { save: false });
+  // The page was left open overnight.
+  const { edition, slept } = state.get();
+  if (edition && !slept) patch({ slept: sleptThrough(edition.id, state.get().positionMs) });
   const rested = restingSince;
   restingSince = null;
   if (rested !== null && playerPrefs.get().rewind !== false) {
@@ -480,6 +503,7 @@ export function setVolume(volume: number) {
 /** Minutes from now, "chapter" for the end of this chapter, or null for off. */
 export function setSleepTimer(option: number | "chapter" | null) {
   const current = state.get();
+  if (option !== null && !current.sleep) sleepSetAt = current.positionMs;
   if (option === null) patch({ sleep: null });
   else if (option === "chapter") {
     const chapter = current.chapters[currentChapterIndex(current)];
@@ -555,6 +579,8 @@ audio.addEventListener("timeupdate", () => {
   const positionMs = (trackStarts[trackIndex] ?? 0) + audio.currentTime * 1000;
   patch({ positionMs });
   if (current.playing) save();
+  // Listened on for a few minutes: this is where they wanted to be.
+  if (current.slept && (positionMs > current.slept.to + 180_000 || positionMs < current.slept.from)) wakeUp(null);
   if (Number.isFinite(audio.duration) && audio.duration - audio.currentTime < READY_AHEAD_S) readyNext();
   const sleep = current.sleep;
   if (sleep && current.playing) {
@@ -562,6 +588,7 @@ audio.addEventListener("timeupdate", () => {
     if (due) {
       pause();
       patch({ sleep: null });
+      if (current.edition) sleptAt.set({ editionId: current.edition.id, from: sleepSetAt, to: positionMs, at: Date.now() });
     }
   }
 });

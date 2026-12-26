@@ -1,0 +1,73 @@
+@testable import BooksCore
+import Foundation
+import Testing
+
+@Test func eveningsWarmThePageSlowly() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    func at(_ hour: Int, _ minute: Int = 0) -> Double {
+        PageWarmth.evenings.amount(at: calendar.date(from: DateComponents(year: 2026, month: 1, day: 5, hour: hour, minute: minute))!, calendar: calendar)
+    }
+    #expect(at(12) == 0)
+    #expect(at(19, 59) == 0)
+    #expect(at(20, 30) == 0.5)
+    #expect(at(21) == 1)
+    #expect(at(2) == 1)
+    #expect(at(6, 30) == 0.5)
+    #expect(at(7) == 0)
+    #expect(PageWarmth.off.amount(at: Date()) == 0)
+    #expect(PageWarmth.always.amount(at: Date()) == 1)
+}
+
+private func picture(_ box: PageTrim.Box?, paper: UInt8 = 250, speck: Bool = false) -> [UInt8] {
+    var dots = [UInt8](repeating: paper, count: 100 * 140)
+    if let box {
+        for y in Int(box.top * 140)..<Int(box.bottom * 140) { for x in Int(box.left * 100)..<Int(box.right * 100) { dots[y * 100 + x] = 20 } }
+    }
+    if speck { dots[5 * 100 + 5] = 0 }
+    return dots
+}
+
+@Test func thePrintingIsFoundOnAPage() throws {
+    let box = PageTrim.Box(left: 0.2, top: 0.1, right: 0.8, bottom: 0.9)
+    let found = try #require(PageTrim.ink(picture(box, speck: true), width: 100, height: 140))
+    #expect(abs(found.left - 0.2) < 0.02 && abs(found.right - 0.8) < 0.02 && abs(found.top - 0.1) < 0.02 && abs(found.bottom - 0.9) < 0.02)
+    #expect(PageTrim.ink(picture(nil, paper: 230, speck: true), width: 100, height: 140) == nil)
+}
+
+@Test func pagesAreTrimmedAlikeAndNothingIsCutOff() {
+    let odd = PageTrim.Box(left: 0.20, top: 0.1, right: 0.85, bottom: 0.9), even = PageTrim.Box(left: 0.15, top: 0.1, right: 0.80, bottom: 0.9)
+    var inks: [PageTrim.Box?] = (0..<40).map { $0 % 2 == 0 ? odd : even }
+    inks[0] = .whole                                                                    // the cover
+    inks[7] = nil                                                                       // an empty page
+    inks[12] = PageTrim.Box(left: 0.05, top: 0.1, right: 0.95, bottom: 0.6)             // a wide picture
+    inks[20] = PageTrim.Box(left: 0.20, top: 0.1, right: 0.6, bottom: 0.3)              // the end of a chapter
+    let boxes = PageTrim.boxes(for: inks)
+    #expect(boxes[0] == .whole)
+    #expect(boxes[7] == .whole)
+    #expect(boxes[12].left <= 0.05 && boxes[12].right >= 0.95)
+    #expect(boxes[20] == boxes[2])
+    #expect(boxes[2].left < 0.2 && boxes[2].left > 0.12 && boxes[2].right > 0.85 && boxes[2].right < 0.93)
+    #expect(abs(boxes[2].width - boxes[3].width) < 0.0001 && boxes[2].height == boxes[3].height)
+    for (ink, box) in zip(inks, boxes) {
+        guard let ink else { continue }
+        #expect(box.left <= ink.left && box.right >= ink.right && box.top <= ink.top && box.bottom >= ink.bottom)
+    }
+    // Too few pages to tell, and pages with no edges.
+    #expect(PageTrim.boxes(for: [odd, even]) == [.whole, .whole])
+    #expect(PageTrim.boxes(for: Array(repeating: .whole, count: 10)).allSatisfy { $0 == .whole })
+}
+
+@Test func theMorningAfterASleepTimerOffersAWayBack() {
+    let now = Date()
+    let mark = SleepMark(editionID: "a", from: 1_000_000, to: 2_800_000, at: now.addingTimeInterval(-8 * 3600))
+    #expect(mark.isWorthOffering(editionID: "a", positionMs: 2_800_000, now: now))
+    #expect(mark.choices.map(\.positionMs) == [2_500_000, 2_200_000, 1_600_000, 1_000_000])
+    #expect(!mark.isWorthOffering(editionID: "b", positionMs: 2_800_000, now: now))
+    // Already somewhere else, straight away, or long ago.
+    #expect(!mark.isWorthOffering(editionID: "a", positionMs: 3_500_000, now: now))
+    #expect(!mark.isWorthOffering(editionID: "a", positionMs: 2_800_000, now: mark.at.addingTimeInterval(60)))
+    #expect(!mark.isWorthOffering(editionID: "a", positionMs: 2_800_000, now: mark.at.addingTimeInterval(5 * 86_400)))
+    // A short timer has only one place to go back to.
+    #expect(SleepMark(editionID: "a", from: 0, to: 300_000, at: now).choices.map(\.positionMs) == [0])
+}

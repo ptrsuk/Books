@@ -67,6 +67,20 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
           </div>
         </Group>
 
+        <Group label="Warm pages">
+          <div className="segmented">
+            {(["off", "evenings", "always"] as const).map((warmth) => (
+              <button key={warmth} aria-pressed={prefs.warmth === warmth} onClick={() => updatePrefs({ warmth })}>
+                {warmth === "off" ? "Off" : warmth === "evenings" ? "Evenings" : "Always"}
+              </button>
+            ))}
+          </div>
+          {prefs.warmth === "evenings" && <p className="panel-hint">From 8 in the evening until 7 in the morning.</p>}
+        </Group>
+        {prefs.warmth !== "off" && (
+          <Slider label="Warmth" field="warmthStrength" min={0.2} max={1} step={0.1} fallback={0.6} format={(v) => `${Math.round(v * 100)}%`} required />
+        )}
+
         {kind === "pdf" ? (
           <>
             <Group label="Reading">
@@ -106,6 +120,7 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
                 ))}
               </div>
             </Group>
+            <Toggle label="Trim empty edges" checked={prefs.pdfTrim} onChange={(pdfTrim) => updatePrefs({ pdfTrim })} />
             <Toggle
               label="Darken pages in dark themes"
               checked={prefs.pdfDarkPages}

@@ -45,6 +45,8 @@ final class InkController: NSObject, @preconcurrency PDFPageOverlayViewProvider,
         for (page, canvas) in canvases { load(page, into: canvas) }
     }
 
+    func hasDrawing(on page: Int) -> Bool { drawings[page] != nil }
+
     var pagesWithInk: Int { drawings.count }
 
     private func configure(_ canvas: PKCanvasView) {

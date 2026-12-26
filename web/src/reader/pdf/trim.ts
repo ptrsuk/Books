@@ -48,10 +48,10 @@ export function usualOf(inks: ReadonlyMap<number, Trim | null>): Usual | null {
     // Covers and full-page pictures have no say.
     const at = (part: number, values: number[]) => values.sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * part))]!;
     return {
-      left: at(0.08, known.map((ink) => ink.left)),
-      top: at(0.08, known.map((ink) => ink.top)),
-      right: at(0.92, known.map((ink) => ink.right)),
-      bottom: at(0.92, known.map((ink) => ink.bottom)),
+      left: at(0.15, known.map((ink) => ink.left)),
+      top: at(0.15, known.map((ink) => ink.top)),
+      right: at(0.85, known.map((ink) => ink.right)),
+      bottom: at(0.85, known.map((ink) => ink.bottom)),
     };
   };
   const odd = side(true) ?? side(false);

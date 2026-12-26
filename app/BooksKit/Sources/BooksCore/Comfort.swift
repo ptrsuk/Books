@@ -83,8 +83,8 @@ public enum PageTrim {
             guard known.count >= 3 else { return nil }
             // Nearly all of the pages fit in it: covers and full-page pictures have no say.
             func at(_ part: Double, _ values: [Double]) -> Double { values.sorted()[min(values.count - 1, Int(Double(values.count) * part))] }
-            return Box(left: at(0.08, known.map(\.left)), top: at(0.08, known.map(\.top)),
-                       right: at(0.92, known.map(\.right)), bottom: at(0.92, known.map(\.bottom)))
+            return Box(left: at(0.15, known.map(\.left)), top: at(0.15, known.map(\.top)),
+                       right: at(0.85, known.map(\.right)), bottom: at(0.85, known.map(\.bottom)))
         }
         guard var odd = usual(0) ?? usual(1), var even = usual(1) ?? usual(0) else { return inks.map { _ in .whole } }
         // The same height and width on both sides, or the size of the text would change with every page.

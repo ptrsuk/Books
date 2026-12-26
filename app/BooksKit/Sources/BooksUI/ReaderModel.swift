@@ -1970,11 +1970,13 @@ public enum ReaderDebug {
     }
     public static var footnote: String? { current?.footnote?.text }
     public static func closeFootnote() { current?.footnote = nil }
-    /// How much of the open PDF's page is shown, across and down, and how wide it is on the screen.
+    /// How much of the open PDF's page is shown, across and down, and how much of the screen it fills on its longer side.
     public static var shownPart: (width: Double, height: Double, onScreen: Double)? {
         guard let view = current?.pdf?.pdfView, let page = view.currentPage else { return nil }
         let shown = page.bounds(for: view.displayBox), all = page.bounds(for: .cropBox)
-        return (shown.width / all.width, shown.height / all.height, view.convert(shown, from: page).width / view.bounds.width)
+        let box = view.convert(shown, from: page)
+        // On a wide screen it is the height that a page fills.
+        return (shown.width / all.width, shown.height / all.height, max(box.width / view.bounds.width, box.height / view.bounds.height))
     }
     public static func clearSearch() { current?.clearSearch() }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }

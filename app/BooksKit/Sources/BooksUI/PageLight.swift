@@ -113,6 +113,8 @@ struct FootnoteView: View {
         }
         .presentationDetents([.fraction(0.32), .large])
         .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.32)))
+        // Glass over a page of text lets its words through, and the note is words too.
+        .presentationBackground(Color(uiColor: .secondarySystemGroupedBackground))
     }
 }
 

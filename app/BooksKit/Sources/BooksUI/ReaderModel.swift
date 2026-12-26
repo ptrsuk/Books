@@ -7,6 +7,7 @@ import ReadiumNavigator
 import ReadiumShared
 import ReadiumStreamer
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 // The EPUB reader, built on Readium's navigator. This file deliberately does
@@ -78,6 +79,24 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
         navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(navigator.view)
         navigator.didMove(toParent: self)
+        let watcher = TouchWatcher { [weak self] in self?.model?.touched = Date() }
+        watcher.cancelsTouchesInView = false
+        watcher.delegate = watcher
+        view.addGestureRecognizer(watcher)
+    }
+
+    /// Hears of every touch and takes none.
+    private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+        private let heard: @MainActor () -> Void
+        init(_ heard: @escaping @MainActor () -> Void) {
+            self.heard = heard
+            super.init(target: nil, action: nil)
+        }
+        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
+            heard()
+            state = .failed
+        }
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
     }
 
     @available(*, unavailable)
@@ -268,11 +287,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     /// Goes to the next page (1) or the one before (-1).
-    func turnPage(_ way: Int) { turner?.go(way, axis: movement) }
+    func turnPage(_ way: Int) {
+        touched = Date()
+        turner?.go(way, axis: movement)
+    }
 
     /// The same for the arrow keys and the space bar, which move a long strip along too.
     private func turnByKey(_ way: Int) {
         guard movement == .scroll else { return turnPage(way) }
+        touched = Date()
         let options = NavigatorGoOptions(animated: settings.animatePageTurns)
         Task { [weak self] in
             guard let navigator = self?.navigator else { return }
@@ -446,10 +469,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         // A chapter can be loaded anew without the place changing, and comes back without its marking.
         userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
                                                          injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        userContentController.add(LoadedListener { [weak self] in self?.chapterLoaded() }, name: "earmarkLoaded")
+        let listener = LoadedListener { [weak self] in self?.chapterLoaded() }
+        userContentController.add(listener, name: "earmarkLoaded")
+        letGoOfOldPages()
+        listening.append((userContentController, listener))
         #if DEBUG
         ReaderDebug.watchLoading(userContentController)
         #endif
+    }
+
+    /// WebKit keeps whoever listens to a page, and what goes with it, until the
+    /// listening is stopped: done for every chapter that is no longer there.
+    @ObservationIgnored private var listening: [(page: WKUserContentController, by: LoadedListener)] = []
+    private func letGoOfOldPages(all: Bool = false) {
+        listening.removeAll { page, listener in
+            guard all || listener.pageIsGone else { return false }
+            page.removeAllScriptMessageHandlers()
+            return true
+        }
     }
 
     private func look() {
@@ -499,7 +536,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 if Task.isCancelled { return }
                 if self.isIn(href) {
                     landed = await self.showText(at: offset)
-                } else if !opening, !reopened, sent.map({ Date().timeIntervalSince($0) > 6 }) ?? true {
+                } else if !opening, !reopened, sent.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
                     guard let link = self.publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return }
                     let chars = self.pages?.chapter(href)?.chars ?? 0
                     let near = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
@@ -530,14 +567,17 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             guard landed else { return }
             // A chapter still settling can fall back to its start after that, or be
             // laid out anew (its typeface came late), which leaves other words here.
-            var layout = await self.layout(around: offset)?.at
-            for _ in 0..<8 {
+            // Or Readium, still busy with an earlier move, goes on with that. Until the
+            // reader has touched the page, it was not them who went elsewhere.
+            let done = Date()
+            for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(350))
                 if Task.isCancelled { return }
                 guard self.isIn(href), let now = await self.layout(around: offset), !Task.isCancelled else { return }
-                let fell = (self.location?.locations.progression ?? 1) < 0.001
-                if now.away != 0, fell || now.at != layout { _ = await self.showText(at: offset) }
-                layout = now.at
+                if now.away != 0 {
+                    guard self.touched < done else { return }
+                    _ = await self.showText(at: offset)
+                }
                 // Readium hears nothing of a move made while it still counts the chapter as
                 // loading, and would show and save the chapter's beginning as the place. The
                 // page is on show, so it is made to say again where it stands.
@@ -547,6 +587,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
         }
     }
+
+    /// When a finger or a key last did something to the page.
+    @ObservationIgnored fileprivate(set) var touched = Date.distantPast
 
     private func isIn(_ href: String) -> Bool { location.map { ChapterFile.same($0.href.string, href) } == true }
 
@@ -1088,6 +1131,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// pages loaded behind whatever is opened next.
     func close() {
         aloud?.stop()
+        letGoOfOldPages(all: true)
         jumpTask?.cancel()
         lookTask?.cancel()
         loadedTask?.cancel()
@@ -1449,9 +1493,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             // Within a chapter that is being laid out anew the move can be undone just
             // after: found back at the very place it was made from, it is made again.
             guard let place, let before, before.href.string == place.href.string else { return }
+            let made = Date()
             for _ in 0..<6 {
                 try? await Task.sleep(for: .milliseconds(800))
                 guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
+                guard self.touched < made else { return }
                 guard now.href.string == before.href.string, now.locations.progression == before.locations.progression else { continue }
                 _ = await self.ask(navigator, move)
             }
@@ -2012,8 +2058,16 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 /// Passes on that a chapter has loaded. The web view keeps hold of this, and must not keep the reader.
 private final class LoadedListener: NSObject, WKScriptMessageHandler {
     private let loaded: @MainActor () -> Void
+    private weak var page: WKWebView?
+    private var hasLoaded = false
+    /// It was there, and has been closed since.
+    var pageIsGone: Bool { hasLoaded && page == nil }
     init(_ loaded: @escaping @MainActor () -> Void) { self.loaded = loaded }
-    func userContentController(_: WKUserContentController, didReceive _: WKScriptMessage) { loaded() }
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        page = message.webView
+        hasLoaded = true
+        loaded()
+    }
 }
 
 #if DEBUG
@@ -2045,9 +2099,9 @@ extension ReaderModel {
 }
 
 private final class StageListener: NSObject, WKScriptMessageHandler {
-    private let heard: @MainActor (String) -> Void
-    init(_ heard: @escaping @MainActor (String) -> Void) { self.heard = heard }
-    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) { heard("\(message.body)") }
+    private let heard: @MainActor (WKWebView?, String) -> Void
+    init(_ heard: @escaping @MainActor (WKWebView?, String) -> Void) { self.heard = heard }
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) { heard(message.webView, "\(message.body)") }
 }
 #endif
 
@@ -2259,14 +2313,13 @@ public enum ReaderDebug {
     public private(set) static var stages: [(at: Date, what: String)] = []
     public static func standing(goingTo page: Int) -> String { current?.debugStanding(goingTo: page) ?? "no book" }
     public static func whereabouts(goingTo page: Int) async -> String { await current?.debugWhereabouts(goingTo: page) ?? "no book" }
-    private static let webViews = NSHashTable<WKUserContentController>.weakObjects()
+    private static let webViews = NSHashTable<WKWebView>.weakObjects()
     /// How many web views exist: those of the chapter shown and its neighbours, unless some are not let go.
     public static var webViewCount: Int { webViews.allObjects.count }
     private static var webViewsMade = 0
     static func watchLoading(_ controller: WKUserContentController) {
         webViewsMade += 1
         let number = webViewsMade
-        webViews.add(controller)
         stages.append((Date(), "\(number) made"))
         let script = """
         (() => {
@@ -2277,7 +2330,10 @@ public enum ReaderDebug {
         })()
         """
         controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        controller.add(StageListener { stages.append((Date(), "\(number) \($0)")) }, name: "earmarkStage")
+        controller.add(StageListener { page, what in
+            stages.append((Date(), "\(number) \(what)"))
+            if let page, !webViews.contains(page) { webViews.add(page) }
+        }, name: "earmarkStage")
     }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }
 }

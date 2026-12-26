@@ -99,7 +99,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const paged = prefs.pdfPaged !== false;
   const pair = usePair(work, edition);
   /** The device's own voice, for a book with no audiobook to play. */
-  const silent = !work.editions.some((each) => each.kind === "audio") || Boolean(pair?.differs);
+  const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
   const speech = useMemo(() => {
     if (!pdf || !silent || !canSpeak()) return null;
     const source = pdfSpeech(pdf, () => fetched.current, work.language ?? navigator.language ?? "en");

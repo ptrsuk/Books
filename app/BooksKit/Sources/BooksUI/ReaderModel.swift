@@ -738,7 +738,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     /// Marks what the device's voice is saying on a PDF's page.
-    private func paintSpoken(_ text: Passage, in document: PDFDocument) {
+    private func paintSpoken(_ text: Passage, in document: PDFKit.PDFDocument) {
         guard let number = PageHref.number(text.href), let page = document.page(at: number - 1) else { return }
         let crop = page.bounds(for: .cropBox)
         var rects = page.selection(for: NSRange(location: text.from, length: text.to - text.from))?.selectionsByLine().map { $0.bounds(for: page) } ?? []

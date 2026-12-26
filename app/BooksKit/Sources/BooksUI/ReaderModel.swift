@@ -678,6 +678,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
         }
         if let foundOnScan { parts.append((foundOnScan.page, foundOnScan.boxes, UIColor.systemOrange.withAlphaComponent(0.45))) }
+        if map == nil || aloud?.status == .playing || aloud?.status == .paused, let text = spoken?.text { paintSpoken(text, in: document) }
         for (number, boxes, tint) in parts {
             guard let number, let page = document.page(at: number - 1) else { continue }
             let crop = page.bounds(for: .cropBox)
@@ -689,6 +690,58 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 page.addAnnotation(mark)
                 washes.append((page, mark))
             }
+        }
+    }
+
+    // MARK: Reading aloud with the device's voice
+
+    /// The device's own voice, once it has been asked to read this book out.
+    var aloud: ReadAloud?
+    /// Where in its chapter's text the page on screen begins, when that is known.
+    var shownOffset: Int? { shownHref == currentHref ? shown?.from : nil }
+    func pagesInChapter(_ href: String) -> Int { pages?.chapter(href)?.chars ?? 0 }
+
+    /// A PDF page's text for the voice, or what was read off its picture.
+    func spokenPage(_ href: String) -> String {
+        guard let number = PageHref.number(href), let page = pdf?.pdfView?.document?.page(at: number - 1) else { return "" }
+        let text = page.string ?? ""
+        if text.contains(where: { !$0.isWhitespace }) {
+            var lines: [SpeechText.Line] = []
+            var at = 0
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                let count = line.utf16.count
+                if line.contains(where: { !$0.isWhitespace }), let bounds = page.selection(for: NSRange(location: at, length: count))?.bounds(for: page) {
+                    lines.append(.init(from: at, to: at + count, y: bounds.minY, size: bounds.height, right: bounds.maxX))
+                }
+                at += count + 1
+            }
+            return SpeechText.flowing(text, lines: lines)
+        }
+        guard let read = scan?.pages.first(where: { $0.page == number }) else { return "" }
+        var at = 0
+        let lines = read.lines.map { line in
+            defer { at += line.text.utf16.count + 1 }
+            return SpeechText.Line(from: at, to: at + line.text.utf16.count, y: 1 - line.box.y - line.box.height, size: line.box.height, right: line.box.x + line.box.width)
+        }
+        return SpeechText.flowing(read.lines.map(\.text).joined(separator: "\n"), lines: lines)
+    }
+
+    /// Marks what the device's voice is saying on a PDF's page.
+    private func paintSpoken(_ text: Passage, in document: PDFDocument) {
+        guard let number = PageHref.number(text.href), let page = document.page(at: number - 1) else { return }
+        let crop = page.bounds(for: .cropBox)
+        var rects = page.selection(for: NSRange(location: text.from, length: text.to - text.from))?.selectionsByLine().map { $0.bounds(for: page) } ?? []
+        if rects.isEmpty, let scan = scan?.pages.first(where: { $0.page == number }) {
+            rects = scan.boxes(from: text.from, to: text.to).map { $0.unturned(page.rotation) }.map { box in
+                CGRect(x: crop.minX + box.x * crop.width, y: crop.minY + (1 - box.y - box.height) * crop.height,
+                       width: box.width * crop.width, height: box.height * crop.height)
+            }
+        }
+        for rect in rects where rect.width > 0 {
+            let mark = PDFAnnotation(bounds: rect.insetBy(dx: -1, dy: -1), forType: .highlight, withProperties: nil)
+            mark.color = UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45)
+            page.addAnnotation(mark)
+            washes.append((page, mark))
         }
     }
 
@@ -990,7 +1043,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private let editionID: String
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (JSON, Double, Bool) -> Void
-    @ObservationIgnored private var publication: Publication?
+    @ObservationIgnored private(set) var publication: Publication?
     @ObservationIgnored fileprivate var turner: PageTurner?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var latest: Locator?
@@ -1023,6 +1076,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// The book is closed: no move goes on being tried, as that would keep its
     /// pages loaded behind whatever is opened next.
     func close() {
+        aloud?.stop()
         jumpTask?.cancel()
         lookTask?.cancel()
         loadedTask?.cancel()
@@ -1915,7 +1969,7 @@ private final class StageListener: NSObject, WKScriptMessageHandler {
 }
 #endif
 
-private enum ChapterFile {
+enum ChapterFile {
     /// The same file, however its address is escaped and whatever part of it is meant.
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
     private static func plain(_ href: String) -> String {
@@ -2039,6 +2093,10 @@ public enum ReaderDebug {
         }
         c.follow(page.map { SpokenSentence(text: Passage(href: PageHref.of($0), from: 0, to: 100), startMs: 0, endMs: 1000) }, at: 0, playing: page != nil)
     }
+    /// Has the device's own voice read from this page on, or stops it.
+    public static func readAloud() { current?.readAloud(title: "Test", language: nil) }
+    /// What it is saying, and where.
+    public static var saying: (href: String, text: String)? { current?.aloud?.saying.map { ($0.href, $0.phrase.say) } }
     public static func washCount(onPage page: Int) -> Int { current?.washCount(onPage: page) ?? 0 }
     /// Where the marking of what was missed stands, for the self-test's log.
     public static func missedState() async -> String {

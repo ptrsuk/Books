@@ -22,6 +22,8 @@ highlights and notes in step between devices.
   follow the voice as it reads, and "What did I miss?" shows the last few
   minutes in the text. When the server is not sure two files are one book, it
   asks, and you can link any two yourself.
+- **Read aloud**: a book with no audiobook is read out by a voice of the
+  device itself, with the sentence marked and the pages turning along.
 - **Time left**: in the chapter and the book, from how fast you read.
 - **Yours**: no accounts with anyone else, no telemetry, nothing fetched
   from the internet. Your files stay where they are and are never changed.

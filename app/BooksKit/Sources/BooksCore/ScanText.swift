@@ -32,6 +32,20 @@ public struct ScanText: Codable, Equatable, Sendable {
         /// Counted from 1.
         public var page: Int
         public var lines: [Line]
+
+        /// Where some of its text is, a box for each line. Places count over its lines, a break between two being one character.
+        public func boxes(from: Int, to: Int) -> [PageBox] {
+            var start = 0
+            return lines.compactMap { line in
+                let length = line.text.utf16.count
+                defer { start += length + 1 }
+                let first = max(from, start) - start
+                let last = min(to, start + length) - start
+                guard length > 0, last > first else { return nil }
+                return PageBox(x: line.box.x + line.box.width * Double(first) / Double(length), y: line.box.y,
+                               width: line.box.width * Double(last - first) / Double(length), height: line.box.height)
+            }
+        }
     }
 
     /// A place where the words that were looked for are.
@@ -51,29 +65,15 @@ public struct ScanText: Codable, Equatable, Sendable {
         var found: [Found] = []
         for page in pages {
             let text = page.lines.map(\.text).joined(separator: "\n") as NSString
-            var starts: [Int] = []
-            var at = 0
-            for line in page.lines {
-                starts.append(at)
-                at += line.text.utf16.count + 1
-            }
             for match in pattern.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
                 let range = match.range
                 let end = range.location + range.length
-                let boxes = zip(page.lines, starts).compactMap { line, start -> PageBox? in
-                    let length = line.text.utf16.count
-                    let from = max(range.location, start) - start
-                    let to = min(end, start + length) - start
-                    guard length > 0, to > from else { return nil }
-                    return PageBox(x: line.box.x + line.box.width * Double(from) / Double(length), y: line.box.y,
-                                   width: line.box.width * Double(to - from) / Double(length), height: line.box.height)
-                }
                 let lead = max(0, range.location - 60)
                 found.append(Found(page: page.page,
                                    before: text.substring(with: NSRange(location: lead, length: range.location - lead)),
                                    match: text.substring(with: range).replacingOccurrences(of: "\n", with: " "),
                                    after: text.substring(with: NSRange(location: end, length: min(60, text.length - end))),
-                                   boxes: boxes))
+                                   boxes: page.boxes(from: range.location, to: end)))
                 if found.count >= limit { return found }
             }
         }

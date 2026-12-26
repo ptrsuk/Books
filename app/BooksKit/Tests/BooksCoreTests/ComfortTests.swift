@@ -123,6 +123,33 @@ private func picture(_ box: PageTrim.Box?, paper: UInt8 = 250, speck: Bool = fal
     #expect(scan.find("whale").isEmpty && scan.find("  ").isEmpty && scan.find("(").isEmpty)
 }
 
+@Test func aChapterIsReadOutSentenceBySentence() {
+    let html = Data("<html><head><title>x</title></head><body><h1>The Sea</h1><p>It  rose.<sup>1</sup> We <b>ran</b>!</p><p>* * *</p><p>Caf\u{e9} \u{1F600} open.</p></body></html>".utf8)
+    let text = ChapterText.spoken(html: html)
+    #expect(text.utf16.count == ChapterText(html: html).length)
+    let phrases = SpeechText.phrases(in: text, language: "en")
+    #expect(phrases.map(\.say) == ["The Sea", "It rose.", "We ran!", "Caf\u{e9} \u{1F600} open."])
+    let units = Array(text.utf16)
+    #expect(phrases.allSatisfy { $0.at.count == $0.say.utf16.count && units[$0.from] == $0.say.utf16.first })
+}
+
+@Test func aPrintedPageIsReadAsParagraphs() {
+    let rows: [(String, Double, Double, Double)] = [
+        ("THE SEA", 180, 60, 16), ("The light-", 160, 170, 10), ("house was dark. No one", 148, 172, 10),
+        ("had come.", 136, 60, 10), ("Then a bell rang in the", 124, 171, 10), ("bay", 112, 30, 10), ("12", 20, 10, 10),
+    ]
+    let text = rows.map(\.0).joined(separator: "\n")
+    var at = 0
+    let lines = rows.map { row in
+        defer { at += row.0.utf16.count + 1 }
+        return SpeechText.Line(from: at, to: at + row.0.utf16.count, y: row.1, size: row.3, right: row.2)
+    }
+    let flowing = SpeechText.flowing(text, lines: lines)
+    #expect(flowing.utf16.count == text.utf16.count)
+    #expect(SpeechText.phrases(in: flowing, language: "en").map(\.say)
+        == ["THE SEA", "The lighthouse was dark.", "No one had come.", "Then a bell rang in the bay"])
+}
+
 @Test func goalsSayHowFarAlongTheyAre() throws {
     let json = #"{"minutes_a_day":20,"books_a_year":null,"today_ms":456000,"days_met":3,"books_this_year":9}"#
     var goals = try JSONDecoder().decode(ReadingGoals.self, from: Data(json.utf8))

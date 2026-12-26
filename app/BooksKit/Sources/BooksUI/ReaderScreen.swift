@@ -93,6 +93,8 @@ struct ReaderScreen: View {
                     }
                 } else if let pair, pair.isExact, let reader, reader.state == .ready {
                     VoiceBar(reader: reader, pair: pair)
+                } else if let reader, reader.state == .ready, let aloud = reader.aloud, aloud.status != .off {
+                    ReadAloudBar(reader: reader, aloud: aloud)
                 }
             }
             .padding(.bottom, reader?.showControls == true ? 205 : 70)
@@ -256,6 +258,17 @@ struct ReaderScreen: View {
                 }
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            if canBeReadOut(reader) {
+                Button {
+                    // One voice at a time.
+                    model.player.close()
+                    reader.readAloud(title: reading.work.title, language: reading.work.language)
+                } label: {
+                    let isOn = reader.aloud.map { $0.status != .off } ?? false
+                    Label(isOn ? "Stop reading aloud" : "Read aloud", systemImage: isOn ? "speaker.wave.2.fill" : "speaker.wave.2")
+                }
+                .buttonStyle(.glass)
+            }
             if model.counterpart(of: reading.edition) != nil {
                 HStack(spacing: 10) {
                     ModeSwitch(mode: .read, isBusy: model.isSwitching) { listen(reader) }
@@ -279,6 +292,11 @@ struct ReaderScreen: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
+    }
+
+    /// By the device's own voice, where there is no audiobook that tells the same book.
+    private func canBeReadOut(_ reader: ReaderModel) -> Bool {
+        (model.counterpart(of: reading.edition) == nil || model.isDifferentVersion(reading.edition)) && reader.canSpeak
     }
 
     private func placeLine(_ reader: ReaderModel, page: Int) -> String {

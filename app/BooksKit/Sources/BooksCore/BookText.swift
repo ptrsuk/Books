@@ -89,13 +89,27 @@ public struct ChapterText: Sendable {
         lines = scanner.lines
     }
 
+    /// The whole text for a voice to read out: a UTF-16 unit for each place in
+    /// it, a line break between blocks, and spaces for the number of a note.
+    public static func spoken(html: Data) -> String {
+        var scanner = Scanner(bytes: [UInt8](html))
+        scanner.spoken = []
+        scanner.run()
+        return String(decoding: scanner.spoken ?? [], as: UTF8.self)
+    }
+
     /// Goes through a chapter's markup once, from start to end.
     private struct Scanner {
         let bytes: [UInt8]
         var at = 0
         var length = 0
         var lines: [Line] = []
+        /// All of the text, when it is wanted.
+        var spoken: [UInt8]?
         private var gap = false
+        /// The gap is between two blocks, and not two words.
+        private var parted = false
+        private var raised = 0
         private var skipping: String?
         private var strong = 0
         private var big = 0
@@ -138,8 +152,15 @@ public struct ChapterText: Sendable {
             if gap, length > 0 {
                 length += 1
                 if line.letters > 0 { pending.append(32) }
+                spoken?.append(parted ? 10 : 32)
             }
             gap = false
+            parted = false
+            if spoken != nil {
+                // The number of a note is not read out.
+                let isNumber = raised > 0 && character.count == 1 && character.allSatisfy { ($0 >= 48 && $0 <= 57) || [40, 41, 42, 91, 93].contains($0) }
+                spoken?.append(contentsOf: isNumber ? [32] : Array(character))
+            }
             if line.letters == 0 { line.offset = length }
             length += units
             line.letters += 1
@@ -225,10 +246,12 @@ public struct ChapterText: Sendable {
             }
             let step = closing ? -1 : closed ? 0 : 1
             if name == "b" || name == "strong" { strong = max(0, strong + step) }
+            if name == "sup" { raised = max(0, raised + step) }
             if name == "big" { big = max(0, big + step) }
             if ChapterText.enclosing.contains(name) { enclosed = max(0, enclosed + step) }
             guard ChapterText.blocks.contains(name) else { return }
             gap = true
+            parted = true
             if name == "br" { return }
             if closing {
                 if let open = stack.lastIndex(where: { $0.tag == name }) { stack.removeSubrange(open...) }

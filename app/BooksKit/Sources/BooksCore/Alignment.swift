@@ -120,6 +120,10 @@ public struct SpokenWord: Equatable, Sendable {
     public var href: String
     /// The character of the chapter's text that it starts at.
     public var at: Int
+    public init(href: String, at: Int) {
+        self.href = href
+        self.at = at
+    }
 }
 
 /// A sentence of the book, and when it is spoken.

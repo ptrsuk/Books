@@ -376,6 +376,16 @@ enum SelfTest {
                 shot("05j-pdf-voice")
                 ReaderDebug.voiceInPDF(page: nil)
                 check("the marking goes when the voice stops", ReaderDebug.washCount(onPage: target) == 0)
+                // The device's own voice. (A test machine may have none to speak with, but the page is marked all the same.)
+                ReaderDebug.readAloud()
+                let speaks = await wait("the device to read the PDF out", seconds: 10) { ReaderDebug.saying != nil }
+                await pause(0.4)
+                let said = ReaderDebug.saying
+                note("pdf read aloud: \(said?.href ?? "nowhere") \"\(said?.text ?? "")\"")
+                check("a PDF is read out by the device", speaks && ReaderDebug.washCount(onPage: Int(said?.href.dropFirst(5) ?? "") ?? 0) > 0)
+                shot("05k-pdf-read-aloud")
+                ReaderDebug.readAloud()
+                await pause(0.5)
                 model.reading = nil
                 await pause(1.5)
             }

@@ -797,16 +797,21 @@ enum SelfTest {
             }
             // Now and then to the ends, where the chapters are short and many.
             let page = turn % 4 == 0 ? 1 : turn % 9 == 1 ? pages : 1 + roll(pages)
-            ReaderDebug.clearStages()
             let began = Date()
             ReaderDebug.goToPage(page)
-            while Date().timeIntervalSince(began) < 45, abs((ReaderDebug.page ?? -9) - page) > 1 { await pause(0.05) }
+            while Date().timeIntervalSince(began) < 20, abs((ReaderDebug.page ?? -9) - page) > 1 { await pause(0.05) }
             let took = Date().timeIntervalSince(began)
             times.append(took)
             if took > 4 {
                 slow += 1
                 note("jump \(turn) to page \(page) took \(String(format: "%.1f", took))s, \(ReaderDebug.webViewCount) web views: "
-                    + ReaderDebug.stages.map { "\(String(format: "%.1f", $0.at.timeIntervalSince(began))) \($0.what)" }.joined(separator: ", "))
+                    + ReaderDebug.stages.suffix(16).map { "\(String(format: "%.1f", $0.at.timeIntervalSince(began))) \($0.what)" }.joined(separator: ", "))
+                let answer = Task { await ReaderDebug.whereabouts(goingTo: page) }
+                let limit = Task { await pause(3); answer.cancel() }
+                note("   " + ReaderDebug.standing(goingTo: page))
+                if slow <= 4 { shot("jump-\(turn)") }
+                _ = limit
+                Task { note("   the page itself, asked at jump \(turn): " + (await answer.value)) }
             }
             await pause(turn % 3 == 0 ? 0.1 : 0.8)
         }

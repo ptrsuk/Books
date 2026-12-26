@@ -177,6 +177,13 @@ enum SelfTest {
                 note("the place on the server's side of things after reopening: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
                 note("reopened at \(reopened); readers alive \(ReaderDebug.live)")
                 check("a book reopens where it was closed, every time", reopened.allSatisfy { abs($0 - before) < 0.02 })
+                // Asked for while the closed one is still sliding away.
+                model.reading = nil
+                ReaderDebug.forget()
+                await pause(0.2)
+                model.openBook(work, edition)
+                check("a book opens again at once", await wait("the book to open at once", seconds: 25) { ReaderDebug.isOpen })
+                await pause(3)
                 check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
                 ReaderDebug.setControls(true)
                 await pause(1)
@@ -200,7 +207,7 @@ enum SelfTest {
                     let made = ReaderDebug.hasBookmarkHere
                     let on = ReaderDebug.page
                     ReaderDebug.goToPage(1)
-                    _ = await wait("page 1", seconds: 20) { ReaderDebug.page == 1 }
+                    if await !wait("page 1", seconds: 45, until: { ReaderDebug.page == 1 }) { note("page 1: " + ReaderDebug.standing(goingTo: 1)) }
                     await pause(1)
                     let elsewhere = ReaderDebug.hasBookmarkHere
                     ReaderDebug.goToPage(wanted)
@@ -827,6 +834,8 @@ enum SelfTest {
         // (Its cover may be a picture, so there need be no words yet.)
         _ = await wait("the book to open and be counted", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
         guard let pages = ReaderDebug.pageCount else { check("the pages are counted", false); return finish() }
+        // How long this machine takes to start its first web view at all is not the app's doing.
+        _ = await wait("the first page to be drawn", seconds: 90) { ReaderDebug.stages.contains { $0.what.contains("drawn") } }
         // The same "random" places every time.
         var seed: UInt64 = 42
         func roll(_ below: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(max(1, below))) }

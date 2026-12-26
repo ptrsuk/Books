@@ -102,6 +102,11 @@ public final class AppModel {
             if newValue != nil, window.playerIsUp {
                 window.readingWaiting = newValue
                 window.showPlayer = false
+            } else if newValue != nil, window.reading == nil, window.readerIsUp {
+                // A book is still on its way out. Asked for now, the system would keep
+                // that one on the screen, closed as it is, instead of opening this.
+                window.playerWaiting = false
+                window.readingWaiting = newValue
             } else {
                 window.reading = newValue
             }
@@ -117,6 +122,7 @@ public final class AppModel {
             window.playerWaiting = false
             // The book is put away first, then the player comes up.
             if newValue, window.readerIsUp {
+                window.readingWaiting = nil
                 window.playerWaiting = true
                 if window.reading != nil { reading = nil }
             } else {
@@ -125,9 +131,14 @@ public final class AppModel {
         }
     }
 
-    /// The reader has gone from a window: the player comes up if it was asked for.
+    /// The reader has gone from a window: the player, or another book, comes up if it was asked for.
     func readerClosed(in window: WindowState) {
         window.readerIsUp = false
+        if let waiting = window.readingWaiting, !window.playerIsUp {
+            window.readingWaiting = nil
+            window.reading = waiting
+            return
+        }
         guard window.playerWaiting else { return }
         window.playerWaiting = false
         window.showPlayer = true

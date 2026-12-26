@@ -75,9 +75,12 @@ test("a footnote opens over the page it is on", async ({ page }) => {
 test("the morning after a sleep timer there is a way back", async ({ page }) => {
   await openTitle(page, "Night Crossing", "Listen");
   await expect(page.getByRole("button", { name: "Play" }).or(page.getByRole("button", { name: "Pause" })).first()).toBeVisible();
+  await expect(page).toHaveURL(/listen/);
   await page.evaluate(() => {
+    // The middle of a book of three minutes: near enough wherever an earlier test left it.
+    const to = 89_000;
     const editionId = location.hash.match(/listen\/([^/?]+)/)?.[1] ?? location.pathname.match(/listen\/([^/?]+)/)?.[1];
-    localStorage.setItem("books.slept", JSON.stringify({ editionId, from: -120_000, to: 0, at: Date.now() - 8 * 3_600_000 }));
+    localStorage.setItem("books.slept", JSON.stringify({ editionId, from: to - 120_000, to, at: Date.now() - 8 * 3_600_000 }));
   });
   await page.reload();
   const bar = page.getByRole("region", { name: "After the sleep timer" });

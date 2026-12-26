@@ -255,6 +255,28 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     [edition.id, total],
   );
 
+  // In the long scroll, pages further up turn out to be another size once they are drawn and
+  // trimmed. What is being read stays where it is on the screen all the same.
+  /** The page last asked for by name, while its row is still the one on screen. */
+  const wanted = useRef(0);
+  const held = useRef<{ page: number; top: number; scrolled: number } | null>(null);
+  const topOf = (number: number) =>
+    scroller.current?.querySelector(`[data-page="${number}"]`)?.closest(".pdf-row")?.getBoundingClientRect().top;
+  const hold = useCallback((number: number) => {
+    const top = topOf(number);
+    held.current = top === undefined ? null : { page: number, top, scrolled: scroller.current!.scrollTop };
+  }, []);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const before = held.current;
+    // Scrolled since: the browser is about to say so, and a new place is held then.
+    if (paged || !box || !before || Math.abs(box.scrollTop - before.scrolled) > 1) return;
+    const top = topOf(before.page);
+    if (top === undefined || Math.abs(top - before.top) < 1) return;
+    box.scrollTop += top - before.top;
+    hold(before.page);
+  });
+
   const scrollToPage = useCallback(
     (target: number) => {
       const box = scroller.current;
@@ -264,8 +286,10 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         return arrive(target);
       }
       box?.querySelector<HTMLElement>(`[data-page="${target}"]`)?.closest(".pdf-trim")?.scrollIntoView({ block: "start" });
+      wanted.current = target;
+      hold(target);
     },
-    [arrive, paged],
+    [arrive, hold, paged],
   );
 
   // Open at the saved page, and stay on the same page when the zoom changes.
@@ -274,31 +298,30 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   }, [pdf, paged ? 0 : scale, two, width > 0, scrollToPage]);
 
   // ---------------------------------------------------------- which page
-  /** The page last asked for by name, while its row is still the one on screen. */
-  const wanted = useRef(0);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element || !total || paged) return;
-    const line = element.getBoundingClientRect().top + element.clientHeight * 0.35;
-    let current = 1;
-    let rowTop = NaN;
+    // Moved here by a jump and not touched since: it is the page that was asked for.
+    const asked = held.current?.page === wanted.current && Math.abs(element.scrollTop - held.current.scrolled) <= 1;
+    const top = element.getBoundingClientRect().top;
     let row: number[] = [];
-    for (const node of element.querySelectorAll<HTMLElement>("[data-page]")) {
-      const top = Math.round(node.closest(".pdf-row")!.getBoundingClientRect().top);
-      if (top > line) break;
-      // Side by side, the page being read is the left one of the pair...
-      if (top !== rowTop) {
-        current = Number(node.dataset.page);
-        row = [];
-      }
-      row.push(Number(node.dataset.page));
-      rowTop = top;
+    for (const each of element.querySelectorAll<HTMLElement>(".pdf-row")) {
+      const from = each.getBoundingClientRect().top;
+      if (from > top + element.clientHeight * 0.35 && row.length > 0) break;
+      row = [...each.querySelectorAll<HTMLElement>("[data-page]")].map((page) => Number(page.dataset.page));
+      // Short pages: the first that is there from its top, not the one after it.
+      if (from >= top - 4) break;
     }
-    // ...unless the reader asked for the right one by number, bookmark or thumbnail.
-    if (row.includes(wanted.current)) current = wanted.current;
+    // At the very end the last page is the one being read, however short it is.
+    if (element.scrollTop > 0 && element.scrollTop + element.clientHeight >= element.scrollHeight - 2) row = rows.at(-1) ?? row;
+    // Side by side, the page being read is the left one of the pair, unless
+    // the reader asked for the right one by number, bookmark or thumbnail.
+    let current = row[0] ?? 1;
+    if (asked || row.includes(wanted.current)) current = wanted.current;
     else wanted.current = 0;
+    hold(current);
     arrive(current);
-  }, [arrive, paged, total]);
+  }, [arrive, hold, paged, rows, total]);
 
   // Only scrolling the user did counts as moving; opening at a page does not.
   useEffect(() => {

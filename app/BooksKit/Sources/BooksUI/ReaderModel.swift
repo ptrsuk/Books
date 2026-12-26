@@ -544,15 +544,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             var landed = false
             var sent: Date?
             var reopened = false
-            for _ in 0..<140 where !landed {
+            var began = Date()
+            @MainActor func reopen() {
+                guard let near = self.about(href, offset) else { return }
+                reopened = true
+                self.reopenPages(at: near)
+                self.landingUntil = Date().addingTimeInterval(12)
+                began = Date()
+            }
+            while !landed, Date().timeIntervalSince(began) < 25 {
                 if Task.isCancelled { return }
                 if self.isIn(href) {
                     landed = await self.showText(at: offset)
+                    // The chapter's page never came to life: a new one does.
+                    if !landed, !reopened, Date().timeIntervalSince(began) > 8 { reopen() }
                 } else if !opening, !reopened, sent.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
-                    guard let link = self.publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return }
-                    let chars = self.pages?.chapter(href)?.chars ?? 0
-                    let near = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
-                                       locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
+                    guard let near = self.about(href, offset) else { return }
                     // A page view still settling refuses a move, so it is asked again. One that took
                     // it and is still elsewhere some seconds on is stuck, or has undone the move:
                     // asked again it could wait for ever, so the pages are opened anew.
@@ -566,11 +573,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         }
                     }
                     if Task.isCancelled { return }
-                    if !taken {
-                        reopened = true
-                        self.reopenPages(at: near)
-                        self.landingUntil = Date().addingTimeInterval(12)
-                    }
+                    if !taken { reopen() }
                     sent = Date()
                 }
                 if !landed { try? await Task.sleep(for: .milliseconds(150)) }
@@ -581,14 +584,32 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             // laid out anew (its typeface came late), which leaves other words here.
             // Or Readium, still busy with an earlier move, goes on with that. Until the
             // reader has touched the page, it was not them who went elsewhere.
+            // It is over once the words have stayed on the screen for some seconds.
             let done = Date()
-            for _ in 0..<10 {
+            var held = 0, elsewhere = 0
+            while held < 10, Date().timeIntervalSince(done) < 20 {
                 try? await Task.sleep(for: .milliseconds(350))
                 if Task.isCancelled { return }
-                guard self.isIn(href), let now = await self.layout(around: offset), !Task.isCancelled else { return }
+                guard self.touched < done else { return }
+                guard self.isIn(href) else {
+                    held = 0
+                    elsewhere += 1
+                    if elsewhere == 6, !reopened { reopen() }
+                    continue
+                }
+                // No answer: the chapter is being loaded anew.
+                guard let now = await self.layout(around: offset) else {
+                    held = 0
+                    continue
+                }
+                if Task.isCancelled { return }
+                guard self.touched < done else { return }
+                held += 1
                 if now.away != 0 {
-                    guard self.touched < done else { return }
+                    held = 0
                     _ = await self.showText(at: offset)
+                    // The voice is not to take this for the reader's turning.
+                    self.stood = nil
                 }
                 // Readium hears nothing of a move made while it still counts the chapter as
                 // loading, and would show and save the chapter's beginning as the place. The
@@ -598,6 +619,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 }
             }
         }
+    }
+
+    /// A place in a chapter by its share of the text: near the words, not yet on them.
+    private func about(_ href: String, _ offset: Int) -> Locator? {
+        guard let link = publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return nil }
+        let chars = pages?.chapter(href)?.chars ?? 0
+        return Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
+                       locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
     }
 
     /// When a finger or a key last did something to the page.
@@ -613,7 +642,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
           return stand && all ? JSON.stringify({ away: JSON.parse(stand).away, at: all.scrollWidth + all.scrollHeight }) : '';
         })()
         """
-        guard let epub, case .success(let answer) = await epub.evaluateJavaScript(script), let json = answer as? String else { return nil }
+        guard let json = await answer(to: script) as? String else { return nil }
         return try? JSONDecoder().decode(Stand.self, from: Data(json.utf8))
     }
 
@@ -621,8 +650,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private var landingUntil = Date.distantPast
 
     private func showText(at offset: Int) async -> Bool {
-        guard let epub, case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.goTo(\(offset)) : false") else { return false }
-        return answer as? Bool == true
+        await answer(to: "window.earmark ? earmark.goTo(\(offset)) : false") as? Bool == true
+    }
+
+    /// What a script in the page answers, or nil if it takes seconds: Readium keeps
+    /// it waiting for the chapter to load, for ever if that never happens.
+    private func answer(to script: String) async -> Any? {
+        guard let epub else { return nil }
+        final class Reply { var value: Any?; var came = false }
+        let reply = Reply()
+        Task { @MainActor in
+            if case .success(let value) = await epub.evaluateJavaScript(script) { reply.value = value }
+            reply.came = true
+        }
+        for _ in 0..<150 {
+            if reply.came || Task.isCancelled { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return reply.value
     }
 
     // MARK: The voice
@@ -1504,20 +1549,23 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             if !Task.isCancelled { then?() }
-            // Within a chapter that is being laid out anew the move can be undone just
-            // after, or come to nothing, for as long as that takes: found at the very
-            // place it was made from, it is made again, until it has held for a while.
-            guard let place, let before, before.href.string == place.href.string else { return }
+            // While a chapter is being laid out the move can be undone just after, or get
+            // no further than the chapter's first page, for as long as that takes: found
+            // there, or at the very place it was made from, it is made again, until it
+            // has held for a while.
+            guard let place else { return }
             let made = Date()
+            let want = place.locations.progression ?? 0
             // A move of less than a few pages may rightly end where it began.
             let isFar = place.locations.fragments.isEmpty
-                && abs((place.locations.progression ?? 0) - (before.locations.progression ?? 0)) > 0.02
+                && (before?.href.string != place.href.string || abs(want - (before?.locations.progression ?? 0)) > 0.02)
             var held = 0, undone = 0
             while held < 6, undone < (isFar ? 12 : 6) {
                 try? await Task.sleep(for: .milliseconds(800))
                 guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
                 guard self.touched < made else { return }
-                guard now.href.string == before.href.string, now.locations.progression == before.locations.progression else {
+                let isBack = before.map { $0.href.string == now.href.string && $0.locations.progression == now.locations.progression } ?? false
+                guard isBack || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
                     held += 1
                     continue
                 }
@@ -1532,6 +1580,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
+
+    /// On a chapter's first page, when the place wanted is further on than that page goes.
+    private func isStuckAtStart(_ now: Locator, short want: Double, of href: String) -> Bool {
+        guard ChapterFile.same(now.href.string, href), (now.locations.progression ?? 0) < 0.005, want > 0.02 else { return false }
+        guard let shown, shownHref == now.href.string, shown.total > 0 else { return true }
+        return Double(shown.to) / Double(shown.total) < want - 0.02
+    }
 
     private func arrives(at place: Locator) async -> Bool {
         for _ in 0..<30 {

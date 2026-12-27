@@ -72,6 +72,8 @@ export interface Person {
   also: string[];
   notes: string[];
   ties: { id: number; name: string; how: string }[];
+  /** Named on the page being read. */
+  onPage: boolean;
   /** How often they were named so far. */
   seen: number;
   first: Spotted | null;
@@ -147,6 +149,7 @@ export function peopleAt(notes: BookNotes, page: At, end: At): Person[] {
           also: [...new Set(told(each.called))].filter((other) => !` ${wordsOf(name).join(" ")} `.includes(` ${wordsOf(other).join(" ")} `)),
           notes: told(each.notes),
           ties: [...ties.values()],
+          onPage: seen.length > earlier.length,
           seen: seen.length,
           first: seen[0] ? placeOf(notes, seen[0]) : null,
           last: earlier.length > 0 ? placeOf(notes, earlier.at(-1)!) : null,
@@ -158,6 +161,14 @@ export function peopleAt(notes: BookNotes, page: At, end: At): Person[] {
 
 /** A name stands underlined about once a page, not every time. */
 const APART = 1500;
+
+/** Those named on the page being read, in the order they come there. */
+export function onPage(notes: BookNotes, people: Person[], page: At): Person[] {
+  const from = spotOf(notes, page);
+  if (!from) return [];
+  const first = new Map(notes.names.map((each) => [each.id, each.seen.find((spot) => before(spot, from) >= 0)]));
+  return people.filter((person) => person.onPage).sort((a, b) => before(first.get(a.id)!, first.get(b.id)!));
+}
 
 /** The people met so far, where they are named in the chapter being read: once a page or so for each. */
 export function namesIn(notes: BookNotes, end: At): NameMark[] {
@@ -189,6 +200,20 @@ export function storyAt(notes: BookNotes, end: At): Told[] {
     .filter((part) => part.summary)
     .map((part) => ({ text: part.summary, from: placeOf(notes, part.start) }))
     .reverse();
+}
+
+/**
+ * What happened in this chapter up to this page, in order and no more than the
+ * last few parts of it; in its first pages, the last thing before it.
+ */
+export function latelyAt(notes: BookNotes, end: At, chapter?: At): { inChapter: boolean; told: string[] } {
+  const until = spotOf(notes, end);
+  if (!until) return { inChapter: false, told: [] };
+  const parts = notes.parts.slice(0, partsBefore(notes, until)).filter((part) => part.summary);
+  const from = chapter && spotOf(notes, chapter);
+  // A part that is mostly of the chapter before is not of this one.
+  const inside = from ? parts.filter((part) => before(part.start, from) >= 0) : [];
+  return inside.length > 0 ? { inChapter: true, told: inside.slice(-3).map((part) => part.summary) } : { inChapter: false, told: parts.slice(-1).map((part) => part.summary) };
 }
 
 const TITLES = new Set(["mr", "mrs", "miss", "ms", "dr", "sir", "lady", "lord", "the", "a", "an", "old", "young"]);

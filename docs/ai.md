@@ -11,6 +11,9 @@ and answer questions about it, without giving away what comes later. It is
   display settings, under Reading aids. (EPUBs that have been prepared.)
 - **Who's this?** Select a name in a book: who they are, how they know the
   others, and when you last saw them.
+- **On this page**: who and what the page names, and the chapter so far.
+  On a wide screen it stays open beside the text and changes as you turn the
+  pages.
 - **People and places**: a list that grows as you read.
 - **What just happened?**, this chapter so far, or the whole story so far.
 - **Previously on…**: after three days away from a book, an offer of a short

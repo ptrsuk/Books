@@ -133,6 +133,8 @@ public struct BookName: Equatable, Identifiable, Sendable {
     public var also: [String]
     public var notes: [String]
     public var ties: [Tie]
+    /// Named on the page being read.
+    public var onPage: Bool
     /// How often they were named so far.
     public var seen: Int
     public var first: BookSpot?
@@ -202,10 +204,27 @@ extension BookNotes {
                 also.append(other)
             }
             return BookName(id: each.id, kind: BookName.Kind(rawValue: each.kind) ?? .other, name: name, also: also,
-                            notes: told(each.notes), ties: ties, seen: seen.count,
+                            notes: told(each.notes), ties: ties, onPage: seen.last.map { $0 >= from } ?? false, seen: seen.count,
                             first: seen.first.map(place), last: seen.last { $0 < from }.map(place))
         }
         return found.enumerated().sorted { ($1.element.seen, $0.offset) < ($0.element.seen, $1.offset) }.map(\.element)
+    }
+
+    /// What happened in this chapter up to this page, in order and no more than the last
+    /// few parts of it; in its first pages, the last thing before it.
+    public func lately(at here: ReadSoFar) -> (inChapter: Bool, told: [String]) {
+        guard let until = spot(of: here.end) else { return (false, []) }
+        let read = parts.prefix(partsBefore(until)).filter { !$0.summary.isEmpty }
+        // A part that is mostly of the chapter before is not of this one.
+        let inside = here.chapter.flatMap(spot(of:)).map { from in read.filter { $0.start >= from } } ?? []
+        return inside.isEmpty ? (false, read.suffix(1).map(\.summary)) : (true, inside.suffix(3).map(\.summary))
+    }
+
+    /// Those named on the page being read, in the order they come there.
+    public func onPage(_ people: [BookName], at here: ReadSoFar) -> [BookName] {
+        guard let from = spot(of: here.page) else { return [] }
+        let first = Dictionary(names.compactMap { each in each.seen.first { $0 >= from }.map { (each.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        return people.filter { $0.onPage && first[$0.id] != nil }.sorted { first[$0.id]! < first[$1.id]! }
     }
 
     /// Somebody named in a chapter: where, and what they may be called there.

@@ -27,6 +27,8 @@ this file will say so.
   what just happened, and answers questions about the book, only up to the
   page you are on. Off until an administrator sets it up under Settings, with
   the price shown first and a limit for each month. See `docs/ai.md`.
+- On a wide screen, a panel beside the page tells who is named on it and what
+  has happened in the chapter so far, and changes as the pages turn.
 - People you have met are underlined in the text; tap a name to see who it
   is.
 - After a few days away from a book, an offer of a short reminder.

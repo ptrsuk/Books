@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPieces, calledBy, daysAway, mayBeName, namesIn, partsBefore, peopleAt, spotOf, storyAt, type BookNotes } from "./notes";
+import { answerPieces, calledBy, daysAway, mayBeName, latelyAt, namesIn, onPage, partsBefore, peopleAt, spotOf, storyAt, type BookNotes } from "./notes";
 
 const notes: BookNotes = {
   source: "e",
@@ -54,6 +54,22 @@ describe("what may be shown", () => {
     expect(tobin!.notes).toEqual(["Carries the oil."]);
     expect(tobin!.seen).toBe(3);
     expect(JSON.stringify([people, storyAt(notes, page(60, 899)[1])])).not.toMatch(/thief|robbed|victim|widow/);
+  });
+
+  it("tells who is named on the page itself, in the order they come", () => {
+    const at = (from: number, to: number) => onPage(notes, peopleAt(notes, ...page(from, to)), page(from, to)[0]).map((each) => each.name);
+    expect(at(10, 100)).toEqual(["Tobin", "Marta Quill"]);
+    expect(at(40, 55)).toEqual(["Marta"]);
+    expect(at(60, 200)).toEqual(["Tobin"]);
+    expect(at(110, 200)).toEqual([]);
+  });
+
+  it("tells of this chapter up to the page, and at its beginning of what came before", () => {
+    const at = (offset: number, chapter: number) => latelyAt(notes, { href: "text/two.xhtml", offset }, { href: "text/two.xhtml", offset: chapter });
+    expect(at(90, 0)).toEqual({ inChapter: false, told: ["Marta lights the lamp."] });
+    expect(at(899, 100)).toEqual({ inChapter: false, told: ["Tobin arrives."] });
+    expect(at(900, 100)).toEqual({ inChapter: true, told: ["Tobin is the thief."] });
+    expect(latelyAt(notes, { href: "text/two.xhtml", offset: 900 }, { href: "text/one 1.xhtml", offset: 0 }).told).toHaveLength(3);
   });
 
   it("underlines only people already met, once a page or so, and not 'the widow'", () => {

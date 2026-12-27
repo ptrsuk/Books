@@ -50,6 +50,26 @@ private func page(_ from: Int, _ to: Int, _ href: String = "text/two.xhtml") -> 
     #expect(early.people(at: page(400, 520, "text/one 1.xhtml"))[0].ties.isEmpty)
 }
 
+/// Who is named on the page itself, in the order they come.
+@Test func thoseOnThePageComeInOrder() {
+    func at(_ from: Int, _ to: Int) -> [String] { notes.onPage(notes.people(at: page(from, to)), at: page(from, to)).map(\.name) }
+    #expect(at(10, 100) == ["Tobin", "Marta Quill"])
+    #expect(at(40, 55) == ["Marta"])
+    #expect(at(60, 200) == ["Tobin"])
+    #expect(at(110, 200).isEmpty)
+}
+
+/// This chapter up to the page, and at its beginning what came before.
+@Test func theChapterIsToldAsFarAsThePage() {
+    func at(_ offset: Int, _ chapter: BookSpot) -> (inChapter: Bool, told: [String]) {
+        notes.lately(at: ReadSoFar(page: BookSpot(href: "text/two.xhtml", offset: 0), end: BookSpot(href: "text/two.xhtml", offset: offset), chapter: chapter))
+    }
+    let second = BookSpot(href: "text/two.xhtml", offset: 100)
+    #expect(at(899, second) == (false, ["Tobin arrives."]))
+    #expect(at(900, second) == (true, ["Tobin is the thief."]))
+    #expect(at(900, BookSpot(href: "text/one 1.xhtml", offset: 0)).told.count == 3)
+}
+
 /// Only people already met, once a page or so, under names and not under "the widow".
 @Test func namesInTheChapterAreThoseOfPeopleMet() {
     #expect(notes.names(in: page(0, 300, "text/one 1.xhtml").end).isEmpty)

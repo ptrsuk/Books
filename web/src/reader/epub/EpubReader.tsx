@@ -30,7 +30,7 @@ import {
   wash,
   type Color,
 } from "../annotations";
-import { keepBeside, useBeside } from "../beside";
+import { keepAbout, keepBeside, useAboutBeside, useBeside } from "../beside";
 import { type ContentsProps, Contents, ContentsBeside, Corner, Footnote, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { Line, PageTexture, type LineTexts } from "../PageLook";
 import { useWayBack, WayBack } from "../WayBack";
@@ -967,12 +967,16 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
 
   /** The contents, open beside the page: null where there is no room for that. */
   const beside = useBeside();
-  const wasBeside = useRef(beside);
+  const aboutBeside = useAboutBeside();
+  /** Which panels take room from the page. */
+  const [aside, setAside] = useState(false);
+  const panels = `${beside === true} ${aside}`;
+  const wasBeside = useRef(panels);
   /** The first words when the page's width last changed, and how many turns and jumps there had been. */
   const kept = useRef<{ href: string; from: number; turns: number } | null>(null);
   useEffect(() => {
-    if (wasBeside.current === beside) return;
-    wasBeside.current = beside;
+    if (wasBeside.current === panels) return;
+    wasBeside.current = panels;
     if (!ready || !shown || fixedLayout) return;
     // The page is another width now. The same words stay on it.
     // A narrower page often begins with earlier words. Made wide again with no page turned
@@ -981,9 +985,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     const { href } = shown;
     const from = before && before.href === href && before.turns === turnsMade.current ? before.from : shown.from;
     kept.current = { href, from, turns: turnsMade.current };
-    const timer = window.setTimeout(() => landOn(href, from), 450);
+    const { turns } = kept.current;
+    // Unless the reader has gone elsewhere meanwhile.
+    const timer = window.setTimeout(() => turns === turnsMade.current && landOn(href, from), 450);
     return () => window.clearTimeout(timer);
-  }, [beside]);
+  }, [panels]);
 
   // A bookmark belongs to the page that has its words on it, whatever the size of the text.
   const bookmark = annotations.find((annotation) => {
@@ -1255,6 +1261,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     };
   }, [shown, chapterIndex, book, fixedLayout]);
   const companion = useCompanion({
+    beside: fixedLayout ? null : aboutBeside,
+    onBeside: keepAbout,
     work,
     editionId: edition.id,
     here,
@@ -1271,6 +1279,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       setChrome(false);
     },
   });
+  useEffect(() => setAside(companion.docked), [companion.docked]);
   const { names: underline } = useStore(aids);
   namesNow.current = underline ? companion.names : [];
   tellNow.current = companion.tell;
@@ -1379,10 +1388,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   }
 
   return (
-    <div className="reader" {...themeProps(theme)} data-chrome={chrome} data-beside={beside === true}>
+    <div className="reader" {...themeProps(theme)} data-chrome={chrome} data-beside={beside === true} data-about={companion.docked}>
       <WarmPage />
       <PageTexture texture={fixedLayout ? "none" : prefs.texture} dark={theme.dark} />
       {beside && <ContentsBeside {...contents} />}
+      {companion.side}
       <ReaderTop
         title={work.title}
         visible={chrome}

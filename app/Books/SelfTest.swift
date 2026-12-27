@@ -1160,6 +1160,28 @@ enum SelfTest {
         await pause(4)
         shot("31-who-asked")
         await closeSheet()
+        // Beside the page, where there is room: it goes along with the page.
+        let whole = ReaderDebug.pageWidth
+        if whole >= 900 {
+            ReaderDebug.setControls(false)
+            UserDefaults.standard.set(true, forKey: "reader.aboutBeside")
+            let narrower = await wait("the people beside the page", seconds: 10) { ReaderDebug.pageWidth < whole - 300 }
+            await pause(3)
+            shot("31b-people-beside")
+            if await ReaderDebug.tapUnderlined() {
+                await pause(2)
+                shot("31c-person-beside")
+            }
+            UserDefaults.standard.set(false, forKey: "reader.aboutBeside")
+            let wide = await wait("the page to be whole again", seconds: 10) { ReaderDebug.pageWidth >= whole }
+            check("people stand beside the page, and go away again", narrower && wide)
+            await pause(3)
+            // Whatever that did to the pages, the rest goes on from here.
+            ReaderDebug.goToPage(30)
+            _ = await wait("page 30 again", seconds: 30) { ReaderDebug.page == 30 && ReaderDebug.soFar != nil }
+            ReaderDebug.forgetWayBack()
+            await pause(2)
+        } else { note("no room beside a page \(whole) wide") }
         // The way to where somebody was first met.
         if let first = people.first?.first {
             let wanted = ReaderDebug.pageNumber(of: first)

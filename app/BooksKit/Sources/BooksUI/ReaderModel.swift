@@ -492,9 +492,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
         guard let epub else { return false }
         let options = NavigatorGoOptions(animated: false)
-        let moved = way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options)
+        func step() async -> Bool { way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options) }
+        var moved = await step()
+        // Still settling from something else, Readium refuses a turn. The reader's is not lost for that.
+        for _ in 0..<6 where !moved && !isAtEnd(way) {
+            try? await Task.sleep(for: .milliseconds(120))
+            moved = await step()
+        }
+        trace("turned \(way): \(moved)")
         if moved { tellAgain() }
         return moved
+    }
+
+    /// There is no page to turn to this way, as far as is known.
+    private func isAtEnd(_ way: Int) -> Bool {
+        guard let order = publication?.readingOrder, let href = currentHref, let end = way > 0 ? order.last : order.first else { return true }
+        guard ChapterFile.same(end.href, href) else { return false }
+        guard let shown, shownHref == href else { return true }
+        return way > 0 ? shown.to >= shown.total - 1 : shown.from <= 1
     }
 
     @ObservationIgnored private var telling: Task<Void, Never>?
@@ -700,6 +715,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                       let found = try? JSONDecoder().decode(ShownText.self, from: Data(text.utf8)),
                       !Task.isCancelled, let self else { continue }
                 self.timePage(found, href: locator.href.string)
+                self.trace("shows \(found.from)..<\(found.to)")
                 self.shown = found
                 self.shownHref = locator.href.string
                 self.shownFor = locator
@@ -809,6 +825,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 held += 1
                 if now.away != 0 {
                     held = 0
+                    self.trace("brought back to \(offset)")
                     _ = await self.showText(at: offset)
                     // The voice is not to take this for the reader's turning.
                     self.stood = nil
@@ -2933,6 +2950,8 @@ public enum ReaderDebug {
     /// Drags a page part of the way as a finger would, holds it, and lets go.
     public static func drag(_ way: Int, to progress: CGFloat, holding: Duration, turning: Bool) async {
         guard let c = current else { return }
+        // As the finger does: from here on the page is the reader's to move.
+        c.touched = Date()
         await c.turner?.testDrag(way, axis: c.movement, to: progress, pause: holding, turning: turning)
     }
     public static var isPaged: Bool { current?.pdf?.pdfView?.displayMode == .singlePage }

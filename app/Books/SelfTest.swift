@@ -983,7 +983,7 @@ enum SelfTest {
         for (name, look) in looks {
             ReaderDebug.change(look)
             await pause(2.5)
-            let words = ReaderDebug.firstWords
+            let words = ReaderDebug.firstWords, began = Date()
             shot("21-look-\(name)")
             Task { await ReaderDebug.drag(1, to: name == "curl-down" ? 0.3 : 0.5, holding: .seconds(2.5), turning: false) }
             await pause(1.4)
@@ -994,7 +994,12 @@ enum SelfTest {
             let on = await wait("the page to turn", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
             ReaderDebug.turn(-1)
             let back = await wait("the page to turn back", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
-            if !(kept && on && back) { note("turning: put back \(kept), on \(on), back \(back); page \(ReaderDebug.page ?? 0)") }
+            if !(kept && on && back) {
+                note("turning: put back \(kept), on \(on), back \(back); page \(ReaderDebug.page ?? 0)")
+                for stage in ReaderDebug.stages.filter({ $0.at > began.addingTimeInterval(-6) }).prefix(40) {
+                    note("  turning, \(Int(stage.at.timeIntervalSince(began) * 1000)) ms: \(stage.what)")
+                }
+            }
             check("a page turns with a \(name)", kept && on && back)
         }
         // Three quick taps while pages are in the air: none is lost and nothing is left lying about.

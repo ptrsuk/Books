@@ -30,6 +30,8 @@ export interface BookNotes {
     notes: Noted[];
     ties: { part: number; to: number; how: string }[];
     seen: Spot[];
+    /** For each of those, the part that tells whose name it is. */
+    seen_from?: number[];
   }[];
 }
 
@@ -126,7 +128,7 @@ export function peopleAt(notes: BookNotes, page: At, end: At): Person[] {
     .flatMap((each): Person[] => {
       const name = told(each.names).at(-1);
       if (!name) return [];
-      const seen = each.seen.filter((spot) => before(spot, until) < 0);
+      const seen = each.seen.filter((spot, at) => before(spot, until) < 0 && (each.seen_from?.[at] ?? 0) < known);
       const earlier = seen.filter((spot) => before(spot, from) < 0);
       const ties = new Map<number, { id: number; name: string; how: string }>();
       for (const tie of each.ties) {

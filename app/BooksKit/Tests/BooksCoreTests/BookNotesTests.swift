@@ -50,6 +50,14 @@ private func page(_ from: Int, _ to: Int, _ href: String = "text/two.xhtml") -> 
     #expect(early.people(at: page(400, 520, "text/one 1.xhtml"))[0].ties.isEmpty)
 }
 
+/// Somebody named on the first pages turns out, two parts on, to be Tobin.
+@Test func aNameIsKeptBackUntilItIsToldWhoseItIs() {
+    var later = notes
+    later.names[1].seenFrom = [2, 1, 1, 1, 1, 1]
+    #expect(later.people(at: page(60, 200))[1].first == BookSpot(href: "text/two.xhtml", offset: 20))
+    #expect(later.people(at: page(800, 900))[0].first == BookSpot(href: "text/one%201.xhtml", offset: 600))
+}
+
 @Test func theWholeStoryAtTheEndTheLatestFirst() {
     #expect(notes.story(at: BookSpot(href: "text/two.xhtml", progression: 1)).first?.text == "Tobin is the thief.")
 }

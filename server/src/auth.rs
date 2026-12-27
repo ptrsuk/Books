@@ -1009,6 +1009,7 @@ async fn delete_user(
     if id == admin.0.user_id {
         return Err(ApiError::bad_request("you cannot delete your own account"));
     }
+    let fonts = crate::fonts::files_of(&state, &id).await?;
     let done = sqlx::query("DELETE FROM user WHERE id = ?")
         .bind(&id)
         .execute(&state.db)
@@ -1017,6 +1018,9 @@ async fn delete_user(
         return Err(ApiError::NotFound);
     }
     state.password_memory.lock().unwrap().clear();
+    for font in fonts {
+        let _ = tokio::fs::remove_file(font).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

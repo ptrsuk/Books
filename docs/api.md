@@ -1235,10 +1235,14 @@ before the reader's place.
   in [alignment.md](alignment.md); for an audiobook (`audio: true`) it is
   `[0, milliseconds]`.
 - `parts`: `{ start, end, summary }`.
-- `names`: `{ id, kind, names, called, notes, ties, seen }`. Items of
+- `names`: `{ id, kind, names, called, notes, ties, seen, seen_from }`. Items of
   `names`, `called` and `notes` are `{ part, text }`; a tie is
   `{ part, to, how }`, `to` being another `id`. `seen` lists the places where
   they are named. The last known item of `names` is what to call them.
+  `seen_from` has, for each place in `seen`, the part that tells whose name
+  is written there. Hide the place until that part is known too: that the
+  stranger of chapter 5 is the Tom Hale of chapter 2 may be the end of the
+  book.
 
 404 when the book was not read ahead, 409 for an audiobook that is not lined
 up with its book.

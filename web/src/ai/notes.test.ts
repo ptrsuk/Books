@@ -61,6 +61,13 @@ describe("what may be shown", () => {
     expect(peopleAt(early, ...page(400, 520, "text/one 1.xhtml"))[0]!.ties).toEqual([]);
   });
 
+  it("keeps a name to itself until it is told whose it is", () => {
+    // Somebody named on the first pages turns out, two parts on, to be Tobin.
+    const later: BookNotes = { ...notes, names: [notes.names[0]!, { ...notes.names[1]!, seen_from: [2, 1, 1, 1, 1, 1] }] };
+    expect(peopleAt(later, ...page(60, 200))[1]!.first).toEqual({ href: "text/two.xhtml", offset: 20 });
+    expect(peopleAt(later, ...page(800, 900))[0]!.first).toEqual({ href: "text/one%201.xhtml", offset: 600 });
+  });
+
   it("tells it all at the end, the latest first", () => {
     expect(storyAt(notes, { href: "text/two.xhtml", progression: 1 }).map((each) => each.text)[0]).toBe("Tobin is the thief.");
   });

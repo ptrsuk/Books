@@ -168,7 +168,7 @@ async fn wait(state: &AppState, edition: &str, why: &str, ms: i64) -> sqlx::Resu
 }
 
 async fn run(state: &AppState, edition: &str) -> anyhow::Result<()> {
-    let Some(settings) = settings(state).await? else {
+    let Some(mut settings) = settings(state).await? else {
         return Ok(());
     };
     let Some(book) = booktext::load(state, edition).await? else {
@@ -201,6 +201,27 @@ async fn run(state: &AppState, edition: &str) -> anyhow::Result<()> {
     tracing::info!(edition, parts = spans.len(), from = read.len(), model = %settings.provider.model, "ai: reading a book ahead");
     while read.len() < spans.len() {
         let number = read.len();
+        // What an administrator changes holds from the next stretch on.
+        match super::settings(state).await? {
+            None => {
+                sqlx::query("UPDATE ai_book SET state = 'queued', updated_at = ? WHERE edition_id = ? AND state = 'running'")
+                    .bind(now_ms())
+                    .bind(edition)
+                    .execute(&state.db)
+                    .await?;
+                return Ok(());
+            }
+            Some(now) => {
+                if now.provider.model != settings.provider.model {
+                    sqlx::query("UPDATE ai_book SET model = ? WHERE edition_id = ?")
+                        .bind(&now.provider.model)
+                        .bind(edition)
+                        .execute(&state.db)
+                        .await?;
+                }
+                settings = now;
+            }
+        }
         let row = match one(
             state, &settings, edition, &title, &book, &spans, &read, &people,
         )

@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     align,
-    booktext::{self, BookText, Spot},
+    booktext::{self, BookText, Both, Spot},
     error::{ApiError, ApiResult},
     AppState,
 };
@@ -37,6 +37,8 @@ pub struct Source {
     pub edition: String,
     pub text: Arc<BookText>,
     pub link: Link,
+    /// When the lining up it goes by was made; 0 without one.
+    pub version: i64,
 }
 
 fn spot_in(text: &BookText, at: &At) -> Spot {
@@ -59,9 +61,9 @@ fn spot_in(text: &BookText, at: &At) -> Spot {
 
 /// The place in another file of the book. When its words are not found, a
 /// little before where they should be, so as not to run ahead.
-pub fn across(from: &BookText, spot: Spot, to: &BookText) -> Spot {
-    booktext::same_words(from, spot, to)
-        .unwrap_or_else(|| to.spot_at((from.fraction(spot) - 0.01).max(0.0)))
+pub fn across(both: &Both, spot: Spot) -> Spot {
+    both.find(spot)
+        .unwrap_or_else(|| both.to.spot_at((both.from.fraction(spot) - 0.01).max(0.0)))
 }
 
 impl Source {
@@ -69,7 +71,7 @@ impl Source {
     pub fn spot(&self, at: &At) -> Spot {
         match &self.link {
             Link::Same => spot_in(&self.text, at),
-            Link::Twin(own) => across(own, spot_in(own, at), &self.text),
+            Link::Twin(own) => across(&Both::new(own, &self.text), spot_in(own, at)),
             Link::Audio(map) => {
                 let place = map.at_time(at.audio_ms.unwrap_or(0));
                 match place.href {
@@ -111,8 +113,8 @@ pub async fn source(state: &AppState, edition: &str) -> ApiResult<Source> {
             .await?
             .ok_or(ApiError::NotFound)?;
     if kind == "audio" {
-        let row: Option<(String, Vec<u8>)> = sqlx::query_as(
-            "SELECT a.ebook_edition_id, a.map FROM alignment a
+        let row: Option<(String, Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT a.ebook_edition_id, a.map, a.updated_at FROM alignment a
              JOIN edition e ON e.id = a.ebook_edition_id AND e.missing_since IS NULL
              LEFT JOIN ai_book b ON b.edition_id = a.ebook_edition_id
              WHERE a.audio_edition_id = ? AND NOT a.differs AND a.format = 'books-align-1'
@@ -121,7 +123,7 @@ pub async fn source(state: &AppState, edition: &str) -> ApiResult<Source> {
         .bind(edition)
         .fetch_optional(&state.db)
         .await?;
-        let (book, map) = row.ok_or_else(|| {
+        let (book, map, version) = row.ok_or_else(|| {
             ApiError::Conflict(
                 "this audiobook is not lined up with its book, so there is no text to go by".into(),
             )
@@ -135,6 +137,7 @@ pub async fn source(state: &AppState, edition: &str) -> ApiResult<Source> {
             edition: book,
             text,
             link: Link::Audio(Box::new(map)),
+            version,
         });
     }
     let own = booktext::load(state, edition).await?;
@@ -155,6 +158,7 @@ pub async fn source(state: &AppState, edition: &str) -> ApiResult<Source> {
                 edition: other.clone(),
                 text,
                 link: Link::Twin(own.clone()),
+                version: 0,
             });
         }
     }
@@ -164,5 +168,6 @@ pub async fn source(state: &AppState, edition: &str) -> ApiResult<Source> {
         edition: edition.to_string(),
         text,
         link: Link::Same,
+        version: 0,
     })
 }

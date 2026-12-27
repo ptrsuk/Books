@@ -136,4 +136,20 @@ async fn fonts_are_kept_for_their_owner() {
         .unwrap()
         .count();
     assert_eq!(files, 2);
+
+    // The rest goes with the account.
+    let id = made.json()["id"].as_str().unwrap().to_string();
+    let gone = server
+        .call(
+            Method::DELETE,
+            &format!("/api/users/{id}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let files = std::fs::read_dir(server.state.config.config_dir.join("fonts"))
+        .unwrap()
+        .count();
+    assert_eq!(files, 0);
 }

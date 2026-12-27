@@ -97,6 +97,12 @@ public struct BookNotes: Codable, Equatable, Sendable {
         public var notes: [Noted]
         public var ties: [Tie]
         public var seen: [Spot]
+        /// For each of those, the part that tells whose name it is.
+        public var seenFrom: [Int]?
+        enum CodingKeys: String, CodingKey {
+            case id, kind, names, called, notes, ties, seen
+            case seenFrom = "seen_from"
+        }
     }
 
     /// The edition whose text was read.
@@ -176,7 +182,12 @@ extension BookNotes {
         let nameOf = Dictionary(names.compactMap { each in told(each.names).last.map { (each.id, $0) } }, uniquingKeysWith: { a, _ in a })
         let found = names.compactMap { each -> BookName? in
             guard let name = nameOf[each.id] else { return nil }
-            let seen = each.seen.filter { $0 < until }
+            // That the stranger is Tom Hale must not show before it is told.
+            let seen = each.seen.enumerated().filter { at, spot in
+                guard spot < until else { return false }
+                guard let from = each.seenFrom, from.indices.contains(at) else { return true }
+                return from[at] < known
+            }.map(\.element)
             var ties: [BookName.Tie] = []
             for tie in each.ties where tie.part < known && tie.to != each.id {
                 guard let other = nameOf[tie.to] else { continue }

@@ -27,7 +27,7 @@ use crate::{
     epubnav,
     error::{ApiError, ApiResult},
     library::{works_by_ids, WorkOut},
-    AppState, Event,
+    now_ms, AppState, Event,
 };
 
 /// Raised whenever books must be read again: the tables, the passages or
@@ -485,6 +485,22 @@ const SEARCHED: &str = "SELECT e.id FROM edition e
                                       AND o.missing_since IS NULL)))
      ORDER BY e.id";
 
+/// Between the key of a book that could not be read and when that was.
+const TRIED: &str = " tried ";
+const TRY_AGAIN_MS: i64 = 3_600_000;
+
+/// Whether a book needs no reading, by the key it is written down with.
+fn settled(had: &str, key: &str, now: i64) -> bool {
+    let Some(rest) = had.strip_prefix(key) else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .strip_prefix(TRIED)
+            .and_then(|at| at.parse::<i64>().ok())
+            .is_some_and(|at| (0..TRY_AGAIN_MS).contains(&(now - at)))
+}
+
 /// Brings the index up to date with the library. Returns how many books
 /// were read.
 pub async fn catch_up(state: &AppState) -> anyhow::Result<usize> {
@@ -503,17 +519,21 @@ pub async fn catch_up(state: &AppState) -> anyhow::Result<usize> {
             forget(words, &edition).await?;
             continue;
         };
-        if had.as_deref() == Some(source.key()) {
+        let key = source.key().to_string();
+        if had.is_some_and(|had| settled(&had, &key, now_ms())) {
             continue;
         }
-        let key = source.key().to_string();
         // A book that cannot be read is written down without a word, and
-        // tried again when its file changes.
-        let text = match tokio::task::spawn_blocking(move || source.read()).await? {
-            Ok(text) => Some(text),
+        // tried again after a while: its disk may have been away.
+        let read_it = tokio::task::spawn_blocking(move || source.read())
+            .await
+            .map_err(anyhow::Error::from)
+            .flatten();
+        let (key, text) = match read_it {
+            Ok(text) => (key, Some(text)),
             Err(e) => {
                 tracing::debug!(edition, "not searchable: {e:#}");
-                None
+                (format!("{key}{TRIED}{}", now_ms()), None)
             }
         };
         let chapters: Vec<(String, String)> = sqlx::query_as(
@@ -782,6 +802,17 @@ mod tests {
 
     fn words_of(text: &str) -> Vec<String> {
         tokens(text).into_iter().map(|t| t.text).collect()
+    }
+
+    #[test]
+    fn a_book_that_could_not_be_read_is_tried_again_later() {
+        let (key, hour) = ("e1 abc 0", TRY_AGAIN_MS);
+        assert!(settled("e1 abc 0", key, 5));
+        assert!(!settled("e1 abd 0", key, 5));
+        assert!(!settled("e1 abc 07", key, 5));
+        assert!(settled("e1 abc 0 tried 1000", key, 2000));
+        assert!(!settled("e1 abc 0 tried 1000", key, 1000 + hour));
+        assert!(!settled("e1 abc 1 tried 1000", key, 2000));
     }
 
     #[test]

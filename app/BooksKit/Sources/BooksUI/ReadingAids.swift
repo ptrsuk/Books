@@ -168,12 +168,21 @@ final class HandsFree {
     @ObservationIgnored private var rest = 0.0
     @ObservationIgnored private var key = ""
     @ObservationIgnored private var chars: Int?
+    /// The page those were counted on, and how long ago.
+    @ObservationIgnored private var counted: (page: Int?, ago: Double) = (nil, 0)
+    /// How often it was told to turn this page.
+    @ObservationIgnored private var turned = 0
+    /// The strip of which chapter is scrolled, and how long the next one may still take.
+    @ObservationIgnored private var chapter: String?
+    @ObservationIgnored private var coming = 0.0
 
     init(reader: ReaderModel) { self.reader = reader }
 
     func play() {
         guard !playing else { return }
         playing = true
+        turned = 0
+        coming = 0
         UIApplication.shared.isIdleTimerDisabled = true
         ticker = Ticker { [weak self] in self?.tick($0) }
     }
@@ -188,20 +197,28 @@ final class HandsFree {
 
     private func tick(_ passed: Double) {
         guard let reader else { return pause() }
-        guard !waiting, UIApplication.shared.applicationState == .active else { return }
+        guard !waiting, !reader.isLanding, UIApplication.shared.applicationState == .active else { return }
         if key != reader.pageKey {
             key = reader.pageKey
             chars = nil
             part = 0
+            turned = 0
         }
-        if chars == nil || !reader.isPDF { chars = reader.charsOnPage }
+        counted.ago += passed
+        // Counting a PDF's page takes a moment, so not with every frame; but the words of a scan may come late.
+        if chars == nil || !reader.isPDF || counted.page != reader.currentPosition || (chars == ReaderModel.picture && counted.ago > 1) {
+            chars = reader.charsOnPage
+            counted = (reader.currentPosition, 0)
+        }
         guard let chars else { return }
         let whole = AidPace.seconds(for: chars, at: ReadingAids.shared.pace)
         if reader.movement == .scroll { return scroll(reader, passed, whole) }
         part += passed / whole
         if part >= 1 {
             part = 0
-            if !reader.goOn() { pause() }
+            // Still the same page after it was turned twice: there is no other.
+            if turned >= 2 || !reader.goOn() { pause() }
+            turned += 1
         }
         // Told a few times a second, not with every frame.
         let now = (part * 200).rounded() / 200
@@ -210,9 +227,19 @@ final class HandsFree {
 
     private func scroll(_ reader: ReaderModel, _ passed: Double, _ whole: Double) {
         guard let strip = reader.strip, !strip.isTracking, !strip.isDecelerating else { return }
+        if chapter != reader.currentHref {
+            chapter = reader.currentHref
+            (rest, owed, coming) = (0, 0, 0)
+        }
+        if coming > 0 {
+            coming -= passed
+            if coming <= 0 { pause() }
+            return
+        }
         if rest > 0 {
             rest -= passed
-            if rest <= 0, !reader.goOn() { pause() }
+            guard rest <= 0 else { return }
+            if reader.goOn() { coming = 15 } else { pause() }
             return
         }
         owed += Double(strip.bounds.height) * passed / whole
@@ -220,6 +247,7 @@ final class HandsFree {
         let points = (owed / grain).rounded(.down) * grain
         guard points > 0 else { return }
         owed -= points
+        reader.movedByItself()
         let end = strip.contentSize.height + strip.adjustedContentInset.bottom - strip.bounds.height
         if strip.contentOffset.y + points >= end {
             strip.contentOffset.y = max(strip.contentOffset.y, end)
@@ -343,6 +371,7 @@ final class SpeedReading {
     @ObservationIgnored private let hrefs: [String]
     @ObservationIgnored private let text: @MainActor (String) async -> String
     @ObservationIgnored private var run: Task<Void, Never>?
+    @ObservationIgnored private var began = 0
     /// Told now and then while the words go by: this is reading too.
     @ObservationIgnored var busy: () -> Void = {}
 
@@ -356,6 +385,8 @@ final class SpeedReading {
     var through: Double { words.count > 1 ? Double(index) / Double(words.count - 1) : 0 }
 
     func start(offset: Int) {
+        began = offset
+        run?.cancel()
         run = Task { [weak self] in
             guard let self else { return }
             guard await self.load(self.href, at: offset) else {
@@ -397,7 +428,9 @@ final class SpeedReading {
     }
 
     func play() {
-        guard !done, word != nil else { return }
+        guard !done, !playing else { return }
+        // Held up before the first chapter was there.
+        guard word != nil else { return start(offset: began) }
         run?.cancel()
         playing = true
         UIApplication.shared.isIdleTimerDisabled = true
@@ -495,7 +528,15 @@ struct SpeedReaderView: View {
         .foregroundStyle(ink)
         .background { Color(uiColor: reader.pageBackground).ignoresSafeArea() }
         .preferredColorScheme(reader.isPDF ? nil : reader.pageIsDark ? .dark : .light)
-        .onChange(of: scenePhase) { _, phase in if phase != .active { speed.pause() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                speed.pause()
+                // The device may end the app while it is away.
+                reader.saveSpeedPlace()
+            } else if speed.word == nil {
+                speed.play()
+            }
+        }
         .onDisappear { speed.pause() }
     }
 
@@ -593,7 +634,10 @@ extension ReaderModel {
         putDown()
         let offset = isPDF ? 0 : shownOffset ?? Int(place.progression * Double(pagesInChapter(place.href)))
         let speed = SpeedReading(hrefs: source.hrefs, text: source.text, href: place.href)
-        speed.busy = busy
+        speed.busy = { [weak self] in
+            busy()
+            self?.saveSpeedPlace()
+        }
         speedReading = speed
         speedBegan = (speed.href, offset)
         speed.start(offset: offset)

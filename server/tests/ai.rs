@@ -24,6 +24,8 @@ struct Fake {
     asked: Arc<Mutex<Vec<(String, Value)>>>,
     /// Answer the next questions with this status instead.
     trouble: Arc<Mutex<Vec<u16>>>,
+    /// Milliseconds it takes over an answer.
+    slow: Arc<Mutex<u64>>,
 }
 
 impl Fake {
@@ -57,6 +59,8 @@ async fn chat(
         let said = json!({ "error": { "message": format!("no use, {key}") } });
         return (StatusCode::from_u16(status).unwrap(), Json(said));
     }
+    let slow = *fake.slow.lock().unwrap();
+    tokio::time::sleep(Duration::from_millis(slow)).await;
     let answer = if body.get("response_format").is_some() {
         // Whoever is in the passage, out of a few, and one who never is.
         let book = prompt.rsplit_once("</book>").unwrap().0;
@@ -279,6 +283,7 @@ async fn a_book_is_read_ahead_and_nothing_is_given_away() {
     assert_eq!(names, ["Marta Quill", "Tobin", "Captain Vane"]);
     assert_eq!(notes["names"][2]["names"][0]["part"], 2);
     assert_eq!(notes["names"][0]["seen"].as_array().unwrap().len(), 61);
+    assert_eq!(notes["names"][0]["seen_from"], json!(vec![0; 61]));
 
     // A question from the end of the second chapter.
     fake.asked.lock().unwrap().clear();
@@ -304,6 +309,68 @@ async fn a_book_is_read_ahead_and_nothing_is_given_away() {
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
     let none = server.get(&format!("{path}/notes"), &token).await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
+}
+
+async fn cost(server: &TestServer, token: &str) -> f64 {
+    let about = server.get("/api/ai", token).await.json();
+    about["settings"]["spent"]["cost"].as_f64().unwrap()
+}
+
+#[tokio::test]
+async fn questions_left_or_asked_together_count_towards_the_limit() {
+    let (fake, address) = pretend().await;
+    let (server, token, edition) = with_book().await;
+    let mut tight = draft(&address);
+    tight["month_limit"] = json!(0.003);
+    put(&server, &token, tight).await;
+    *fake.slow.lock().unwrap() = 300;
+    let ask = format!("/api/editions/{edition}/ai/ask");
+    let question =
+        |text: &str| json!({ "kind": "question", "text": text, "at": { "percent": 0.5 } });
+    let (one, two) = tokio::join!(
+        server.post(&ask, Some(&token), question("Who hid the key?")),
+        server.post(&ask, Some(&token), question("Where is the lamp?")),
+    );
+    let mut said = [one.status, two.status];
+    said.sort();
+    assert_eq!(said, [StatusCode::OK, StatusCode::BAD_GATEWAY]);
+    assert_eq!(fake.prompts().len(), 1);
+    assert!((cost(&server, &token).await - 0.002).abs() < 1e-9);
+
+    // Somebody asks and closes the panel at once.
+    let left = server.post(&ask, Some(&token), question("Who is Tobin?"));
+    assert!(tokio::time::timeout(Duration::from_millis(100), left)
+        .await
+        .is_err());
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(fake.prompts().len(), 2);
+    assert!((cost(&server, &token).await - 0.004).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn turning_it_off_stops_a_book_that_is_being_read() {
+    let (fake, address) = pretend().await;
+    let (server, token, edition) = with_book().await;
+    put(&server, &token, draft(&address)).await;
+    *fake.slow.lock().unwrap() = 300;
+    tokio::spawn(prepare::background_loop(server.state.clone()));
+    let path = format!("/api/editions/{edition}/ai");
+    server.post(&path, Some(&token), json!({})).await;
+    while fake.prompts().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    put(&server, &token, json!({ "provider": null })).await;
+    until(&server, &token, &edition, "queued").await;
+    assert_eq!(fake.prompts().len(), 1);
+    // Another model takes over where the first one stopped.
+    let mut other = draft(&address);
+    other["model"] = json!("small-2");
+    put(&server, &token, other).await;
+    let book = until(&server, &token, &edition, "done").await;
+    assert_eq!(
+        (&book["model"], fake.prompts().len()),
+        (&json!("small-2"), 3)
+    );
 }
 
 #[tokio::test]

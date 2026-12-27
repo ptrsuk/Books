@@ -473,6 +473,7 @@ public final class AppModel {
         }
         await loadSuggestions()
         await refreshAi()
+        await FontShelf.shared.refresh()
     }
     @ObservationIgnored private var refreshLibraryAgain = false
 

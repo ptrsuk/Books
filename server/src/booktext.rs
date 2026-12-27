@@ -7,8 +7,10 @@
 //! units. An offset from any of them therefore means the same here.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -335,6 +337,11 @@ pub struct Shelf {
     /// Held while a file is read, so that nobody reads the same one again
     /// meanwhile.
     reading: tokio::sync::Mutex<()>,
+    /// Files that turned out to have no text, and until when files that
+    /// could not be read are left alone when nobody asks for them.
+    blank: Mutex<Vec<(String, Option<Instant>)>>,
+    /// Books being made ready.
+    warming: Mutex<HashSet<String>>,
 }
 
 impl Shelf {
@@ -345,6 +352,28 @@ impl Shelf {
         let text = found.1.clone();
         books.push(found);
         Some(text)
+    }
+
+    /// Whether this file is known to have no text.
+    fn is_blank(&self, key: &str) -> bool {
+        let blank = self.blank.lock().unwrap_or_else(|e| e.into_inner());
+        blank.iter().any(|(k, until)| k == key && until.is_none())
+    }
+
+    fn is_broken(&self, key: &str) -> bool {
+        let blank = self.blank.lock().unwrap_or_else(|e| e.into_inner());
+        blank
+            .iter()
+            .any(|(k, until)| k == key && until.is_some_and(|until| until > Instant::now()))
+    }
+
+    fn note(&self, key: String, until: Option<Instant>) {
+        let mut blank = self.blank.lock().unwrap_or_else(|e| e.into_inner());
+        blank.retain(|(k, _)| *k != key);
+        blank.push((key, until));
+        if blank.len() > 200 {
+            blank.remove(0);
+        }
     }
 }
 
@@ -448,12 +477,30 @@ pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<A
     if let Some(text) = state.texts.take(&key) {
         return Ok(Some(text));
     }
+    if state.texts.is_blank(&key) {
+        return Ok(None);
+    }
     let _reading = state.texts.reading.lock().await;
     if let Some(text) = state.texts.take(&key) {
         return Ok(Some(text));
     }
-    let text = tokio::task::spawn_blocking(move || source.read()).await??;
+    if state.texts.is_blank(&key) {
+        return Ok(None);
+    }
+    let read = tokio::task::spawn_blocking(move || source.read())
+        .await
+        .map_err(anyhow::Error::from)
+        .flatten();
+    let text = match read {
+        Ok(text) => text,
+        Err(e) => {
+            let until = Instant::now() + Duration::from_secs(600);
+            state.texts.note(key, Some(until));
+            return Err(e);
+        }
+    };
     if text.units() == 0 {
+        state.texts.note(key, None);
         return Ok(None);
     }
     let text = Arc::new(text);
@@ -485,11 +532,27 @@ pub fn warm(state: &AppState, editions: Vec<String>) {
             if !(2..=KEPT - 1).contains(&twins.len()) || !twins.contains(&edition) {
                 continue;
             }
+            let warming = || {
+                state
+                    .texts
+                    .warming
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+            };
+            // The page before asked for the same.
+            if !warming().insert(edition.clone()) {
+                continue;
+            }
             for twin in twins {
+                match source(&state, &twin).await {
+                    Ok(Some(source)) if !state.texts.is_broken(source.key()) => {}
+                    _ => continue,
+                }
                 if let Err(e) = load(&state, &twin).await {
                     tracing::debug!(edition = twin, "text not read: {e:#}");
                 }
             }
+            warming().remove(&edition);
         }
     });
 }
@@ -546,11 +609,37 @@ const RUN: usize = 4;
 /// How far on, in windows, to look for words both files have.
 const WINDOWS: usize = 12;
 
-/// Where the words at `spot` of one file are in another file of the same
-/// book. `None` when it does not have them, or not clearly.
+/// Two files of the same book, to find places of the one in the other.
+pub struct Both<'a> {
+    pub from: &'a BookText,
+    pub to: &'a BookText,
+    source: Vec<Word>,
+    target: Vec<Word>,
+}
+
+impl<'a> Both<'a> {
+    pub fn new(from: &'a BookText, to: &'a BookText) -> Self {
+        Self {
+            from,
+            to,
+            source: words(from),
+            target: words(to),
+        }
+    }
+
+    /// Where the words at `spot` are in the other file. `None` when it does
+    /// not have them, or not clearly.
+    pub fn find(&self, spot: Spot) -> Option<Spot> {
+        find(self.from, spot, &self.source, &self.target)
+    }
+}
+
+/// The same for a single place.
 pub fn same_words(from: &BookText, spot: Spot, to: &BookText) -> Option<Spot> {
-    let source = words(from);
-    let target = words(to);
+    Both::new(from, to).find(spot)
+}
+
+fn find(from: &BookText, spot: Spot, source: &[Word], target: &[Word]) -> Option<Spot> {
     if source.len() < RUN || target.len() < RUN {
         return None;
     }

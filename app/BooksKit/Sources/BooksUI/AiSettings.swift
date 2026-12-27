@@ -148,7 +148,11 @@ private struct AiSetUpSheet: View {
     }
 
     private static func text(_ number: Double?) -> String { number.map { $0.formatted(.number.grouping(.never).precision(.fractionLength(0...4)).locale(Locale(identifier: "en_US_POSIX"))) } ?? "" }
-    private static func number(_ text: String) -> Double? { Double(trimmed(text).replacingOccurrences(of: ",", with: ".")) }
+    /// An amount as people type it, "$5" too.
+    private static func number(_ text: String) -> Double? {
+        let bare = text.replacingOccurrences(of: #"\$|usd|dollars?|\s"#, with: "", options: [.regularExpression, .caseInsensitive])
+        return Double(bare.replacingOccurrences(of: ",", with: ".")).flatMap { $0.isFinite ? $0 : nil }
+    }
     private static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The server already has a key for this very service.
@@ -309,9 +313,14 @@ private struct AiSetUpSheet: View {
 
     private func run(_ work: Work) {
         guard let api = model.api else { return }
-        busy = work
         problem = nil
         tested = nil
+        // What cannot be read must not quietly turn into "no limit".
+        if !provider.isHome, [priceIn, priceOut, limit].contains(where: { !Self.trimmed($0).isEmpty && Self.number($0) == nil }) {
+            problem = "Write prices and the limit as plain numbers, such as 5 or 0.25."
+            return
+        }
+        busy = work
         Task {
             defer { busy = nil }
             do {

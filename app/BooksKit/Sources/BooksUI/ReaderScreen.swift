@@ -181,7 +181,10 @@ struct ReaderScreen: View {
                 NoticeBar()
                 if let reader { UndoRemovedBar(reader: reader) }
                 if let reader, reader.state == .ready { WayBackButton(reader: reader) }
-                if let missed, let reader {
+                // First of all: while pages turn by themselves there must be a way to stop them.
+                if let reader, let hands = reader.handsFree {
+                    HandsFreeBar(reader: reader, hands: hands, waiting: isCovered)
+                } else if let missed, let reader {
                     MissedBar(missed: missed) {
                         reader.saveNow()
                         model.focus(window)
@@ -190,8 +193,6 @@ struct ReaderScreen: View {
                         self.missed = nil
                         reader.missed = []
                     }
-                } else if let reader, let hands = reader.handsFree {
-                    HandsFreeBar(reader: reader, hands: hands, waiting: isCovered)
                 } else if let companion, let days = companion.away, companion.canAsk, let reader, reader.soFar != nil {
                     RecapBar(title: reading.work.title, days: days) {
                         companion.away = nil

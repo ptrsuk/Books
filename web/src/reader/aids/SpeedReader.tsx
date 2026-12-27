@@ -46,8 +46,12 @@ export function SpeedReader({ hrefs, text, start, label, onClose }: Props) {
     },
     [hrefs, text],
   );
+  const began = useRef(false);
   useEffect(() => {
     alive.current = true;
+    // A chapter list made anew is no reason to begin again.
+    if (began.current) return;
+    began.current = true;
     void load(start.href, start.offset).then((found) => {
       if (!alive.current) return;
       if (!found) setDone(true);

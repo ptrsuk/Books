@@ -53,6 +53,8 @@ final class FontShelf {
 
     private func keep(_ found: [OwnFont]) async {
         guard let api else { return }
+        // Nothing new: whoever shows a book need not look again.
+        if found == fonts, ready.count == fonts.count { return }
         let folder = Self.folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for gone in fonts where !found.contains(where: { $0.id == gone.id }) { try? FileManager.default.removeItem(at: Self.file(gone)) }

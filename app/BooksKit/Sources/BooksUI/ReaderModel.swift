@@ -272,7 +272,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Opens the pages anew when a typeface was chosen that came after them.
     private func takeOwnFont() {
-        guard state == .ready, epub != nil, let family = settings.fontFamily, !knownFonts.contains(family), FontShelf.shared.families.contains(family),
+        guard state == .ready, epub != nil, isReflowable, let family = settings.fontFamily, !knownFonts.contains(family), FontShelf.shared.families.contains(family),
               let href = currentHref, let near = about(href, shownOffset ?? 0) else { return }
         reopenPages(at: near)
         land(href: href, offset: shownOffset ?? 0)
@@ -371,16 +371,56 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     var pageKey: String {
         if movement == .scroll { return "scroll" }
         if isPDF { return "\(percent) \(currentPosition ?? 0)" }
+        // Pages that are pictures, or whose lines run down, do not say which words they hold.
+        if shown == nil { return "\(currentHref ?? "") \(location?.locations.progression ?? 0)" }
         return "\(shownHref) \(shown?.from ?? 0)"
     }
 
     /// How much there is to read on the screen; nil until that is known.
     var charsOnPage: Int? {
-        if isPDF { return currentPosition.map { spokenPage(PageHref.of($0)).utf16.count } }
-        // A page that is a picture is looked at for a while.
-        guard isReflowable else { return 600 }
-        guard let shown, shownHref == currentHref else { return nil }
-        return shown.to - shown.from
+        if isPDF {
+            guard let view = pdf?.pdfView, let page = view.currentPage else { return nil }
+            var count = Double(pdfPagesInView.map { spokenPage(PageHref.of($0)).utf16.count }.reduce(0, +))
+            if count < 2 { return Self.picture }
+            // In the long strip, what counts is what one screenful holds.
+            let high = view.convert(page.bounds(for: view.displayBox), from: page).height
+            if movement == .scroll, high > 0 { count *= view.bounds.height / high }
+            return Int(count)
+        }
+        guard isReflowable, let shown else { return Self.picture }
+        guard shownHref == currentHref else { return nil }
+        return shown.to - shown.from < 2 ? Self.picture : shown.to - shown.from
+    }
+
+    /// A page that is a picture is looked at for as long as this many characters take.
+    static let picture = 600
+
+    /// On the way to a place in the book.
+    var isLanding: Bool { Date() < landingUntil }
+
+    /// The page was moved for the reader, who is not to be taken back.
+    func movedByItself() { touched = Date() }
+
+    /// Keeps the place of the word that is up in speed reading; the page under it stays where it was.
+    func saveSpeedPlace() {
+        guard let speed = speedReading, let word = speed.word, speedBegan.map({ $0.href != speed.href || word.at > $0.offset }) ?? true else { return }
+        let locator: Locator, fraction: Double
+        if isPDF {
+            guard let number = PageHref.number(speed.href), let here = location, let count = pageCount else { return }
+            fraction = Double(number - 1) / Double(max(1, count))
+            locator = Locator(href: here.href, mediaType: here.mediaType,
+                              locations: .init(fragments: [PageHref.of(number)], progression: fraction, totalProgression: fraction, position: number))
+        } else {
+            guard let pages, let chapter = pages.chapter(speed.href), var near = about(speed.href, word.at) else { return }
+            let before = pages.chapters.prefix { $0.first < chapter.first }.reduce(0) { $0 + $1.chars }
+            let all = pages.chapters.reduce(0) { $0 + $1.chars }
+            fraction = min(1, Double(before + word.at) / Double(max(1, all)))
+            near.locations.totalProgression = fraction
+            locator = near
+        }
+        guard let text = try? locator.jsonString(), var json = JSON(text: text) else { return }
+        if !isPDF { json = withTextOffset(json, word.at) }
+        save(json, fraction, false)
     }
 
     /// The next page, or the next chapter of a strip; false at the end of the book.
@@ -664,6 +704,19 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if opening, jumpTask != nil || touched != .distantPast { return }
         jumpTask?.cancel()
         if !opening { restoreTarget = nil }
+        // A page that is a picture is all of its chapter: there are no words to look for on it.
+        guard isReflowable else {
+            goal = nil
+            guard let near = about(href, offset) else { return }
+            jumpTask = Task { [weak self] in
+                for _ in 0..<12 {
+                    guard !Task.isCancelled, let self, let epub = self.epub else { return }
+                    if await self.ask(epub, { await $0.go(to: near) }) != false { return }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            return
+        }
         landingUntil = Date().addingTimeInterval(8)
         let since = Date()
         goal = about(href, offset).map { (href, $0.locations.progression ?? 0, since) }
@@ -1142,6 +1195,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                              end: BookSpot(href: PageHref.of(page), progression: 1, percent: percent),
                              chapter: currentEntry.flatMap(Self.pdfPage).map { BookSpot(href: PageHref.of($0), progression: 0) })
         }
+        // Without the words of the page: a picture has been seen whole, and of other
+        // chapters only what comes before them is sure to have been read.
+        if shown == nil, let href = currentHref {
+            return ReadSoFar(page: BookSpot(href: href, progression: 0, percent: percent),
+                             end: BookSpot(href: href, progression: isReflowable ? 0 : 1, percent: percent))
+        }
         guard let shown, let href = currentHref, shownHref == href else { return nil }
         let begins = currentEntry.flatMap { entryPlaces[$0.id] }
         let file = begins.flatMap { place in publication?.readingOrder.indices.contains(place.file) == true ? publication?.readingOrder[place.file].href : nil }
@@ -1426,7 +1485,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private let saveAnnotation: (AnnotationRow) -> AnnotationRow?
     @ObservationIgnored private var annotationTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var currentPosition: Int?
+    @ObservationIgnored private(set) var currentPosition: Int?
     @ObservationIgnored private var opened = false
     @ObservationIgnored var userTouchedControls = false
 

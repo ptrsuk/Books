@@ -27,7 +27,11 @@ export function HandsFree({ page, chars, scroll, view, onNext, waiting, onClose 
   const now = useRef({ pace, chars, scroll, view, onNext, waiting });
   now.current = { pace, chars, scroll, view, onNext, waiting };
   const part = useRef(0);
+  // The long scroll: pixels not scrolled yet, the time left at the foot of a
+  // chapter, and the wait for the next one to show.
+  const slow = useRef({ owed: 0, rested: 0, turning: 0 });
   useEffect(() => {
+    slow.current = { owed: 0, rested: 0, turning: 0 };
     part.current = 0;
     setThrough(0);
   }, [page]);
@@ -57,8 +61,6 @@ export function HandsFree({ page, chars, scroll, view, onNext, waiting, onClose 
   useEffect(() => {
     if (!playing) return;
     let last = performance.now();
-    let owed = 0;
-    let rested = 0;
     let frame = 0;
     const step = (at: number) => {
       frame = requestAnimationFrame(step);
@@ -69,17 +71,24 @@ export function HandsFree({ page, chars, scroll, view, onNext, waiting, onClose 
       if (waiting || chars === null) return;
       const whole = timeAt(chars, pace);
       if (scroll) {
-        if (rested > 0) {
-          rested -= passed;
-          if (rested <= 0 && !onNext()) setPlaying(false);
+        const now = slow.current;
+        if (now.turning > 0) {
+          now.turning -= passed;
           return;
         }
-        owed += (view() * passed) / whole;
-        const pixels = Math.floor(owed);
+        if (now.rested > 0) {
+          now.rested -= passed;
+          if (now.rested > 0) return;
+          if (onNext()) now.turning = 10_000;
+          else setPlaying(false);
+          return;
+        }
+        now.owed += (view() * passed) / whole;
+        const pixels = Math.floor(now.owed);
         if (pixels < 1) return;
-        owed -= pixels;
+        now.owed -= pixels;
         // At the foot of a chapter there is still a screenful to read.
-        if (!scroll(pixels)) rested = whole * 0.8;
+        if (!scroll(pixels)) now.rested = whole * 0.8;
         return;
       }
       part.current += passed / whole;

@@ -285,6 +285,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   const pageBefore = useRef<{ shown: Shown; since: number } | null>(null);
   /** The pages turn by themselves: at a pace that was set, not by how fast somebody reads. */
   const byItself = useRef(false);
+  const chapterHrefs = useMemo(() => book.publication.readingOrder.items.map((link) => splitFragment(link.href)[0]), [book]);
   useEffect(() => {
     const before = pageBefore.current;
     pageBefore.current = shown && { shown, since: performance.now() };
@@ -1462,7 +1463,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       )}
       {aid === "speed" && (
         <SpeedReader
-          hrefs={book.publication.readingOrder.items.map((link) => splitFragment(link.href)[0])}
+          hrefs={chapterHrefs}
           text={book.spoken}
           start={shown ? { href: shown.href, offset: shown.from } : { href: currentHref, offset: 0 }}
           label={(href, offset) => {

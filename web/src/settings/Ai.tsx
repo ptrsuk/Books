@@ -57,7 +57,8 @@ const CHOICES: Choice[] = [
   },
 ];
 
-const number = (text: string) => (text.trim() === "" ? null : Number(text.replace(",", ".")));
+/** An amount as people type it, "$5" too; not a number at all for anything else. */
+const number = (text: string) => (text.trim() === "" ? null : Number(text.replace(/\$|usd|dollars?|\s/gi, "").replace(",", ".") || "?"));
 
 /** Administrators: the AI service behind people, story and questions. */
 export function AiCard() {
@@ -191,9 +192,15 @@ function SetUp({ set, onDone }: { set: AiAbout["settings"]; onDone: (found?: AiA
   }, [provider, key, address, ready]);
 
   const run = (what: "test" | "save") => {
-    setBusy(what);
     setProblem(null);
     setTested(null);
+    const { price_in, price_out, month_limit } = draft();
+    // What cannot be read must not quietly turn into "no limit".
+    if ([price_in, price_out, month_limit].some((each) => each !== null && !Number.isFinite(each))) {
+      setProblem("Write prices and the limit as plain numbers, such as 5 or 0.25.");
+      return;
+    }
+    setBusy(what);
     const work = what === "test" ? getApi().testAi(draft()).then(setTested) : getApi().setAi(draft()).then(onDone);
     work.catch((error) => setProblem(messageOf(error))).finally(() => setBusy(null));
   };

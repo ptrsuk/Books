@@ -833,25 +833,25 @@ fn sentences(text: &str) -> Vec<String> {
 // ------------------------------------------------------------ where they are
 
 /// The words of a name, and whose it is.
-type Owned<'a> = (&'a [String], Option<usize>);
+type Owned<'a> = (&'a [String], Option<(usize, usize)>);
 
 /// Every place where each name of the cast is written, in order: numbers of
 /// sections and characters into them. A name that two people share counts
-/// for neither.
-pub fn seen(book: &BookText, cast: &[Name]) -> Vec<Vec<(usize, usize)>> {
+/// for neither. The last number is the part that tells whose name it is.
+pub fn seen(book: &BookText, cast: &[Name]) -> Vec<Vec<(usize, usize, usize)>> {
     // By first word, the longest first, so that "Miss Bennet" is not "Bennet".
-    let mut owners: HashMap<Vec<String>, Option<usize>> = HashMap::new();
+    let mut owners: HashMap<Vec<String>, Option<(usize, usize)>> = HashMap::new();
     for name in cast {
         for called in &name.called {
             let words = split(&called.text).map(|(w, _)| w.to_string()).collect();
             owners
                 .entry(words)
                 .and_modify(|owner| {
-                    if *owner != Some(name.id) {
-                        *owner = None;
-                    }
+                    *owner = owner
+                        .filter(|(id, _)| *id == name.id)
+                        .map(|(id, part)| (id, part.min(called.part)));
                 })
-                .or_insert(Some(name.id));
+                .or_insert(Some((name.id, called.part)));
         }
     }
     let mut by_first: HashMap<&str, Vec<Owned>> = HashMap::new();
@@ -876,8 +876,8 @@ pub fn seen(book: &BookText, cast: &[Name]) -> Vec<Vec<(usize, usize)>> {
             });
             match hit {
                 Some((name, owner)) => {
-                    if let Some(id) = owner {
-                        out[*id].push((index, words[at].1));
+                    if let Some((id, part)) = owner {
+                        out[*id].push((index, words[at].1, *part));
                     }
                     at += name.len();
                 }
@@ -1067,6 +1067,18 @@ mod tests {
             ],
         );
         let b = book(&["Anna Hill saw Mr. Hill. Hill ran.", "é Anna"]);
-        assert_eq!(seen(&b, &cast.all), [vec![(0, 14)], vec![(0, 0), (1, 2)]]);
+        assert_eq!(
+            seen(&b, &cast.all),
+            [vec![(0, 14, 0)], vec![(0, 0, 0), (1, 2, 0)]]
+        );
+        // The girl of the first page turns out later to be somebody known.
+        let found = Found {
+            id: 0,
+            also: vec!["Kit".into()],
+            ..Found::default()
+        };
+        cast.take(3, &[found]);
+        let b = book(&["Kit ran.", "Mr. Hill saw Kit."]);
+        assert_eq!(seen(&b, &cast.all)[0], [(0, 0, 3), (1, 0, 0), (1, 13, 3)]);
     }
 }

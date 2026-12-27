@@ -344,6 +344,19 @@ async fn write(state: &AppState, id: &str, format: &str, bytes: Bytes) -> ApiRes
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("writing the font: {e}")))
 }
 
+/// Where somebody's fonts are kept, to be removed with their account.
+pub(crate) async fn files_of(state: &AppState, user: &str) -> sqlx::Result<Vec<PathBuf>> {
+    let fonts: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, format FROM font WHERE user_id = ?")
+            .bind(user)
+            .fetch_all(&state.db)
+            .await?;
+    Ok(fonts
+        .iter()
+        .map(|(id, format)| file_of(state, id, format))
+        .collect())
+}
+
 async fn mine(state: &AppState, user: &AuthUser, id: &str) -> ApiResult<Font> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM font WHERE id = ? AND user_id = ?"

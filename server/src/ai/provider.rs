@@ -135,8 +135,8 @@ pub struct Model {
     pub recommended: bool,
 }
 
-pub struct Ask<'a> {
-    pub system: &'a str,
+pub struct Ask {
+    pub system: &'static str,
     pub prompt: String,
     /// The shape of the answer, when it must be JSON.
     pub schema: Option<Value>,
@@ -398,7 +398,7 @@ impl Provider {
         Ok(models)
     }
 
-    fn request(&self, ask: &Ask<'_>, manner: Manner) -> (String, Value) {
+    fn request(&self, ask: &Ask, manner: Manner) -> (String, Value) {
         let full = manner == Manner::Full;
         let turns = json!([
             { "role": "system", "content": ask.system },
@@ -470,7 +470,7 @@ impl Provider {
         }
     }
 
-    pub async fn ask(&self, http: &reqwest::Client, ask: Ask<'_>) -> Result<Answer, Trouble> {
+    pub async fn ask(&self, http: &reqwest::Client, ask: Ask) -> Result<Answer, Trouble> {
         let (url, body) = self.request(&ask, Manner::Full);
         let reply = match self.send(http.post(&url).json(&body)).await {
             // An older or smaller model that does not know one of the extras.

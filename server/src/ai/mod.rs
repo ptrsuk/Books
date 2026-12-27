@@ -33,7 +33,7 @@ use self::{
 };
 use crate::{
     auth::{AdminUser, AuthUser},
-    booktext::{BookText, Spot},
+    booktext::{BookText, Both, Spot},
     error::{ApiError, ApiResult},
     now_ms, stamp, AppState,
 };
@@ -50,6 +50,20 @@ pub struct AiState {
     answers: Mutex<Vec<(u64, String)>>,
     /// Notes put together lately, by edition and state.
     packages: Mutex<Vec<(String, Arc<Value>)>>,
+    /// Held while notes are put together, so that several who ask at once
+    /// wait for one piece of work.
+    packing: tokio::sync::Mutex<()>,
+    /// Dollars that questions on their way may come to.
+    pending: Mutex<f64>,
+}
+
+/// Money set aside for a question until what it did cost is written down.
+struct Reserved<'a>(&'a Mutex<f64>, f64);
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) -= self.1;
+    }
 }
 
 impl AiState {
@@ -90,6 +104,7 @@ struct Row {
     everyone: bool,
 }
 
+#[derive(Clone)]
 pub struct Settings {
     pub provider: Provider,
     price: Option<(f64, f64)>,
@@ -135,6 +150,17 @@ impl Settings {
             (used.input as f64 * input + used.output as f64 * output) / 1e6
         })
     }
+
+    /// What a question may come to, before it is asked.
+    fn guess(&self, question: &Ask) -> f64 {
+        match self.price {
+            Some((input, output)) => {
+                let letters = question.system.len() + question.prompt.len();
+                (letters as f64 / 3.0 * input + question.room as f64 * output) / 1e6
+            }
+            None => 0.02,
+        }
+    }
 }
 
 fn month() -> String {
@@ -162,16 +188,41 @@ async fn spent(state: &AppState) -> sqlx::Result<Spent> {
 }
 
 /// Ask the service something, within the month's limit, and write down what
-/// it cost.
+/// it cost. Goes on to the end when whoever asked has left: the service
+/// charges for the answer all the same.
 pub(crate) async fn ask(
     state: &AppState,
     settings: &Settings,
-    question: Ask<'_>,
+    question: Ask,
+    book: Option<&str>,
+) -> Result<String, Trouble> {
+    let (state, settings) = (state.clone(), settings.clone());
+    let book = book.map(str::to_string);
+    tokio::spawn(async move { ask_and_count(&state, &settings, question, book.as_deref()).await })
+        .await
+        .unwrap_or_else(|e| Err(Trouble::Passing(format!("the question broke off: {e}"))))
+}
+
+async fn ask_and_count(
+    state: &AppState,
+    settings: &Settings,
+    question: Ask,
     book: Option<&str>,
 ) -> Result<String, Trouble> {
     let trouble = |e: sqlx::Error| Trouble::Passing(format!("the database: {e}"));
+    let mut _reserved = None;
     if let Some(limit) = settings.month_limit {
-        if spent(state).await.map_err(trouble)?.cost >= limit {
+        // Set aside first and looked at after, so that questions asked at
+        // the same moment see each other.
+        let guess = settings.guess(&question);
+        let others = {
+            let mut pending = state.ai.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let others = *pending;
+            *pending += guess;
+            others
+        };
+        _reserved = Some(Reserved(&state.ai.pending, guess));
+        if spent(state).await.map_err(trouble)?.cost + others >= limit {
             return Err(Trouble::Busy(
                 format!("this month's limit of ${limit:.2} is reached"),
                 std::time::Duration::from_secs(3600),
@@ -592,7 +643,15 @@ async fn notes(
     let book = book_row(&state, &source.edition)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let key = format!("{edition} {} {} {}", source.edition, book.done, book.state);
+    // Prepared anew, or lined up anew, is another key.
+    let key = format!(
+        "{edition} {} {} {} {} {}",
+        source.edition, source.version, book.done, book.state, book.updated_at
+    );
+    if let Some(found) = kept(&state.ai.packages, &key) {
+        return Ok(Json(found));
+    }
+    let _packing = state.ai.packing.lock().await;
     if let Some(found) = kept(&state.ai.packages, &key) {
         return Ok(Json(found));
     }
@@ -630,8 +689,9 @@ impl Bridge {
         let (starts, ends) = (begins(from), begins(&to));
         let far = |starts: &[usize], spot: Spot| (starts[spot.section] + spot.offset) as f64;
         let mut known = vec![(0.0, 0.0)];
+        let both = Both::new(from, &to);
         for spot in spots {
-            let there = place::across(from, spot, &to);
+            let there = place::across(&both, spot);
             let pair = (far(&starts, spot), far(&ends, there));
             // Never backwards.
             if known.last().is_some_and(|l| pair.0 > l.0 && pair.1 >= l.1) {
@@ -712,18 +772,21 @@ fn package(source: &Source, book: &BookOut, parts: &[prepare::PartRow]) -> Value
         .zip(&seen)
         .map(|(name, seen)| {
             let mut value = json!(name);
-            let mut places: Vec<(usize, i64)> = seen
+            let mut places: Vec<((usize, i64), usize)> = seen
                 .iter()
-                .filter_map(|(section, offset)| {
-                    place(Spot {
+                .filter_map(|(section, offset, part)| {
+                    let spot = Spot {
                         section: *section,
                         offset: *offset,
-                    })
+                    };
+                    Some((place(spot)?, *part))
                 })
                 .collect();
             places.sort_unstable();
-            places.dedup();
-            value["seen"] = json!(places);
+            places.dedup_by_key(|(place, _)| *place);
+            value["seen"] = places.iter().map(|(place, _)| json!(place)).collect();
+            // That "the stranger" is Tom Hale must not show before it is told.
+            value["seen_from"] = places.iter().map(|(_, part)| json!(part)).collect();
             value
         })
         .collect();
@@ -855,7 +918,10 @@ async fn ask_book(
     };
     let (answer, cited) = asking::cited(&answer, question.passages);
     let own_place = |spot: Spot| match &source.link {
-        Link::Twin(own) => (own.clone(), place::across(&source.text, spot, own)),
+        Link::Twin(own) => (
+            own.clone(),
+            place::across(&Both::new(&source.text, own), spot),
+        ),
         _ => (source.text.clone(), spot),
     };
     let places = cited

@@ -8,6 +8,10 @@ import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpe
 test.use({ viewport: { width: 320, height: 568 } });
 
 async function fits(page: Page, screen: string, bars: string) {
+  // A panel that is still sliding in is not where it will be.
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().filter((each) => each.effect?.getComputedTiming().endTime !== Infinity).map((each) => each.finished.catch(() => {}))),
+  );
   const found = await page.evaluate((selector) => {
     const width = window.innerWidth;
     const off: string[] = [];

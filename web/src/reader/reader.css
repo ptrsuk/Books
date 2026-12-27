@@ -967,9 +967,10 @@
   color: var(--text);
   font-weight: 700;
 }
+/* On a narrow phone, choices that do not fit go on a second line. */
 .drawer .segmented {
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  border-radius: 20px;
 }
 
 /* The note editor's colour row. */

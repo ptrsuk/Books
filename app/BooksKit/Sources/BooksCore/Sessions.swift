@@ -14,9 +14,13 @@ public struct SessionRow: Codable, Equatable, Identifiable, Sendable {
     public var day: String
     public var updatedAt: Millis
     public var deleted: Bool
+    /// Text on the pages that were timed, and how long they took. Missing from sessions kept by an older version.
+    public var chars: Int64?
+    public var charsMs: Int64?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, day, deleted
+        case id, kind, day, deleted, chars
+        case charsMs = "chars_ms"
         case editionID = "edition_id"
         case startedAt = "started_at"
         case durationMs = "duration_ms"
@@ -66,6 +70,14 @@ public final class SessionTracker {
         return closed
     }
 
+    /// A page that was read at a steady pace, for words a minute.
+    public func pageRead(chars: Int, ms: Double) {
+        guard var session = current, session.kind == "read", chars > 0, ms > 0 else { return }
+        session.chars = (session.chars ?? 0) + Int64(chars)
+        session.charsMs = (session.charsMs ?? 0) + Int64(ms)
+        current = session
+    }
+
     /// Writes down the open session (the app is going away, or the book was closed).
     @discardableResult
     public func flush(now: Date = Date()) -> Bool { save(now) }
@@ -73,6 +85,11 @@ public final class SessionTracker {
     private func save(_ now: Date) -> Bool {
         // A session of a second or two is a book opened by mistake.
         guard var session = current, session.durationMs >= 5000 else { return false }
+        // The page may have begun before the session did.
+        if let timed = session.charsMs, timed > session.durationMs {
+            session.chars = (session.chars ?? 0) * session.durationMs / timed
+            session.charsMs = session.durationMs
+        }
         session.updatedAt = max(now.millis, session.updatedAt + 1)
         current = session
         lastSaved = now
@@ -94,7 +111,9 @@ public struct ReadingStats: Codable, Equatable, Sendable {
         public var listenMs: Int64
         public var sessions: Int?
         public var days: Int?
-        enum CodingKeys: String, CodingKey { case sessions, days; case readMs = "read_ms"; case listenMs = "listen_ms" }
+        /// Nil until enough pages were timed, and from servers older than this.
+        public var wordsAMinute: Int?
+        enum CodingKeys: String, CodingKey { case sessions, days; case wordsAMinute = "words_a_minute"; case readMs = "read_ms"; case listenMs = "listen_ms" }
     }
     public struct Day: Codable, Equatable, Identifiable, Sendable {
         public var day: String

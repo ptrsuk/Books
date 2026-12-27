@@ -541,6 +541,7 @@ enum SelfTest {
 
         await testVersions(model)
         await testCompanion(model)
+        await testAids(model)
 
         // A second window keeps its own place; actions follow the window last used.
         do {
@@ -1150,6 +1151,119 @@ enum SelfTest {
         model.libraryPath = []
         await model.debugForgetNotes(book)
         check("the AI service is turned off", await model.debugSetAi(nil) == nil && !model.ai.on)
+    }
+
+    /// The ruler, pages that turn by themselves, a word at a time, a font of one's own, and words found inside books.
+    private static func testAids(_ model: AppModel) async {
+        guard let work = model.snapshot.works.first(where: { $0.edition(.epub) != nil && $0.title.contains("Moby") }), let book = work.edition(.epub) else { return note("no book for the reading aids") }
+        if model.download(book)?.isComplete != true { model.startDownload(book) }
+        _ = await wait("the book to be downloaded", seconds: 60) { model.download(book)?.isComplete == true }
+        model.openBook(work, book)
+        _ = await wait("the book to open", seconds: 40) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+        await pause(3)
+        ReaderDebug.goToPage(20)
+        _ = await wait("page 20", seconds: 30) { ReaderDebug.page == 20 && ReaderDebug.shownRange != nil }
+        await pause(3)
+        ReaderDebug.setControls(false)
+
+        ReaderDebug.setRuler(true)
+        await pause(1.5)
+        var words = ReaderDebug.firstWords
+        ReaderDebug.moveRuler(1)
+        await pause(1)
+        shot("32-ruler")
+        check("the ruler moves down the page", ReaderDebug.firstWords == words)
+        for _ in 0..<40 where ReaderDebug.firstWords == words {
+            ReaderDebug.moveRuler(1)
+            await pause(0.3)
+        }
+        check("past the foot of the page the ruler turns it", await wait("the ruler to turn the page", seconds: 20) { ReaderDebug.firstWords != words })
+        ReaderDebug.setRuler(false)
+        await pause(2)
+
+        words = ReaderDebug.firstWords
+        ReaderDebug.setHandsFree(true, pace: 220)
+        await pause(3)
+        shot("33-hands-free")
+        ReaderDebug.setHandsFree(true, pace: 100_000)
+        check("pages turn by themselves", await wait("a page to turn by itself", seconds: 40) { ReaderDebug.firstWords != words })
+        ReaderDebug.setHandsFree(false)
+        ReaderDebug.setMovement(.scroll)
+        await pause(4)
+        let from = ReaderDebug.stripOffset
+        ReaderDebug.setHandsFree(true, pace: 5000)
+        let moved = await wait("the page to scroll by itself", seconds: 20) { (ReaderDebug.stripOffset ?? 0) > (from ?? .infinity) + 20 }
+        note("scrolled from \(from ?? -1) to \(ReaderDebug.stripOffset ?? -1)")
+        check("a long page scrolls by itself", moved)
+        ReaderDebug.setHandsFree(false)
+        ReaderDebug.setMovement(.sideways)
+        await pause(4)
+
+        ReaderDebug.askSpeedReading()
+        _ = await wait("the first word", seconds: 20) { ReaderDebug.speedWord != nil }
+        let first = ReaderDebug.speedWord
+        await pause(4)
+        shot("34-speed")
+        let later = ReaderDebug.speedWord
+        note("a word at a time: \(first?.text ?? "?") at \(first?.at ?? -1), then \(later?.text ?? "?") at \(later?.at ?? -1)")
+        check("words go by", (later?.at ?? 0) > (first?.at ?? 0))
+        ReaderDebug.pauseSpeedReading()
+        await pause(1)
+        shot("34b-speed-paused")
+        let stopped = ReaderDebug.speedWord?.at ?? -1
+        ReaderDebug.endSpeedReading()
+        check("the page goes to where speed reading stopped", await wait("the page with that word", seconds: 30) { ReaderDebug.shownRange?.contains(stopped) == true })
+        await pause(2)
+
+        if let problem = await ReaderDebug.addFont(named: "Testface") { check("a font is added: \(problem)", false) }
+        note("own fonts: \(ReaderDebug.ownFonts)")
+        let place = ReaderDebug.shownRange?.lowerBound ?? 0
+        if let face = ReaderDebug.ownFonts.first {
+            ReaderDebug.change { $0.fontFamily = face }
+            var used = false
+            for _ in 0..<40 where !used {
+                await pause(0.5)
+                used = await ReaderDebug.fontInUse(face)
+            }
+            check("the book is set in a font of one's own", used)
+            check("and stays at its page", await wait("the same words", seconds: 30) { ReaderDebug.shownRange?.contains(place) == true })
+            await pause(2)
+            shot("35-own-font")
+            ReaderDebug.change { $0.fontFamily = nil }
+            await ReaderDebug.removeFonts()
+            check("the font is taken away again", ReaderDebug.ownFonts.isEmpty)
+        } else {
+            check("the font is on this device", false)
+        }
+        await pause(3)
+        let left = ReaderDebug.page
+        model.reading = nil
+        ReaderDebug.forget()
+        await pause(1.5)
+
+        model.tab = .library
+        model.debugSearch = "Queequeg"
+        await pause(5)
+        shot("36-inside-books")
+        model.debugSearch = nil
+        if let found = await model.debugOpenFound("Queequeg", in: "Moby") {
+            _ = await wait("the book to open at the words", seconds: 40) { ReaderDebug.isOpen }
+            let there = await wait("the words that were found", seconds: 40) { ReaderDebug.shownRange?.contains(found.offset) == true }
+            await pause(3)
+            note("found at \(found.href) \(found.offset); on page \(ReaderDebug.page ?? 0), way back to \(ReaderDebug.wayBack ?? 0), was on \(left ?? 0)")
+            shot("37-found-words")
+            check("words found from the library are gone to, with a way back", there && ReaderDebug.wayBack != nil)
+            model.reading = nil
+            ReaderDebug.forget()
+            await pause(1.5)
+        } else {
+            check("words are found inside books", false)
+        }
+        UserDefaults.standard.set(true, forKey: "library.asList")
+        await pause(2)
+        shot("38-library-list")
+        UserDefaults.standard.set(false, forKey: "library.asList")
+        await pause(1)
     }
 
     private static func closeSheet() async {

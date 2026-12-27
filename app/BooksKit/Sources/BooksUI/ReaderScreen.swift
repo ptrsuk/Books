@@ -89,7 +89,19 @@ struct ReaderScreen: View {
         .sheet(item: footnoteBinding) { note in
             FootnoteView(note: note) { reader?.goToFootnote() }
         }
-        .sheet(isPresented: $showSettings) {
+        .fullScreenCover(isPresented: Binding(get: { reader?.speedReading != nil }, set: { if !$0 { reader?.endSpeedReading() } })) {
+            if let reader, let speed = reader.speedReading { SpeedReaderView(reader: reader, speed: speed) { reader.endSpeedReading() } }
+        }
+        .onChange(of: reader?.speedAsked) { _, asked in
+            guard asked == true else { return }
+            reader?.speedAsked = false
+            speedRead()
+        }
+        .sheet(isPresented: $showSettings, onDismiss: {
+            guard reader?.speedWaits == true else { return }
+            reader?.speedWaits = false
+            speedRead()
+        }) {
             if let reader {
                 ReaderSettingsView(reader: reader)
                     .presentationDetents([.medium, .large])
@@ -155,6 +167,7 @@ struct ReaderScreen: View {
                             }
                             .animation(.snappy(duration: 0.25), value: reader.bookmarkHere != nil)
                     }
+                    if ReadingAids.shared.ruler { RulerView(reader: reader, compact: verticalSizeClass == .compact) }
                     if !reader.showControls, !reader.isPDF, reader.movement != .scroll {
                         PageLinesView(reader: reader, title: reading.work.title, compact: verticalSizeClass == .compact)
                             .transition(.opacity)
@@ -177,6 +190,8 @@ struct ReaderScreen: View {
                         self.missed = nil
                         reader.missed = []
                     }
+                } else if let reader, let hands = reader.handsFree {
+                    HandsFreeBar(reader: reader, hands: hands, waiting: isCovered)
                 } else if let companion, let days = companion.away, companion.canAsk, let reader, reader.soFar != nil {
                     RecapBar(title: reading.work.title, days: days) {
                         companion.away = nil
@@ -208,6 +223,7 @@ struct ReaderScreen: View {
                 model?.saveInk(editionID: editionID, page: page, drawing: drawing, preview: preview)
             })
             created.systemIsDark = colorScheme == .dark
+            created.pageRead = { [weak model] chars, ms in model?.pageRead(chars: chars, ms: ms) }
             companion = Companion(edition: reading.edition, work: reading.work, model: model)
             created.map = pair?.map
             reader = created
@@ -217,6 +233,9 @@ struct ReaderScreen: View {
             }
             await created.open(savedProgress: model.progress(reading.edition), at: model.takeStartPlace(editionID: editionID))
             if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
+            if let found = model.takePendingFind(editionID: editionID) {
+                await created.show(found, wasRead: model.progress(reading.edition) != nil)
+            }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
         .task {
@@ -268,6 +287,17 @@ struct ReaderScreen: View {
         }
     }
 
+    /// Something stands over the page.
+    private var isCovered: Bool {
+        showContents || showSettings || showSearch || about != nil || reader?.editing != nil || reader?.footnote != nil || reader?.speedReading != nil
+    }
+
+    private func speedRead() {
+        if model.isReadingAlong { model.player.pause() }
+        let edition = reading.edition.id
+        reader?.startSpeedReading { [weak model] in model?.noteActivity(editionID: edition, kind: "read") }
+    }
+
     private func close() {
         reader?.saveNow()
         window.reading = nil
@@ -291,6 +321,7 @@ struct ReaderScreen: View {
         guard let place = reader.place else { return }
         missed = nil
         reader.missed = []
+        reader.stopHandsFree()
         model.focus(window)
         model.readAlong(from: reading, href: place.href, progression: place.progression, until: reader.placeUntil)
         reader.userTouchedControls = true
@@ -566,6 +597,11 @@ private struct PDFLayoutMenu: View {
             .pickerStyle(.menu)
             if UIDevice.current.userInterfaceIdiom != .mac {
                 Toggle("Swipe left edge for brightness", systemImage: "sun.max", isOn: $reader.settings.edgeBrightness)
+            }
+            Section("Reading aids") {
+                Toggle("Reading ruler", systemImage: "ruler", isOn: Bindable(ReadingAids.shared).ruler)
+                Button(reader.movement == .scroll ? "Scroll by itself" : "Turn pages by itself", systemImage: "hand.raised.slash") { reader.startHandsFree() }
+                Button("Speed reading", systemImage: "bolt") { reader.speedAsked = true }
             }
         } label: {
             Image(systemName: reader.pdfPaged ? "book.pages" : "scroll").frame(width: 28, height: 28)

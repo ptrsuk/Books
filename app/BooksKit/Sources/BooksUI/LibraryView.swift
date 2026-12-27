@@ -21,7 +21,8 @@ struct LibraryView: View {
     }
 
     enum Sort: String, CaseIterable, Identifiable {
-        case title = "Title", author = "Author", recent = "Recently added"
+        case title = "Title", author = "Author", series = "Series", recent = "Recently added"
+        case opened = "Recently opened", along = "How far along", rating = "Your rating"
         var id: String { rawValue }
     }
 
@@ -44,6 +45,9 @@ struct LibraryView: View {
     }
 
     @State private var search = ""
+    /// Searching what the books say, not what they are called.
+    @State private var inside = false
+    @AppStorage("library.asList") private var asList = false
     @AppStorage("library.status") private var status = Status.any
     @AppStorage("library.groupSeries") private var groupSeries = true
     @AppStorage("library.collection") private var collectionID = ""
@@ -64,39 +68,15 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                Picker("Show", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-
-                if !model.snapshot.collections.isEmpty {
-                    shelfRow
-                }
-
-                if shown.isEmpty {
-                    emptyState
-                } else {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(items) { item in
-                            NavigationLink(value: item.id) {
-                                switch item {
-                                case .work(let work): WorkCell(work: work)
-                                case .series(let name, let works): SeriesCell(name: name, works: works)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                if case .work(let work) = item, supportsMultipleWindows {
-                                    Button("Open in New Window", systemImage: "macwindow.badge.plus") {
-                                        openWindow(value: work.id)
-                                    }
-                                }
-                            }
-                        }
+                if !search.isEmpty {
+                    Picker("Look in", selection: $inside) {
+                        Text("Titles").tag(false)
+                        Text("Inside books").tag(true)
                     }
+                    .pickerStyle(.segmented)
                     .padding(.horizontal)
                 }
+                if inside, !search.isEmpty { InsideView(words: search) } else { titles }
             }
             .padding(.vertical)
         }
@@ -112,6 +92,12 @@ struct LibraryView: View {
         // is pulled down is easy never to find.
         .searchable(text: $search, placement: Self.searchPlacement, prompt: "Title, author, series or narrator")
         .refreshable { await model.refreshNow() }
+        #if DEBUG
+        .onChange(of: model.debugSearch) { _, words in
+            search = words ?? ""
+            inside = words != nil
+        }
+        #endif
         .alert("New collection", isPresented: $creating) {
             TextField("Name", text: $newName)
             Button("Create") { model.createCollection(named: newName) }
@@ -143,6 +129,10 @@ struct LibraryView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    Picker("View", selection: $asList) {
+                        Label("Covers", systemImage: "square.grid.2x2").tag(false)
+                        Label("List", systemImage: "list.bullet").tag(true)
+                    }
                     Picker("Sort by", selection: $sort) {
                         ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -158,6 +148,50 @@ struct LibraryView: View {
                     Label("Sort and filter", systemImage: status == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var titles: some View {
+        Picker("Show", selection: $filter) {
+            ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+
+        if !model.snapshot.collections.isEmpty {
+            shelfRow
+        }
+
+        if shown.isEmpty {
+            emptyState
+        } else if asList {
+            LazyVStack(spacing: 0) {
+                ForEach(shown) { work in
+                    NavigationLink(value: work.id) { WorkRow(work: work) }.buttonStyle(.plain)
+                    Divider().padding(.leading, 60)
+                }
+            }
+            .padding(.horizontal)
+        } else {
+            LazyVGrid(columns: columns, spacing: 20) {
+                ForEach(items) { item in
+                    NavigationLink(value: item.id) {
+                        switch item {
+                        case .work(let work): WorkCell(work: work)
+                        case .series(let name, let works): SeriesCell(name: name, works: works)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        if case .work(let work) = item, supportsMultipleWindows {
+                            Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+                                openWindow(value: work.id)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal)
         }
     }
 
@@ -235,8 +269,26 @@ struct LibraryView: View {
         case .title: break // stored in title order
         case .author: works.sort { ($0.authors.first ?? "~", $0.sortTitle ?? $0.title) < ($1.authors.first ?? "~", $1.sortTitle ?? $1.title) }
         case .recent: works.sort { added($0) > added($1) }
+        case .series: works.sort(by: Self.bySeries)
+        case .opened:
+            let when = Dictionary(uniqueKeysWithValues: works.map { ($0.id, model.lastOpened($0)) })
+            works.sort { (when[$0.id] ?? 0) > (when[$1.id] ?? 0) }
+        case .along:
+            // Under way first, the furthest along at the top; then the finished; then the untouched.
+            let far = Dictionary(uniqueKeysWithValues: works.map { ($0.id, model.isFinished($0) ? 0 : model.startedPart(of: $0) ?? -1) })
+            works.sort { (far[$0.id] ?? -1) > (far[$1.id] ?? -1) }
+        case .rating: works.sort { (model.rating(of: $0) ?? 0) > (model.rating(of: $1) ?? 0) }
         }
         return works
+    }
+
+    /// Books in no series come after those that are in one.
+    private static func bySeries(_ a: Work, _ b: Work) -> Bool {
+        let one = a.series ?? "", other = b.series ?? ""
+        if one.isEmpty != other.isEmpty { return !one.isEmpty }
+        let order = one.localizedStandardCompare(other)
+        if order != .orderedSame { return order == .orderedAscending }
+        return !one.isEmpty && (a.seriesIndex ?? .infinity) < (b.seriesIndex ?? .infinity)
     }
 
     /// How far the user has got with a work, across its editions.
@@ -285,6 +337,7 @@ struct LibraryView: View {
             .padding(.top, 60)
         } else if !search.isEmpty {
             ContentUnavailableView.search(text: search).padding(.top, 60)
+            Button("Look inside the books") { inside = true }.buttonStyle(.glass).frame(maxWidth: .infinity)
         } else {
             ContentUnavailableView("Nothing here", systemImage: "tray",
                                    description: Text(selectedShelf != nil && status == .any && filter == .all ? "This collection is empty. Add books to it from a book's page."
@@ -338,16 +391,8 @@ struct WorkCell: View {
         return parts.joined(separator: ", ")
     }
 
-    /// How far the edition used last is, if it is started and not finished.
-    private var started: Double? {
-        let rows = work.editions.compactMap { model.snapshot.progress[$0.id] }
-        guard !rows.contains(where: \.finished) else { return nil }
-        return rows.max { $0.updatedAt < $1.updatedAt }.flatMap { $0.percent > 0.001 ? $0.percent : nil }
-    }
-
-    private var finished: Bool {
-        work.editions.contains { model.snapshot.progress[$0.id]?.finished == true }
-    }
+    private var started: Double? { model.startedPart(of: work) }
+    private var finished: Bool { model.isFinished(work) }
 
     @ViewBuilder private var badges: some View {
         let downloaded = work.editions.contains { model.snapshot.downloads[$0.id]?.isComplete == true }

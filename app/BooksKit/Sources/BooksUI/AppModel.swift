@@ -226,6 +226,9 @@ public final class AppModel {
         let api = APIClient(baseURL: session.serverURL, tokens: tokens)
         self.api = api
         recallAi()
+        #if os(iOS)
+        FontShelf.shared.begin(api)
+        #endif
         covers = CoverStore(api: api, folder: files.coversFolder)
         let sync = SyncEngine(api: api, db: db, deviceID: session.deviceID)
         self.sync = sync
@@ -308,6 +311,9 @@ public final class AppModel {
         let sync = self.sync
         Task { await sync?.stopLive() }
         self.sync = nil
+        #if os(iOS)
+        FontShelf.shared.end()
+        #endif
         downloads = nil
         api = nil
         covers = nil
@@ -411,6 +417,9 @@ public final class AppModel {
 
     private func eraseLocalData() {
         forgetAi()
+        #if os(iOS)
+        FontShelf.shared.forget()
+        #endif
         try? db?.eraseAll()
         if let files {
             try? FileManager.default.removeItem(at: files.downloadsFolder)
@@ -558,12 +567,17 @@ public final class AppModel {
     #if DEBUG
     /// Lets the self-test open the stats screen.
     public var debugShowStats = false
+    /// Typed into the library's search, to look inside the books.
+    public var debugSearch: String?
     #endif
 
     /// A sign that the user is reading or listening right now.
     public func noteActivity(editionID: String, kind: String) {
         if sessions?.activity(editionID: editionID, kind: kind) == true { schedulePush() }
     }
+
+    /// A page that was read at a steady pace, for words a minute.
+    func pageRead(chars: Int, ms: Double) { sessions?.pageRead(chars: chars, ms: ms) }
 
     /// The time between two days of reading and listening, from the server.
     public func stats(days: Int) async -> ReadingStats? {
@@ -630,6 +644,30 @@ public final class AppModel {
         guard let mark = pendingMark, mark.editionID == editionID else { return nil }
         pendingMark = nil
         return mark
+    }
+
+    @ObservationIgnored private var pendingFind: (editionID: String, place: InsideResults.Place)?
+
+    /// Opens a book at words that were found in it.
+    func open(_ place: InsideResults.Place, in found: InsideResults.Book) {
+        guard let work = snapshot.works.first(where: { $0.editions.contains { $0.id == found.editionID } }),
+              let edition = work.editions.first(where: { $0.id == found.editionID }) else {
+            alertMessage = "That book is no longer in the library."
+            return
+        }
+        pendingFind = (edition.id, place)
+        openBook(work, edition)
+    }
+
+    func takePendingFind(editionID: String) -> InsideResults.Place? {
+        guard let find = pendingFind, find.editionID == editionID else { return nil }
+        pendingFind = nil
+        return find.place
+    }
+
+    func searchInside(_ words: String, workID: String? = nil) async throws -> InsideResults {
+        guard let api else { throw APIError.notSignedIn }
+        return try await api.searchInside(words, workID: workID)
     }
 
     /// Bookmarks the moment the audiobook is at. Returns false if there is

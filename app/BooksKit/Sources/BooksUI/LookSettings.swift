@@ -11,6 +11,7 @@ struct ReaderSettingsView: View {
         NavigationStack {
             Form {
                 LookSections(settings: $reader.settings)
+                AidsSection(reader: reader)
                 Section {
                     Toggle("Only for this book", isOn: Binding(get: { reader.onlyThisBook }, set: { reader.keepForThisBook($0) }))
                 } footer: {
@@ -158,7 +159,11 @@ struct LookSections: View {
                 ForEach(ReaderSettings.fontFamilies, id: \.self) { name in
                     Text(name).font(.custom(name, size: 17)).tag(String?.some(name))
                 }
+                ForEach(FontShelf.shared.families, id: \.self) { name in
+                    Text(name).font(.custom(name, size: 17)).tag(String?.some(name))
+                }
             }
+            OwnFontRows(family: $settings.fontFamily)
         }
         page
         Section {

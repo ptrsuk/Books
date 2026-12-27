@@ -309,6 +309,7 @@ extension ReaderModel {
     /// Starts reading out from the top of the page, or stops.
     func readAloud(title: String, language: String?) {
         if let aloud, aloud.status != .off { return aloud.stop() }
+        stopHandsFree()
         if aloud == nil { aloud = makeAloud(title: title, language: language) }
         guard let aloud, let place else { return }
         let offset = isPDF ? 0 : shownOffset ?? Int(place.progression * Double(pagesInChapter(place.href)))
@@ -317,17 +318,20 @@ extension ReaderModel {
     }
 
     private func makeAloud(title: String, language: String?) -> ReadAloud? {
+        spokenText().map { ReadAloud(title: title, language: language, hrefs: $0.hrefs, text: $0.text) }
+    }
+
+    /// The chapters, or a PDF's pages, and how to get the words of one.
+    func spokenText() -> (hrefs: [String], text: @MainActor (String) async -> String)? {
         if isPDF {
-            return ReadAloud(title: title, language: language, hrefs: (1...max(1, pdfPageCount)).map(PageHref.of)) { [weak self] href in
-                self?.spokenPage(href) ?? ""
-            }
+            return ((1...max(1, pdfPageCount)).map(PageHref.of), { [weak self] href in self?.spokenPage(href) ?? "" })
         }
         guard let publication, publication.metadata.layout != .fixed else { return nil }
         let links = publication.readingOrder
-        return ReadAloud(title: title, language: language, hrefs: links.map { $0.url().string }) { href in
+        return (links.map { $0.url().string }, { href in
             guard let link = links.first(where: { $0.url().string == href }), let data = try? await publication.get(link)?.read().get() else { return "" }
             return await Task.detached(priority: .userInitiated) { ChapterText.spoken(html: data) }.value
-        }
+        })
     }
 }
 #endif

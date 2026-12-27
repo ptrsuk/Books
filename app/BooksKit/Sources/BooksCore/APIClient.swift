@@ -94,7 +94,7 @@ public final class APIClient: Sendable {
     }
 
     private func send(_ method: String, _ path: String, query: [URLQueryItem] = [],
-                      body: (any Encodable)? = nil, authorized: Bool = true, patience: TimeInterval? = nil) async throws -> Data {
+                      body: (any Encodable)? = nil, bytes: Data? = nil, authorized: Bool = true, patience: TimeInterval? = nil) async throws -> Data {
         var request = authorized ? authorizedRequest(path, query: query) : URLRequest(url: url(path, query: query))
         if authorized, request.value(forHTTPHeaderField: "Authorization") == nil { throw APIError.notSignedIn }
         request.httpMethod = method
@@ -102,6 +102,10 @@ public final class APIClient: Sendable {
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let bytes {
+            request.httpBody = bytes
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         }
         let data: Data
         let response: URLResponse
@@ -445,6 +449,26 @@ public final class APIClient: Sendable {
     /// Takes back the reading sessions this device has sent (tests tidy up with it).
     public func clearOwnSessions() async throws {
         _ = try await send("DELETE", "/stats/sessions", query: [URLQueryItem(name: "device_id", value: "current")])
+    }
+
+    /// Which books say this, and where; or everywhere one of them does.
+    public func searchInside(_ words: String, workID: String? = nil) async throws -> InsideResults {
+        var query = [URLQueryItem(name: "q", value: words)]
+        if let workID { query += [URLQueryItem(name: "work_id", value: workID), URLQueryItem(name: "each", value: "200")] }
+        return try decode(InsideResults.self, await send("GET", "/search/inside", query: query))
+    }
+
+    public func fonts() async throws -> [OwnFont] {
+        struct Found: Decodable { var fonts: [OwnFont] }
+        return try decode(Found.self, await send("GET", "/fonts")).fonts
+    }
+
+    public func fontFile(_ id: String) async throws -> Data { try await send("GET", "/fonts/\(id)", patience: 120) }
+
+    public func removeFont(_ id: String) async throws { _ = try await send("DELETE", "/fonts/\(id)") }
+
+    public func addFont(_ bytes: Data, name: String) async throws -> OwnFont {
+        try decode(OwnFont.self, await send("POST", "/fonts", query: [URLQueryItem(name: "name", value: name)], bytes: bytes, patience: 120))
     }
 
     /// Reading and listening time between two days (2026-12-15), as seen from `today` on this device.

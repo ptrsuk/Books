@@ -1188,12 +1188,15 @@ enum SelfTest {
         ReaderDebug.setHandsFree(true, pace: 100_000)
         check("pages turn by themselves", await wait("a page to turn by itself", seconds: 40) { ReaderDebug.firstWords != words })
         ReaderDebug.setHandsFree(false)
+        // At the start of a chapter, with enough of it to scroll through.
+        ReaderDebug.goToPage(20)
+        _ = await wait("page 20 again", seconds: 30) { ReaderDebug.page == 20 }
         ReaderDebug.setMovement(.scroll)
-        await pause(4)
+        await pause(5)
         let from = ReaderDebug.stripOffset
         ReaderDebug.setHandsFree(true, pace: 5000)
         let moved = await wait("the page to scroll by itself", seconds: 20) { (ReaderDebug.stripOffset ?? 0) > (from ?? .infinity) + 20 }
-        note("scrolled from \(from ?? -1) to \(ReaderDebug.stripOffset ?? -1)")
+        note("scrolled from \(from ?? -1) to \(ReaderDebug.stripOffset ?? -1), now at \(ReaderDebug.place?.href ?? "?") \(ReaderDebug.shownRange.map { "\($0)" } ?? "?"), going \(ReaderDebug.isHandsFree)")
         check("a long page scrolls by itself", moved)
         ReaderDebug.setHandsFree(false)
         ReaderDebug.setMovement(.sideways)

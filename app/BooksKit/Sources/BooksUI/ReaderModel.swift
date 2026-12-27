@@ -1795,7 +1795,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private var wayBackTask: Task<Void, Never>?
     /// Not while it leads to the page on the screen.
     var wayBack: WayBack? {
-        guard let wayBackPlace else { return nil }
+        guard var wayBackPlace else { return nil }
+        // Jumped before the pages were counted: now they may be.
+        if wayBackPlace.page == nil, !isPDF {
+            let href = wayBackPlace.locator.href.string
+            wayBackPlace.page = wayBackPlace.offset.flatMap { pages?.page(href: href, offset: $0) }
+                ?? wayBackPlace.locator.locations.progression.flatMap { pages?.page(href: href, fraction: $0) }
+        }
         if let there = wayBackPlace.page, let page { return there == page ? nil : wayBackPlace }
         return wayBackPlace.locator == location ? nil : wayBackPlace
     }
@@ -1808,6 +1814,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
         wayBackTask?.cancel()
         wayBackTask = Task { [weak self] in
+            // The time counts from when the jump has landed.
+            repeat { try? await Task.sleep(for: .milliseconds(500)) } while !Task.isCancelled && (self?.landingUntil ?? .distantPast) > Date()
             try? await Task.sleep(for: .seconds(25))
             if !Task.isCancelled { self?.wayBackPlace = nil }
         }
@@ -2420,7 +2428,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// Goes to words found from the library, once the book stands where it was
     /// left, so that there is a way back to that.
     func show(_ found: InsideResults.Place, wasRead: Bool) async {
-        for _ in 0..<80 where currentHref == nil {
+        // A slow device takes its time to say where it stands, and then with which words.
+        for turn in 0..<250 where currentHref == nil || (isReflowable && shownOffset == nil && turn < 150) {
             try? await Task.sleep(for: .milliseconds(100))
         }
         guard !Task.isCancelled else { return }

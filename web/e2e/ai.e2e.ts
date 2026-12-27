@@ -241,15 +241,22 @@ test.describe("with notes made up for the test", () => {
     await signIn(page);
     await openTitle(page, "The River Book", "Read");
     await bookReady(page);
-    await goToChapter(page, /Chapter 2\./);
+    // Chapter 2 waits unseen beside the start of chapter 3 while the text is made larger.
+    await goToChapter(page, /Chapter 3\./);
+    await showBars(page);
+    await page.getByRole("button", { name: "Display settings" }).click();
+    await page.getByRole("button", { name: "Larger text" }).click();
+    await page.keyboard.press("Escape");
     await showBars(page);
     const stage = page.locator(".reader-stage");
     const whole = (await stage.boundingBox())!.width;
     await page.getByRole("button", { name: "People, story and questions" }).click();
     const here = page.locator(".companion .ai-page .ai-people b");
+    await expect(here).toHaveText(["The Weir", "Bren"]);
+    await expect.poll(async () => (await stage.boundingBox())!.width).toBeLessThan(whole - 300);
+    await goToChapter(page, /Chapter 2\./);
     await expect(here).toHaveText(["Ada", "The Weir"]);
     await expect(page.locator(".companion")).toContainText("The boats set out.");
-    await expect.poll(async () => (await stage.boundingBox())!.width).toBeLessThan(whole - 300);
     await goToChapter(page, /Chapter 3\./);
     await expect(here).toHaveText(["The Weir", "Bren"]);
     await goToChapter(page, /Chapter 4\./);

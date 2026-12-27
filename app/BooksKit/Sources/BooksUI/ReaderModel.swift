@@ -535,12 +535,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// So the place is told at once, in the same message, and the event is for what else listens.
     private static let tellPlace = """
     (() => {
-      const all = document.scrollingElement, wide = all ? all.scrollWidth : 0;
-      const strip = getComputedStyle(document.documentElement).getPropertyValue('--USER__view').trim() === 'readium-scroll-on';
+      const all = document.scrollingElement, look = getComputedStyle(document.documentElement);
+      const strip = look.getPropertyValue('--USER__view').trim() === 'readium-scroll-on' && !look.writingMode.startsWith('vertical');
+      const long = !all ? 0 : strip ? all.scrollHeight : all.scrollWidth;
       const told = window.webkit && webkit.messageHandlers && webkit.messageHandlers.progressionChanged;
-      if (told && wide > 0 && !strip && !(window.readium && readium.isFixedLayout)) {
-        const at = Math.abs(window.scrollX);
-        told.postMessage({ first: at / wide, last: (at + window.innerWidth) / wide });
+      if (told && long > 0 && !(window.readium && readium.isFixedLayout)) {
+        const at = strip ? Math.max(0, window.scrollY) : Math.abs(window.scrollX);
+        told.postMessage({ first: at / long, last: (at + (strip ? window.innerHeight : window.innerWidth)) / long });
       }
       window.dispatchEvent(new Event('scroll'));
     })()
@@ -721,6 +722,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.shownFor = locator
                 await self.paintMissed()
                 answers += 1
+                // The words are those of the page, but the place may be one from before it got
+                // here: then this brings the right one. The same place again is no news.
+                guard !Task.isCancelled else { return }
+                _ = await epub.evaluateJavaScript(Self.tellPlace)
             }
         }
     }

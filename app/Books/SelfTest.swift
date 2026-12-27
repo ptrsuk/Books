@@ -994,6 +994,7 @@ enum SelfTest {
             let on = await wait("the page to turn", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
             ReaderDebug.turn(-1)
             let back = await wait("the page to turn back", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+            if !(kept && on && back) { note("turning: put back \(kept), on \(on), back \(back); page \(ReaderDebug.page ?? 0)") }
             check("a page turns with a \(name)", kept && on && back)
         }
         // Three quick taps while pages are in the air: none is lost and nothing is left lying about.

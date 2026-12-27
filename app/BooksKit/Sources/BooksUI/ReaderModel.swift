@@ -504,13 +504,29 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func tellAgain() {
         telling?.cancel()
         telling = Task { [weak self] in
-            for wait in [500, 1200] {
+            for wait in [500, 1200, 2500] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
-                _ = await self?.epub?.evaluateJavaScript("window.dispatchEvent(new Event('scroll'))")
+                _ = await self?.epub?.evaluateJavaScript(Self.tellPlace)
             }
         }
     }
+
+    /// Readium's own script answers a scroll with the next frame that is drawn, and WebKit may
+    /// draw none for a page it takes to be hidden: then nobody hears that the page was turned.
+    /// So the place is told at once, in the same message, and the event is for what else listens.
+    private static let tellPlace = """
+    (() => {
+      const all = document.scrollingElement, wide = all ? all.scrollWidth : 0;
+      const strip = getComputedStyle(document.documentElement).getPropertyValue('--USER__view').trim() === 'readium-scroll-on';
+      const told = window.webkit && webkit.messageHandlers && webkit.messageHandlers.progressionChanged;
+      if (told && wide > 0 && !strip && !(window.readium && readium.isFixedLayout)) {
+        const at = Math.abs(window.scrollX);
+        told.postMessage({ first: at / wide, last: (at + window.innerWidth) / wide });
+      }
+      window.dispatchEvent(new Event('scroll'));
+    })()
+    """
 
     private func mayDragPage(_ way: Int, from point: CGPoint) -> Bool {
         // The ends of selected text are dragged to select more.
@@ -801,7 +817,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 if now.away == 0, self.shownHref == href, let shown = self.shown,
                    offset < shown.from || offset >= shown.to || self.saysBeginning(over: shown) {
                     held = min(held, 5)
-                    _ = await self.epub?.evaluateJavaScript("window.dispatchEvent(new Event('scroll'))")
+                    _ = await self.epub?.evaluateJavaScript(Self.tellPlace)
                 }
             }
         }

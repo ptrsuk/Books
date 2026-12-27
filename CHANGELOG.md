@@ -7,6 +7,17 @@ this file will say so.
 
 ## Unreleased
 
+### People, story and questions (web and app)
+
+- With an AI service of your choosing (Google Gemini, OpenRouter, Anthropic,
+  OpenAI, Ollama at home, or another), Earmark tells you who somebody is,
+  what just happened, and answers questions about the book, only up to the
+  page you are on. Off until an administrator sets it up under Settings, with
+  the price shown first and a limit for each month. See `docs/ai.md`.
+- After a few days away from a book, an offer of a short reminder.
+- Going from the PDF of a book to its EPUB no longer waits for the server to
+  read both files first.
+
 ### Look and reading (web and app)
 
 - Fifteen page colours and one of your own, with a page for the day and one

@@ -8,6 +8,8 @@ import {
 } from "@readium/navigator";
 import { Locator } from "@readium/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Here } from "../../ai/Companion";
+import { useCompanion } from "../../ai/useCompanion";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getSync, useAnnotations } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
@@ -1171,6 +1173,36 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     });
   }, [book, pages]);
 
+  /** Where this is in the book, for who is who and what happened: only what lies before the end of this page counts. */
+  const here = useMemo((): Here | null => {
+    if (!shown || fixedLayout) return null;
+    const entry = book.toc[chapterIndex];
+    const [href, id] = splitFragment(entry?.href ?? shown.href);
+    return {
+      page: { href: shown.href, offset: shown.from },
+      end: { href: shown.href, offset: shown.to },
+      chapter: { href, offset: entry?.offset ?? (id ? book.offsetOfId(href, id) : 0) },
+    };
+  }, [shown, chapterIndex, book, fixedLayout]);
+  const companion = useCompanion({
+    work,
+    editionId: edition.id,
+    here,
+    label: (spot) => {
+      const number = spot.href ? pageOf(spot.href, spot.offset ?? 0) : null;
+      return number === null ? null : `Page ${number}`;
+    },
+    onGo: (spot) => {
+      if (!spot.href) return;
+      setFollowing(false);
+      leavingNow.current();
+      landOn(spot.href, spot.offset ?? 0);
+      setPanel(null);
+      setChrome(false);
+    },
+  });
+  const whoIsSelected = selected ? companion.whoIs((selected.locator as { text?: { highlight?: string } }).text?.highlight ?? "") : undefined;
+
   /** The moments bookmarked in the audiobook, listed with the book's own. */
   const audioMarks = useAnnotations(pair?.exact ? pair.audioId : "");
   const heard = useMemo(
@@ -1282,6 +1314,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         onSearch={fixedLayout ? undefined : () => setPanel("search")}
         mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
       >
+        {companion.button}
         <button
           className="icon-button"
           aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}
@@ -1429,8 +1462,17 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           }}
         />
       )}
-      {selected && !noted && panel === null && (
+      {companion.layer}
+      {selected && !noted && panel === null && !companion.isOpen && (
         <MarkBar
+          onWho={
+            whoIsSelected &&
+            (() => {
+              whoIsSelected();
+              selected.frame.getSelection()?.removeAllRanges();
+              setSelected(null);
+            })
+          }
           onColor={highlight}
           onNote={() => setNoteId(highlight("yellow"))}
           onExtend={prefs.scroll || direction.vertical ? undefined : extendSelection}

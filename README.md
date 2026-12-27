@@ -24,9 +24,12 @@ highlights and notes in step between devices.
   asks, and you can link any two yourself.
 - **Read aloud**: a book with no audiobook is read out by a voice of the
   device itself, with the sentence marked and the pages turning along.
+- **Who's this? What just happened?** Optional, with an AI service of your
+  choosing, online or at home: who is who, the story so far and questions
+  about the book, only up to the page you are on. See [the guide](docs/ai.md).
 - **Time left**: in the chapter and the book, from how fast you read.
-- **Yours**: no accounts with anyone else, no telemetry, nothing fetched
-  from the internet. Your files stay where they are and are never changed.
+- **Yours**: no accounts with anyone else, no telemetry, nothing sent
+  anywhere unless you set that AI service up. Your files stay where they are and are never changed.
 
 ## What is here
 
@@ -68,6 +71,7 @@ ten-step [first evening](docs/tonight.md) checklist.
 - [Security](docs/security.md): how a library is kept private, and the known limits.
 - [HTTP API](docs/api.md): everything the apps use; enough to write another client.
 - [Reading and listening in step](docs/alignment.md): how an ebook is lined up with its audiobook.
+- [People, story and questions](docs/ai.md): setting up an AI service, what it costs and what is sent.
 - Development: [server](server/README.md), [web reader](web/README.md), [end-to-end tests](e2e/README.md).
 
 ## Status

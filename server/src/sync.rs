@@ -1112,6 +1112,8 @@ pub(crate) async fn push_and_notify(
             device_id: Some(user.device_id.clone()),
         });
     }
+    let read = out.progress.iter().filter(|p| p.status == "applied");
+    crate::booktext::warm(state, read.map(|p| p.id.clone()).take(2).collect());
     Ok(out)
 }
 

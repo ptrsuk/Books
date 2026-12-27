@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { Here } from "../../ai/Companion";
+import { useCompanion } from "../../ai/useCompanion";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
@@ -690,6 +692,33 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     return marks;
   }, [pair, missed, voice, speech]);
 
+  /** Where this is in the book, for who is who and what happened: a page counts as read when it is on show. */
+  const chapterPage = outline[outlineIndex]?.page;
+  const here = useMemo(
+    (): Here | null =>
+      total === 0
+        ? null
+        : {
+            page: { href: `page=${page}`, progression: 0 },
+            end: { href: `page=${page}`, progression: 1 },
+            chapter: chapterPage ? { href: `page=${chapterPage}`, progression: 0 } : undefined,
+          },
+    [page, total, chapterPage],
+  );
+  const numberOf = (href?: string) => Number(/page=(\d+)/.exec(href ?? "")?.[1]) || null;
+  const companion = useCompanion({
+    work,
+    editionId: edition.id,
+    here,
+    label: (spot) => (numberOf(spot.href) ? `Page ${numberOf(spot.href)}` : null),
+    onGo: (spot) => {
+      visit(numberOf(spot.href) ?? page);
+      setPanel(null);
+      setChrome(false);
+    },
+  });
+  const whoIsSelected = selected ? companion.whoIs(selected.text) : undefined;
+
   if (failure) {
     return (
       <div className="centered">
@@ -750,6 +779,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         onSearch={total > 0 ? () => setPanel("search") : undefined}
         mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
       >
+        {companion.button}
         {total > 0 && (
           <label className="page-jump">
             <span className="visually-hidden">Page</span>
@@ -976,8 +1006,17 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           }}
         />
       )}
-      {selected && !noted && panel === null && (
+      {companion.layer}
+      {selected && !noted && panel === null && !companion.isOpen && (
         <MarkBar
+          onWho={
+            whoIsSelected &&
+            (() => {
+              whoIsSelected();
+              window.getSelection()?.removeAllRanges();
+              setSelected(null);
+            })
+          }
           onColor={highlight}
           onNote={() => setNoteId(highlight("yellow"))}
           onCopy={() => {

@@ -1,5 +1,7 @@
+import type { Here } from "../ai/Companion";
+import { useCompanion } from "../ai/useCompanion";
 import { useDialogFocus } from "../ui/dialog";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { audioPlace as audioFor, pdfPage, showMissed, switchToReading, usePair, type Pair } from "../align/switching";
 import { Cover, coverColour } from "../library/Cover";
 import { formatClock, formatDuration } from "../library/data";
@@ -19,6 +21,7 @@ import {
   ListIcon,
   MoonIcon,
   NextIcon,
+  PeopleIcon,
   PauseIcon,
   PencilIcon,
   PlayIcon,
@@ -99,6 +102,21 @@ export default function Player({ editionId }: { editionId: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [prefs.back, prefs.forward]);
+
+  // Who is who and what happened, as far as has been heard. Asked of the text, so only when that is lined up.
+  const heardMs = Math.floor(player.positionMs / 1000) * 1000;
+  const heardFrom = here ? (player.chapters[currentChapterIndex(player)]?.startMs ?? 0) : 0;
+  const heard = useMemo(
+    (): Here | null => (here && pair?.exact ? { page: { audio_ms: heardMs }, end: { audio_ms: heardMs }, chapter: { audio_ms: heardFrom } } : null),
+    [here, pair?.exact, heardMs, heardFrom],
+  );
+  const companion = useCompanion({
+    work: here ? player.work : null,
+    editionId,
+    here: heard,
+    label: (spot) => (spot.audioMs === undefined ? null : formatClock(spot.audioMs)),
+    onGo: (spot) => spot.audioMs !== undefined && seek(spot.audioMs),
+  });
 
   if (player.status === "error") {
     return (
@@ -281,6 +299,12 @@ export default function Player({ editionId }: { editionId: string }) {
                 <span>Missed it?</span>
               </button>
             )}
+            {companion.available && (
+              <button className="tool" aria-label="People, story and questions" onClick={() => companion.open()}>
+                <PeopleIcon />
+                <span>People</span>
+              </button>
+            )}
           </div>
           <div className="player-volume">
             <label className="volume">
@@ -300,6 +324,7 @@ export default function Player({ editionId }: { editionId: string }) {
         </div>
       </main>
 
+      {companion.layer}
       {panel === "speed" && (
         <Panel title="Playback speed" onClose={() => setPanel(null)}>
           <div className="choices">

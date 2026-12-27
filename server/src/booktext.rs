@@ -330,9 +330,25 @@ fn from_pages(pages: impl IntoIterator<Item = (usize, String)>) -> BookText {
 
 /// The last few books read, so that turning to one again costs nothing.
 #[derive(Default)]
-pub struct Shelf(Mutex<Vec<(String, Arc<BookText>)>>);
+pub struct Shelf {
+    books: Mutex<Vec<(String, Arc<BookText>)>>,
+    /// Held while a file is read, so that nobody reads the same one again
+    /// meanwhile.
+    reading: tokio::sync::Mutex<()>,
+}
 
-const KEPT: usize = 4;
+impl Shelf {
+    fn take(&self, key: &str) -> Option<Arc<BookText>> {
+        let mut books = self.books.lock().unwrap_or_else(|e| e.into_inner());
+        let at = books.iter().position(|(k, _)| k == key)?;
+        let found = books.remove(at);
+        let text = found.1.clone();
+        books.push(found);
+        Some(text)
+    }
+}
+
+const KEPT: usize = 6;
 
 /// The text of an edition, or `None` for one that has none (an audiobook, a
 /// comic, a scan nobody has read yet).
@@ -361,14 +377,12 @@ pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<A
         hash.unwrap_or_default(),
         scan.as_ref().map_or(0, |(_, at)| *at)
     );
-    {
-        let mut shelf = state.texts.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = shelf.iter().position(|(k, _)| *k == key) {
-            let found = shelf.remove(at);
-            let text = found.1.clone();
-            shelf.push(found);
-            return Ok(Some(text));
-        }
+    if let Some(text) = state.texts.take(&key) {
+        return Ok(Some(text));
+    }
+    let _reading = state.texts.reading.lock().await;
+    if let Some(text) = state.texts.take(&key) {
+        return Ok(Some(text));
     }
     let path = PathBuf::from(path);
     let pdfium = state.config.pdfium_lib_path.clone();
@@ -413,12 +427,41 @@ pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<A
         return Ok(None);
     }
     let text = Arc::new(text);
-    let mut shelf = state.texts.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shelf = state.texts.books.lock().unwrap_or_else(|e| e.into_inner());
     shelf.push((key, text.clone()));
     if shelf.len() > KEPT {
         shelf.remove(0);
     }
     Ok(Some(text))
+}
+
+/// While a book that is there as an EPUB and as a PDF is being read, have the
+/// text of both at hand: changing from one to the other then waits for nothing.
+pub fn warm(state: &AppState, editions: Vec<String>) {
+    if editions.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        for edition in editions {
+            let twins: Vec<String> = sqlx::query_scalar(
+                "SELECT id FROM edition WHERE missing_since IS NULL AND kind IN ('epub', 'pdf')
+                 AND work_id = (SELECT work_id FROM edition WHERE id = ?)",
+            )
+            .bind(&edition)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
+            if !(2..=KEPT - 1).contains(&twins.len()) || !twins.contains(&edition) {
+                continue;
+            }
+            for twin in twins {
+                if let Err(e) = load(&state, &twin).await {
+                    tracing::debug!(edition = twin, "text not read: {e:#}");
+                }
+            }
+        }
+    });
 }
 
 // ------------------------------------------------- the same words elsewhere

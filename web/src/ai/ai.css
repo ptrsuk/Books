@@ -1,0 +1,286 @@
+/* People, story and questions about an open book, and reading one ahead. */
+
+.companion h2 {
+  font: 700 18px/1.25 var(--font-display);
+  overflow-wrap: anywhere;
+}
+.companion p {
+  margin: 0;
+  line-height: 1.5;
+}
+.ai-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.ai-kinds,
+.ai-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ai-chip {
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 19px;
+  background: var(--fill);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+}
+.ai-chip:hover {
+  background: var(--fill-strong);
+}
+.ai-chip[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.ai-people {
+  list-style: none;
+  margin: 0 -8px;
+  padding: 0;
+}
+.ai-people button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  text-align: left;
+  line-height: 1.35;
+}
+.ai-people button:hover {
+  background: var(--fill);
+}
+.ai-people b {
+  font-weight: 650;
+}
+.ai-people span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.ai-back {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin: -6px 0 -8px -6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.ai-person {
+  display: grid;
+  gap: 12px;
+}
+.ai-person h2,
+.ai-who h2 {
+  margin: 0;
+  font: 700 20px/1.25 var(--font-display);
+  overflow-wrap: anywhere;
+}
+.ai-who h2 svg {
+  vertical-align: -4px;
+}
+.ai-person .ai-also {
+  margin: -6px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ai-person ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.45;
+}
+.ai-person dl {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.ai-person dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.ai-person dt button {
+  min-height: 28px;
+  font-weight: 650;
+  color: var(--accent);
+  text-align: left;
+}
+.ai-person dd {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.ai-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ai-places:empty {
+  display: none;
+}
+.ai-who {
+  max-height: 70%;
+}
+.ai-who .footnote-text {
+  display: grid;
+  gap: 12px;
+}
+.ai-who .footnote-buttons {
+  flex-wrap: wrap;
+}
+.ai-answer {
+  display: grid;
+  gap: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ai-answer p {
+  margin: 0;
+}
+.ai-cite {
+  display: inline-block;
+  margin: 0 2px 0 4px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 20px;
+}
+.ai-cite:hover {
+  background: var(--fill-strong);
+}
+.ai-thinking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+}
+.ai-thinking .spinner {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+  flex: none;
+}
+.ai-trouble {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.ai-trouble p::first-letter {
+  text-transform: uppercase;
+}
+.companion .ai-story ol {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 14px;
+}
+.companion .ai-story ol button {
+  width: auto;
+  min-height: 28px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.companion .ai-story ol button:hover {
+  background: none;
+  text-decoration: underline;
+}
+.ai-turn {
+  display: grid;
+  gap: 8px;
+}
+.ai-turn + .ai-turn {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.ai-ask {
+  display: flex;
+  gap: 8px;
+}
+.ai-ask .input {
+  min-width: 0;
+}
+
+.read-ahead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--fill);
+}
+.read-ahead p {
+  min-width: 0;
+  margin: 0;
+  flex: 1;
+}
+.read-ahead small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.read-ahead .button {
+  flex: none;
+}
+.companion .read-ahead {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* In Settings. */
+.row.ai-setup {
+  display: grid;
+  gap: 16px;
+}
+.ai-setup small {
+  padding-left: 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.ai-setup .toggle-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.ai-setup .toggle-row input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.ai-setup .toggle-row span {
+  display: grid;
+  gap: 3px;
+}
+.ai-setup .toggle-row small {
+  padding-left: 0;
+}
+.ai-prices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.notice.good {
+  background: color-mix(in srgb, #2f9e58 14%, transparent);
+  color: var(--text);
+}

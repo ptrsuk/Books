@@ -1138,6 +1138,62 @@ While the app is open, the server says when to pull. Authenticate with the
 The socket is only a nudge. Always pull on launch, on returning to the
 foreground and after reconnecting, in case a message was missed.
 
+## People, story and questions
+
+Optional, and off until an administrator sets a service up: see
+[ai.md](ai.md). Everything here needs a signed-in user.
+
+### `GET /api/ai`
+
+`{ "on": true, "allowed": true, "model": "…", "host": "openrouter.ai" }`.
+`allowed` says whether this user may have books prepared and ask questions.
+Administrators also get `settings`: the service, whether it has a key (never
+the key), prices, the limit and what was spent this month.
+
+### `PUT /api/ai` (administrators)
+
+`{ "provider": "google" | "openrouter" | "anthropic" | "openai" | "ollama" | "custom", "base_url": …, "api_key": …, "model": …, "price_in": …, "price_out": …, "month_limit": …, "everyone": true }`.
+Prices are dollars for a million tokens. Leave `api_key` out to keep the
+stored one. `{ "provider": null }` turns it off and forgets the key.
+`POST /api/ai/models` and `POST /api/ai/test` take the same body and list
+the models or try one, without storing anything. `GET /api/ai/books` lists
+the books read ahead.
+
+### `GET`, `POST`, `DELETE /api/editions/{id}/ai`
+
+How far reading a book ahead is (`book`: `state` is `queued`, `running`,
+`done` or `failed`, with `done` of `total` parts) or, when nobody asked for
+it, an `estimate` of the tokens and the cost. `POST` starts it or goes on
+after a failure; `DELETE` stops it and forgets what was found.
+
+### `GET /api/editions/{id}/ai/notes`
+
+Everything found, in places of the edition asked for. **It tells the whole
+book.** A client shows an item only when the part it belongs to ends at or
+before the reader's place.
+
+- `sections`: hrefs, in order. A place is `[section, characters]`, counted as
+  in [alignment.md](alignment.md); for an audiobook (`audio: true`) it is
+  `[0, milliseconds]`.
+- `parts`: `{ start, end, summary }`.
+- `names`: `{ id, kind, names, called, notes, ties, seen }`. Items of
+  `names`, `called` and `notes` are `{ part, text }`; a tie is
+  `{ part, to, how }`, `to` being another `id`. `seen` lists the places where
+  they are named. The last known item of `names` is what to call them.
+
+404 when the book was not read ahead, 409 for an audiobook that is not lined
+up with its book.
+
+### `POST /api/editions/{id}/ai/ask`
+
+`{ "kind": "who" | "recent" | "chapter" | "story" | "recap" | "question", "at": {…}, "from": {…}, "text": "…", "before": [{ "question": …, "answer": … }] }`.
+`at` is the end of the page the reader is on: `href` with `offset` (or
+`progression`), or `audio_ms`. `from` is where the chapter begins. `text` is
+the name or the question. Nothing after `at` is used. The answer is
+`{ "answer": "… [1].", "places": [{ "number": 1, "text": …, "href": …, "offset": …, "progression": …, "percent": …, "audio_ms": … }] }`.
+503 when the service is in trouble or the month's limit is reached; the
+message says which.
+
 ## OPDS catalogue (optional)
 
 With `OPDS_ENABLED=true` (`"opds": true` in `/api/info`) the server offers

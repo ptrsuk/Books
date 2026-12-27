@@ -125,6 +125,22 @@ pub struct Noted {
     pub text: String,
 }
 
+/// "Not mentioned in this passage." is about the question, not the book.
+fn says_nothing(note: &str) -> bool {
+    let note = note.to_lowercase();
+    [
+        "this passage",
+        "the passage",
+        "the text",
+        "not mentioned",
+        "no mention",
+        "nothing new",
+        "no new information",
+    ]
+    .iter()
+    .any(|each| note.contains(each))
+}
+
 /// Somebody or somewhere in the book, as gathered over the stretches.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Name {
@@ -165,7 +181,7 @@ impl Name {
         let fresh: HashSet<String> = words_of(note)
             .filter(|w| w.chars().count() > 3 && !told.contains(w))
             .collect();
-        self.notes.is_empty() || fresh.len() >= 2
+        !says_nothing(note) && (self.notes.is_empty() || fresh.len() >= 2)
     }
 
     pub fn known_by(&self, part: usize) -> bool {
@@ -600,7 +616,10 @@ pub fn read_part(
                 });
                 twin.map(|f| f.id)
             });
-        let note = guard.clean(&one_line(&each.note, 300));
+        let mut note = guard.clean(&one_line(&each.note, 300));
+        if says_nothing(&note) {
+            note.clear();
+        }
         let mut new = Found {
             note,
             ..Found::default()
@@ -813,6 +832,9 @@ fn sentences(text: &str) -> Vec<String> {
 
 // ------------------------------------------------------------ where they are
 
+/// The words of a name, and whose it is.
+type Owned<'a> = (&'a [String], Option<usize>);
+
 /// Every place where each name of the cast is written, in order: numbers of
 /// sections and characters into them. A name that two people share counts
 /// for neither.
@@ -832,7 +854,7 @@ pub fn seen(book: &BookText, cast: &[Name]) -> Vec<Vec<(usize, usize)>> {
                 .or_insert(Some(name.id));
         }
     }
-    let mut by_first: HashMap<&str, Vec<(&[String], Option<usize>)>> = HashMap::new();
+    let mut by_first: HashMap<&str, Vec<Owned>> = HashMap::new();
     for (words, owner) in &owners {
         if let Some(first) = words.first() {
             by_first.entry(first).or_default().push((words, *owner));

@@ -123,6 +123,20 @@ export const HeadphonesIcon = (p: P) => (
     <rect x="16.5" y="14" width="4" height="6" rx="1.6" />
   </Icon>
 );
+/** Somebody: "Who's this?". */
+export const PersonIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="12" cy="8" r="3.8" />
+    <path d="M4.8 20c.6-4 3.500-6 7.200-6s6.600 2 7.200 6" />
+  </Icon>
+);
+/** The people in the book, and all that is known so far. */
+export const PeopleIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="9" cy="8.500" r="3.300" />
+    <path d="M2.800 19.500c.5-3.500 3-5.300 6.200-5.300s5.700 1.800 6.200 5.300M15.500 5.500a3.200 3.200 0 0 1 0 6.200M17.300 14.600c2.200.6 3.500 2.300 3.900 4.900" />
+  </Icon>
+);
 export const BookIcon = (p: P) => (
   <Icon {...p}>
     <path d="M12 7c-2-1.5-4.5-2-8-2v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V5c-3.5 0-6 .5-8 2zM12 7v13" />

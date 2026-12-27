@@ -571,7 +571,7 @@ struct SpeedReaderView: View {
 
 /// Three pieces in a line, the middle one always in the same place: a third of the way across.
 private struct PivotLine: Layout {
-    func sizeThatFits(_ proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 300, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
     }
 

@@ -35,7 +35,6 @@ async function open(page: Page, title: string, chapter: string, words: string | 
   await expect.poll(() => moved(page), `${title} opens at the start of ${chapter}`).toBe(0);
 }
 
-const foot = (page: Page) => page.locator(".reader-foot");
 /** The chapter, at the head of the page. */
 const head = (page: Page) => page.locator(".page-line").first();
 const wide = (page: Page) => page.viewportSize()!.width >= 1000;

@@ -28,6 +28,9 @@ struct ReaderScreen: View {
     @State private var pair: ReadListenPair?
     /// Set when the reader came with "What did I miss?".
     @State private var missed: AppModel.Missed?
+    /// Who is who, and what happened so far.
+    @State private var companion: Companion?
+    @State private var about: CompanionView?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -122,6 +125,13 @@ struct ReaderScreen: View {
                         self.missed = nil
                         reader.missed = []
                     }
+                } else if let companion, let days = companion.away, companion.canAsk, let reader, reader.soFar != nil {
+                    RecapBar(title: reading.work.title, days: days) {
+                        companion.away = nil
+                        about = .book(tab: .story, ask: .recap)
+                    } dismiss: {
+                        companion.away = nil
+                    }
                 } else if let pair, pair.isExact, let reader, reader.state == .ready {
                     VoiceBar(reader: reader, pair: pair)
                 } else if let reader, reader.state == .ready, let aloud = reader.aloud, aloud.status != .off {
@@ -146,6 +156,7 @@ struct ReaderScreen: View {
                 model?.saveInk(editionID: editionID, page: page, drawing: drawing, preview: preview)
             })
             created.systemIsDark = colorScheme == .dark
+            companion = Companion(edition: reading.edition, work: reading.work, model: model)
             created.map = pair?.map
             reader = created
             if let asked = model.startMissed.removeValue(forKey: editionID) {
@@ -174,6 +185,16 @@ struct ReaderScreen: View {
             reader?.close()
             model.flush() // closes the reading session and sends it
         }
+        .task(id: [companion != nil, model.ai.on]) {
+            await companion?.follow()
+        }
+        .onChange(of: companion?.isUseful, initial: true) { _, useful in reader?.canAskNames = useful == true }
+        .onChange(of: reader?.askedAbout) { _, asked in
+            guard let asked else { return }
+            reader?.askedAbout = nil
+            about = asked
+        }
+        .companionSheet($about, companion: companion, here: { reader?.soFar }, links: placeLinks)
         .sheet(isPresented: $showContents) {
             if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
         }
@@ -226,6 +247,16 @@ struct ReaderScreen: View {
 
     private var editingBinding: Binding<AnnotationRow?> {
         Binding(get: { reader?.editing }, set: { reader?.editing = $0 })
+    }
+
+    private var placeLinks: PlaceLinks {
+        PlaceLinks { spot in
+            reader?.pageNumber(of: spot).map { "Page \($0)" }
+        } go: { spot in
+            reader?.visit(spot)
+            reader?.userTouchedControls = true
+            reader?.showControls = false
+        }
     }
 
     private func close() {
@@ -340,7 +371,7 @@ struct ReaderScreen: View {
         VStack {
             if reader.showControls {
                 // A PDF has the most buttons, more than fit across a phone at the usual distance.
-                let tight = reader.isPDF && horizontalSizeClass == .compact
+                let tight = (reader.isPDF || companion?.isUseful == true) && horizontalSizeClass == .compact
                 HStack(spacing: tight ? 2 : 12) {
                     Button(action: close) { Image(systemName: "chevron.down").frame(width: 28, height: 28) }
                         .accessibilityLabel("Close book")
@@ -349,6 +380,10 @@ struct ReaderScreen: View {
                     if !(tight && reader.isDrawing) {
                         Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
                             .accessibilityLabel("Search in this book")
+                    }
+                    if companion?.isUseful == true, !(tight && reader.isDrawing) {
+                        Button { about = .book() } label: { Image(systemName: "person.2").frame(width: 28, height: 28) }
+                            .accessibilityLabel("People, story and questions")
                     }
                     Button { reader.toggleBookmark() } label: {
                         Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: 28, height: 28)

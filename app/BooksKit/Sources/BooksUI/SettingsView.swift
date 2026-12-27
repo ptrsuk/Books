@@ -51,6 +51,13 @@ struct SettingsView: View {
                     Label("Highlights and notes", systemImage: "highlighter")
                 }
                 #endif
+                if model.canEditLibrary {
+                    NavigationLink {
+                        AiSettingsView()
+                    } label: {
+                        Label("AI", systemImage: "sparkles")
+                    }
+                }
             }
             Section {
                 LabeledContent("Last synced") {

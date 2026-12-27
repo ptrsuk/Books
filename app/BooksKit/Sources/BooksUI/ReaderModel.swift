@@ -174,6 +174,7 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
 
     @objc func highlightSelection() { model?.highlightSelection(thenEdit: false) }
     @objc func noteSelection() { model?.highlightSelection(thenEdit: true) }
+    @objc func whoIsSelection() { model?.askAboutSelection() }
 }
 
 struct ContentsEntry: Identifiable {
@@ -1018,6 +1019,59 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return ReadingPace.left(ms: pace.time(for: chars + after), in: "book")
     }
 
+    // MARK: Who is who, and what happened
+
+    /// A name in the text that was asked about.
+    var askedAbout: CompanionView?
+    /// There is something known, or somebody to ask.
+    @ObservationIgnored var canAskNames = false
+    private static let whoAction = EditingAction(title: "Who's this?", action: #selector(ReaderHostController.whoIsSelection))
+
+    /// Only for what could be a name, and only where there is an answer to be had.
+    func navigator(_: SelectableNavigator, canPerformAction action: EditingAction, for selection: Selection) -> Bool {
+        action != Self.whoAction || (canAskNames && NameText.name(in: selection.locator.text.highlight ?? "") != nil)
+    }
+
+    func askAboutSelection() {
+        let words = pdf?.pdfView?.currentSelection?.string ?? epub?.currentSelection?.locator.text.highlight
+        guard let name = words.flatMap(NameText.name) else { return }
+        pdf?.pdfView?.clearSelection()
+        epub?.clearSelection()
+        askedAbout = .who(name)
+    }
+
+    /// How far the reader has got: a page counts as read when it is on show.
+    var soFar: ReadSoFar? {
+        if isPDF {
+            guard let page else { return nil }
+            return ReadSoFar(page: BookSpot(href: PageHref.of(page), progression: 0, percent: percent),
+                             end: BookSpot(href: PageHref.of(page), progression: 1, percent: percent),
+                             chapter: currentEntry.flatMap(Self.pdfPage).map { BookSpot(href: PageHref.of($0), progression: 0) })
+        }
+        guard let shown, let href = currentHref, shownHref == href else { return nil }
+        let begins = currentEntry.flatMap { entryPlaces[$0.id] }
+        let file = begins.flatMap { place in publication?.readingOrder.indices.contains(place.file) == true ? publication?.readingOrder[place.file].href : nil }
+        return ReadSoFar(page: BookSpot(href: href, offset: shown.from, percent: percent),
+                         end: BookSpot(href: href, offset: shown.to, percent: percent),
+                         chapter: file.map { BookSpot(href: $0, offset: begins?.offset ?? 0) })
+    }
+
+    func pageNumber(of spot: BookSpot) -> Int? {
+        if isPDF { return PageHref.number(spot.href) }
+        guard let href = spot.href else { return nil }
+        return pages?.page(href: href, offset: offset(of: spot))
+    }
+
+    private func offset(of spot: BookSpot) -> Int {
+        spot.offset ?? Int((spot.progression ?? 0) * Double(pagesInChapter(spot.href ?? "")))
+    }
+
+    func visit(_ spot: BookSpot) {
+        guard let href = spot.href else { return }
+        leaving()
+        land(href: href, offset: offset(of: spot))
+    }
+
     var firstWords: String? { shownHref == currentHref ? shown?.words : nil }
 
     // MARK: Page numbers
@@ -1461,6 +1515,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         editingActions: EditingAction.defaultActions + [
                             EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
                             EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                            Self.whoAction,
                         ]
                     )
                 )
@@ -1521,6 +1576,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 editingActions: EditingAction.defaultActions + [
                     EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
                     EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                    Self.whoAction,
                 ],
                 // The page fills the screen. Readium keeps text out
                 // of the safe area; on a phone held upright that
@@ -2620,6 +2676,15 @@ public enum ReaderDebug {
         return (answer as? String) ?? ""
     }
     public static func saveNow() { current?.saveNow() }
+    /// "Who's this?" for a name, or the people, story and questions.
+    public static func ask(who name: String) { current?.askedAbout = .who(name) }
+    public static func openCompanion(_ tab: String, story: Bool = false) {
+        current?.askedAbout = .book(tab: CompanionSheet.Tab(rawValue: tab) ?? .people, ask: story ? .recent : nil)
+    }
+    public static var canAskNames: Bool { current?.canAskNames ?? false }
+    public static var soFar: ReadSoFar? { current?.soFar }
+    public static func visit(_ spot: BookSpot) { current?.visit(spot) }
+    public static func pageNumber(of spot: BookSpot) -> Int? { current?.pageNumber(of: spot) }
     public static var page: Int? { current?.page }
     public static var pageCount: Int? { current?.pageCount }
     public static func goToPage(_ number: Int) { current?.goToPage(number) }

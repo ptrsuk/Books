@@ -1,0 +1,111 @@
+@testable import BooksCore
+import Foundation
+import Testing
+
+/// The same book, and the same answers, as the web reader's `ai/notes.test.ts`.
+private let json = """
+{"source":"e","audio":false,"model":"m","state":"done","done":3,"total":3,
+ "sections":["text/one%201.xhtml","text/two.xhtml"],
+ "parts":[{"start":[0,0],"end":[0,500],"summary":"Marta lights the lamp."},
+          {"start":[0,500],"end":[1,100],"summary":"Tobin arrives."},
+          {"start":[1,100],"end":[1,900],"summary":"Tobin is the thief."}],
+ "names":[
+  {"id":0,"kind":"person","names":[{"part":0,"text":"Marta"},{"part":1,"text":"Marta Quill"}],
+   "called":[{"part":0,"text":"Marta"},{"part":1,"text":"Mrs. Quill"},{"part":2,"text":"the widow"}],
+   "notes":[{"part":0,"text":"Keeps the light."},{"part":2,"text":"Was robbed by Tobin."}],
+   "ties":[{"part":1,"to":1,"how":"grandmother"},{"part":2,"to":1,"how":"victim"}],
+   "seen":[[0,10],[0,400],[1,50],[1,300]]},
+  {"id":1,"kind":"person","names":[{"part":1,"text":"Tobin"}],"called":[{"part":1,"text":"Tobin"}],
+   "notes":[{"part":1,"text":"Carries the oil."},{"part":2,"text":"The thief."}],"ties":[],
+   "seen":[[0,600],[1,20],[1,60],[1,200],[1,210],[1,220]]}]}
+"""
+private let notes = try! JSONDecoder().decode(BookNotes.self, from: Data(json.utf8))
+private func page(_ from: Int, _ to: Int, _ href: String = "text/two.xhtml") -> ReadSoFar {
+    ReadSoFar(page: BookSpot(href: href, offset: from), end: BookSpot(href: href, offset: to))
+}
+
+@Test func nothingIsKnownOnTheFirstPage() {
+    #expect(notes.people(at: page(0, 300, "text/one 1.xhtml")).isEmpty)
+    #expect(notes.story(at: page(0, 300, "text/one 1.xhtml").end).isEmpty)
+    #expect(notes.people(at: page(0, 9, "elsewhere")).isEmpty)
+}
+
+@Test func aPartShowsOnceItsLastWordWasOnThePageAndNothingOfTheNext() {
+    let people = notes.people(at: page(60, 200))
+    #expect(people.map(\.name) == ["Marta Quill", "Tobin"])
+    #expect(people[0].notes == ["Keeps the light."])
+    #expect(people[0].also == ["Mrs. Quill"])
+    #expect(people[0].ties == [.init(id: 1, name: "Tobin", how: "grandmother")])
+    #expect(people[0].last == BookSpot(href: "text/two.xhtml", offset: 50))
+    #expect(people[0].first == BookSpot(href: "text/one%201.xhtml", offset: 10))
+    #expect(people[1].notes == ["Carries the oil."])
+    #expect(people[1].seen == 3)
+    let shown = "\(notes.people(at: page(60, 899)))\(notes.story(at: page(60, 899).end))"
+    for secret in ["thief", "robbed", "victim", "widow"] { #expect(!shown.contains(secret)) }
+}
+
+@Test func nobodyIsNamedByATieBeforeTheyAreMet() {
+    var early = notes
+    early.names[0].ties = [.init(part: 0, to: 1, how: "grandmother")]
+    #expect(early.people(at: page(400, 520, "text/one 1.xhtml"))[0].ties.isEmpty)
+}
+
+@Test func theWholeStoryAtTheEndTheLatestFirst() {
+    #expect(notes.story(at: BookSpot(href: "text/two.xhtml", progression: 1)).first?.text == "Tobin is the thief.")
+}
+
+@Test func anAudiobookGoesByTheClock() {
+    var heard = notes
+    heard.audio = true
+    heard.sections = []
+    for index in heard.parts.indices { heard.parts[index].start = .init(0, index * 1000); heard.parts[index].end = .init(0, index * 1000 + 1000) }
+    #expect(heard.spot(of: BookSpot(audioMs: 1500)) == .init(0, 1500))
+    #expect(heard.partsBefore(.init(0, 1999)) == 1)
+    #expect(heard.story(at: BookSpot(audioMs: 2000)).first == ToldPart(text: "Tobin arrives.", from: BookSpot(audioMs: 1000)))
+}
+
+@Test func aPDFGoesByItsPages() {
+    var pdf = notes
+    pdf.sections = ["page=1", "page=2"]
+    #expect(pdf.story(at: BookSpot(href: "page=1", progression: 1)).map(\.text) == ["Marta lights the lamp."])
+    #expect(pdf.story(at: BookSpot(href: "page=2", progression: 1)).count == 3)
+}
+
+@Test func namesAreFoundHoweverTheyAreCalled() {
+    let people = notes.people(at: page(60, 200))
+    for text in ["Marta", "Marta’s", "Mrs. Quill,", "Quill", "Miss Quill", "Old Marta Quill"] {
+        #expect(NameText.called(text, among: people).map(\.id) == [0], "\(text)")
+    }
+    #expect(NameText.called("lamp", among: people).isEmpty)
+    #expect(NameText.called("the", among: people).isEmpty)
+    #expect(NameText.name(in: "“Sir Henry Baskerville,” ") == "Sir Henry Baskerville")
+    #expect(NameText.name(in: "Every evening she told him that he was late again.") == nil)
+    #expect(NameText.name(in: " … ") == nil)
+}
+
+@Test func numbersInAnAnswerLeadSomewhereOrAreLeftOut() throws {
+    let answer = try JSONDecoder().decode(AiAnswer.self, from: Data(#"{"answer":"**She** keeps it [1].\n\n## He left [7].","places":[{"number":1,"text":"x","href":"a","offset":4,"percent":0.1}]}"#.utf8))
+    #expect(answer.lines == [[.init(text: "She keeps it"), .init(text: "1", to: 1), .init(text: ".")], [.init(text: "He left"), .init(text: ".")]])
+}
+
+@Test func aReminderAfterThreeDaysInTheMiddleOfABook() {
+    let row = ProgressRow(editionID: "e", locator: JSON.object([:]), percent: 0.4, finished: false, updatedAt: 0)
+    let day: Millis = 86_400_000
+    #expect(Away.days(since: row, now: 3 * day - 1) == nil)
+    #expect(Away.days(since: row, now: 5 * day + 5) == 5)
+    var early = row
+    early.percent = 0.01
+    #expect(Away.days(since: early, now: 9 * day) == nil)
+    var done = row
+    done.finished = true
+    #expect(Away.days(since: done, now: 9 * day) == nil)
+}
+
+@Test func turningItOffSendsNothingElseAndTheOldKeyIsNotSentAgain() throws {
+    #expect(String(decoding: try JSONEncoder().encode(AiDraft(provider: nil)), as: UTF8.self) == #"{"provider":null}"#)
+    var draft = AiDraft(provider: .google)
+    draft.model = "m"
+    let sent = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+    #expect(!sent.contains("api_key"))
+    #expect(sent.contains(#""month_limit":null"#))
+}

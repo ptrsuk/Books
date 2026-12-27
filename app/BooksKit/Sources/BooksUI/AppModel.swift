@@ -163,11 +163,14 @@ public final class AppModel {
     /// A short message shown over whatever is open (see Switching.swift).
     public internal(set) var notice: String?
     @ObservationIgnored var noticeTask: Task<Void, Never>?
+    /// The AI service of the server, if it has one (see Companion.swift).
+    public internal(set) var ai = AiAbout.off
+    @ObservationIgnored var daysAway: (work: String, days: Int)?
 
     public let player = AudioPlayer()
     @ObservationIgnored private var sessions: SessionTracker?
 
-    @ObservationIgnored private var files: LibraryFiles?
+    @ObservationIgnored private(set) var files: LibraryFiles?
     @ObservationIgnored public private(set) var db: AppDatabase?
     @ObservationIgnored private(set) var api: APIClient?
     @ObservationIgnored private(set) var covers: CoverStore?
@@ -222,6 +225,7 @@ public final class AppModel {
         self.session = session
         let api = APIClient(baseURL: session.serverURL, tokens: tokens)
         self.api = api
+        recallAi()
         covers = CoverStore(api: api, folder: files.coversFolder)
         let sync = SyncEngine(api: api, db: db, deviceID: session.deviceID)
         self.sync = sync
@@ -406,10 +410,12 @@ public final class AppModel {
     }
 
     private func eraseLocalData() {
+        forgetAi()
         try? db?.eraseAll()
         if let files {
             try? FileManager.default.removeItem(at: files.downloadsFolder)
             try? FileManager.default.removeItem(at: files.coversFolder)
+            try? FileManager.default.removeItem(at: files.notesFolder)
         }
     }
 
@@ -457,6 +463,7 @@ public final class AppModel {
             }
         }
         await loadSuggestions()
+        await refreshAi()
     }
     @ObservationIgnored private var refreshLibraryAgain = false
 
@@ -743,6 +750,7 @@ public final class AppModel {
             }
             do {
                 try await downloads.start(detail)
+                fetchNotesQuietly(edition)
             } catch {
                 alertMessage = error.localizedDescription
                 if isOpening(edition) { opening = nil }
@@ -779,6 +787,7 @@ public final class AppModel {
             return
         }
         opening = nil
+        noteDaysAway(work)
         reading = Reading(work: work, edition: edition, file: file)
         checkAlignment(for: edition)
         warmPair(for: edition)
@@ -852,6 +861,7 @@ public final class AppModel {
             alertMessage = Self.unusable
             return
         }
+        noteDaysAway(work)
         checkAlignment(for: edition)
         warmPair(for: edition)
         Task {

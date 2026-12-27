@@ -94,6 +94,9 @@ struct PlayerView: View {
     @State private var naming: AnnotationRow?
     @State private var newName = ""
 
+    @State private var companion: Companion?
+    @State private var about: CompanionView?
+
     private enum ListPane: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks" }
 
     var body: some View {
@@ -119,6 +122,15 @@ struct PlayerView: View {
                     transport(player)
 
                     if let slept = player.sleptAt { WakeUpBar(player: player, slept: slept) }
+
+                    if let companion, let days = companion.away, companion.canAsk, model.isLinedUp(book.edition), player.sleptAt == nil {
+                        RecapBar(title: book.work.title, days: days) {
+                            companion.away = nil
+                            about = .book(tab: .story, ask: .recap)
+                        } dismiss: {
+                            companion.away = nil
+                        }
+                    }
 
                     if let error = player.errorMessage {
                         Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
@@ -182,6 +194,13 @@ struct PlayerView: View {
                             }
                         }
                     }
+                    // Asked of the text, so only when that is lined up.
+                    if companion?.isUseful == true, model.isLinedUp(book.edition) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { about = .book() } label: { Image(systemName: "person.2") }
+                                .accessibilityLabel("People, story and questions")
+                        }
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button { addBookmark(player) } label: {
                             Image(systemName: justBookmarked ? "bookmark.fill" : "bookmark")
@@ -202,6 +221,13 @@ struct PlayerView: View {
                     }
                 }
                 .sheet(isPresented: $showChapters) { chapterList(player) }
+                .companionSheet($about, companion: companion, here: { soFar(player) }, links: PlaceLinks { $0.audioMs?.clockText } go: { spot in
+                    if let ms = spot.audioMs { player.seek(to: ms) }
+                })
+                .task(id: [book.edition.id, String(model.ai.on)]) {
+                    if companion?.editionID != book.edition.id { companion = Companion(edition: book.edition, work: book.work, model: model) }
+                    await companion?.follow()
+                }
                 .task(id: book.edition.id) {
                     bookmarks = []
                     guard let db = model.db else { return }
@@ -242,6 +268,12 @@ struct PlayerView: View {
             get: { model.incomingProgress != nil && model.incomingProgress?.editionID == model.player.book?.edition.id },
             set: { if !$0 { model.clearIncomingProgress() } }
         )
+    }
+
+    /// As far as has been heard.
+    private func soFar(_ player: AudioPlayer) -> ReadSoFar {
+        let now = BookSpot(audioMs: player.positionMs)
+        return ReadSoFar(page: now, end: now, chapter: BookSpot(audioMs: player.chapterRange.lowerBound))
     }
 
     private func scrubber(_ player: AudioPlayer) -> some View {

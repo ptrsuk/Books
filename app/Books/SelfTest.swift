@@ -540,6 +540,7 @@ enum SelfTest {
         }
 
         await testVersions(model)
+        await testCompanion(model)
 
         // A second window keeps its own place; actions follow the window last used.
         do {
@@ -1082,6 +1083,80 @@ enum SelfTest {
         ReaderDebug.forget()
         await pause(1.5)
         check("the two are separated again", await model.debugSeparate(pdf) == nil)
+    }
+
+    /// Who is who and what happened, with a pretend AI service: as far as the page, and no further.
+    private static func testCompanion(_ model: AppModel) async {
+        guard let address = env["BOOKS_SELFTEST_AI"], !address.isEmpty else { return note("no AI service to try") }
+        guard let work = model.snapshot.works.first(where: { $0.edition(.epub) != nil && $0.title.contains("Moby") }), let book = work.edition(.epub) else { return note("no book for the AI") }
+        if let problem = await model.debugSetAi(address) { return check("an AI service is set up: \(problem)", false) }
+        let notes = await model.debugReadAhead(book)
+        note("read ahead: \(notes?.done ?? -1) of \(notes?.total ?? -1) parts, \(notes?.names.count ?? -1) names")
+        check("the server reads a book ahead", notes?.state == .done && (notes?.names.count ?? 0) > 3)
+        model.libraryPath = [work.id]
+        await pause(2)
+        shot("25-book-prepared")
+        if model.download(book)?.isComplete != true { model.startDownload(book) }
+        _ = await wait("the book to be downloaded", seconds: 60) { model.download(book)?.isComplete == true }
+        model.openBook(work, book)
+        _ = await wait("the book to open", seconds: 40) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+        await pause(3)
+        ReaderDebug.goToPage(30)
+        _ = await wait("page 30", seconds: 30) { ReaderDebug.page == 30 && ReaderDebug.soFar != nil }
+        await pause(2)
+        _ = await wait("names to be there to ask about", seconds: 20) { ReaderDebug.canAskNames }
+        guard let notes, let here = ReaderDebug.soFar else { return check("the reader knows how far it has got", false) }
+        let people = notes.people(at: here), story = notes.story(at: here.end)
+        note("at \(here.end.href ?? "?") \(here.end.offset ?? -1): \(people.map(\.name)), \(story.count) of \(notes.parts.count) parts")
+        check("people are known, and not all of them yet", !people.isEmpty && people.count < notes.names.count && !story.isEmpty && story.count < notes.parts.count)
+        check("the notes are kept on this device", await model.debugStoredNotes(book) == notes)
+        ReaderDebug.setControls(true)
+        await pause(1)
+        shot("26-people-button")
+        ReaderDebug.openCompanion("People")
+        await pause(2)
+        shot("27-people")
+        await closeSheet()
+        ReaderDebug.openCompanion("Story", story: true)
+        await pause(4)
+        shot("28-story")
+        await closeSheet()
+        ReaderDebug.openCompanion("Ask")
+        await pause(2)
+        shot("29-ask")
+        await closeSheet()
+        ReaderDebug.ask(who: people.first?.name ?? "Ishmael")
+        await pause(2)
+        shot("30-who")
+        await closeSheet()
+        ReaderDebug.ask(who: "Radney")
+        await pause(4)
+        shot("31-who-asked")
+        await closeSheet()
+        // The way to where somebody was first met.
+        if let first = people.first?.first {
+            let wanted = ReaderDebug.pageNumber(of: first)
+            ReaderDebug.visit(first)
+            let went = await wait("the page of the first meeting", seconds: 40) { ReaderDebug.page == wanted }
+            await pause(2)
+            note("first met on page \(wanted ?? -1), at page \(ReaderDebug.page ?? -1), way back to \(ReaderDebug.wayBack ?? -1)")
+            check("a place in the notes is gone to, with a way back", went && (wanted == 30 || ReaderDebug.wayBack == 30))
+        }
+        model.reading = nil
+        ReaderDebug.forget()
+        await pause(1.5)
+        model.libraryPath = []
+        await model.debugForgetNotes(book)
+        check("the AI service is turned off", await model.debugSetAi(nil) == nil && !model.ai.on)
+    }
+
+    private static func closeSheet() async {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.rootViewController?.presentedViewController != nil }
+        // The book itself is presented too; what is on top of it goes.
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        top?.dismiss(animated: false)
+        await pause(1.5)
     }
 
     private static func finish() {

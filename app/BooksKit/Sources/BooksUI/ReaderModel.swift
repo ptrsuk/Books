@@ -1239,7 +1239,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     /// Tells who somebody is, if the finger came down on an underlined name.
-    private func askAboutTapped() async -> Bool {
+    fileprivate func askAboutTapped() async -> Bool {
         struct Tapped: Decodable { let id: Int; let text: String }
         guard let epub, case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.nameTapped() : ''"),
               let json = answer as? String, let name = try? JSONDecoder().decode(Tapped.self, from: Data(json.utf8)) else { return false }

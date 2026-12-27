@@ -171,12 +171,18 @@ struct CompanionSheet: View {
     @State private var path: [Int]
     @State private var kind: AskKind?
     /// Where the reader was when this was opened, not wherever a playing audiobook has got to since.
-    @State private var here: ReadSoFar
+    @State private var opened: ReadSoFar
+    /// Set where it stands beside the page: puts it away. Then it goes along with the page, and stays when a place is gone to.
+    private let close: (() -> Void)?
+    private let live: ReadSoFar
+    private var here: ReadSoFar { close == nil ? opened : live }
 
-    init(companion: Companion, here: ReadSoFar, links: PlaceLinks, tab: Tab = .people, person: Int? = nil, ask: AskKind? = nil) {
+    init(companion: Companion, here: ReadSoFar, links: PlaceLinks, tab: Tab = .people, person: Int? = nil, ask: AskKind? = nil, close: (() -> Void)? = nil) {
+        self.close = close
+        live = here
         self.companion = companion
         self.links = links
-        _here = State(initialValue: here)
+        _opened = State(initialValue: here)
         _tab = State(initialValue: tab)
         _path = State(initialValue: person.map { [$0] } ?? [])
         _kind = State(initialValue: ask)
@@ -184,7 +190,7 @@ struct CompanionSheet: View {
 
     private var going: PlaceLinks {
         PlaceLinks(label: links.label) { spot in
-            dismiss()
+            if close == nil { dismiss() }
             links.go(spot)
         }
     }
@@ -194,12 +200,12 @@ struct CompanionSheet: View {
         NavigationStack(path: $path) {
             Group {
                 switch tab {
-                case .people: PeopleList(people: people, companion: companion)
+                case .people: PeopleList(people: people, companion: companion, here: here)
                 case .story: StoryList(companion: companion, here: here, links: going, kind: $kind)
                 case .ask: QuestionList(companion: companion, here: here, links: going)
                 }
             }
-            .navigationTitle("About this book")
+            .navigationTitle(close == nil ? "About this book" : "About this page")
             .inlineTitle()
             .safeAreaInset(edge: .top) {
                 Picker("Show", selection: $tab) {
@@ -211,7 +217,13 @@ struct CompanionSheet: View {
                 .frame(maxWidth: .infinity)
                 .background(.bar)
             }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                if let close {
+                    ToolbarItem(placement: .primaryAction) { Button("Hide panel", systemImage: "sidebar.right", action: close) }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+            }
             .navigationDestination(for: Int.self) { id in
                 if let person = people.first(where: { $0.id == id }) {
                     Form { PersonDetails(person: person, links: going) { path.append($0) } }
@@ -255,6 +267,7 @@ private struct NotYet: View {
 private struct PeopleList: View {
     let people: [BookName]
     let companion: Companion
+    let here: ReadSoFar
 
     var body: some View {
         List {
@@ -265,10 +278,25 @@ private struct PeopleList: View {
                            : "Nobody yet. The list grows as you read.")
                 }
             }
+            if !people.isEmpty, let notes = companion.notes, !notes.audio {
+                let now = notes.onPage(people, at: here)
+                Section("On this page") {
+                    if now.isEmpty { Text("Nobody you have met is named here.").foregroundStyle(.secondary) }
+                    ForEach(now) { person in
+                        NavigationLink(value: person.id) { NameRow(person: person) }
+                    }
+                }
+                let lately = notes.lately(at: here)
+                if !lately.told.isEmpty {
+                    Section(lately.inChapter ? "This chapter so far" : "Just before") {
+                        ForEach(Array(lately.told.enumerated()), id: \.offset) { Text($0.element).textSelection(.enabled) }
+                    }
+                }
+            }
             ForEach(BookName.Kind.allCases, id: \.self) { kind in
                 let some = people.filter { $0.kind == kind }
                 if !some.isEmpty {
-                    Section(kind == .person ? "People" : kind == .place ? "Places" : "Other") {
+                    Section(kind == .person ? "Everyone so far" : kind == .place ? "Places" : "Other") {
                         ForEach(some) { person in
                             NavigationLink(value: person.id) { NameRow(person: person) }
                         }
@@ -550,12 +578,13 @@ private struct QuestionList: View {
 
 /// What to show of an open book: a name that was pointed at, or everything.
 enum CompanionView: Identifiable, Equatable {
-    case who(String)
+    /// Whose name it is, when that is known.
+    case who(String, person: Int? = nil)
     case book(tab: CompanionSheet.Tab = .people, person: Int? = nil, ask: AskKind? = nil)
 
     var id: String {
         switch self {
-        case .who(let name): "who \(name)"
+        case .who(let name, let person): "who \(name) \(person ?? -1)"
         case .book(let tab, let person, let ask): "book \(tab.rawValue) \(person ?? -1) \(ask?.rawValue ?? "")"
         }
     }
@@ -567,8 +596,8 @@ extension View {
         sheet(item: shown) { view in
             if let companion, let now = here() {
                 switch view {
-                case .who(let name):
-                    WhoSheet(name: name, companion: companion, here: now, links: links) { shown.wrappedValue = .book(person: $0) }
+                case .who(let name, let person):
+                    WhoSheet(name: name, whose: person, companion: companion, here: now, links: links) { shown.wrappedValue = .book(person: $0) }
                 case .book(let tab, let person, let ask):
                     CompanionSheet(companion: companion, here: now, links: links, tab: tab, person: person, ask: ask)
                 }
@@ -581,6 +610,7 @@ extension View {
 
 struct WhoSheet: View {
     let name: String
+    var whose: Int?
     let companion: Companion
     let here: ReadSoFar
     let links: PlaceLinks
@@ -591,7 +621,9 @@ struct WhoSheet: View {
     @State private var asking = false
 
     var body: some View {
-        let people = NameText.called(name, among: companion.notes?.people(at: here) ?? [])
+        let met = companion.notes?.people(at: here) ?? []
+        let one = met.filter { $0.id == whose }
+        let people = one.isEmpty ? NameText.called(name, among: met) : one
         // Two people may share a name: the reader picks.
         let person = people.count == 1 ? people.first : people.first { $0.id == picked }
         let going = PlaceLinks(label: links.label) { spot in
@@ -685,7 +717,7 @@ struct ReadAhead: View {
                     words("Reading ahead stopped", found.book?.problem ?? "Something went wrong.")
                     Button("Try again", action: prepare).buttonStyle(.glassProminent).disabled(busy)
                 case .done:
-                    words("People and story", "Ready. In the book, use the people button, or select a name and choose “Who's this?”.")
+                    words("People and story", "Ready. In the book, use the people button, tap a name with a dotted line, or select a name and choose “Who's this?”.")
                     if model.canEditLibrary { Button("Remove") { confirming = true }.buttonStyle(.glass) }
                 }
             } else if let problem {

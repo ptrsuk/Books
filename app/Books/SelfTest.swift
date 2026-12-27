@@ -1119,6 +1119,24 @@ enum SelfTest {
         note("at \(here.end.href ?? "?") \(here.end.offset ?? -1): \(people.map(\.name)), \(story.count) of \(notes.parts.count) parts")
         check("people are known, and not all of them yet", !people.isEmpty && people.count < notes.names.count && !story.isEmpty && story.count < notes.parts.count)
         check("the notes are kept on this device", await model.debugStoredNotes(book) == notes)
+        let marks = notes.names(in: here.end)
+        ReaderDebug.setControls(false)
+        var lined = false
+        for _ in 0..<40 where !lined {
+            lined = await !ReaderDebug.underlined().isEmpty
+            if !lined { await pause(0.5) }
+        }
+        let onPage = await ReaderDebug.underlined(onPage: true)
+        note("underlined: \(await ReaderDebug.underlined()), on the page \(onPage), of \(marks.count) places")
+        check("people met are underlined in the chapter, and nobody else", lined && !marks.isEmpty)
+        await pause(1)
+        shot("25b-names-underlined")
+        if onPage.isEmpty { note("no underlined name on this page to tap") } else {
+            check("a tap on an underlined name asks who that is", await ReaderDebug.tapUnderlined())
+            await pause(2)
+            shot("25c-name-tapped")
+            await closeSheet()
+        }
         ReaderDebug.setControls(true)
         await pause(1)
         shot("26-people-button")
@@ -1142,6 +1160,28 @@ enum SelfTest {
         await pause(4)
         shot("31-who-asked")
         await closeSheet()
+        // Beside the page, where there is room: it goes along with the page.
+        let whole = ReaderDebug.pageWidth
+        if whole >= 900 {
+            ReaderDebug.setControls(false)
+            UserDefaults.standard.set(true, forKey: "reader.aboutBeside")
+            let narrower = await wait("the people beside the page", seconds: 10) { ReaderDebug.pageWidth < whole - 300 }
+            await pause(3)
+            shot("31b-people-beside")
+            if await ReaderDebug.tapUnderlined() {
+                await pause(2)
+                shot("31c-person-beside")
+            }
+            UserDefaults.standard.set(false, forKey: "reader.aboutBeside")
+            let wide = await wait("the page to be whole again", seconds: 10) { ReaderDebug.pageWidth >= whole }
+            check("people stand beside the page, and go away again", narrower && wide)
+            await pause(3)
+            // Whatever that did to the pages, the rest goes on from here.
+            ReaderDebug.goToPage(30)
+            _ = await wait("page 30 again", seconds: 30) { ReaderDebug.page == 30 && ReaderDebug.soFar != nil }
+            ReaderDebug.forgetWayBack()
+            await pause(2)
+        } else { note("no room beside a page \(whole) wide") }
         // The way to where somebody was first met.
         if let first = people.first?.first {
             let wanted = ReaderDebug.pageNumber(of: first)

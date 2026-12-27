@@ -3,7 +3,7 @@ import { getApi } from "../session";
 import { useDialogFocus } from "../ui/dialog";
 import { BackIcon, CloseIcon, PersonIcon } from "../ui/icons";
 import { messageOf } from "./data";
-import { answerPieces, peopleAt, storyAt, type At, type BookNotes, type Person, type Spotted } from "./notes";
+import { answerPieces, latelyAt, onPage, peopleAt, storyAt, type At, type BookNotes, type Person, type Spotted } from "./notes";
 import { ReadAhead } from "./ReadAhead";
 import type { AiAbout, AiAnswer, AiAsk, AskKind } from "./types";
 import "./ai.css";
@@ -51,10 +51,8 @@ const TABS: { id: CompanionTab; label: string }[] = [
 
 /** People and places, the story so far and questions about the book: only as far as it has been read. */
 export function Companion(props: Props) {
-  const { ai, notes, here, onClose } = props;
+  const { onClose } = props;
   const box = useDialogFocus<HTMLElement>();
-  const [tab, setTab] = useState(props.start.tab);
-  const people = useMemo(() => (notes ? peopleAt(notes, here.page, here.end) : []), [notes, here]);
   return (
     <div
       className="scrim clear"
@@ -66,26 +64,46 @@ export function Companion(props: Props) {
       }}
     >
       <aside className="drawer glass companion" role="dialog" ref={box} aria-label="About this book">
-        <button className="icon-button pin" aria-label="Close" onClick={onClose}>
-          <CloseIcon width={18} height={18} />
-        </button>
-        <div className="segmented" role="group" aria-label="Show">
-          {TABS.map((each) => (
-            <button key={each.id} aria-pressed={each.id === tab} onClick={() => setTab(each.id)}>
-              {each.label}
-            </button>
-          ))}
-        </div>
-        {tab === "people" && <People {...props} people={people} />}
-        {tab === "story" && <Story {...props} />}
-        {tab === "ask" && <Questions {...props} />}
-        {ai.on && ai.allowed && (
-          <p className="ai-note">
-            Written by {ai.model}, from the pages up to where you are. It can be wrong.
-          </p>
-        )}
+        <About {...props} />
       </aside>
     </div>
+  );
+}
+
+/** The same beside the page, going along with it as the pages turn. */
+export function CompanionBeside(props: Props) {
+  return (
+    <aside className="drawer beside companion" aria-label="About this page">
+      <About {...props} />
+    </aside>
+  );
+}
+
+function About(props: Props) {
+  const { ai, notes, here, onClose } = props;
+  const [tab, setTab] = useState(props.start.tab);
+  const people = useMemo(() => (notes ? peopleAt(notes, here.page, here.end) : []), [notes, here]);
+  return (
+    <>
+      <button className="icon-button pin" aria-label="Close" onClick={onClose}>
+        <CloseIcon width={18} height={18} />
+      </button>
+      <div className="segmented" role="group" aria-label="Show">
+        {TABS.map((each) => (
+          <button key={each.id} aria-pressed={each.id === tab} onClick={() => setTab(each.id)}>
+            {each.label}
+          </button>
+        ))}
+      </div>
+      {tab === "people" && <People {...props} people={people} />}
+      {tab === "story" && <Story {...props} />}
+      {tab === "ask" && <Questions {...props} />}
+      {ai.on && ai.allowed && (
+        <p className="ai-note">
+          Written by {ai.model}, from the pages up to where you are. It can be wrong.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -124,8 +142,33 @@ function People({ people, start, ...props }: Props & { people: Person[] }) {
   }
   const kinds = (["person", "place", "other"] as const).filter((each) => people.some((person) => person.kind === each));
   const of = kinds.includes(kind) ? kind : kinds[0]!;
+  const now = onPage(props.notes!, people, props.here.page);
+  const lately = latelyAt(props.notes!, props.here.end, props.here.chapter);
+  const row = (person: Person) => (
+    <li key={person.id}>
+      <button onClick={() => setOpen(person.id)}>
+        <b>{person.name}</b>
+        <span>{person.notes.at(-1) ?? person.ties[0]?.how ?? ""}</span>
+      </button>
+    </li>
+  );
   return (
     <>
+      {!props.notes!.audio && (
+        <section className="ai-page">
+          <h2>On this page</h2>
+          {now.length > 0 ? <ul className="ai-people">{now.map(row)}</ul> : <p className="drawer-empty">Nobody you have met is named here.</p>}
+          {lately.told.length > 0 && (
+            <>
+              <h2>{lately.inChapter ? "This chapter so far" : "Just before"}</h2>
+              {lately.told.map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+            </>
+          )}
+          <h2>Everyone so far</h2>
+        </section>
+      )}
       {kinds.length > 1 && (
         <div className="ai-kinds" role="group" aria-label="Which">
           {kinds.map((each) => (
@@ -136,16 +179,7 @@ function People({ people, start, ...props }: Props & { people: Person[] }) {
         </div>
       )}
       <ul className="ai-people">
-        {people
-          .filter((person) => person.kind === of)
-          .map((person) => (
-            <li key={person.id}>
-              <button onClick={() => setOpen(person.id)}>
-                <b>{person.name}</b>
-                <span>{person.notes.at(-1) ?? person.ties[0]?.how ?? ""}</span>
-              </button>
-            </li>
-          ))}
+        {people.filter((person) => person.kind === of).map(row)}
       </ul>
       {props.notes && (props.notes.state === "queued" || props.notes.state === "running") && (
         <p className="ai-note" role="status">
@@ -205,6 +239,8 @@ function PersonDetails({ person, onOpen, label, onGo, brief }: Going & { person:
 function Story({ start, ...props }: Props) {
   const { notes, here, label, onGo, ai } = props;
   const [kind, setKind] = useState<AskKind | null>(start.ask ?? null);
+  /** Asked again further on, it is another answer. */
+  const [round, setRound] = useState(0);
   const story = useMemo(() => (notes ? storyAt(notes, here.end) : []), [notes, here]);
   const buttons: [AskKind, string][] = [["recent", "What just happened?"], ...(here.chapter ? [["chapter", "This chapter"] as [AskKind, string]] : []), ["story", "The story so far"]];
   return (
@@ -213,12 +249,12 @@ function Story({ start, ...props }: Props) {
         <>
           <div className="ai-kinds" role="group" aria-label="Sum up">
             {buttons.map(([each, title]) => (
-              <button key={each} className="ai-chip" aria-pressed={kind === each} onClick={() => setKind(each)}>
+              <button key={each} className="ai-chip" aria-pressed={kind === each} onClick={() => (setKind(each), setRound((n) => n + 1))}>
                 {title}
               </button>
             ))}
           </div>
-          {kind && <Answered key={kind} {...props} kind={kind} />}
+          {kind && <Answered key={`${kind} ${round}`} {...props} kind={kind} />}
         </>
       )}
       {story.length > 0 ? (

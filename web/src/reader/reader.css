@@ -97,6 +97,20 @@
 .drawer:has(> .pin) > h2 {
   margin-right: 46px;
 }
+/* The people and the story, on the other side. */
+.reader[data-about="true"] {
+  right: 340px;
+}
+.reader[data-about="true"] > .warm-page {
+  right: -340px;
+}
+.drawer.beside.companion {
+  left: auto;
+  right: 0;
+  width: 340px;
+  border-right: 0;
+  border-left: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+}
 /* "Back to page 47", after a jump. */
 .way-back {
   position: absolute;

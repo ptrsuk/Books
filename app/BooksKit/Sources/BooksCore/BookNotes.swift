@@ -133,6 +133,8 @@ public struct BookName: Equatable, Identifiable, Sendable {
     public var also: [String]
     public var notes: [String]
     public var ties: [Tie]
+    /// Named on the page being read.
+    public var onPage: Bool
     /// How often they were named so far.
     public var seen: Int
     public var first: BookSpot?
@@ -202,11 +204,61 @@ extension BookNotes {
                 also.append(other)
             }
             return BookName(id: each.id, kind: BookName.Kind(rawValue: each.kind) ?? .other, name: name, also: also,
-                            notes: told(each.notes), ties: ties, seen: seen.count,
+                            notes: told(each.notes), ties: ties, onPage: seen.last.map { $0 >= from } ?? false, seen: seen.count,
                             first: seen.first.map(place), last: seen.last { $0 < from }.map(place))
         }
         return found.enumerated().sorted { ($1.element.seen, $0.offset) < ($0.element.seen, $1.offset) }.map(\.element)
     }
+
+    /// What happened in this chapter up to this page, in order and no more than the last
+    /// few parts of it; in its first pages, the last thing before it.
+    public func lately(at here: ReadSoFar) -> (inChapter: Bool, told: [String]) {
+        guard let until = spot(of: here.end) else { return (false, []) }
+        let read = parts.prefix(partsBefore(until)).filter { !$0.summary.isEmpty }
+        // A part that is mostly of the chapter before is not of this one.
+        let inside = here.chapter.flatMap(spot(of:)).map { from in read.filter { $0.start >= from } } ?? []
+        return inside.isEmpty ? (false, read.suffix(1).map(\.summary)) : (true, inside.suffix(3).map(\.summary))
+    }
+
+    /// Those named on the page being read, in the order they come there.
+    public func onPage(_ people: [BookName], at here: ReadSoFar) -> [BookName] {
+        guard let from = spot(of: here.page) else { return [] }
+        let first = Dictionary(names.compactMap { each in each.seen.first { $0 >= from }.map { (each.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        return people.filter { $0.onPage && first[$0.id] != nil }.sorted { first[$0.id]! < first[$1.id]! }
+    }
+
+    /// Somebody named in a chapter: where, and what they may be called there.
+    public struct NameMark: Codable, Equatable, Sendable {
+        public var id: Int
+        public var at: Int
+        public var words: [String]
+    }
+
+    /// The people met so far, where they are named in the chapter being read: once a page or so for each.
+    public func names(in end: BookSpot) -> [NameMark] {
+        guard !audio, let until = spot(of: end) else { return [] }
+        let known = partsBefore(until)
+        var marks: [NameMark] = []
+        for each in names where each.kind == "person" && each.names.contains(where: { $0.part < known }) {
+            // "The widow" is no name to anybody; "the Duke" is, but for its first word.
+            var words: [String] = []
+            for name in each.called + each.names where name.part < known {
+                let bare = name.text.replacingOccurrences(of: "^(?:the|an?)\\s+", with: "", options: [.regularExpression, .caseInsensitive])
+                if bare.first?.isUppercase == true, !words.contains(bare) { words.append(bare) }
+            }
+            guard !words.isEmpty else { continue }
+            var last = -Self.apart
+            for (index, spot) in each.seen.enumerated() where spot.section == until.section && spot.at - last >= Self.apart {
+                if let from = each.seenFrom, from.indices.contains(index), from[index] >= known { continue }
+                last = spot.at
+                marks.append(NameMark(id: each.id, at: spot.at, words: words))
+            }
+        }
+        return marks.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+    }
+
+    /// A name stands underlined about once a page, not every time.
+    private static let apart = 1500
 
     /// What happened in each part that has been read, the latest first.
     public func story(at end: BookSpot) -> [ToldPart] {

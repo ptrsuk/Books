@@ -37,12 +37,22 @@ struct ReaderScreen: View {
 
     /// The contents stay open beside the page, where there is room for both.
     @AppStorage("reader.contentsBeside") private var contentsBeside = false
+    /// So do the people and the story, on its other side.
+    @AppStorage("reader.aboutBeside") private var aboutBeside = false
+    /// What that side was last asked to show, and how often it was asked.
+    @State private var side = CompanionView.book()
+    @State private var sideRound = 0
+    /// There is room beside the page, and for a panel on either side.
+    @State private var hasRoom = false
+    @State private var hasRoomForBoth = false
+    private var aboutShown: Bool { hasRoom && aboutBeside && (hasRoomForBoth || !contentsBeside) && companion?.isUseful == true && reader?.state == .ready }
     private static let besideWidth: CGFloat = 320
 
     var body: some View {
         GeometryReader { screen in
-            let hasRoom = screen.size.width >= 900
-            let beside = hasRoom && contentsBeside
+            let room = screen.size.width >= 900
+            let beside = room && contentsBeside
+            let about = room && aboutShown
             HStack(spacing: 0) {
                 if beside, let reader, reader.state == .ready {
                     ContentsList(reader: reader, edition: reading.edition) { contentsBeside = false }
@@ -51,19 +61,53 @@ struct ReaderScreen: View {
                     Divider().ignoresSafeArea()
                 }
                 page(safeTop: screen.safeAreaInsets.top) {
-                    if hasRoom { contentsBeside.toggle() } else { showContents = true }
+                    guard room else { return showContents = true }
+                    contentsBeside.toggle()
+                    if contentsBeside, !hasRoomForBoth { aboutBeside = false }
+                }
+                if about, let reader, let companion {
+                    Divider().ignoresSafeArea()
+                    aboutPanel(reader, companion).frame(width: Self.besideWidth)
                 }
             }
-            .task(id: beside ? Double(screen.size.width) : 0) {
+            .onChange(of: screen.size.width, initial: true) { _, width in
+                hasRoom = width >= 900
+                hasRoomForBoth = width >= 1240
+            }
+            .task(id: beside || about ? [Double(screen.size.width), beside ? 1 : 0, about ? 1 : 0] : []) {
                 // The page has a new width once this has been laid out.
-                defer { wasBeside = beside }
-                guard beside || wasBeside else { return }
+                defer { wasBeside = beside || about }
+                guard beside || about || wasBeside else { return }
                 try? await Task.sleep(for: .milliseconds(350))
                 if !Task.isCancelled { reader?.resized() }
             }
         }
     }
     @State private var wasBeside = false
+
+    /// Who and what the page tells of, going along with it as the pages turn.
+    @ViewBuilder private func aboutPanel(_ reader: ReaderModel, _ companion: Companion) -> some View {
+        if let here = reader.soFar ?? lastSoFar {
+            if case .book(let tab, let person, let ask) = side {
+                CompanionSheet(companion: companion, here: here, links: placeLinks, tab: tab, person: person, ask: ask) { aboutBeside = false }
+                    .environment(model)
+                    .id(sideRound)
+                    .onChange(of: reader.soFar, initial: true) { _, now in if let now { lastSoFar = now } }
+            }
+        } else {
+            SwiftUI.Color.clear
+        }
+    }
+    /// Between two chapters the page is not known for a moment; the panel does not blink then.
+    @State private var lastSoFar: ReadSoFar?
+
+    private func openAbout(_ view: CompanionView) {
+        guard hasRoom, companion?.isUseful == true else { return about = view }
+        side = view
+        sideRound += 1
+        aboutBeside = true
+        if !hasRoomForBoth { contentsBeside = false }
+    }
 
     /// How far the page moves down to bring its first line out from under the buttons.
     private func drop(_ reader: ReaderModel, safeTop: CGFloat) -> CGFloat {
@@ -127,10 +171,13 @@ struct ReaderScreen: View {
             await companion?.follow()
         }
         .onChange(of: companion?.isUseful, initial: true) { _, useful in reader?.canAskNames = useful == true }
+        .onChange(of: companion?.notes, initial: true) { _, notes in reader?.notes = notes }
+        .onChange(of: ReadingAids.shared.names) { reader?.paintNamesSoon() }
         .onChange(of: reader?.askedAbout) { _, asked in
             guard let asked else { return }
             reader?.askedAbout = nil
-            about = asked
+            // With the panel beside the page, that is where it is told.
+            if aboutShown, case .who(_, let person?) = asked { openAbout(.book(person: person)) } else { about = asked }
         }
         .companionSheet($about, companion: companion, here: { reader?.soFar }, links: placeLinks)
     }
@@ -196,7 +243,7 @@ struct ReaderScreen: View {
                 } else if let companion, let days = companion.away, companion.canAsk, let reader, reader.soFar != nil {
                     RecapBar(title: reading.work.title, days: days) {
                         companion.away = nil
-                        about = .book(tab: .story, ask: .recap)
+                        openAbout(.book(tab: .story, ask: .recap))
                     } dismiss: {
                         companion.away = nil
                     }
@@ -423,7 +470,7 @@ struct ReaderScreen: View {
                             .accessibilityLabel("Search in this book")
                     }
                     if companion?.isUseful == true, !(tight && reader.isDrawing) {
-                        Button { about = .book() } label: { Image(systemName: "person.2").frame(width: 28, height: 28) }
+                        Button { if aboutShown { aboutBeside = false } else { openAbout(.book()) } } label: { Image(systemName: "person.2").frame(width: 28, height: 28) }
                             .accessibilityLabel("People, story and questions")
                     }
                     Button { reader.toggleBookmark() } label: {

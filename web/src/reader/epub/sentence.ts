@@ -128,6 +128,16 @@ export function offsetRange(doc: Document, from: number, to: number): Range | nu
   return range;
 }
 
+/** The text between two offsets, with a space for every gap. */
+export function textBetween(doc: Document, from: number, to: number): string {
+  const { node, at, nodes } = lettersIn(doc);
+  let text = "";
+  for (let index = Math.max(0, from); index < Math.min(node.length, to); index += 1) {
+    text += node[index] === node[index - 1] && at[index] === at[index - 1] ? " " : nodes[node[index]!]!.data[at[index]!];
+  }
+  return text;
+}
+
 /** The word that starts at an offset, without the punctuation after it. */
 export function wordRange(doc: Document, offset: number): Range | null {
   const { node, at, nodes } = lettersIn(doc);

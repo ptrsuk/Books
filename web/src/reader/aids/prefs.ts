@@ -7,6 +7,8 @@ export const aids = persistentStore("books.aids", {
   rulerHeight: 96,
   /** How dark the rest is, 0 to 1. */
   rulerDim: 0.45,
+  /** A dotted line under the names of people the book's notes know. */
+  names: true,
   /** Hands-free: words a minute. */
   pace: 220,
   /** Speed reading: words a minute. */

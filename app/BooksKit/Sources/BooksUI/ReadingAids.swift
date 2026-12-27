@@ -17,6 +17,9 @@ final class ReadingAids {
     /// Words a minute, one at a time.
     var speed: Int { didSet { store.set(speed, forKey: "aids.speed") } }
 
+    /// A dotted line under the names of people the book's notes know.
+    var names: Bool { didSet { store.set(names, forKey: "aids.names") } }
+
     @ObservationIgnored private let store = UserDefaults.standard
 
     private init() {
@@ -24,6 +27,7 @@ final class ReadingAids {
         ruler = store.bool(forKey: "aids.ruler")
         rulerHeight = store.object(forKey: "aids.rulerHeight") as? Double ?? 96
         rulerDim = store.object(forKey: "aids.rulerDim") as? Double ?? 0.45
+        names = store.object(forKey: "aids.names") as? Bool ?? true
         pace = store.object(forKey: "aids.pace") as? Int ?? 220
         speed = store.object(forKey: "aids.speed") as? Int ?? 300
     }
@@ -41,6 +45,13 @@ struct AidsSection: View {
     init(reader: ReaderModel) { self.reader = reader }
 
     var body: some View {
+        if reader.hasNames {
+            Section {
+                Toggle("Underline people", isOn: $aids.names)
+            } footer: {
+                Text("Tap a name with a dotted line to see who it is.")
+            }
+        }
         Section {
             Toggle("Reading ruler", isOn: $aids.ruler)
             if aids.ruler {

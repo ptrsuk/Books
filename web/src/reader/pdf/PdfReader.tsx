@@ -25,7 +25,7 @@ import { canSpeak, Speaker } from "../aloud/speaker";
 import { pdfSpeech } from "./aloud";
 import { QuoteCard } from "../../notes/QuoteCard";
 import type { Quote } from "../../notes/cardPicture";
-import { keepBeside, useBeside } from "../beside";
+import { keepAbout, keepBeside, useAboutBeside, useBeside } from "../beside";
 import { useWayBack, WayBack } from "../WayBack";
 import { type ContentsProps, Contents, ContentsBeside, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
@@ -112,6 +112,7 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
   const paged = prefs.pdfPaged !== false;
   /** The contents, open beside the page: null where there is no room for that. */
   const beside = useBeside();
+  const aboutBeside = useAboutBeside();
   const pair = usePair(work, edition);
   /** The device's own voice, for a book with no audiobook to play. */
   const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
@@ -782,6 +783,8 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
     [page, total, chapterPage],
   );
   const companion = useCompanion({
+    beside: aboutBeside,
+    onBeside: keepAbout,
     work,
     editionId: edition.id,
     here,
@@ -843,9 +846,10 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
   const darkPages = prefs.pdfDarkPages && theme.dark;
 
   return (
-    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages} data-chrome={chrome} data-beside={beside === true}>
+    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages} data-chrome={chrome} data-beside={beside === true} data-about={companion.docked}>
       <WarmPage />
       {beside && <ContentsBeside {...contents} />}
+      {companion.side}
       <ReaderTop
         title={work.title}
         visible={chrome}

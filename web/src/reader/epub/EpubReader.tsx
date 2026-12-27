@@ -30,7 +30,7 @@ import {
   wash,
   type Color,
 } from "../annotations";
-import { keepBeside, useBeside } from "../beside";
+import { keepAbout, keepBeside, useAboutBeside, useBeside } from "../beside";
 import { type ContentsProps, Contents, ContentsBeside, Corner, Footnote, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { Line, PageTexture, type LineTexts } from "../PageLook";
 import { useWayBack, WayBack } from "../WayBack";
@@ -54,6 +54,8 @@ import { Ruler, rulerKey } from "../aids/Ruler";
 import { SpeedReader } from "../aids/SpeedReader";
 import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { glideIn, swipesDown } from "../glide";
+import { useStore } from "../../store";
+import { markNames, nameAt, type NameMark } from "../names";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
@@ -236,15 +238,22 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       : { total: page.scrollWidth, view: frame.innerWidth, paged: true };
   };
   const flow: Flow = direction.vertical ? (direction.vertical === "rl" ? "left" : "right") : prefs.scroll && !fixedLayout ? "down" : direction.rightToLeft ? "left" : "right";
+  /** The names to underline in this chapter, and what a tap on one does. */
+  const namesNow = useRef<NameMark[]>([]);
+  const tellNow = useRef((_id: number, _text: string) => {});
   /** Works out which stretch of text is on the screen. */
   const look = useRef(() => {});
+  /** Gets to know a chapter that is on show and was never announced (set where the navigator is made). */
+  const meetShown = useRef(() => {});
   look.current = () => {
+    meetShown.current();
     const nav = navigator.current;
     const frame = frameOnScreen();
     const chapter = chapterOnScreen();
     const at = nav?.currentLocator;
     if (!at || !frame || !chapter || fixedLayout) return;
     const here = missedText.find((passage) => passage.href === splitFragment(at.href)[0]);
+    markNames(frame, namesNow.current);
     markPassage(frame, "missed", here ? offsetRange(frame.document, here.from, here.to) : null);
     const span = screenSpan(frame, flow);
     const next: Shown = {
@@ -397,9 +406,17 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   const shakingUntil = useRef(0);
   /** Counts the reader's own moves. */
   const turnsMade = useRef(0);
+  /** Counts every move to a place, so that one still waiting gives way to the next. */
+  const moves = useRef(0);
+  /** The reader goes somewhere: whatever was still on its way to another place is off. */
+  const moved = useRef(() => {
+    turnsMade.current += 1;
+    moves.current += 1;
+    window.clearTimeout(settling.current);
+  }).current;
   const turn = useCallback(
     (way: 1 | -1) => {
-      turnsMade.current += 1;
+      moved();
       bound.current = null;
       const nav = navigator.current;
       if (!nav) return;
@@ -525,6 +542,9 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       }
     };
 
+    /** The underlined name the finger came down on. */
+    let nameMark: { id: number; text: string } | null = null;
+
     // A tap on a highlight is reported twice: as a plain tap, and a moment
     // later as the highlight being chosen. The plain tap waits that moment,
     // so choosing a highlight near the edge does not also turn the page.
@@ -538,6 +558,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         }
       });
       const width = (frame?.innerWidth ?? window.innerWidth) * (frame?.devicePixelRatio ?? window.devicePixelRatio);
+      const name = nameMark;
+      nameMark = null;
       const across = width > 0 ? event.x / width : 0.5;
       window.clearTimeout(pendingTap.current);
       pendingTap.current = window.setTimeout(() => {
@@ -546,6 +568,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         if (marking.current) {
           // With a highlight's bar up, a tap on the page only puts it away.
           setActiveId(null);
+        } else if (name) {
+          tellNow.current(name.id, name.text);
         } else if (across < 0.25) {
           turnToward("left");
         } else if (across > 0.75) {
@@ -581,52 +605,68 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
 
     let noteMark = 0;
     let linkMark = 0;
-    const listeners: Partial<EpubNavigatorListeners> = {
-      frameLoaded: (frame) => {
-        void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
-        tidyHeadings(frame.document);
-        if (!fixedLayout) {
-          markHeadings(frame);
-          // Now, and again once Readium has set its columns and the fonts have arrived.
-          fitTables(frame);
-          window.setTimeout(() => !frame.closed && fitTables(frame), 400);
-          frame.addEventListener("resize", () => fitTables(frame));
-        }
-        frame.addEventListener("keydown", onKey);
-        // Which link a tap is on, and whether it is a footnote's: Readium says only where it leads.
+    const met = new WeakSet<Document>();
+    const meet = (frame: Window) => {
+      for (const other of frames.current) if (other.closed) frames.current.delete(other);
+      frames.current.add(frame);
+      // The same page can be announced twice; it is to answer a key or a swipe once.
+      if (met.has(frame.document)) return;
+      met.add(frame.document);
+      void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
+      tidyHeadings(frame.document);
+      if (!fixedLayout) {
+        markHeadings(frame);
+        // Now, and again once Readium has set its columns and the fonts have arrived.
+        fitTables(frame);
+        window.setTimeout(() => !frame.closed && fitTables(frame), 400);
+        frame.addEventListener("resize", () => fitTables(frame));
+      }
+      frame.addEventListener("keydown", onKey);
+      // Which link a tap is on, and whether it is a footnote's: Readium says only where it leads.
+      frame.addEventListener(
+        "pointerdown",
+        (event) => {
+          const link = (event.target as Element | null)?.closest?.("a[href]");
+          noteMark = link && isNoteMark(link) ? Date.now() : 0;
+          linkMark = link ? Date.now() : 0;
+          nameMark = link ? null : nameAt(frame.document, event.clientX, event.clientY);
+        },
+        true,
+      );
+      // Followed from the keyboard, a link is clicked without being pointed at.
+      frame.addEventListener("click", (event) => event.detail === 0 && (event.target as Element | null)?.closest?.("a[href]") && (linkMark = Date.now()), true);
+      if (!direction.vertical && !fixedLayout) swipesDown(frame, turn);
+      if (direction.vertical) {
+        // A mouse wheel turns up and down; a vertical book runs sideways.
+        const towards = direction.vertical === "rl" ? -1 : 1;
         frame.addEventListener(
-          "pointerdown",
+          "wheel",
           (event) => {
-            const link = (event.target as Element | null)?.closest?.("a[href]");
-            noteMark = link && isNoteMark(link) ? Date.now() : 0;
-            linkMark = link ? Date.now() : 0;
+            if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+            event.preventDefault();
+            frame.document.scrollingElement?.scrollBy({ left: towards * event.deltaY, behavior: "auto" });
           },
-          true,
+          { passive: false },
         );
-        // Followed from the keyboard, a link is clicked without being pointed at.
-        frame.addEventListener("click", (event) => event.detail === 0 && (event.target as Element | null)?.closest?.("a[href]") && (linkMark = Date.now()), true);
-        if (!direction.vertical && !fixedLayout) swipesDown(frame, turn);
-        if (direction.vertical) {
-          // A mouse wheel turns up and down; a vertical book runs sideways.
-          const towards = direction.vertical === "rl" ? -1 : 1;
-          frame.addEventListener(
-            "wheel",
-            (event) => {
-              if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-              event.preventDefault();
-              frame.document.scrollingElement?.scrollBy({ left: towards * event.deltaY, behavior: "auto" });
-            },
-            { passive: false },
-          );
+      }
+      frame.document.addEventListener("selectionchange", () => {
+        if (alive && frame.getSelection()?.isCollapsed !== false) {
+          setSelected((current) => (current?.frame === frame ? null : current));
         }
-        for (const other of frames.current) if (other.closed) frames.current.delete(other);
-        frames.current.add(frame);
-        frame.document.addEventListener("selectionchange", () => {
-          if (alive && frame.getSelection()?.isCollapsed !== false) {
-            setSelected((current) => (current?.frame === frame ? null : current));
-          }
-        });
-      },
+      });
+    };
+    // Readium announces a chapter when its frame first answers. When the look of the text changes
+    // while a chapter waits unseen, that answer is lost, and the chapter comes on show unannounced.
+    meetShown.current = () => {
+      if (!alive || fixedLayout) return;
+      for (const each of element.querySelectorAll("iframe")) {
+        const inside = each.contentDocument;
+        if (each.style.visibility === "hidden" || !each.contentWindow || inside?.readyState !== "complete" || inside.URL === "about:blank") continue;
+        if (!met.has(inside)) meet(each.contentWindow);
+      }
+    };
+    const listeners: Partial<EpubNavigatorListeners> = {
+      frameLoaded: meet,
       textSelected: (selection) => {
         if (!alive) return;
         const frame = [...frames.current].find((each) => {
@@ -642,6 +682,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         if (!alive) return;
         readingActivity();
         setLocator(next);
+        meetShown.current();
         lookSoon();
         // Arriving somewhere another device sent us is not news to send back.
         if (!opened || adopting.current) {
@@ -933,7 +974,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   );
   const leavingNow = useRef(() => {});
   leavingNow.current = () => {
-    turnsMade.current += 1;
+    moved();
     if (!ready) return;
     if (fixedLayout) leaving(locator ? { href: "", from: 0, page: position, at: locator } : null);
     else leaving(shown && { href: shown.href, from: shown.from, page });
@@ -953,13 +994,19 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
 
   /** The contents, open beside the page: null where there is no room for that. */
   const beside = useBeside();
-  const wasBeside = useRef(beside);
+  const aboutBeside = useAboutBeside();
+  /** Which panels take room from the page. */
+  const [aside, setAside] = useState(false);
+  const panels = `${beside === true} ${aside}`;
+  const wasBeside = useRef(panels);
   /** The first words when the page's width last changed, and how many turns and jumps there had been. */
   const kept = useRef<{ href: string; from: number; turns: number } | null>(null);
   useEffect(() => {
-    if (wasBeside.current === beside) return;
-    wasBeside.current = beside;
+    if (wasBeside.current === panels) return;
+    wasBeside.current = panels;
     if (!ready || !shown || fixedLayout) return;
+    // Just come to another chapter, whose words have not been looked at yet: it is not to go back to the last one.
+    if (splitFragment(navigator.current?.currentLocator?.href ?? "")[0] !== shown.href) return;
     // The page is another width now. The same words stay on it.
     // A narrower page often begins with earlier words. Made wide again with no page turned
     // meanwhile, it goes back to the words it had, and does not creep towards the front.
@@ -967,9 +1014,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     const { href } = shown;
     const from = before && before.href === href && before.turns === turnsMade.current ? before.from : shown.from;
     kept.current = { href, from, turns: turnsMade.current };
-    const timer = window.setTimeout(() => landOn(href, from), 450);
+    const { turns } = kept.current;
+    // Unless the reader has gone elsewhere meanwhile.
+    const timer = window.setTimeout(() => turns === turnsMade.current && landOn(href, from), 450);
     return () => window.clearTimeout(timer);
-  }, [beside]);
+  }, [panels]);
 
   // A bookmark belongs to the page that has its words on it, whatever the size of the text.
   const bookmark = annotations.find((annotation) => {
@@ -1025,14 +1074,18 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
    * Goes to a place in the book. Readium drops a move asked for while another
    * is still under way, so this waits for the one under way to finish first.
    */
-  const goTo = (target: Locator, waits = 20) => {
+  const goTo = (target: Locator, waits = 20, move = ++moves.current) => {
     const nav = navigator.current;
-    if (!nav) return;
-    if (waits === 20) bound.current = null;
+    // One asked for later has taken its place.
+    if (!nav || move !== moves.current) return;
+    if (waits === 20) {
+      bound.current = null;
+      window.clearTimeout(settling.current);
+    }
     // Readium keeps this to itself; if a later version drops it, the move is simply made at once.
     const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
     if (busy && waits > 0) {
-      window.setTimeout(() => navigator.current === nav && goTo(target, waits - 1), 100);
+      window.setTimeout(() => navigator.current === nav && goTo(target, waits - 1, move), 100);
       return;
     }
     nav.go(target, false, () => {});
@@ -1241,6 +1294,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     };
   }, [shown, chapterIndex, book, fixedLayout]);
   const companion = useCompanion({
+    beside: fixedLayout ? null : aboutBeside,
+    onBeside: keepAbout,
     work,
     editionId: edition.id,
     here,
@@ -1257,6 +1312,14 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       setChrome(false);
     },
   });
+  useEffect(() => setAside(companion.docked), [companion.docked]);
+  const { names: underline } = useStore(aids);
+  namesNow.current = underline ? companion.names : [];
+  tellNow.current = companion.tell;
+  useEffect(() => {
+    const frame = frameOnScreen();
+    if (ready && frame && !fixedLayout) markNames(frame, underline ? companion.names : []);
+  }, [companion.names, underline, ready, fixedLayout, frameOnScreen]);
   const whoIsSelected = selected ? companion.whoIs((selected.locator as { text?: { highlight?: string } }).text?.highlight ?? "") : undefined;
 
   /** The moments bookmarked in the audiobook, listed with the book's own. */
@@ -1358,10 +1421,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   }
 
   return (
-    <div className="reader" {...themeProps(theme)} data-chrome={chrome} data-beside={beside === true}>
+    <div className="reader" {...themeProps(theme)} data-chrome={chrome} data-beside={beside === true} data-about={companion.docked}>
       <WarmPage />
       <PageTexture texture={fixedLayout ? "none" : prefs.texture} dark={theme.dark} />
       {beside && <ContentsBeside {...contents} />}
+      {companion.side}
       <ReaderTop
         title={work.title}
         visible={chrome}
@@ -1541,6 +1605,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
           onClose={() => setPanel(null)}
           onHandsFree={() => startAid("hands")}
           onSpeedRead={fixedLayout ? undefined : () => startAid("speed")}
+          hasNames={!fixedLayout && companion.knows}
         />
       )}
       {panel === "search" && (

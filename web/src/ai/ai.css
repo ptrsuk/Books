@@ -64,6 +64,25 @@
   font-size: 14px;
   color: var(--text-2);
 }
+.ai-page {
+  display: grid;
+  gap: 10px;
+}
+.ai-page h2 {
+  margin: 0;
+  font: 650 13px/1.2 var(--font);
+  color: var(--text-2);
+}
+.ai-page h2:not(:first-child) {
+  margin-top: 8px;
+}
+.ai-page p {
+  margin: 0;
+  line-height: 1.45;
+}
+.companion .ai-page + * {
+  margin-top: -8px;
+}
 .ai-back {
   display: flex;
   align-items: center;

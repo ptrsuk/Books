@@ -60,6 +60,14 @@ async function ready(page: Page, on = true) {
   return headers;
 }
 
+/** Where there is room the panel stands beside the page, and stays there when a place is gone to. */
+const isWide = (page: Page) => page.viewportSize()!.width >= 1000;
+const gone = (page: Page) => expect(page.locator(".companion")).toHaveCount(isWide(page) ? 1 : 0);
+async function putAway(page: Page) {
+  await page.locator(".companion").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".companion")).toHaveCount(0);
+}
+
 test.afterEach(async ({ page }) => void (await ready(page, false)));
 
 test("an administrator sets a service up, tests it and turns it off", async ({ page }) => {
@@ -110,15 +118,14 @@ test("a book is prepared, and shows who has been met and nothing of what comes",
   await goToChapter(page, /Chapter 1\. Source/);
   await showBars(page);
   await page.getByRole("button", { name: "People, story and questions" }).click();
-  const panel = page.getByRole("dialog", { name: "About this book" });
+  const panel = page.locator(".companion");
   await expect(panel.getByText("Nobody yet. The list grows as you read.")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
+  await putAway(page);
 
   await goToChapter(page, /Chapter 5\. Estuary/);
   await showBars(page);
   await page.getByRole("button", { name: "People, story and questions" }).click();
-  await panel.getByRole("button", { name: /^The ferryman/ }).click();
+  await panel.getByRole("button", { name: /^The ferryman/ }).first().click();
   await expect(panel.getByText("Known from the river: The ferryman.")).toBeVisible();
   await panel.getByRole("button", { name: "Everyone so far" }).click();
   await panel.getByRole("button", { name: "Places" }).click();
@@ -141,8 +148,126 @@ test("a book is prepared, and shows who has been met and nothing of what comes",
   await expect(panel.getByRole("heading", { name: "Who waits by the water?" })).toBeVisible();
   const cite = panel.getByRole("button", { name: /^Go to where it says so/ });
   await cite.click();
-  await expect(panel).toHaveCount(0);
+  await gone(page);
   await expect(page.getByRole("button", { name: /^Back to/ }).first()).toBeVisible();
+});
+
+test.describe("with notes made up for the test", () => {
+  // WebKit hides the requests of a page a service worker controls from the test's routes.
+  test.use({ serviceWorkers: "block" });
+  test("people already met are underlined, and a tap tells who they are", async ({ page }) => {
+    const headers = await ready(page);
+    const { works } = (await (await page.request.get("/api/works", { headers })).json()) as { works: { title: string; editions: { id: string }[] }[] };
+    const book = works.find((work) => work.title === "The River Book")!.editions[0]!.id;
+    // Nobody in this book has a name; the heading of chapter 2 passes for one.
+    const name = "Upper Reaches";
+    await signIn(page);
+    await openTitle(page, "The River Book", "Read");
+    await bookReady(page);
+    await goToChapter(page, /Chapter 2\. Upper Reaches/);
+    const chapter = async () => {
+      for (const each of page.frames()) {
+        if (each === page.mainFrame()) continue;
+        const seen = await each.evaluate(() => (frameElement as HTMLElement | null)?.style.visibility !== "hidden" && Boolean(document.querySelector("p"))).catch(() => false);
+        if (seen) return each;
+      }
+      return null;
+    };
+    await page.route(/\/ai\/notes$/, (route) =>
+      route.fulfill({
+        json: {
+          source: book, audio: false, model: "pretend-1", state: "done", done: 1, total: 1, sections: ["OEBPS/c1.xhtml", "OEBPS/c2.xhtml"],
+          parts: [{ start: [0, 0], end: [0, 10], summary: "A start." }],
+          names: [{ id: 7, kind: "person", names: [{ part: 0, text: name }], called: [{ part: 0, text: name }], notes: [{ part: 0, text: "Keeps the boats." }], ties: [], seen: [[1, 11]] }],
+        },
+      }),
+    );
+    await page.reload();
+    await bookReady(page);
+    const lined = async () =>
+      (await chapter())?.evaluate(() => {
+        const marks = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get("earmark-names");
+        return [...(marks ?? [])].map((range) => {
+          const box = range.getClientRects()[0]!;
+          return { text: range.toString(), x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        });
+      });
+    await expect.poll(async () => (await lined())?.map((each) => each.text), { timeout: 15_000 }).toEqual([name]);
+    const [mark] = (await lined())!;
+    const box = (await (await (await chapter())!.frameElement()).boundingBox())!;
+    await page.mouse.click(box.x + mark!.x, box.y + mark!.y);
+    const card = page.getByRole("dialog", { name: `Who is ${name}?` });
+    await expect(card.getByText("Keeps the boats.")).toBeVisible();
+    await card.getByRole("button", { name: "Close" }).click();
+
+    // With the panel beside the page, that is where it is told.
+    if (isWide(page)) {
+      await showBars(page);
+      await page.getByRole("button", { name: "People, story and questions" }).click();
+      await expect.poll(async () => (await lined())?.length).toBe(1);
+      await page.waitForTimeout(800);
+      const [moved] = (await lined())!;
+      const now = (await (await (await chapter())!.frameElement()).boundingBox())!;
+      await page.mouse.click(now.x + moved!.x, now.y + moved!.y);
+      await expect(page.locator(".companion").getByRole("heading", { name })).toBeVisible();
+      await expect(card).toHaveCount(0);
+      await putAway(page);
+    }
+
+    // Whoever does not want the lines turns them off.
+    await showBars(page);
+    await page.getByRole("button", { name: "Display settings" }).click();
+    await page.getByRole("switch", { name: "Underline people" }).click();
+    await expect.poll(async () => (await lined())?.length).toBe(0);
+  });
+
+  test("the panel beside the page goes along with it", async ({ page }) => {
+    test.skip(!isWide(page), "there is no room beside the page");
+    const headers = await ready(page);
+    const { works } = (await (await page.request.get("/api/works", { headers })).json()) as { works: { title: string; editions: { id: string }[] }[] };
+    const book = works.find((work) => work.title === "The River Book")!.editions[0]!.id;
+    const met = (id: number, name: string, kind: string, chapters: number[]) => ({
+      id, kind, names: [{ part: 0, text: name }], called: [{ part: 0, text: name }], notes: [{ part: 0, text: `Something about ${name}.` }], ties: [], seen: chapters.map((each) => [each, 20]),
+    });
+    await page.route(/\/ai\/notes$/, (route) =>
+      route.fulfill({
+        json: {
+          source: book, audio: false, model: "pretend-1", state: "done", done: 1, total: 1, sections: [1, 2, 3, 4].map((each) => `OEBPS/c${each}.xhtml`),
+          parts: [{ start: [0, 0], end: [0, 10], summary: "The boats set out." }],
+          names: [met(0, "Ada", "person", [1]), met(1, "Bren", "person", [2]), met(2, "The Weir", "place", [1, 2])],
+        },
+      }),
+    );
+    await signIn(page);
+    await openTitle(page, "The River Book", "Read");
+    await bookReady(page);
+    // Chapter 2 waits unseen beside the start of chapter 3 while the text is made larger.
+    await goToChapter(page, /Chapter 3\./);
+    await showBars(page);
+    await page.getByRole("button", { name: "Display settings" }).click();
+    await page.getByRole("button", { name: "Larger text" }).click();
+    await page.keyboard.press("Escape");
+    await showBars(page);
+    const stage = page.locator(".reader-stage");
+    const whole = (await stage.boundingBox())!.width;
+    await page.getByRole("button", { name: "People, story and questions" }).click();
+    const here = page.locator(".companion .ai-page .ai-people b");
+    await expect(here).toHaveText(["The Weir", "Bren"]);
+    await expect.poll(async () => (await stage.boundingBox())!.width).toBeLessThan(whole - 300);
+    await goToChapter(page, /Chapter 2\./);
+    await expect(here).toHaveText(["Ada", "The Weir"]);
+    await expect(page.locator(".companion")).toContainText("The boats set out.");
+    await goToChapter(page, /Chapter 3\./);
+    await expect(here).toHaveText(["The Weir", "Bren"]);
+    await goToChapter(page, /Chapter 4\./);
+    await expect(page.locator(".companion")).toContainText("Nobody you have met is named here.");
+    // It is there again the next time.
+    await page.reload();
+    await bookReady(page);
+    await expect(page.locator(".companion")).toBeVisible();
+    await page.locator(".companion").getByRole("button", { name: "Close" }).click();
+    await expect.poll(async () => (await stage.boundingBox())!.width).toBeCloseTo(whole, 0);
+  });
 });
 
 test("a name on the page is asked about, and a service in trouble says so", async ({ page }) => {
@@ -179,7 +304,7 @@ test("a name on the page is asked about, and a service in trouble says so", asyn
   await page.request.put("/api/ai", { headers, data: { provider: "custom", base_url: address, model: "pretend-1", price_in: 1, price_out: 5, month_limit: 0 } });
   await showBars(page);
   await page.getByRole("button", { name: "People, story and questions" }).click();
-  const panel = page.getByRole("dialog", { name: "About this book" });
+  const panel = page.locator(".companion");
   await panel.getByRole("button", { name: "Story" }).click();
   await panel.getByRole("button", { name: "The story so far" }).click();
   await expect(panel.getByRole("alert")).toContainText("limit");
@@ -208,7 +333,7 @@ test("a PDF is asked about by its pages", async ({ page }) => {
   await jump.press("Enter");
   await showBars(page);
   await page.getByRole("button", { name: "People, story and questions" }).click();
-  const panel = page.getByRole("dialog", { name: "About this book" });
+  const panel = page.locator(".companion");
   await panel.getByRole("button", { name: "Ask", exact: true }).first().click();
   await panel.getByLabel("Your question").fill("What are the quiet habits of rivers?");
   await panel.getByLabel("Your question").press("Enter");
@@ -217,7 +342,7 @@ test("a PDF is asked about by its pages", async ({ page }) => {
   expect(asked.join("\n")).toContain("Section 3");
   expect(asked.join("\n")).not.toContain("Section 4");
   await cite.click();
-  await expect(panel).toHaveCount(0);
+  await gone(page);
 });
 
 test.describe("listening", () => {

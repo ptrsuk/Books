@@ -18,7 +18,7 @@ use anyhow::Context;
 use serde::Serialize;
 use tokio::{process::Command, sync::Notify, time::Instant};
 
-use crate::{align, auth, config::AlignerConfig, AppState};
+use crate::{align, auth, config::AlignerConfig, scans, AppState};
 
 /// The name the built-in worker takes jobs under.
 pub const NAME: &str = "built-in";
@@ -34,6 +34,10 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 /// What the worker exits with when it could not get its speech model
 /// (`worker.py`, `NO_MODEL`).
 const NO_MODEL: i32 = 3;
+
+/// What it exits with when it was asked to read scanned books only, and the
+/// program for that is not installed (`worker.py`, `NO_TESSERACT`).
+const NO_TESSERACT: i32 = 4;
 
 /// What the screens are told about the built-in aligner.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -99,6 +103,33 @@ fn has_model(folder: &Path, model: &str) -> bool {
         && folder.join("silero_vad.onnx").exists()
 }
 
+/// What there is to do.
+#[derive(Clone, Copy)]
+struct Work {
+    /// Audiobooks to listen to, for which a speech model is needed.
+    listen: bool,
+    /// PDFs that may be scans, to read the words of.
+    scans: bool,
+}
+
+impl Work {
+    fn any(self) -> bool {
+        self.listen || self.scans
+    }
+}
+
+async fn look(state: &AppState, config: &AlignerConfig, can_scan: bool) -> sqlx::Result<Work> {
+    // Before there is an administrator the worker could not sign in.
+    let admin = sqlx::query("SELECT 1 FROM user WHERE is_admin = 1 LIMIT 1")
+        .fetch_optional(&state.db)
+        .await?
+        .is_some();
+    Ok(Work {
+        listen: admin && align::has_work(state, config.auto).await?,
+        scans: admin && config.auto && can_scan && scans::has_work(state).await?,
+    })
+}
+
 /// Look for work for as long as the server runs. Does nothing when the
 /// aligner is off.
 pub async fn background_loop(state: AppState) {
@@ -109,21 +140,29 @@ pub async fn background_loop(state: AppState) {
     if let Err(error) = align::requeue(&state, NAME).await {
         tracing::warn!("aligner: {error}");
     }
+    if let Err(error) = scans::requeue(&state, NAME).await {
+        tracing::warn!("aligner: {error}");
+    }
+    let mut can_scan = true;
     let mut wait = FIRST_WAIT;
     let mut not_before: Option<Instant> = None;
     loop {
-        let work = align::has_work(&state, config.auto)
+        let work = look(&state, &config, can_scan)
             .await
             .unwrap_or_else(|error| {
                 tracing::warn!("aligner: looking for work: {error}");
-                false
+                Work {
+                    listen: false,
+                    scans: false,
+                }
             });
-        if !work || not_before.is_some_and(|at| at <= Instant::now()) {
+        if !work.any() || not_before.is_some_and(|at| at <= Instant::now()) {
             not_before = None;
         }
-        if work && not_before.is_none() {
-            match run(&state, &config).await {
-                Ok(()) => {
+        if work.any() && not_before.is_none() {
+            match run(&state, &config, work.listen).await {
+                Ok(able) => {
+                    can_scan = able;
                     wait = FIRST_WAIT;
                     state.aligner.set(false, None);
                 }
@@ -138,7 +177,7 @@ pub async fn background_loop(state: AppState) {
                     wait = (wait * 2).min(LONGEST_WAIT);
                 }
             }
-        } else if !work {
+        } else if !work.any() {
             state.aligner.set(false, None);
         }
         if not_before.is_none() {
@@ -154,18 +193,19 @@ pub async fn background_loop(state: AppState) {
 }
 
 /// Run the worker once: it takes up books until there are none, then ends.
-async fn run(state: &AppState, config: &AlignerConfig) -> anyhow::Result<()> {
+/// Answers whether it can read scanned books.
+async fn run(state: &AppState, config: &AlignerConfig, listen: bool) -> anyhow::Result<bool> {
     let models = models_dir(state);
     let scratch = state.config.config_dir.join("aligner").join("tmp");
     tidy(&models, &scratch).context("the aligner's folder in the data folder cannot be written")?;
 
-    let mut child = command(state, config, &models, &scratch)
+    let mut child = command(state, config, listen, &models, &scratch)
         .spawn()
         .context("the aligner could not be started")?;
     if let Some(pid) = child.id() {
         make_humble(pid);
     }
-    tracing::info!(model = %config.model, threads = config.threads, "aligner: started, there is a book to line up");
+    tracing::info!(model = %config.model, threads = config.threads, listen, "aligner: started, there is a book to line up or to read");
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     let status = loop {
         tokio::select! {
@@ -173,14 +213,20 @@ async fn run(state: &AppState, config: &AlignerConfig) -> anyhow::Result<()> {
             _ = tick.tick() => {
                 // Running counts as being there, also while it downloads.
                 align::seen(state);
-                state.aligner.set(!has_model(&models, &config.model), None);
+                state.aligner.set(listen && !has_model(&models, &config.model), None);
             }
         }
     };
     let _ = std::fs::remove_dir_all(&scratch);
     if status.success() {
-        tracing::info!("aligner: done, nothing left to line up");
-        return Ok(());
+        tracing::info!("aligner: done, nothing left to do");
+        return Ok(true);
+    }
+    if status.code() == Some(NO_TESSERACT) {
+        tracing::info!(
+            "aligner: scanned books are left as they are, as Tesseract is not installed"
+        );
+        return Ok(false);
     }
     if status.code() == Some(NO_MODEL) {
         anyhow::bail!(
@@ -191,6 +237,7 @@ async fn run(state: &AppState, config: &AlignerConfig) -> anyhow::Result<()> {
     // A book that brings the worker down must not do so for ever: it counts
     // as tried, and stays that way until somebody asks for it again.
     align::fail_running(state, NAME, &why).await?;
+    scans::fail_running(state, NAME, &why).await?;
     anyhow::bail!(why)
 }
 
@@ -224,7 +271,13 @@ fn tidy(models: &Path, scratch: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn command(state: &AppState, config: &AlignerConfig, models: &Path, scratch: &Path) -> Command {
+fn command(
+    state: &AppState,
+    config: &AlignerConfig,
+    listen: bool,
+    models: &Path,
+    scratch: &Path,
+) -> Command {
     // The address the server listens on, as seen from this machine.
     let host = match state.config.bind {
         ip if ip.is_unspecified() => "127.0.0.1".to_string(),
@@ -247,6 +300,7 @@ fn command(state: &AppState, config: &AlignerConfig, models: &Path, scratch: &Pa
         .env("ALIGN_NAME", NAME)
         .env("ALIGN_ONCE", "1")
         .env("ALIGN_AUTO", if config.auto { "1" } else { "0" })
+        .env("ALIGN_LISTEN", if listen { "1" } else { "0" })
         .env("ALIGN_MODEL", &config.model)
         .env("ALIGN_MODEL_DIR", models)
         .env("ALIGN_THREADS", config.threads.to_string())

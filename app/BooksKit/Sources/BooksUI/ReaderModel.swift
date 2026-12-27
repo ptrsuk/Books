@@ -7,6 +7,7 @@ import ReadiumNavigator
 import ReadiumShared
 import ReadiumStreamer
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 // The EPUB reader, built on Readium's navigator. This file deliberately does
@@ -32,6 +33,8 @@ enum HighlightColor: String, CaseIterable, Identifiable {
 struct SearchHit: Identifiable {
     let id: Int
     let locator: Locator
+    /// In a scanned book: its page, and where the words are on it.
+    var onScan: (page: Int, boxes: [PageBox])?
     var before: String { locator.text.before ?? "" }
     var match: String { locator.text.highlight ?? "" }
     var after: String { locator.text.after ?? "" }
@@ -76,6 +79,24 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
         navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(navigator.view)
         navigator.didMove(toParent: self)
+        let watcher = TouchWatcher { [weak self] in self?.model?.touched = Date() }
+        watcher.cancelsTouchesInView = false
+        watcher.delegate = watcher
+        view.addGestureRecognizer(watcher)
+    }
+
+    /// Hears of every touch and takes none.
+    private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+        private let heard: @MainActor () -> Void
+        init(_ heard: @escaping @MainActor () -> Void) {
+            self.heard = heard
+            super.init(target: nil, action: nil)
+        }
+        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
+            heard()
+            state = .failed
+        }
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
     }
 
     @available(*, unavailable)
@@ -244,8 +265,20 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
     }
 
+    /// Manga is read from right to left, and says so in the file.
+    @ObservationIgnored private var pdfLeftwards = false
+
+    private static func readsLeftwards(_ file: URL) -> Bool {
+        var viewer: CGPDFDictionaryRef?
+        var direction: UnsafePointer<CChar>?
+        guard let catalog = CGPDFDocument(file as CFURL)?.catalog,
+              CGPDFDictionaryGetDictionary(catalog, "ViewerPreferences", &viewer), let viewer,
+              CGPDFDictionaryGetName(viewer, "Direction", &direction), let direction else { return false }
+        return String(cString: direction) == "R2L"
+    }
+
     private var pdfPreferences: PDFPreferences {
-        PDFPreferences(offsetFirstPage: true, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
+        PDFPreferences(offsetFirstPage: true, readingProgression: pdfLeftwards ? .rtl : nil, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
     }
 
     // MARK: Turning pages
@@ -266,11 +299,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     /// Goes to the next page (1) or the one before (-1).
-    func turnPage(_ way: Int) { turner?.go(way, axis: movement) }
+    func turnPage(_ way: Int) {
+        touched = Date()
+        turner?.go(way, axis: movement)
+    }
 
     /// The same for the arrow keys and the space bar, which move a long strip along too.
     private func turnByKey(_ way: Int) {
         guard movement == .scroll else { return turnPage(way) }
+        touched = Date()
         let options = NavigatorGoOptions(animated: settings.animatePageTurns)
         Task { [weak self] in
             guard let navigator = self?.navigator else { return }
@@ -420,15 +457,48 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// The page breaks, and the counting of places, are the web reader's own code.
     private static let script: String? = Bundle.module.url(forResource: "inpage", withExtension: "js", subdirectory: "Scripts")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    /// Readium holds a chapter to be loaded once it has drawn a frame, and takes no
+    /// other move until then. WebKit draws none in a view it thinks is out of sight,
+    /// which now and then is the very chapter being gone to, and the book was stuck.
+    /// So a frame that does not come is made up for by the clock.
+    private static let framesWithoutScreen = """
+    (() => {
+      const ask = window.requestAnimationFrame.bind(window), drop = window.cancelAnimationFrame.bind(window), late = new Map();
+      window.requestAnimationFrame = (then) => {
+        const id = ask((at) => { clearTimeout(late.get(id)); late.delete(id); then(at); });
+        late.set(id, setTimeout(() => { drop(id); late.delete(id); then(performance.now()); }, 400));
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => { clearTimeout(late.get(id)); late.delete(id); drop(id); };
+    })()
+    """
     private var isReflowable: Bool { publication?.metadata.layout != .fixed && !isPDF }
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
+        userContentController.addUserScript(WKUserScript(source: Self.framesWithoutScreen, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         guard isReflowable, let script = Self.script else { return }
         userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         // A chapter can be loaded anew without the place changing, and comes back without its marking.
         userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
                                                          injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        userContentController.add(LoadedListener { [weak self] in self?.chapterLoaded() }, name: "earmarkLoaded")
+        let listener = LoadedListener { [weak self] in self?.chapterLoaded() }
+        userContentController.add(listener, name: "earmarkLoaded")
+        letGoOfOldPages()
+        listening.append((userContentController, listener))
+        #if DEBUG
+        ReaderDebug.watchLoading(userContentController)
+        #endif
+    }
+
+    /// WebKit keeps whoever listens to a page, and what goes with it, until the
+    /// listening is stopped: done for every chapter that is no longer there.
+    @ObservationIgnored private var listening: [(page: WKUserContentController, by: LoadedListener)] = []
+    private func letGoOfOldPages(all: Bool = false) {
+        listening.removeAll { page, listener in
+            guard all || listener.pageIsGone else { return false }
+            page.removeAllScriptMessageHandlers()
+            return true
+        }
     }
 
     private func look() {
@@ -465,29 +535,52 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             if let page = PageHref.number(href) { goToPDFPage(page - 1) }
             return
         }
+        // The book is ready a moment before its saved place is gone to: a reader who
+        // has already jumped or turned a page meanwhile is not taken back.
+        if opening, jumpTask != nil || touched != .distantPast { return }
         jumpTask?.cancel()
         if !opening { restoreTarget = nil }
         landingUntil = Date().addingTimeInterval(8)
+        let since = Date()
+        goal = about(href, offset).map { (href, $0.locations.progression ?? 0, since) }
         jumpTask = Task { [weak self] in
-            guard let self, let epub = self.epub else { return }
+            defer { self?.arrived(since) }
+            guard let self, self.epub != nil else { return }
             // The chapter may still be loading; the script answers once it is there.
             var landed = false
-            for turn in 0..<80 where !landed {
+            var sent: Date?
+            var reopened = false
+            var began = Date()
+            @MainActor func reopen() {
+                guard let near = self.about(href, offset) else { return }
+                reopened = true
+                self.reopenPages(at: near)
+                self.landingUntil = Date().addingTimeInterval(12)
+                began = Date()
+            }
+            while !landed, Date().timeIntervalSince(began) < 25 {
                 if Task.isCancelled { return }
                 if self.isIn(href) {
                     landed = await self.showText(at: offset)
-                } else if !opening, turn % 20 == 0 {
-                    // A page view still settling can refuse a move, or take it and then
-                    // undo it: a few seconds on and still elsewhere, it is sent again.
-                    guard let link = self.publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return }
-                    let chars = self.pages?.chapter(href)?.chars ?? 0
-                    let near = Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
-                                       locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
-                    for _ in 0..<12 {
-                        if Task.isCancelled { return }
-                        if await epub.go(to: near) { break }
-                        try? await Task.sleep(for: .milliseconds(250))
+                    // The chapter's page never came to life: a new one does.
+                    if !landed, !reopened, Date().timeIntervalSince(began) > 8 { reopen() }
+                } else if !opening, !reopened, sent.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
+                    guard let near = self.about(href, offset) else { return }
+                    // A page view still settling refuses a move, so it is asked again. One that took
+                    // it and is still elsewhere some seconds on is stuck, or has undone the move:
+                    // asked again it could wait for ever, so the pages are opened anew.
+                    var taken = false
+                    if sent == nil {
+                        for _ in 0..<12 where !taken {
+                            guard !Task.isCancelled, let epub = self.epub else { return }
+                            guard let answer = await self.ask(epub, { await $0.go(to: near) }) else { break }
+                            taken = answer
+                            if !taken { try? await Task.sleep(for: .milliseconds(250)) }
+                        }
                     }
+                    if Task.isCancelled { return }
+                    if !taken { reopen() }
+                    sent = Date()
                 }
                 if !landed { try? await Task.sleep(for: .milliseconds(150)) }
             }
@@ -495,17 +588,55 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             guard landed else { return }
             // A chapter still settling can fall back to its start after that, or be
             // laid out anew (its typeface came late), which leaves other words here.
-            var layout = await self.layout(around: offset)?.at
-            for _ in 0..<8 {
+            // Or Readium, still busy with an earlier move, goes on with that. Until the
+            // reader has touched the page, it was not them who went elsewhere.
+            // It is over once the words have stayed on the screen for some seconds.
+            let done = Date()
+            var held = 0, elsewhere = 0
+            while held < 10, Date().timeIntervalSince(done) < 20 {
                 try? await Task.sleep(for: .milliseconds(350))
                 if Task.isCancelled { return }
-                guard self.isIn(href), let now = await self.layout(around: offset), !Task.isCancelled else { return }
-                let fell = (self.location?.locations.progression ?? 1) < 0.001
-                if now.away != 0, fell || now.at != layout { _ = await self.showText(at: offset) }
-                layout = now.at
+                guard self.touched < done else { return }
+                guard self.isIn(href) else {
+                    held = 0
+                    elsewhere += 1
+                    if elsewhere == 6, !reopened { reopen() }
+                    continue
+                }
+                // No answer: the chapter is being loaded anew.
+                guard let now = await self.layout(around: offset) else {
+                    held = 0
+                    continue
+                }
+                if Task.isCancelled { return }
+                guard self.touched < done else { return }
+                held += 1
+                if now.away != 0 {
+                    held = 0
+                    _ = await self.showText(at: offset)
+                    // The voice is not to take this for the reader's turning.
+                    self.stood = nil
+                }
+                // Readium hears nothing of a move made while it still counts the chapter as
+                // loading, and would show and save the chapter's beginning as the place. The
+                // page is on show, so it is made to say again where it stands.
+                if now.away == 0, self.shownHref == href, let shown = self.shown, offset < shown.from || offset >= shown.to {
+                    _ = await self.epub?.evaluateJavaScript("window.dispatchEvent(new Event('scroll'))")
+                }
             }
         }
     }
+
+    /// A place in a chapter by its share of the text: near the words, not yet on them.
+    private func about(_ href: String, _ offset: Int) -> Locator? {
+        guard let link = publication?.readingOrder.first(where: { ChapterFile.same($0.href, href) }) else { return nil }
+        let chars = pages?.chapter(href)?.chars ?? 0
+        return Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
+                       locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
+    }
+
+    /// When a finger or a key last did something to the page.
+    @ObservationIgnored fileprivate(set) var touched = Date.distantPast
 
     private func isIn(_ href: String) -> Bool { location.map { ChapterFile.same($0.href.string, href) } == true }
 
@@ -517,7 +648,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
           return stand && all ? JSON.stringify({ away: JSON.parse(stand).away, at: all.scrollWidth + all.scrollHeight }) : '';
         })()
         """
-        guard let epub, case .success(let answer) = await epub.evaluateJavaScript(script), let json = answer as? String else { return nil }
+        guard let json = await answer(to: script) as? String else { return nil }
         return try? JSONDecoder().decode(Stand.self, from: Data(json.utf8))
     }
 
@@ -525,8 +656,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private var landingUntil = Date.distantPast
 
     private func showText(at offset: Int) async -> Bool {
-        guard let epub, case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.goTo(\(offset)) : false") else { return false }
-        return answer as? Bool == true
+        await answer(to: "window.earmark ? earmark.goTo(\(offset)) : false") as? Bool == true
+    }
+
+    /// What a script in the page answers, or nil if it takes seconds: Readium keeps
+    /// it waiting for the chapter to load, for ever if that never happens.
+    private func answer(to script: String) async -> Any? {
+        guard let epub else { return nil }
+        final class Reply { var value: Any?; var came = false }
+        let reply = Reply()
+        Task { @MainActor in
+            if case .success(let value) = await epub.evaluateJavaScript(script) { reply.value = value }
+            reply.came = true
+        }
+        for _ in 0..<150 {
+            if reply.came || Task.isCancelled { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return reply.value
     }
 
     // MARK: The voice
@@ -537,6 +684,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// The sentence being read out; nil while nothing is.
     private(set) var spoken: SpokenSentence?
     @ObservationIgnored private var voiceTask: Task<Void, Never>?
+    @ObservationIgnored private var voiceAsked = Date.distantPast
     @ObservationIgnored private var lastFollow = Date.distantPast
     /// Where the chapter stood when the voice was last heard: a change that was not ours is the reader's.
     @ObservationIgnored private var stood: (href: String, at: Int)?
@@ -565,11 +713,21 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
         beginVoice()
         spoken = sentence
-        guard voiceTask == nil else { return }
+        // A chapter let go before it had loaded never answers; the voice does not wait for it for ever.
+        guard voiceTask == nil || Date().timeIntervalSince(voiceAsked) > 4 else { return }
+        let asked = Date()
+        voiceAsked = asked
         voiceTask = Task { [weak self] in
             await self?.keepUp(with: sentence.text, character: sentence.character(at: ms))
-            self?.voiceTask = nil
+            if self?.voiceAsked == asked { self?.voiceTask = nil }
         }
+    }
+
+    /// Marks the word being said, over its sentence; nil for none.
+    func mark(_ word: SpokenWord?) {
+        guard isReflowable, let epub else { return }
+        let here = word.map { said in currentHref.map { ChapterFile.same($0, said.href) } == true } ?? false
+        Task { _ = await epub.evaluateJavaScript("window.earmark && earmark.word(\(here ? word!.at : -1))") }
     }
 
     private func beginVoice() {
@@ -628,13 +786,21 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func paintPDF() {
         for (page, mark) in washes { page.removeAnnotation(mark) }
         washes = []
-        guard let map, let document = pdf?.pdfView?.document else { return }
-        var parts = missed.map { ($0, UIColor(red: 0.29, green: 0.64, blue: 0.59, alpha: 0.3)) }
-        if let spoken { parts.append((spoken.text, UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45))) }
-        for (text, tint) in parts {
-            guard let number = PageHref.number(text.href), let page = document.page(at: number - 1) else { continue }
+        guard let document = pdf?.pdfView?.document else { return }
+        var parts: [(page: Int?, boxes: [PageBox], tint: UIColor)] = []
+        let byDevice = map == nil || aloud.map { $0.status != .off } == true
+        if let map {
+            parts = missed.map { (PageHref.number($0.href), map.boxes(of: $0), UIColor(red: 0.29, green: 0.64, blue: 0.59, alpha: 0.3)) }
+            if !byDevice, let text = spoken?.text {
+                parts.append((PageHref.number(text.href), map.boxes(of: text), UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45)))
+            }
+        }
+        if let foundOnScan { parts.append((foundOnScan.page, foundOnScan.boxes, UIColor.systemOrange.withAlphaComponent(0.45))) }
+        if byDevice, let text = spoken?.text { paintSpoken(text, in: document) }
+        for (number, boxes, tint) in parts {
+            guard let number, let page = document.page(at: number - 1) else { continue }
             let crop = page.bounds(for: .cropBox)
-            for box in map.boxes(of: text).map({ $0.unturned(page.rotation) }) {
+            for box in boxes.map({ $0.unturned(page.rotation) }) {
                 let rect = CGRect(x: crop.minX + box.x * crop.width, y: crop.minY + (1 - box.y - box.height) * crop.height,
                                   width: box.width * crop.width, height: box.height * crop.height)
                 let mark = PDFAnnotation(bounds: rect.insetBy(dx: -1, dy: -1), forType: .highlight, withProperties: nil)
@@ -642,6 +808,58 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 page.addAnnotation(mark)
                 washes.append((page, mark))
             }
+        }
+    }
+
+    // MARK: Reading aloud with the device's voice
+
+    /// The device's own voice, once it has been asked to read this book out.
+    var aloud: ReadAloud?
+    /// Where in its chapter's text the page on screen begins, when that is known.
+    var shownOffset: Int? { shownHref == currentHref ? shown?.from : nil }
+    func pagesInChapter(_ href: String) -> Int { pages?.chapter(href)?.chars ?? 0 }
+
+    /// A PDF page's text for the voice, or what was read off its picture.
+    func spokenPage(_ href: String) -> String {
+        guard let number = PageHref.number(href), let page = pdf?.pdfView?.document?.page(at: number - 1) else { return "" }
+        let text = page.string ?? ""
+        if text.contains(where: { !$0.isWhitespace }) {
+            var lines: [SpeechText.Line] = []
+            var at = 0
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                let count = line.utf16.count
+                if line.contains(where: { !$0.isWhitespace }), let bounds = page.selection(for: NSRange(location: at, length: count))?.bounds(for: page) {
+                    lines.append(.init(from: at, to: at + count, y: bounds.minY, size: bounds.height, right: bounds.maxX))
+                }
+                at += count + 1
+            }
+            return SpeechText.flowing(text, lines: lines)
+        }
+        guard let read = scan?.pages.first(where: { $0.page == number }) else { return "" }
+        var at = 0
+        let lines = read.lines.map { line in
+            defer { at += line.text.utf16.count + 1 }
+            return SpeechText.Line(from: at, to: at + line.text.utf16.count, y: 1 - line.box.y - line.box.height, size: line.box.height, right: line.box.x + line.box.width)
+        }
+        return SpeechText.flowing(read.lines.map(\.text).joined(separator: "\n"), lines: lines)
+    }
+
+    /// Marks what the device's voice is saying on a PDF's page.
+    private func paintSpoken(_ text: Passage, in document: PDFKit.PDFDocument) {
+        guard let number = PageHref.number(text.href), let page = document.page(at: number - 1) else { return }
+        let crop = page.bounds(for: .cropBox)
+        var rects = page.selection(for: NSRange(location: text.from, length: text.to - text.from))?.selectionsByLine().map { $0.bounds(for: page) } ?? []
+        if rects.isEmpty, let scan = scan?.pages.first(where: { $0.page == number }) {
+            rects = scan.boxes(from: text.from, to: text.to).map { $0.unturned(page.rotation) }.map { box in
+                CGRect(x: crop.minX + box.x * crop.width, y: crop.minY + (1 - box.y - box.height) * crop.height,
+                       width: box.width * crop.width, height: box.height * crop.height)
+            }
+        }
+        for rect in rects where rect.width > 0 {
+            let mark = PDFAnnotation(bounds: rect.insetBy(dx: -1, dy: -1), forType: .highlight, withProperties: nil)
+            mark.color = UIColor(red: 0.96, green: 0.72, blue: 0.24, alpha: 0.45)
+            page.addAnnotation(mark)
+            washes.append((page, mark))
         }
     }
 
@@ -774,11 +992,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// Counted from the length of every chapter, once the book is open.
     private(set) var pages: PageMap?
 
+    /// The page last gone to by its number, and where it begins.
+    private var asked: (page: Int, href: String, offset: Int)?
+
     /// The page on the screen, counted from 1.
     var page: Int? {
         if isPDF { return currentPosition }
         guard let href = currentHref, let pages else { return nil }
-        if let shown, shownHref == href { return pages.page(href: href, offset: shown.from) }
+        if let shown, shownHref == href {
+            // A wide screen can hold more than one page. Of those it is the one that was asked for.
+            if let asked, asked.href == href, asked.offset >= shown.from, asked.offset < shown.to { return asked.page }
+            return pages.page(href: href, offset: shown.from)
+        }
         return location?.locations.progression.flatMap { pages.page(href: href, fraction: $0) }
     }
 
@@ -835,6 +1060,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func goToPage(_ number: Int) {
         if isPDF { return goToPDFPage(number - 1) }
         guard let place = pages?.place(page: number), let href = place.href else { return }
+        asked = (number, href, place.offset ?? 0)
         land(href: href, offset: place.offset ?? 0)
     }
 
@@ -935,7 +1161,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     @ObservationIgnored private let editionID: String
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (JSON, Double, Bool) -> Void
-    @ObservationIgnored private var publication: Publication?
+    @ObservationIgnored private(set) var publication: Publication?
     @ObservationIgnored fileprivate var turner: PageTurner?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var latest: Locator?
@@ -968,6 +1194,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// The book is closed: no move goes on being tried, as that would keep its
     /// pages loaded behind whatever is opened next.
     func close() {
+        aloud?.stop()
+        letGoOfOldPages(all: true)
         jumpTask?.cancel()
         lookTask?.cancel()
         loadedTask?.cancel()
@@ -1096,10 +1324,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
         restoreTarget = start
         restoreDeadline = Date().addingTimeInterval(8)
+        goal = start.map { ($0.href.string, $0.locations.progression ?? 0, Date()) }
 
         do {
             let navigator: any UIViewController & VisualNavigator
             if publication.conforms(to: .pdf) {
+                pdfLeftwards = Self.readsLeftwards(file)
                 let made = try PDFNavigatorViewController(
                     publication: publication,
                     initialLocation: start,
@@ -1115,68 +1345,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 pdf = made
                 navigator = made
             } else {
-                let made = try EPUBNavigatorViewController(
-                    publication: publication,
-                    initialLocation: start,
-                    config: .init(
-                        preferences: preferences(),
-                        editingActions: EditingAction.defaultActions + [
-                            EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
-                            EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
-                        ],
-                        // The page fills the screen. Readium keeps text out
-                        // of the safe area; on a phone held upright that
-                        // leaves it tight under the camera island, so give
-                        // it a little more room there.
-                        contentInset: [
-                            .compact: (top: Self.textTop(compact: true), bottom: 34),
-                            .regular: (top: Self.textTop(compact: false), bottom: 62),
-                        ],
-                        fontFamilyDeclarations: Self.bundledFonts
-                    )
-                )
-                made.delegate = self
-                made.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
-                    guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
-                    self.editing = row
-                }
+                let made = try makeEPUB(publication, at: start)
                 epub = made
                 navigator = made
             }
-            // A tap in the middle of the page shows or hides the controls.
-            // At the sides it turns the page, unless the book is one long strip.
-            navigator.addObserver(.tap { [weak self, weak navigator] event in
-                guard let self else { return false }
-                if self.movement != .scroll, !self.isDrawing, let width = navigator?.view.bounds.width {
-                    let edge = self.isPDF ? max(64, width * 0.24) : max(80, width * 0.3)
-                    let side = event.location.x < edge ? -1 : event.location.x > width - edge ? 1 : 0
-                    if side != 0 {
-                        self.turnPage(self.isRightToLeft ? -side : side)
-                        return true
-                    }
-                }
-                self.userTouchedControls = true
-                self.showControls.toggle()
-                return true
-            })
-            // So do the arrow keys and the space bar.
-            navigator.addObserver(.key { [weak self] event in
-                guard let self, event.modifiers.isEmpty else { return false }
-                switch event.key {
-                case .arrowDown, .space: self.turnByKey(1)
-                case .arrowUp: self.turnByKey(-1)
-                case .arrowRight: self.turnByKey(self.isRightToLeft ? -1 : 1)
-                case .arrowLeft: self.turnByKey(self.isRightToLeft ? 1 : -1)
-                default: return false
-                }
-                return true
-            })
-            let host = ReaderHostController(navigator: navigator)
-            setUpTurning(of: navigator)
-            host.model = self
-            host.warm(settings)
-            if UIDevice.current.userInterfaceIdiom == .phone || UIDevice.current.userInterfaceIdiom == .pad { host.addBrightnessSwipe() }
-            self.host = host
+            show(navigator)
             watchAnnotations()
             state = .ready
             #if DEBUG
@@ -1214,13 +1387,113 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if isPDF { readPDFHeadings() } else { readText() }
     }
 
+    /// The pages of an EPUB, opened at a place.
+    private func makeEPUB(_ publication: Publication, at start: Locator?) throws -> EPUBNavigatorViewController {
+        let made = try EPUBNavigatorViewController(
+            publication: publication,
+            initialLocation: start,
+            config: .init(
+                preferences: preferences(),
+                editingActions: EditingAction.defaultActions + [
+                    EditingAction(title: "Highlight", action: #selector(ReaderHostController.highlightSelection)),
+                    EditingAction(title: "Add note", action: #selector(ReaderHostController.noteSelection)),
+                ],
+                // The page fills the screen. Readium keeps text out
+                // of the safe area; on a phone held upright that
+                // leaves it tight under the camera island, so give
+                // it a little more room there.
+                contentInset: [
+                    .compact: (top: Self.textTop(compact: true), bottom: 34),
+                    .regular: (top: Self.textTop(compact: false), bottom: 62),
+                ],
+                // One chapter either side: a jump is only over when these are loaded too.
+                preloadPreviousPositionCount: 1,
+                preloadNextPositionCount: 1,
+                fontFamilyDeclarations: Self.bundledFonts
+            )
+        )
+        made.delegate = self
+        made.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
+            guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
+            self.editing = row
+        }
+        return made
+    }
+
+    /// Puts pages on the screen, with everything that answers to a finger or a key.
+    private func show(_ navigator: any UIViewController & VisualNavigator) {
+        // A tap in the middle of the page shows or hides the controls.
+        // At the sides it turns the page, unless the book is one long strip.
+        navigator.addObserver(.tap { [weak self, weak navigator] event in
+            guard let self else { return false }
+            if self.movement != .scroll, !self.isDrawing, let width = navigator?.view.bounds.width {
+                let edge = self.isPDF ? max(64, width * 0.24) : max(80, width * 0.3)
+                let side = event.location.x < edge ? -1 : event.location.x > width - edge ? 1 : 0
+                if side != 0 {
+                    self.turnPage(self.isRightToLeft ? -side : side)
+                    return true
+                }
+            }
+            self.userTouchedControls = true
+            self.showControls.toggle()
+            return true
+        })
+        // So do the arrow keys and the space bar.
+        navigator.addObserver(.key { [weak self] event in
+            guard let self, event.modifiers.isEmpty else { return false }
+            switch event.key {
+            case .arrowDown, .space: self.turnByKey(1)
+            case .arrowUp: self.turnByKey(-1)
+            case .arrowRight: self.turnByKey(self.isRightToLeft ? -1 : 1)
+            case .arrowLeft: self.turnByKey(self.isRightToLeft ? 1 : -1)
+            default: return false
+            }
+            return true
+        })
+        let host = ReaderHostController(navigator: navigator)
+        setUpTurning(of: navigator)
+        host.model = self
+        host.warm(settings)
+        if UIDevice.current.userInterfaceIdiom == .phone || UIDevice.current.userInterfaceIdiom == .pad { host.addBrightnessSwipe() }
+        self.host = host
+    }
+
+    /// Opens the pages anew at a place. The page view can get stuck on a chapter
+    /// that never finishes loading, and then takes no other move; a new one does.
+    private func reopenPages(at place: Locator) {
+        guard let publication, let old = epub, let made = try? makeEPUB(publication, at: place) else { return }
+        #if DEBUG
+        ReaderDebug.reopenings += 1
+        trace("pages opened anew")
+        #endif
+        old.delegate = nil
+        epub = made
+        show(made)
+        drawHighlights()
+    }
+
+    /// Asks the page view to make a move: whether it took it, or nil if it does
+    /// not answer, as when it waits for a chapter that never loads.
+    private func ask(_ navigator: any VisualNavigator, _ move: @escaping @MainActor (any VisualNavigator) async -> Bool) async -> Bool? {
+        final class Answer { var taken: Bool? }
+        let answer = Answer()
+        let asking = Task { @MainActor in answer.taken = await move(navigator) }
+        for _ in 0..<200 {
+            if answer.taken != nil { return answer.taken }
+            if Task.isCancelled { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        asking.cancel()
+        return answer.taken
+    }
+
     var title: String? { publication?.metadata.title }
 
     // MARK: Moving around
 
     func go(to entry: ContentsEntry) {
         switch entry.target {
-        case .link(let link): travel(to: link.href) { await $0.go(to: link) }
+        case .link(let link): travel(to: link)
         case .text(let href, let offset): land(href: href, offset: offset)
         case .page(let index): goToPDFPage(index)
         }
@@ -1229,7 +1502,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// Moves to a position saved by another device.
     func jump(to row: ProgressRow) {
         if row.locator["href"] != nil, let target = try? Locator(jsonString: row.locator.text) {
-            travel { await $0.go(to: target) }
+            travel(to: target) { await $0.go(to: target) }
         } else {
             goToFraction(row.percent)
         }
@@ -1239,34 +1512,147 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         jumpTask?.cancel()
         jumpTask = Task { [weak self] in
             guard let target = await self?.publication?.locate(progression: min(max(fraction, 0), 1)), !Task.isCancelled else { return }
-            self?.travel(to: target.href.string) { await $0.go(to: target) }
+            self?.travel(to: target) { await $0.go(to: target) }
+        }
+    }
+
+    private func travel(to link: ReadiumShared.Link) {
+        jumpTask?.cancel()
+        jumpTask = Task { [weak self] in
+            let place = await self?.publication?.locate(link)
+            guard !Task.isCancelled else { return }
+            self?.travel(to: place) { await $0.go(to: link) }
         }
     }
 
     /// Makes a move the reader asked for. The page view refuses one while it is
     /// still settling from the last (a heavy chapter can take a second or two),
     /// so ask again rather than lose it. A newer move cancels this one.
-    /// - Parameter chapter: the file it leads to. While the text is being laid
-    ///   out anew a move can be taken and then undone, so with this it is looked
-    ///   at a moment later, and made again if the chapter is not the one shown.
-    private func travel(to chapter: String? = nil, _ move: @escaping @MainActor (any VisualNavigator) async -> Bool, then: (@MainActor () -> Void)? = nil) {
+    /// - Parameter place: where it leads. While the text is being laid out anew
+    ///   a move can be taken and then undone, or get stuck, so with this it is
+    ///   looked at some seconds later, and the pages opened anew there if need be.
+    private func travel(to place: Locator? = nil, _ move: @escaping @MainActor (any VisualNavigator) async -> Bool, then: (@MainActor () -> Void)? = nil) {
         jumpTask?.cancel()
         restoreTarget = nil
+        let before = location
+        let since = Date()
+        goal = place.map { ($0.href.string, $0.locations.progression ?? 0, since) }
         jumpTask = Task { [weak self] in
-            for _ in 0..<40 {
-                guard !Task.isCancelled, let navigator = self?.navigator else { return }
-                if await move(navigator) {
-                    guard let chapter, self?.isPDF == false else { break }
-                    try? await Task.sleep(for: .milliseconds(500))
-                    guard !Task.isCancelled else { return }
-                    if let here = self?.currentHref, ChapterFile.same(here, chapter) { break }
+            defer { self?.arrived(since) }
+            var refusals = 0
+            while refusals < 40 {
+                guard !Task.isCancelled, let self, let navigator = self.navigator else { return }
+                let answer = await self.ask(navigator, move)
+                self.trace("asked: \(answer.map { "\($0)" } ?? "no answer")")
+                if Task.isCancelled { return }
+                if answer == true {
+                    guard let place, !self.isPDF else { break }
+                    // Asking again for a chapter that is still loading makes Readium wait for
+                    // it and refuse everything else, so it is given time to arrive.
+                    if await self.arrives(at: place) { break }
                 }
+                if let place, !self.isPDF, answer != false || refusals > 12 {
+                    if Task.isCancelled { return }
+                    self.reopenPages(at: place)
+                    _ = await self.arrives(at: place)
+                    break
+                }
+                refusals += 1
                 try? await Task.sleep(for: .milliseconds(250))
             }
             if !Task.isCancelled { then?() }
+            // While a chapter is being laid out the move can be undone just after, or get
+            // no further than the chapter's first page, for as long as that takes: found
+            // there, or at the very place it was made from, it is made again, until it
+            // has held for a while.
+            guard let place else { return }
+            let made = Date()
+            let want = place.locations.progression ?? 0
+            // A move of less than a few pages may rightly end where it began.
+            let isFar = place.locations.fragments.isEmpty
+                && (before?.href.string != place.href.string || abs(want - (before?.locations.progression ?? 0)) > 0.02)
+            // A link can lead to a mark in the chapter, and only the page knows where that is.
+            let mark = place.locations.fragments.first
+            var held = 0, undone = 0
+            while held < 6, undone < (isFar || mark != nil ? 12 : 6) {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
+                guard self.touched < made else { return }
+                let isBack = before.map { $0.href.string == now.href.string && $0.locations.progression == now.locations.progression } ?? false
+                guard isBack || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
+                    held += 1
+                    continue
+                }
+                if let mark, await self.isOnScreen(mark) {
+                    self.trace("the mark is on the screen, the place not known")
+                    held += 1
+                    continue
+                }
+                held = 0
+                undone += 1
+                self.trace("undone, \(undone)")
+                if isFar || mark != nil, undone == 6 {
+                    self.reopenPages(at: place)
+                } else {
+                    _ = await self.ask(navigator, move)
+                    // Readium may not have heard that the page moved.
+                    _ = await self.answer(to: "window.dispatchEvent(new Event('scroll'))")
+                }
+            }
         }
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
+
+    /// Whether a mark in the chapter is on the page shown. The page is made to say where
+    /// it stands as well, in case it was not heard when it moved.
+    private func isOnScreen(_ mark: String) async -> Bool {
+        guard let data = try? JSONEncoder().encode(mark.removingPercentEncoding ?? mark), let id = String(data: data, encoding: .utf8) else { return false }
+        return await answer(to: """
+        (() => {
+          window.dispatchEvent(new Event('scroll'));
+          const box = document.getElementById(\(id))?.getBoundingClientRect();
+          return !!box && box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
+        })()
+        """) as? Bool == true
+    }
+
+    /// For the self-test: what became of a move, and when.
+    private func trace(_ what: String) {
+        #if DEBUG
+        ReaderDebug.traced(what)
+        #endif
+    }
+
+    /// On a chapter's first page, when the place wanted is further on than that page goes.
+    private func isStuckAtStart(_ now: Locator, short want: Double, of href: String) -> Bool {
+        guard ChapterFile.same(now.href.string, href), (now.locations.progression ?? 0) < 0.005, want > 0.02 else { return false }
+        guard let shown, shownHref == now.href.string, shown.total > 0 else { return true }
+        return Double(shown.to) / Double(shown.total) < want - 0.02
+    }
+
+    /// A move is over, unless another has been asked for since: where the book stands now is the place.
+    private func arrived(_ since: Date) {
+        guard goal?.since == since else { return }
+        takeHeldBack()
+        goal = nil
+        if latest != nil { saveSoon() }
+    }
+
+    /// A chapter of one page is at its start wherever in it one goes: seen once its words are known.
+    private func takeHeldBack() {
+        guard heldBack, let location, !isPassing(location) else { return }
+        heldBack = false
+        latest = location
+    }
+
+    private func arrives(at place: Locator) async -> Bool {
+        for _ in 0..<30 {
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return false }
+            if isIn(place.href.string) { return true }
+        }
+        return false
+    }
 
     // MARK: Footnotes
 
@@ -1287,7 +1673,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         Task { [weak self] in
             guard let self else { return }
             let text = await self.noteText(link, id: id.removingPercentEncoding ?? id)
-            if text.isEmpty { self.travel(to: link.href) { await $0.go(to: link) } } else { self.footnote = Footnote(text: text, link: link) }
+            if text.isEmpty { self.travel(to: link) } else { self.footnote = Footnote(text: text, link: link) }
         }
         return false
     }
@@ -1312,7 +1698,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func goToFootnote() {
         guard let link = footnote?.link else { return }
         footnote = nil
-        travel(to: link.href) { await $0.go(to: link) }
+        travel(to: link)
     }
 
     // MARK: Bookmarks, highlights and notes
@@ -1602,6 +1988,21 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             return
         }
         isSearching = true
+        if isPDF, let scan {
+            searchTask = Task { [weak self] in
+                let found = await Task.detached(priority: .userInitiated) { scan.find(query) }.value
+                guard !Task.isCancelled, let self else { return }
+                let base = self.location
+                self.searchHits = found.enumerated().map { index, each in
+                    let locator = Locator(href: base?.href ?? AnyURL(string: "publication.pdf")!, mediaType: .pdf, title: "Page \(each.page)",
+                                          locations: .init(fragments: [PageHref.of(each.page)], position: each.page),
+                                          text: .init(after: each.after, before: each.before, highlight: each.match))
+                    return SearchHit(id: index, locator: locator, onScan: (each.page, each.boxes))
+                }
+                self.isSearching = false
+            }
+            return
+        }
         searchTask = Task { [weak self] in
             defer { if !Task.isCancelled { self?.isSearching = false } }
             guard case .success(let iterator) = await publication.search(query: query) else { return }
@@ -1623,11 +2024,25 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         searchedFor = ""
         isSearching = false
         epub?.apply(decorations: [], in: "search")
+        if foundOnScan != nil {
+            foundOnScan = nil
+            paintPDF()
+        }
     }
+
+    /// The words of a scanned book, for searching it.
+    @ObservationIgnored var scan: ScanText?
+    /// The search result that was gone to in one.
+    @ObservationIgnored private var foundOnScan: (page: Int, boxes: [PageBox])?
 
     /// Goes to a search result and marks the matching words on the page.
     func go(to hit: SearchHit) {
-        travel({ await $0.go(to: hit.locator) }, then: { [weak self] in
+        if let place = hit.onScan {
+            goToPDFPage(place.page - 1)
+            foundOnScan = place
+            return paintPDF()
+        }
+        travel(to: hit.locator, { await $0.go(to: hit.locator) }, then: { [weak self] in
             self?.epub?.apply(decorations: [Decoration(id: "search", locator: hit.locator,
                                                        style: .underline(tint: .systemOrange))], in: "search")
         })
@@ -1723,6 +2138,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return true
     }
 
+    /// Where the pages are being taken, until they have been seen to stay there.
+    @ObservationIgnored private var goal: (href: String, progression: Double, since: Date)?
+    /// The last place reported was not taken for the reader's.
+    @ObservationIgnored private var heldBack = false
+
+    private func isPassing(_ locator: Locator) -> Bool {
+        guard let goal, !isPDF, touched < goal.since, Date().timeIntervalSince(goal.since) < 40 else { return false }
+        guard ChapterFile.same(locator.href.string, goal.href) else { return true }
+        return goal.progression > 0.02 && (locator.locations.progression ?? 0) < 0.005
+            && !(shown.map { shownHref == locator.href.string && $0.total > 0 && Double($0.to) / Double($0.total) >= goal.progression } ?? false)
+    }
+
     /// The contents entry for the file being read, when exactly one points
     /// into it. (Several chapters in one file cannot be told apart by place.)
     private func soleContentsTitle(for locator: Locator) -> String? {
@@ -1739,7 +2166,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         if isFalseStart(locator) { return }
-        latest = locator
+        // On the way to a place, the start of its chapter or another chapter may be
+        // reported first. Saved, it would be where the book opens if closed just then.
+        let passing = isPassing(locator)
+        heldBack = passing
+        if !passing { latest = locator }
         // The PDF's pages exist only once it has loaded; draw its highlights then.
         if isPDF, location == nil {
             location = locator
@@ -1750,11 +2181,16 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         // The pages were laid out anew, in a view that shows them whole.
         if isPDF, pageInks != nil, !showsWholePages, pdf?.pdfView?.displayBox == .cropBox { applyTrim() }
         location = locator
+        trace("at \(locator.locations.progression ?? -1)")
         currentPosition = locator.locations.position
         percent = locator.locations.totalProgression ?? percent
         chapterTitle = locator.title ?? soleContentsTitle(for: locator)
         currentHref = locator.href.string
         look()
+        saveSoon()
+    }
+
+    private func saveSoon() {
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
@@ -1768,6 +2204,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         ink?.flushAll()
         pendingSave?.cancel()
         pendingSave = nil
+        takeHeldBack()
         guard let latest, let text = try? latest.jsonString(), var json = JSON(text: text) else { return }
         self.latest = nil
         if let shown, shownFor == latest { json = withTextOffset(json, shown.from) }
@@ -1783,11 +2220,54 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 /// Passes on that a chapter has loaded. The web view keeps hold of this, and must not keep the reader.
 private final class LoadedListener: NSObject, WKScriptMessageHandler {
     private let loaded: @MainActor () -> Void
+    private weak var page: WKWebView?
+    private var hasLoaded = false
+    /// It was there, and has been closed since.
+    var pageIsGone: Bool { hasLoaded && page == nil }
     init(_ loaded: @escaping @MainActor () -> Void) { self.loaded = loaded }
-    func userContentController(_: WKUserContentController, didReceive _: WKScriptMessage) { loaded() }
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        page = message.webView
+        hasLoaded = true
+        loaded()
+    }
 }
 
-private enum ChapterFile {
+#if DEBUG
+extension ReaderModel {
+    /// Where the reader thinks it is and what Readium is busy with.
+    func debugStanding(goingTo page: Int) -> String {
+        let c = self
+        let place = c.pages?.place(page: page)
+        func inside(_ any: Any?, _ names: String...) -> Any? {
+            var at = any
+            for name in names {
+                guard let it = at else { return nil }
+                var mirror: Mirror? = Mirror(reflecting: it)
+                var found: Any?
+                while let m = mirror, found == nil { found = m.children.first { $0.label == name }?.value; mirror = m.superclassMirror }
+                at = found.flatMap { value in Mirror(reflecting: value).displayStyle == .optional ? Mirror(reflecting: value).children.first?.value : value }
+            }
+            return at
+        }
+        let state = inside(c.epub, "state").map { String("\($0)".prefix(90)) } ?? "?"
+        let index = inside(c.epub, "paginationView", "currentIndex").map { "\($0)" } ?? "?"
+        return "to \(place?.href ?? "?") \(place?.offset ?? -1); at \(c.currentHref ?? "nowhere") \(location?.locations.progression ?? -1), shown \(c.shownHref ?? "-") \(c.shown?.from ?? -1)-\(c.shown?.to ?? -1), page \(c.page ?? -1); Readium \(state), view \(index)"
+    }
+    func debugWhereabouts(goingTo page: Int) async -> String {
+        guard let epub, let offset = pages?.place(page: page)?.offset else { return "no book" }
+        guard case .success(let answer) = await epub.evaluateJavaScript("[location.pathname.split('/').pop(), document.visibilityState, scrollX, document.scrollingElement.scrollWidth, innerWidth, window.earmark ? earmark.here() : 'none', window.earmark ? earmark.away(\(offset)) : ''].join(' ')") else { return "failed" }
+        return "\(answer)"
+    }
+}
+
+private final class StageListener: NSObject, WKScriptMessageHandler {
+    private let heard: @MainActor (WKWebView?, String) -> Void
+    init(_ heard: @escaping @MainActor (WKWebView?, String) -> Void) { self.heard = heard }
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) { heard(message.webView, "\(message.body)") }
+}
+#endif
+
+enum ChapterFile {
     /// The same file, however its address is escaped and whatever part of it is meant.
     static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
     private static func plain(_ href: String) -> String {
@@ -1870,6 +2350,8 @@ private enum PDFHeadings {
 public enum ReaderDebug {
     static weak var current: ReaderModel?
     public static var isOpen: Bool { current?.state == .ready }
+    /// The book was closed: its reader can live on for a moment, and is not to be taken for the next one.
+    public static func forget() { current = nil }
     /// The message shown when the open book could not be opened; nil otherwise.
     public static var failure: String? { if case .failed(let message)? = current?.state { return message } else { return nil } }
     public static var hasReader: Bool { current != nil }
@@ -1911,6 +2393,10 @@ public enum ReaderDebug {
         }
         c.follow(page.map { SpokenSentence(text: Passage(href: PageHref.of($0), from: 0, to: 100), startMs: 0, endMs: 1000) }, at: 0, playing: page != nil)
     }
+    /// Has the device's own voice read from this page on, or stops it.
+    public static func readAloud() { current?.readAloud(title: "Test", language: nil) }
+    /// What it is saying, and where.
+    public static var saying: (href: String, text: String)? { current?.aloud?.saying.map { ($0.href, $0.phrase.say) } }
     public static func washCount(onPage page: Int) -> Int { current?.washCount(onPage: page) ?? 0 }
     /// Where the marking of what was missed stands, for the self-test's log.
     public static func missedState() async -> String {
@@ -1922,6 +2408,11 @@ public enum ReaderDebug {
     public static var missedCount: Int { current?.missed.count ?? 0 }
     public static var timeLeft: [String] { [current?.timeLeftInChapter, current?.timeLeftInBook].compactMap { $0 } }
     public static func returnToVoice() { current?.returnToVoice() }
+    /// Marks a word of the sentence being said, as a map that knows when each is said would.
+    public static func markWord() {
+        guard let c = current, let text = c.spoken?.text else { return }
+        c.mark(SpokenWord(href: text.href, at: text.from))
+    }
     /// The words washed with colour on the page, asked of the page itself.
     public static func washed(_ kind: String) async -> String {
         guard let epub = current?.epub,
@@ -1979,6 +2470,42 @@ public enum ReaderDebug {
         return (shown.width / all.width, shown.height / all.height, max(box.width / view.bounds.width, box.height / view.bounds.height))
     }
     public static func clearSearch() { current?.clearSearch() }
+    /// How often the pages had to be opened anew because a move got stuck.
+    static var reopenings = 0
+    public static var pagesReopened: Int { reopenings }
+    /// Every chapter's way from an empty web view to being drawn, for the self-test's log.
+    public private(set) static var stages: [(at: Date, what: String)] = []
+    static func traced(_ what: String) { stages.append((Date(), what)) }
+    /// How long the page on the screen takes to answer at all.
+    public static func answerTime() async -> TimeInterval {
+        let began = Date()
+        _ = await current?.epub?.evaluateJavaScript("1")
+        return Date().timeIntervalSince(began)
+    }
+    public static func standing(goingTo page: Int) -> String { current?.debugStanding(goingTo: page) ?? "no book" }
+    public static func whereabouts(goingTo page: Int) async -> String { await current?.debugWhereabouts(goingTo: page) ?? "no book" }
+    private static let webViews = NSHashTable<WKWebView>.weakObjects()
+    /// How many web views exist: those of the chapter shown and its neighbours, unless some are not let go.
+    public static var webViewCount: Int { webViews.allObjects.count }
+    private static var webViewsMade = 0
+    static func watchLoading(_ controller: WKUserContentController) {
+        webViewsMade += 1
+        let number = webViewsMade
+        stages.append((Date(), "\(number) made"))
+        let script = """
+        (() => {
+          const tell = (what) => window.webkit.messageHandlers.earmarkStage.postMessage(what + ' ' + location.pathname.split('/').pop() + ' ' + document.visibilityState);
+          tell('start');
+          document.addEventListener('DOMContentLoaded', () => tell('parsed'));
+          addEventListener('load', () => { tell('loaded'); requestAnimationFrame(() => tell('drawn')); setTimeout(() => tell('timer'), 0) });
+        })()
+        """
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.add(StageListener { page, what in
+            stages.append((Date(), "\(number) \(what)"))
+            if let page, !webViews.contains(page) { webViews.add(page) }
+        }, name: "earmarkStage")
+    }
     public static func change(_ edit: (inout ReaderSettings) -> Void) { if let c = current { var s = c.settings; edit(&s); c.settings = s } }
 }
 #endif

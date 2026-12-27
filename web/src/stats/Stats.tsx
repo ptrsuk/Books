@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { DayTime, ReadingStats } from "../api/types";
+import type { DayTime, Goals, ReadingStats } from "../api/types";
 import { goBack, navigate } from "../router";
 import { getApi } from "../session";
 import { getSync } from "../sync";
 import { BackIcon } from "../ui/icons";
+import { showToast } from "../ui/toasts";
 import { localDay } from "./clock";
 import { formatTime } from "./index";
 import "./stats.css";
@@ -50,6 +51,7 @@ export function byWeek(days: DayTime[]): DayTime[] {
 export function Stats() {
   const [range, setRange] = useState<number>(30);
   const [stats, setStats] = useState<ReadingStats | null>(null);
+  const [asked, setAsked] = useState(0);
   const [failed, setFailed] = useState(false);
   const today = localDay(Date.now());
 
@@ -68,7 +70,7 @@ export function Stats() {
     return () => {
       alive = false;
     };
-  }, [range, today]);
+  }, [range, today, asked]);
 
   const bars = useMemo(() => {
     if (!stats) return [];
@@ -118,6 +120,23 @@ export function Stats() {
                 />
               </section>
 
+              {stats.goals && (
+                <GoalCard
+                  goals={stats.goals}
+                  onChange={(goals) => {
+                    setStats({ ...stats, goals });
+                    getApi()
+                      .setGoals({ minutes_a_day: goals.minutes_a_day, books_a_year: goals.books_a_year })
+                      // How many days meet a new goal is for the server to say.
+                      .then(() => setAsked((n) => n + 1))
+                      .catch(() => {
+                        setStats(stats);
+                        showToast({ title: "The goal was not saved", detail: "The server cannot be reached." });
+                      });
+                  }}
+                />
+              )}
+
               <section className="card">
                 <h3>{weekly ? "Time by week" : "Time by day"}</h3>
                 {stats.days.length === 0 ? (
@@ -164,6 +183,74 @@ export function Stats() {
         </div>
       </main>
     </>
+  );
+}
+
+const MINUTES = [5, 10, 15, 20, 30, 45, 60, 90, 120];
+const BOOKS = [3, 6, 10, 12, 20, 25, 30, 40, 52, 75, 100];
+
+/** How far along a goal is, in words a person would use. */
+export function goalLine(goals: Goals): { day: string; year: string } {
+  const minutes = Math.floor(goals.today_ms / 60_000);
+  const left = (goals.minutes_a_day ?? 0) - minutes;
+  const run = goals.days_met > 1 ? ` ${goals.days_met} days in a row.` : "";
+  const books = goals.books_this_year;
+  const toGo = (goals.books_a_year ?? 0) - books;
+  return {
+    day: goals.minutes_a_day === null ? "No goal" : left > 0 ? `${minutes} of ${goals.minutes_a_day} minutes today.${run}` : `Done for today.${run}`,
+    year:
+      goals.books_a_year === null
+        ? `${books} finished this year`
+        : toGo > 0
+          ? `${books} of ${goals.books_a_year} books this year`
+          : `Reached: ${books} books this year`,
+  };
+}
+
+function GoalCard({ goals, onChange }: { goals: Goals; onChange: (goals: Goals) => void }) {
+  const line = goalLine(goals);
+  const pick = (label: string, value: number | null, choices: number[], unit: string, change: (value: number | null) => void) => (
+    <select aria-label={label} value={value ?? ""} onChange={(event) => change(event.target.value ? Number(event.target.value) : null)}>
+      <option value="">No goal</option>
+      {[...new Set([...choices, ...(value ? [value] : [])])]
+        .sort((a, b) => a - b)
+        .map((each) => (
+          <option key={each} value={each}>
+            {each} {unit}
+          </option>
+        ))}
+    </select>
+  );
+  return (
+    <section className="card">
+      <h3>Goals</h3>
+      <div className="row">
+        <Ring part={goals.minutes_a_day ? goals.today_ms / 60_000 / goals.minutes_a_day : 0} />
+        <div className="label">
+          Each day
+          <small>{line.day}</small>
+        </div>
+        {pick("Daily goal", goals.minutes_a_day, MINUTES, "minutes", (minutes_a_day) => onChange({ ...goals, minutes_a_day }))}
+      </div>
+      <div className="row">
+        <Ring part={goals.books_a_year ? goals.books_this_year / goals.books_a_year : 0} />
+        <div className="label">
+          This year
+          <small>{line.year}</small>
+        </div>
+        {pick("Yearly goal", goals.books_a_year, BOOKS, "books", (books_a_year) => onChange({ ...goals, books_a_year }))}
+      </div>
+    </section>
+  );
+}
+
+function Ring({ part }: { part: number }) {
+  const round = 2 * Math.PI * 15;
+  return (
+    <svg className="goal-ring" viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+      <circle cx="18" cy="18" r="15" />
+      {part > 0 && <circle className="done" cx="18" cy="18" r="15" strokeDasharray={`${Math.min(1, part) * round} ${round}`} transform="rotate(-90 18 18)" />}
+    </svg>
   );
 }
 

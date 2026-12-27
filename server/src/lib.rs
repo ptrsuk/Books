@@ -6,6 +6,7 @@ pub mod align;
 pub mod aligner;
 pub mod auth;
 pub mod backup;
+pub mod comics;
 pub mod config;
 pub mod covers;
 pub mod db;
@@ -20,6 +21,7 @@ pub mod oidc;
 pub mod opds;
 pub mod pairs;
 pub mod scanner;
+pub mod scans;
 pub mod search;
 pub mod stats;
 pub mod sync;
@@ -281,6 +283,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(backup::routes())
         .merge(library::routes())
         .merge(align::routes())
+        .merge(scans::routes())
         .merge(pairs::routes())
         .merge(notes::routes())
         .merge(oidc::routes())

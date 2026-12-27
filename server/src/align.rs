@@ -24,10 +24,10 @@ use crate::{
 };
 
 /// The ebooks worth lining up: every EPUB, and a PDF where its title has no
-/// EPUB. `e` is the edition.
+/// EPUB. Nobody reads a comic out. `e` is the edition.
 macro_rules! readable {
     () => {
-        "(e.kind = 'epub' OR (e.kind = 'pdf' AND NOT EXISTS
+        "(e.kind = 'epub' OR (e.kind = 'pdf' AND e.made_size IS NULL AND NOT EXISTS
             (SELECT 1 FROM edition o WHERE o.work_id = e.work_id AND o.kind = 'epub'
                AND o.missing_since IS NULL AND o.problem IS NOT 'unreadable')))"
     };
@@ -297,17 +297,8 @@ const UNTRIED: &str = concat!(
      LIMIT 1"
 );
 
-/// Whether a worker asking now would be given something to do.
+/// Whether a worker asking now would be given a book to listen to.
 pub(crate) async fn has_work(state: &AppState, auto: bool) -> sqlx::Result<bool> {
-    // Before there is an administrator nobody could sign in to do it.
-    let admin = "SELECT 1 FROM user WHERE is_admin = 1 LIMIT 1";
-    if sqlx::query(admin)
-        .fetch_optional(&state.db)
-        .await?
-        .is_none()
-    {
-        return Ok(false);
-    }
     let waiting = sqlx::query(
         "SELECT 1 FROM align_job
          WHERE status = 'queued'

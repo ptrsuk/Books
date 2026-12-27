@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { sentenceAt, type Sentence } from "../align";
+import { sentenceAt, wordAt, type Sentence } from "../align";
 import type { Pair } from "../align/switching";
 import { formatClock } from "../library/data";
-import { pause, skip, togglePlay, usePlayer, usePlayerPrefs } from "../player/playback";
+import { pause, positionNow, skip, togglePlay, usePlayer, usePlayerPrefs } from "../player/playback";
 import { CloseIcon, PauseIcon, PlayIcon, SkipIcon } from "../ui/icons";
 
 interface Props {
@@ -12,10 +12,12 @@ interface Props {
   /** Told of every step of the voice, with how far into the sentence it is; null when it stops. */
   onVoice: (sentence: Sentence | null, through: number) => void;
   onReturn: () => void;
+  /** Told where the word being said starts, or null when that is not known. */
+  onWord?: (word: { href: string; at: number } | null) => void;
 }
 
 /** The audiobook playing over the open book: its controls, and the way back to the page it is on. */
-export function VoiceBar({ pair, following, onVoice, onReturn }: Props) {
+export function VoiceBar({ pair, following, onVoice, onReturn, onWord }: Props) {
   const player = usePlayer();
   const prefs = usePlayerPrefs();
   const [open, setOpen] = useState(false);
@@ -34,6 +36,26 @@ export function VoiceBar({ pair, following, onVoice, onReturn }: Props) {
     const length = Math.max(1, sentence.endMs - sentence.startMs);
     tell.current(sentence, Math.min(1, (player.positionMs - sentence.startMs) / length));
   }, [open, mine, pair, player.positionMs]);
+
+  const word = useRef(onWord);
+  word.current = onWord;
+  const map = pair.exact?.map;
+  const markWords = open && mine && Boolean(onWord && map?.words);
+  useEffect(() => {
+    if (!markWords || !map) return;
+    let last = "";
+    const look = () => {
+      const now = wordAt(map, positionNow());
+      const key = now ? `${now.href} ${now.at}` : "";
+      if (key === last) return;
+      last = key;
+      word.current?.(now);
+    };
+    look();
+    const timer = playing ? window.setInterval(look, 80) : 0;
+    return () => window.clearInterval(timer);
+  }, [markWords, map, playing, player.playing ? 0 : player.positionMs]);
+  useEffect(() => (markWords ? () => word.current?.(null) : undefined), [markWords]);
 
   if (!open || !mine) return null;
   return (

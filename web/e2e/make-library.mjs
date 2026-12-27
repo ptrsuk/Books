@@ -98,6 +98,24 @@ for (let section = 1; section <= 14; section += 1) {
 }
 await page.setContent(html);
 await page.pdf({ path: join(folder("Test Press", "Field Notes"), "Field Notes.pdf"), format: "A4", outline: true, tagged: true });
+// A scanned book: pictures of three pages, and not a word in the file.
+const printed = await browser.newPage({ viewport: { width: 620, height: 877 } });
+const sheets = [];
+for (const [first, second] of [["THE SCAN", ""], ["The lighthouse keeper climbed", "the stairs every evening."], ["The end.", ""]]) {
+  await printed.setContent(`<body style="margin:0;font:26px Georgia,serif"><p style="position:absolute;left:93px;top:172px;line-height:35px;margin:0">${first}<br>${second}</p>`);
+  sheets.push((await printed.screenshot({ type: "jpeg" })).toString("base64"));
+}
+await page.setContent(`<style>body{margin:0}img{display:block;width:210mm;height:296.8mm}</style>${sheets.map((data) => `<img src="data:image/jpeg;base64,${data}">`).join("")}`);
+await page.pdf({ path: join(folder("Sam Tide", "The Scan"), "The Scan.pdf"), format: "A4", printBackground: true });
+// A comic that is read from right to left: three pictures and what they are called.
+const comic = {
+  "ComicInfo.xml": strToU8("<?xml version=\"1.0\"?><ComicInfo><Title>Last Stop</Title><Series>The Night Bus</Series><Number>2</Number><Writer>Sam Tide</Writer><Manga>YesAndRightToLeft</Manga></ComicInfo>"),
+};
+for (const [index, tint] of ["#c0392b", "#27ae60", "#2c5aa0"].entries()) {
+  await printed.setContent(`<body style="margin:0;background:${tint};color:#fff;font:90px sans-serif"><p style="padding:80px">${index + 1}</p>`);
+  comic[`page${index + 1}.png`] = new Uint8Array(await printed.screenshot());
+}
+writeFileSync(join(folder("Sam Tide", "The Night Bus"), "The Night Bus 002.cbz"), zipSync(comic));
 await browser.close();
 
 // ----------------------------------------------------------------- audio

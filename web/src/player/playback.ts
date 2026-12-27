@@ -74,6 +74,7 @@ export const playerPrefs = persistentStore("books.player", {
   back: 15,
   forward: 30,
   skipSilence: false,
+  voiceBoost: false,
   /** Go back a few seconds when playing again after a pause. */
   rewind: true,
 });
@@ -102,6 +103,9 @@ export const usePlayerPrefs = () => useStore(playerPrefs);
 const audio = new Audio();
 audio.preload = "auto";
 
+/** Where playback is this very moment; the state's own place moves only a few times a second. */
+export const positionNow = () => (trackStarts[trackIndex] ?? 0) + audio.currentTime * 1000;
+
 const skipper = new SilenceSkipper(audio, () => playerPrefs.get().rate);
 /** Whether silence can be skipped for what is playing here. */
 export const canSkipSilence = () => silenceSupported() && audible(audio.currentSrc || audio.src);
@@ -109,6 +113,13 @@ export const canSkipSilence = () => silenceSupported() && audible(audio.currentS
 export function setSkipSilence(on: boolean): boolean {
   const done = on ? skipper.start() : (skipper.stop(), true);
   playerPrefs.set((prefs) => ({ ...prefs, skipSilence: on && done }));
+  return done;
+}
+
+/** Lifts a quiet narrator. Returns false when it could not be turned on. */
+export function setVoiceBoost(on: boolean): boolean {
+  const done = skipper.setBoost(on);
+  playerPrefs.set((prefs) => ({ ...prefs, voiceBoost: on && done }));
   return done;
 }
 
@@ -578,6 +589,7 @@ audio.addEventListener("timeupdate", () => {
   if (current.status !== "ready" || pendingSeekMs !== null || trackIndex < 0) return;
   const positionMs = (trackStarts[trackIndex] ?? 0) + audio.currentTime * 1000;
   patch({ positionMs });
+  if (lockScreenLine() !== lockScreen) updateMediaSession();
   if (current.playing) save();
   // Listened on for a few minutes: this is where they wanted to be.
   if (current.slept && (positionMs > current.slept.to + 180_000 || positionMs < current.slept.from)) wakeUp(null);
@@ -596,6 +608,7 @@ audio.addEventListener("timeupdate", () => {
 audio.addEventListener("play", () => {
   // Pressing play is the gesture browsers want before sound may be listened to.
   if (playerPrefs.get().skipSilence && !skipper.on) skipper.start();
+  if (playerPrefs.get().voiceBoost) skipper.setBoost(true);
   skipper.wake();
   patch({ playing: true });
   listeningChanged(state.get().edition?.id ?? null);
@@ -674,10 +687,11 @@ audio.addEventListener("error", () => {
 function updatePositionState() {
   const current = state.get();
   if (!("mediaSession" in navigator) || current.status !== "ready" || current.durationMs <= 0) return;
+  const chapter = chapterSpan(current);
   try {
     navigator.mediaSession.setPositionState({
-      duration: current.durationMs / 1000,
-      position: Math.min(current.positionMs, current.durationMs) / 1000,
+      duration: (chapter.endMs - chapter.startMs) / 1000,
+      position: Math.min(Math.max(0, current.positionMs - chapter.startMs), chapter.endMs - chapter.startMs) / 1000,
       playbackRate: audio.playbackRate || 1,
     });
   } catch {
@@ -685,15 +699,34 @@ function updatePositionState() {
   }
 }
 
+/** The chapter being heard, or the whole book when it has none: what the lock screen counts within. */
+function chapterSpan(current: PlayerState): { startMs: number; endMs: number; title: string | undefined } {
+  const index = currentChapterIndex(current);
+  const chapter = current.chapters[index];
+  const startMs = chapter?.startMs ?? 0;
+  const endMs = chapter ? (current.chapters[index + 1]?.startMs ?? current.durationMs) : current.durationMs;
+  return endMs > startMs ? { startMs, endMs, title: chapter?.title } : { startMs: 0, endMs: current.durationMs, title: undefined };
+}
+let lockScreen = "";
+/** The line under the title: who wrote it, and how long the book still takes at this speed. */
+function lockScreenLine(): string {
+  const current = state.get();
+  const minutes = Math.round((current.durationMs - current.positionMs) / 60_000 / (playerPrefs.get().rate || 1));
+  const hours = Math.floor(minutes / 60);
+  const left = minutes < 1 ? "" : `${[hours && `${hours} hr`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" ")} left`;
+  return [chapterSpan(current).title, [current.work?.authors.join(", "), left].filter(Boolean).join(" · ")].join("\n");
+}
+
 function updateMediaSession() {
   if (!("mediaSession" in navigator)) return;
   const current = state.get();
   if (!current.work) return;
   const cover = getApi().coverUrl(current.work, false);
+  lockScreen = lockScreenLine();
   navigator.mediaSession.metadata = new MediaMetadata({
-    title: current.work.title,
-    artist: current.work.authors.join(", "),
-    album: current.work.series ?? undefined,
+    title: lockScreen.split("\n")[0] || current.work.title,
+    artist: lockScreen.split("\n")[1],
+    album: current.work.title,
     // No type: covers are JPEG or PNG, and a wrong one makes some lock screens show nothing.
     // The same picture is offered at each size a lock screen or car asks for.
     artwork: cover ? ["96x96", "256x256", "512x512"].map((sizes) => ({ src: cover, sizes })) : [],
@@ -705,7 +738,7 @@ function updateMediaSession() {
     ["seekforward", (d) => skip(d.seekOffset ?? playerPrefs.get().forward)],
     ["previoustrack", previousChapter],
     ["nexttrack", nextChapter],
-    ["seekto", (d) => d.seekTime != null && seek(d.seekTime * 1000)],
+    ["seekto", (d) => d.seekTime != null && seek(chapterSpan(state.get()).startMs + d.seekTime * 1000)],
   ];
   for (const [action, handler] of handlers) {
     try {

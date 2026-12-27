@@ -1,3 +1,5 @@
+// What is done to the sound of an audiobook: skip silence, and voice boost.
+//
 // Skip silence: while the sound stays under a whisper for a moment, the
 // audiobook runs fast, and drops back to the chosen speed when the voice
 // returns. The browser gives no other way: sound cannot be cut out of a
@@ -67,9 +69,42 @@ export class SilenceSkipper {
     return this.timer !== 0;
   }
 
+  private boosting = false;
+  private levels: DynamicsCompressorNode | null = null;
+  /** Lifts the quiet parts of a voice, and holds the loud ones where they are. */
+  setBoost(on: boolean): boolean {
+    if (on === this.boosting) return true;
+    if (on && !this.wire()) return false;
+    this.boosting = on;
+    const { context, analyser } = this;
+    if (!context || !analyser) return true;
+    if (!this.levels) {
+      // The node also raises everything by what it would take off the loudest sound.
+      const levels = context.createDynamicsCompressor();
+      levels.threshold.value = -34;
+      levels.knee.value = 14;
+      levels.ratio.value = 5;
+      levels.attack.value = 0.005;
+      levels.release.value = 0.3;
+      levels.connect(context.destination);
+      this.levels = levels;
+    }
+    analyser.disconnect();
+    analyser.connect(on ? this.levels : context.destination);
+    return true;
+  }
+
   /** Call from a tap or key press, which browsers require before sound is processed. */
   start(): boolean {
     if (this.on) return true;
+    if (!this.wire()) return false;
+    this.last = performance.now();
+    this.timer = window.setInterval(() => this.listen(), 50);
+    return true;
+  }
+
+  /** Leads the sound past us. Left in place from then on: an element can only be led away once. */
+  private wire(): boolean {
     if (!supported() || !audible(this.audio.currentSrc || this.audio.src)) return false;
     try {
       if (!this.context) {
@@ -88,8 +123,6 @@ export class SilenceSkipper {
       return false;
     }
     void this.context.resume().catch(() => {});
-    this.last = performance.now();
-    this.timer = window.setInterval(() => this.listen(), 50);
     return true;
   }
 

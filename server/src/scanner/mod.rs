@@ -18,7 +18,7 @@ use serde::Serialize;
 use sqlx::{Sqlite, Transaction};
 use walkdir::WalkDir;
 
-use crate::{covers, db, new_id, now_ms, AppState, Event};
+use crate::{comics, covers, db, new_id, now_ms, AppState, Event};
 use extract::{Cover, Extracted};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
@@ -152,7 +152,7 @@ fn stat(path: &Path) -> (i64, i64) {
 
 /// Find every book under one library folder.
 ///
-/// EPUB and PDF files are one edition each. For audio: an `.m4b` is always
+/// EPUB, PDF and comic (CBZ) files are one edition each. For audio: an `.m4b` is always
 /// one audiobook; other audio files that share a folder (including its
 /// "CD 1"-style sub-folders) form one multi-file audiobook, unless they sit
 /// loose in the library root or beside other books' folders, in which case
@@ -209,7 +209,8 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
         };
         match ext.as_str() {
             "epub" => out.push(single(Kind::Epub)),
-            "pdf" => out.push(single(Kind::Pdf)),
+            // A comic is handed out as a PDF, so it is one to everyone else.
+            "pdf" | "cbz" => out.push(single(Kind::Pdf)),
             "m4b" => out.push(single(Kind::Audio)),
             e if AUDIO_EXTENSIONS.contains(&e) => {
                 let dir = path.parent().unwrap_or(root).to_path_buf();
@@ -324,6 +325,7 @@ struct Prepared {
 fn prepare(mut candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prepared> {
     let meta = match candidate.kind {
         Kind::Epub => extract::extract_epub(&candidate.path),
+        Kind::Pdf if comics::is_comic(&candidate.path) => comics::extract(&candidate.path),
         Kind::Pdf => extract::extract_pdf(&candidate.path, pdfium.as_deref()),
         Kind::Audio => extract::extract_audio(&candidate.tracks, candidate.is_folder),
     };
@@ -389,6 +391,14 @@ fn prepare(mut candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<
     };
     let (path_title, path_author) =
         naming::from_path(&candidate.root, &candidate.path, candidate.is_folder);
+    // Comics lie in a folder of their series, which is not who wrote them.
+    let path_author = path_author.filter(|author| {
+        !comics::is_comic(&candidate.path)
+            || !meta
+                .series
+                .as_deref()
+                .is_some_and(|series| series.eq_ignore_ascii_case(author))
+    });
     let title = naming::clean_title(&meta.title.clone().unwrap_or(path_title));
     let authors = if meta.authors.is_empty() {
         path_author.into_iter().collect()
@@ -680,8 +690,9 @@ async fn apply(
     sqlx::query(
         "INSERT INTO edition (id, work_id, kind, path, file_hash, size, mtime, mime, duration_ms,
                               narrators, publisher, published, identifier, has_cover, added_at,
-                              updated_at, cover_from_lookup, problem, pages, missing_since)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                              updated_at, cover_from_lookup, problem, pages, made_size,
+                              missing_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT (id) DO UPDATE SET
             work_id = excluded.work_id, path = excluded.path, file_hash = excluded.file_hash,
             size = excluded.size, mtime = excluded.mtime, mime = excluded.mime,
@@ -692,7 +703,7 @@ async fn apply(
             kosync_digest = CASE WHEN edition.file_hash = excluded.file_hash
                                  THEN edition.kosync_digest END,
             cover_from_lookup = excluded.cover_from_lookup, problem = excluded.problem,
-            pages = excluded.pages",
+            pages = excluded.pages, made_size = excluded.made_size",
     )
     .bind(&edition_id)
     .bind(&work_id)
@@ -713,6 +724,7 @@ async fn apply(
     .bind(looked_up)
     .bind(p.problem)
     .bind(p.meta.pages)
+    .bind(p.meta.made_size)
     .execute(&mut *tx)
     .await?;
     // A file whose details changed can belong to another work now. If it
@@ -1196,6 +1208,7 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
         summary.paired = pair_across_library(state).await?;
     }
     tidy(state).await?;
+    comics::tidy(state).await?;
     if state.config.kosync_enabled {
         crate::kosync::fill_digests(state).await?;
     }

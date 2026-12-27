@@ -68,7 +68,14 @@ targets:
           - CFBundleTypeName: Book or audiobook
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
-            LSItemContentTypes: [org.idpf.epub-container, com.adobe.pdf, public.audio]
+            LSItemContentTypes: [org.idpf.epub-container, com.adobe.pdf, public.audio, public.cbz-archive, com.public.cbz-archive]
+        # Comics: named here for systems that have no name for .cbz themselves.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.public.cbz-archive
+            UTTypeDescription: Comic
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [cbz]
         NSLocalNetworkUsageDescription: Earmark connects to your own server on your network.
         # The server is self-hosted and often plain HTTP on a home network or
         # a private Tailscale address, so the app cannot require HTTPS.

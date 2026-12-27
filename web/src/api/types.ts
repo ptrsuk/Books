@@ -211,6 +211,16 @@ export interface ReadingStats {
   days: DayTime[];
   books: { work_id: string | null; title: string | null; read_ms: number; listen_ms: number; last_at: number }[];
   streak: { current: number; longest: number; last_day: string | null };
+  /** Not there on servers older than the goals. */
+  goals?: Goals;
+}
+
+export interface Goals {
+  minutes_a_day: number | null;
+  books_a_year: number | null;
+  today_ms: number;
+  days_met: number;
+  books_this_year: number;
 }
 
 /** `GET /api/works/{id}/stats`. */

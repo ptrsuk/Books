@@ -16,6 +16,10 @@ on:
         description: Also run the app (Mac, iPhone and iPad simulators) and have it test itself
         type: boolean
         default: false
+      jumps:
+        description: Only go about in a book for ten minutes, in the simulators, and time every jump
+        type: boolean
+        default: false
       install:
         description: Also try the one-command install (app/scripts/install.sh) with a pretend iPad
         type: boolean
@@ -31,6 +35,7 @@ permissions:
 jobs:
   test:
     name: Swift tests
+    if: "!inputs.jumps"
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -66,6 +71,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.name }})
+    if: "!inputs.jumps"
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -105,6 +111,30 @@ jobs:
         working-directory: app
         run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log
 
+  watch:
+    name: Watch app
+    if: "!inputs.jumps"
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: app/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      - name: Build it inside the iPhone app, and take its picture
+        run: app/scripts/watch.sh "$RUNNER_TEMP/watch"
+      - name: Picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watch
+          path: ${{ runner.temp }}/watch
+          if-no-files-found: ignore
+          retention-days: 7
+
   install:
     name: The install command
     if: inputs.install
@@ -119,7 +149,7 @@ jobs:
 
   selftest:
     name: The app tests itself (${{ matrix.on }})
-    if: inputs.selftest
+    if: inputs.selftest || inputs.jumps
     runs-on: macos-26
     timeout-minutes: 60
     strategy:
@@ -163,6 +193,8 @@ jobs:
           BOOKS_TEST_PDF_WORD: whale
           BOOKS_TEST_PDF_PHRASE: the sea
           BOOKS_TEST_TIMEOUT: "900"
+          BOOKS_TEST_MODE: ${{ inputs.jumps && 'jumps' || '' }}
+          BOOKS_TEST_REPEAT: ${{ inputs.jumps && '10' || '' }}
           BOOKS_TEST_SIMULATOR: ${{ matrix.on != 'Mac' && matrix.on || '' }}
         run: app/scripts/selftest.sh "$RUNNER_TEMP/selftest"
       - name: Pictures and log

@@ -253,3 +253,34 @@ export async function rootStyle(page: Page, name: string): Promise<string> {
   }
   return "";
 }
+
+/** A voice that makes no sound: it says each sentence in a third of a second and keeps what it was given. */
+export async function quietVoice(page: Page) {
+  await page.addInitScript(() => {
+    const said: string[] = [];
+    let timers: number[] = [];
+    Object.assign(window, { said });
+    class Utterance {
+      rate = 1;
+      constructor(public text: string) {}
+    }
+    const voices = ["Ada", "Ben"].map((name) => ({ name, voiceURI: name, lang: "en-GB", localService: true, default: false }));
+    const synthesis = {
+      getVoices: () => voices,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      cancel: () => {
+        timers.forEach(clearTimeout);
+        timers = [];
+      },
+      speak: (each: Utterance & { onboundary?: (event: object) => void; onend?: () => void; voice?: { name: string } }) => {
+        said.push(`${each.voice?.name ?? "usual"} ${each.rate}: ${each.text}`);
+        const second = each.text.indexOf(" ") + 1;
+        timers.push(setTimeout(() => each.onboundary?.({ name: "word", charIndex: second }), 100) as unknown as number);
+        timers.push(setTimeout(() => each.onend?.(), 350) as unknown as number);
+      },
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: synthesis, configurable: true });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: Utterance, configurable: true });
+  });
+}

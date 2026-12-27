@@ -19,6 +19,7 @@ struct HomeView: View {
                 if let first = continuing.first {
                     hero(first)
                 }
+                ExpiryNotice()
                 PairPrompt()
                 if continuing.count > 1 {
                     shelf("Continue") {

@@ -69,6 +69,12 @@ enum SelfTest {
         note("shot \(name) \(Int(bounds.width))x\(Int(bounds.height)) windows=\(windows.count) presenting=\(presented)")
     }
 
+    /// What the reader and its pages did, with the seconds from a moment on.
+    private static func stages(since moment: Date) -> String {
+        ReaderDebug.stages.filter { $0.at > moment.addingTimeInterval(-6) }
+            .map { String(format: "%.1f ", $0.at.timeIntervalSince(moment)) + $0.what }.joined(separator: ", ")
+    }
+
     private static func wait(_ what: String, seconds: Double = 20, until done: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
@@ -107,6 +113,7 @@ enum SelfTest {
         _ = await wait("library", seconds: 90) { !model.snapshot.works.isEmpty }
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
         if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
+        if env["BOOKS_SELFTEST_MODE"] == "jumps" { return await runJumps(model) }
         await pause(2.5)
         shot("02-home")
         note("home: continuing \(model.continuing.count), wanted \(model.wanted.count), recently added \(model.recentlyAdded.count)")
@@ -154,17 +161,20 @@ enum SelfTest {
 
                 // Go somewhere, close, reopen: it must come back to the same place.
                 ReaderDebug.go(fraction: 0.62)
-                _ = await wait("the book to go most of the way through", seconds: 25) { ReaderDebug.percent > 0.4 }
+                let went = await wait("the book to go most of the way through", seconds: 25) { ReaderDebug.percent > 0.4 }
+                note("went there: \(went), pages opened anew \(ReaderDebug.pagesReopened) times; " + ReaderDebug.standing(goingTo: 1))
+                check("a place far off is gone to while the text settles", went)
                 await pause(2.5)
                 let before = ReaderDebug.percent
                 model.reading = nil
+                ReaderDebug.forget()
                 await pause(2)
                 let savedRow = model.snapshot.progress[edition.id]
                 note("closed at \(before); saved \(savedRow?.percent ?? -1) \(savedRow?.locator.text ?? "")")
                 // More than once: how long the chapter takes to settle differs, and it once mattered.
                 var reopened: [Double] = []
                 for again in 0..<5 {
-                    if again > 0 { model.reading = nil; await pause(1.5) }
+                    if again > 0 { model.reading = nil; ReaderDebug.forget(); await pause(1.5) }
                     model.openBook(work, edition)
                     _ = await wait("reader to reopen", seconds: 15) { ReaderDebug.isOpen }
                     await pause(3)
@@ -173,18 +183,33 @@ enum SelfTest {
                 note("the place on the server's side of things after reopening: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
                 note("reopened at \(reopened); readers alive \(ReaderDebug.live)")
                 check("a book reopens where it was closed, every time", reopened.allSatisfy { abs($0 - before) < 0.02 })
+                // Asked for while the closed one is still sliding away.
+                model.reading = nil
+                ReaderDebug.forget()
+                await pause(0.2)
+                model.openBook(work, edition)
+                check("a book opens again at once", await wait("the book to open at once", seconds: 60) { ReaderDebug.isOpen })
+                await pause(3)
+                note("the page answers in \(await ReaderDebug.answerTime()) s")
+                let at = await wait("the place to be back", seconds: 60) { abs(ReaderDebug.percent - before) < 0.02 }
+                await pause(2)
+                note("saved after that: \(model.snapshot.progress[edition.id]?.percent ?? -1)")
+                check("the place outlives closing and opening in a hurry", at && abs((model.snapshot.progress[edition.id]?.percent ?? -1) - before) < 0.02)
                 check("the place was saved", abs((savedRow?.percent ?? -1) - before) < 0.02)
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05c-reader-reopened")
+                note("the page answers in \(await ReaderDebug.answerTime()) s")
+                let gone = Date()
                 ReaderDebug.goToContentsEntry(1)
-                let moved = await wait("the contents entry to open", seconds: 25) { abs(ReaderDebug.percent - before) > 0.1 }
-                note("after contents entry 1: \(ReaderDebug.percent)")
+                let moved = await wait("the contents entry to open", seconds: 60) { abs(ReaderDebug.percent - before) > 0.1 }
+                note("after contents entry 1: \(ReaderDebug.percent); \(stages(since: gone))")
                 check("a contents entry is gone to", moved)
                 // Page numbers, and a bookmark that stays with its words when the text changes size.
                 if await wait("the pages to be counted", seconds: 20, until: { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }) {
                     let wanted = max(1, (ReaderDebug.pageCount ?? 1) / 2)
                     ReaderDebug.goToPage(wanted)
+                    _ = await wait("the page asked for", seconds: 60) { abs((ReaderDebug.page ?? 0) - wanted) <= 1 }
                     await pause(3)
                     note("asked for page \(wanted) of \(ReaderDebug.pageCount ?? 0): on \(ReaderDebug.page ?? 0), \"\(ReaderDebug.firstWords ?? "")\"")
                     check("the slider goes to the page asked for", abs((ReaderDebug.page ?? 0) - wanted) <= 1)
@@ -196,7 +221,7 @@ enum SelfTest {
                     let made = ReaderDebug.hasBookmarkHere
                     let on = ReaderDebug.page
                     ReaderDebug.goToPage(1)
-                    _ = await wait("page 1", seconds: 20) { ReaderDebug.page == 1 }
+                    if await !wait("page 1", seconds: 45, until: { ReaderDebug.page == 1 }) { note("page 1: " + ReaderDebug.standing(goingTo: 1)) }
                     await pause(1)
                     let elsewhere = ReaderDebug.hasBookmarkHere
                     ReaderDebug.goToPage(wanted)
@@ -214,11 +239,11 @@ enum SelfTest {
                     await pause(2)
                     let words = ReaderDebug.firstWords
                     ReaderDebug.turn(1)
-                    let turned = await wait("a page to turn \(movement)", seconds: 8) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
+                    let turned = await wait("a page to turn \(movement)", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
                     await ReaderDebug.drag(1, to: 0.4, holding: .milliseconds(400), turning: false)
-                    _ = await wait("the page to be put back", seconds: 8) { !ReaderDebug.isTurning }
+                    _ = await wait("the page to be put back", seconds: 40) { !ReaderDebug.isTurning }
                     ReaderDebug.turn(-1)
-                    let back = await wait("the page to turn back \(movement)", seconds: 8) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+                    let back = await wait("the page to turn back \(movement)", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
                     check("a page of a book turns \(movement) and back", turned && back)
                 }
                 ReaderDebug.setMovement(.sideways)
@@ -226,10 +251,13 @@ enum SelfTest {
                 // A footnote opens over the page it is on.
                 let page = ReaderDebug.page
                 let pressed = await ReaderDebug.pressFootnote()
-                _ = await wait("the footnote", seconds: 8) { ReaderDebug.footnote != nil }
+                let asked = Date()
+                _ = await wait("the footnote", seconds: 60) { ReaderDebug.footnote != nil }
+                let took = Date().timeIntervalSince(asked)
                 await pause(1)
                 shot("05c4-reader-footnote")
-                note("footnote: pressed=\(pressed) \"\(ReaderDebug.footnote ?? "none")\", page \(page ?? 0) to \(ReaderDebug.page ?? 0)")
+                if took > 5 { note("before the footnote: \(stages(since: asked.addingTimeInterval(-30)))") }
+                note("footnote: pressed=\(pressed) after \(took) s \"\(ReaderDebug.footnote ?? "none")\", page \(page ?? 0) to \(ReaderDebug.page ?? 0)")
                 check("a footnote opens over its page", ReaderDebug.footnote == "The words of the note." && ReaderDebug.page == page)
                 ReaderDebug.closeFootnote()
                 await pause(1)
@@ -265,6 +293,11 @@ enum SelfTest {
                 ReaderDebug.editFirstHighlight()
                 await pause(1.5)
                 shot("05f-highlight-editor")
+                let long = Array(repeating: "And as they walked on together he told her everything that had happened.", count: 9).joined(separator: " ")
+                let cards = QuoteCardDebug.pictures("“It is a far better thing that I do.”", title: work.title, author: work.authorLine)
+                    + QuoteCardDebug.pictures(long, title: work.title, author: work.authorLine).prefix(1).map { ("long", $0.1) }
+                for (look, picture) in cards { try? picture.pngData()?.write(to: folder!.appendingPathComponent("05f2-card-\(look).png")) }
+                check("a highlight becomes a picture to share", cards.count == 5 && cards.allSatisfy { $0.1.size.width > 300 })
                 ReaderDebug.change { $0 = ReaderSettings() }
                 model.reading = nil
                 await pause(1.5)
@@ -277,7 +310,7 @@ enum SelfTest {
         if let work = works.first(where: { $0.edition(.pdf) != nil }), let edition = work.edition(.pdf) {
             model.libraryPath = [work.id]
             model.startDownload(edition)
-            if await wait("pdf download", until: { model.download(edition)?.isComplete == true }) {
+            if await wait("pdf download", seconds: 90, until: { model.download(edition)?.isComplete == true }) {
                 model.openBook(work, edition)
                 _ = await wait("pdf to open", seconds: 15) { ReaderDebug.isOpen }
                 await pause(2)
@@ -303,7 +336,7 @@ enum SelfTest {
                     Task { await ReaderDebug.drag(1, to: 0.4, holding: .seconds(2), turning: false) }
                     await pause(1.2)
                     shot("05g-pdf-turning-\(movement)")
-                    _ = await wait("the page to be put back", seconds: 8) { !ReaderDebug.isTurning }
+                    _ = await wait("the page to be put back", seconds: 40) { !ReaderDebug.isTurning }
                     await pause(0.5)
                     let kept = ReaderDebug.page == from + 1
                     await ReaderDebug.drag(-1, to: 0.5, holding: .zero, turning: true)
@@ -370,6 +403,16 @@ enum SelfTest {
                 shot("05j-pdf-voice")
                 ReaderDebug.voiceInPDF(page: nil)
                 check("the marking goes when the voice stops", ReaderDebug.washCount(onPage: target) == 0)
+                // The device's own voice. (A test machine may have none to speak with, but the page is marked all the same.)
+                ReaderDebug.readAloud()
+                let speaks = await wait("the device to read the PDF out", seconds: 10) { ReaderDebug.saying != nil }
+                await pause(0.4)
+                let said = ReaderDebug.saying
+                note("pdf read aloud: \(said?.href ?? "nowhere") \"\(said?.text ?? "")\"")
+                check("a PDF is read out by the device", speaks && ReaderDebug.washCount(onPage: Int(said?.href.dropFirst(5) ?? "") ?? 0) > 0)
+                shot("05k-pdf-read-aloud")
+                ReaderDebug.readAloud()
+                await pause(0.5)
                 model.reading = nil
                 await pause(1.5)
             }
@@ -384,7 +427,7 @@ enum SelfTest {
             model.player.isMuted = true // nobody wants a test reading aloud
             model.listen(work, edition)
             _ = await wait("player to load", seconds: 60) { model.player.book?.edition.id == edition.id }
-            _ = await wait("playback to start", seconds: 15) { model.player.isPlaying }
+            _ = await wait("playback to start", seconds: 45) { model.player.isPlaying }
             await pause(4)
             shot("\(tag)-player")
             let player = model.player
@@ -462,7 +505,7 @@ enum SelfTest {
                 /// To the book, and which page it opens at once that has settled.
                 func read(_ picture: String) async -> Int? {
                     model.switchToReading()
-                    _ = await wait("the book to open at the voice", seconds: 15) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
+                    _ = await wait("the book to open at the voice", seconds: 60) { ReaderDebug.isOpen && model.reading?.edition.id == book.id }
                     _ = await wait("its pages to be counted", seconds: 20) { ReaderDebug.pageCount != nil && ReaderDebug.firstWords != nil }
                     await pause(3)
                     ReaderDebug.setControls(true)
@@ -476,7 +519,7 @@ enum SelfTest {
                 if let place = ReaderDebug.place, let reading = model.reading {
                     ReaderDebug.saveNow()
                     model.switchToListening(from: reading, href: place.href, progression: place.progression, until: ReaderDebug.placeUntil)
-                    _ = await wait("the audiobook to carry on", seconds: 15) { model.reading == nil && model.player.isPlaying }
+                    _ = await wait("the audiobook to carry on", seconds: 60) { model.reading == nil && model.player.isPlaying }
                     let back = model.player.positionMs
                     note("listening left at \(moment), came back at \(back) of \(model.player.durationMs)")
                     // No page was turned, so it goes on from the words last heard.
@@ -596,6 +639,12 @@ enum SelfTest {
         let marked = await ReaderDebug.washed("voice")
         note("reading along: \"\(marked)\" at \(model.player.positionMs)")
         check("the sentence being said is marked", !marked.isEmpty)
+        // The map knows when each word is said only where the narration was lined up by the aligner.
+        ReaderDebug.markWord()
+        await pause(0.2)
+        let word = await ReaderDebug.washed("word")
+        note("the word being said: \"\(word)\"")
+        check("the word being said is marked in its sentence", !word.isEmpty && !word.contains(" "))
         shot("14-reading-along")
 
         // The voice goes far ahead: the pages go after it.
@@ -785,6 +834,69 @@ enum SelfTest {
         }
         await pause(2)
         note("corpus done, memory \(memoryMB()) MB")
+        finish()
+    }
+
+    /// Goes from place to place in a book for minutes on end, changing the text
+    /// now and then, and says how long each took and where the slow ones stood.
+    private static func runJumps(_ model: AppModel) async {
+        let minutes = Double(env["BOOKS_SELFTEST_REPEAT"].flatMap { $0.isEmpty ? nil : $0 } ?? "") ?? 8
+        guard let work = model.snapshot.works.first(where: { $0.title.contains("Children") }) ?? model.snapshot.works.first(where: { $0.edition(.epub) != nil }),
+              let edition = work.edition(.epub) else { check("there is a book to go about in", false); return finish() }
+        model.startDownload(edition)
+        _ = await wait("the book's download", seconds: 60) { model.download(edition)?.isComplete == true }
+        model.openBook(work, edition)
+        // (Its cover may be a picture, so there need be no words yet.)
+        _ = await wait("the book to open and be counted", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+        guard let pages = ReaderDebug.pageCount else { check("the pages are counted", false); return finish() }
+        // How long this machine takes to start its first web view at all is not the app's doing.
+        _ = await wait("the first page to be drawn", seconds: 90) { ReaderDebug.stages.contains { $0.what.contains("drawn") } }
+        // The same "random" places every time.
+        var seed: UInt64 = 42
+        func roll(_ below: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(max(1, below))) }
+        var times: [Double] = []
+        var slow = 0
+        let until = Date().addingTimeInterval(minutes * 60)
+        while Date() < until {
+            let turn = times.count
+            if turn % 7 == 3 {
+                ReaderDebug.change { $0.fontSize = [0.9, 1.0, 1.3, 1.6][roll(4)]; $0.theme = [.sepia, .green, .gray][roll(3)] }
+                await pause(0.3)
+            }
+            if turn % 25 == 24 {
+                model.reading = nil
+                ReaderDebug.forget()
+                await pause(1)
+                model.openBook(work, edition)
+                _ = await wait("the book to reopen", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+            }
+            // Now and then to the ends, where the chapters are short and many.
+            let page = turn % 4 == 0 ? 1 : turn % 9 == 1 ? pages : 1 + roll(pages)
+            let began = Date()
+            ReaderDebug.goToPage(page)
+            while Date().timeIntervalSince(began) < 20, abs((ReaderDebug.page ?? -9) - page) > 1 { await pause(0.05) }
+            let took = Date().timeIntervalSince(began)
+            times.append(took)
+            if took > 4 {
+                slow += 1
+                note("jump \(turn) to page \(page) took \(String(format: "%.1f", took))s, \(ReaderDebug.webViewCount) web views: "
+                    + ReaderDebug.stages.suffix(16).map { "\(String(format: "%.1f", $0.at.timeIntervalSince(began))) \($0.what)" }.joined(separator: ", "))
+                let answer = Task { await ReaderDebug.whereabouts(goingTo: page) }
+                let limit = Task { await pause(3); answer.cancel() }
+                note("   " + ReaderDebug.standing(goingTo: page))
+                if slow <= 4 { shot("jump-\(turn)") }
+                _ = limit
+                Task { note("   the page itself, asked at jump \(turn): " + (await answer.value)) }
+            }
+            await pause(turn % 3 == 0 ? 0.1 : 0.8)
+        }
+        let sorted = times.sorted()
+        note("jumps: \(times.count), pages opened anew \(ReaderDebug.pagesReopened) times, middle \(String(format: "%.2f", sorted[sorted.count / 2]))s, 95% within \(String(format: "%.2f", sorted[sorted.count * 95 / 100]))s, longest \(String(format: "%.1f", sorted.last ?? 0))s, over 4s: \(slow), web views at the end \(ReaderDebug.webViewCount), memory \(memoryMB()) MB")
+        // (A test machine sometimes takes ten seconds to start a web view at all.)
+        check("no jump takes long", (sorted.last ?? 99) < 15 && Double(slow) <= Double(times.count) * 0.03)
+        // Readium keeps a chapter that was left before it had loaded, for good: a few in a
+        // hundred jumps made this fast. When none were let go it was one for every two jumps.
+        check("chapters left behind are let go", ReaderDebug.webViewCount <= 8 + times.count / 20)
         finish()
     }
 

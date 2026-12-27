@@ -6,6 +6,7 @@ import random
 import time
 import unittest
 import zipfile
+import zlib
 
 import align
 import pdf
@@ -132,6 +133,91 @@ def make_pdf(pages) -> bytes:
     out += "".join(f"{at:010} 00000 n \n" for at in offsets)
     out += f"trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n"
     return out.encode("latin-1")
+
+
+def make_scan(pages, cover=()) -> bytes:
+    """The same as pictures: a PDF of grey images with no words, after a page
+    of real text if there is a `cover`."""
+    import pypdfium2
+
+    drawn = pypdfium2.PdfDocument(make_pdf(pages))
+    parts = ["<</Type/Catalog/Pages 2 0 R>>", None, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    kids = []
+
+    def add(content: str, resources: str):
+        parts.append(f"<</Length {len(content)}>>\nstream\n{content}\nendstream")
+        parts.append(f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {len(parts)} 0 R/Resources<<{resources}>>>>")
+        kids.append(f"{len(parts)} 0 R")
+
+    if cover:
+        lines = "".join(f"1 0 0 1 72 {720 - 20 * n} Tm ({line}) Tj " for n, line in enumerate(cover))
+        add(f"BT /F1 12 Tf {lines}ET", "/Font<</F1 3 0 R>>")
+    for index in range(len(drawn)):
+        header, grey = pdf._draw(drawn[index])[0].split(b"\n", 1)
+        width, height = header.split()[1:3]
+        packed = zlib.compress(grey)
+        parts.append(
+            f"<</Type/XObject/Subtype/Image/Width {int(width)}/Height {int(height)}/ColorSpace/DeviceGray"
+            f"/BitsPerComponent 8/Filter/FlateDecode/Length {len(packed)}>>\nstream\n{packed.decode('latin-1')}\nendstream"
+        )
+        add("612 0 0 792 0 0 cm /Im Do", f"/XObject<</Im {len(parts)} 0 R>>")
+    drawn.close()
+    parts[1] = f"<</Type/Pages/Count {len(kids)}/Kids[{' '.join(kids)}]>>"
+    out, offsets = "%PDF-1.4\n", []
+    for n, body in enumerate(parts, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{body}\nendobj\n"
+    start = len(out)
+    out += f"xref\n0 {len(parts) + 1}\n0000000000 65535 f \n" + "".join(f"{at:010} 00000 n \n" for at in offsets)
+    out += f"trailer\n<</Size {len(parts) + 1}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n"
+    return out.encode("latin-1")
+
+
+class ScanTest(unittest.TestCase):
+    PAGES = [
+        ["The lighthouse keeper climbed the stairs", "every evening before the sun went down."],
+        ["In winter the storms came from the west", "and nobody crossed the bay for weeks."],
+    ]
+
+    def test_a_scan_is_told_from_a_book_with_words(self):
+        self.assertFalse(pdf.is_scan(make_pdf(self.PAGES)))
+        self.assertFalse(pdf.is_scan(make_pdf([[], []])))
+        self.assertTrue(pdf.is_scan(make_scan(self.PAGES)))
+        self.assertTrue(pdf.is_scan(make_scan(self.PAGES, cover=["Scanned by the library"] * 20)))
+
+    def test_words_are_put_together_as_lines(self):
+        head = "level page_num block_num par_num line_num word_num left top width height conf text"
+        rows = [
+            "1 1 0 0 0 0 0 0 1000 2000 -1 ",
+            "5 1 1 1 1 1 100 200 80 40 96.1 The",
+            "5 1 1 1 1 2 200 190 100 60 91.0 sea",
+            "5 1 1 1 1 3 900 190 10 10 12.0 ~",
+            "5 1 1 1 2 1 100 300 50 40 80.0 \"was",
+            "5 1 2 1 1 1 0 0 5 5 60 |",
+        ]
+        tsv = "\n".join("\t".join(row.split(" ")) for row in [head, *rows])
+        self.assertEqual(pdf.lines_from_tsv(tsv, 1000, 2000), [
+            ["The sea", 0.1, 0.095, 0.2, 0.03],
+            ['"was', 0.1, 0.15, 0.05, 0.02],
+        ])
+
+    def test_words_read_before_stand_in_for_those_missing(self):
+        scan = [{"page": 2, "lines": [["The sea was won-", 0.1, 0.1, 0.8, 0.02], ["derful " * 60, 0.1, 0.13, 0.8, 0.02]]}]
+        resources = pdf.read_pdf(make_scan(self.PAGES), scan)
+        self.assertEqual(resources[0].text, "")
+        self.assertTrue(resources[1].text.startswith("The sea was wonderful derful"))
+        self.assertEqual(resources[1].lines[0], [0, 0.1, 0.1, 0.8, 0.02])
+
+    @unittest.skipUnless(pdf.can_read_pictures(), "needs tesseract")
+    def test_the_words_are_read_off_the_pictures(self):
+        told = []
+        scan = pdf.read_scan(make_scan(self.PAGES, cover=["Scanned by the library"]), 2, tick=lambda *at: told.append(at))
+        self.assertEqual([page["page"] for page in scan], [2, 3])
+        self.assertEqual([[line[0] for line in page["lines"]] for page in scan], self.PAGES)
+        _, x, y, width, height = scan[0]["lines"][0]
+        self.assertAlmostEqual(x, 72 / 612, delta=0.01)
+        self.assertAlmostEqual(y + height, 1 - 717 / 792, delta=0.01)
+        self.assertEqual(told[-1], (2, 2))
 
 
 class PdfTest(unittest.TestCase):
@@ -424,6 +510,23 @@ class AlignTest(unittest.TestCase):
         # The same lookups work on it as on a map made by listening.
         self.assertEqual(align.audio_time(map_, 0, text.index("Second") + 3), 7000)
         self.assertEqual(align.book_place(map_, 61_000), (1, 0))
+
+
+class WordTimes(unittest.TestCase):
+    def test_words_are_counted_from_the_one_before(self):
+        text = "Call me Ishmael. Some years ago, never mind how long precisely. I went to sea."
+        said = [w for w in align._WORD.findall(text)]
+        heard = [align.HeardWord(align.normalise(w), 1000 + 300 * n) for n, w in enumerate(said)]
+        map_ = align.build_map([align.Resource("a.xhtml", text)], heard)
+        self.assertEqual(len(map_["words"]), len(map_["points"]))
+        found = {}
+        for (_, char, ms), steps in zip(map_["points"], map_["words"]):
+            found[char] = ms
+            for on, later in zip(steps[::2], steps[1::2]):
+                char, ms = char + on, ms + later
+                found[char] = ms
+        true = {m.start(): 1000 + 300 * n for n, m in enumerate(align._WORD.finditer(text))}
+        self.assertEqual(found, true)
 
 
 if __name__ == "__main__":

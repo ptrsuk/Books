@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 3a16662b59a16ae1
+// Sources: 150c6b4da6fb5bf4
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -36,9 +36,11 @@
 		const letters = {
 			nodes: [],
 			node: [],
-			at: []
+			at: [],
+			parted: /* @__PURE__ */ new Set()
 		};
 		let gap = false;
+		let block = false;
 		const visit = (parent) => {
 			for (let child = parent.firstChild; child; child = child.nextSibling) if (child.nodeType === 3 || child.nodeType === 4) {
 				const text = child.data;
@@ -50,19 +52,20 @@
 						continue;
 					}
 					if (gap && letters.node.length > 0) {
+						if (block) letters.parted.add(letters.node.length);
 						letters.node.push(letters.node[letters.node.length - 1]);
 						letters.at.push(letters.at[letters.at.length - 1]);
 					}
-					gap = false;
+					gap = block = false;
 					letters.node.push(index);
 					letters.at.push(at);
 				}
 			} else if (child.nodeType === 1) {
 				const name = child.localName.toLowerCase();
 				if (SKIP.has(name)) continue;
-				if (BLOCK.has(name)) gap = true;
+				if (BLOCK.has(name)) gap = block = true;
 				visit(child);
-				if (BLOCK.has(name)) gap = true;
+				if (BLOCK.has(name)) gap = block = true;
 			}
 		};
 		visit(root);
@@ -90,6 +93,15 @@
 		range.setStart(letters.nodes[letters.node[first]], letters.at[first]);
 		range.setEnd(letters.nodes[letters.node[last]], letters.at[last] + 1);
 		return range;
+	}
+	/** The word that starts at an offset, without the punctuation after it. */
+	function wordRange(doc, offset) {
+		const { node, at, nodes } = lettersIn(doc);
+		if (offset < 0 || offset >= node.length) return null;
+		let end = offset + 1;
+		while (end < node.length && !(node[end] === node[end - 1] && at[end] === at[end - 1])) end += 1;
+		while (end > offset + 1 && !/[\p{L}\p{N}]/u.test(nodes[node[end - 1]].data[at[end - 1]])) end -= 1;
+		return offsetRange(doc, offset, end);
 	}
 	/** The offsets of the first character on the screen and of the first one after it. Null for a page with no text. */
 	function screenSpan(frame, flow) {
@@ -303,6 +315,8 @@
 	const COLOURS = {
 		/** The sentence being read out. */
 		voice: "rgba(245,184,61,.38)",
+		/** The word being said, over its sentence. */
+		word: "rgba(245,184,61,.6)",
 		/** What was said while the listener's mind was elsewhere. */
 		missed: "rgba(74,163,150,.26)"
 	};
@@ -321,7 +335,9 @@
 			style.textContent = `::highlight(${name}){background-color:${COLOURS[kind]}}`;
 			head.append(style);
 		}
-		marks.set(name, new inside.Highlight(range));
+		const mark = new inside.Highlight(range);
+		if (kind === "word") mark.priority = 1;
+		marks.set(name, mark);
 	}
 
 // src/reader/inpage.ts
@@ -372,6 +388,10 @@
 		/** Washes a passage with colour: the sentence being read out, or what was missed. `to` at or before `from` takes it away. */
 		wash(kind, from, to) {
 			markPassage(window, kind, to > from ? offsetRange(document, from, to) : null);
+		},
+		/** Marks the word that starts at a character, which is being said; below 0 for none. */
+		word(offset) {
+			markPassage(window, "word", offset < 0 ? null : wordRange(document, offset));
 		},
 		/** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
 		away(offset) {

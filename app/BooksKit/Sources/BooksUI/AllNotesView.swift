@@ -10,6 +10,7 @@ struct AllNotesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var books: [MarkedBook] = []
     @State private var removed: AnnotationRow?
+    @State private var card: QuoteCard.Quote?
     @State private var undoTask: Task<Void, Never>?
 
     struct MarkedBook: Identifiable {
@@ -31,8 +32,16 @@ struct AllNotesView: View {
                             ForEach(book.marks) { mark in
                                 Button { model.open(mark: mark) } label: { MarkRow(mark: mark) }
                                     .buttonStyle(.plain)
+                                    .contextMenu {
+                                        if let quote = mark.quote {
+                                            Button("Make a quote card", systemImage: "quote.opening") { card = .init(text: quote, title: book.title, author: book.author) }
+                                        }
+                                    }
                                     .swipeActions {
                                         Button("Remove", role: .destructive) { remove(mark) }
+                                        if let quote = mark.quote {
+                                            Button("Card") { card = .init(text: quote, title: book.title, author: book.author) }.tint(.orange)
+                                        }
                                     }
                             }
                         } header: {
@@ -66,6 +75,7 @@ struct AllNotesView: View {
                 .padding(.bottom, 8)
             }
         }
+        .sheet(item: $card) { QuoteCardSheet(quote: $0) }
         .onAppear(perform: load)
         .onChange(of: model.snapshot.lastSyncAt) { _, _ in load() }
     }

@@ -28,4 +28,15 @@ test("time spent reading is counted and shown in the reading stats", async ({ pa
   await expect(page.getByRole("button", { name: "The River Book" })).toBeVisible();
   await page.getByText("Show as a table").click();
   await expect(page.getByRole("table")).toContainText(/[2-9] min/);
+
+  // A goal is kept on the server, and says how far along it is.
+  const before = await page.getByLabel("Daily goal").inputValue();
+  expect(before).toBe("");
+  await page.getByLabel("Daily goal").selectOption("60");
+  await expect(page.getByText(/of 60 minutes today/)).toBeVisible();
+  await page.clock.runFor(2_000);
+  await page.reload();
+  await expect(page.getByLabel("Daily goal")).toHaveValue("60");
+  await page.getByLabel("Daily goal").selectOption("");
+  await expect(page.getByText("No goal", { exact: true }).first()).toBeAttached();
 });

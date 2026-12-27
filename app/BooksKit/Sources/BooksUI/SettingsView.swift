@@ -116,6 +116,7 @@ struct SettingsView: View {
                     Button("Remove all downloads", role: .destructive) { confirmRemoveDownloads = true }
                 }
             }
+            ExpirySection()
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             } footer: {

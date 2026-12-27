@@ -259,6 +259,11 @@ public final class APIClient: Sendable {
         return try decode(Answer.self, await send("GET", "/alignments/\(ebook)/\(audio)")).map
     }
 
+    /// The words of a scanned book. Not found for any other, or when nobody has read them yet.
+    public func scanText(editionID: String) async throws -> ScanText {
+        try decode(ScanText.self, await send("GET", "/editions/\(editionID)/scan"))
+    }
+
     /// Where a moment of the audiobook is in the book.
     public func bookPlace(ebook: String, audio: String, audioMs: Int64) async throws -> JumpAnswer {
         try decode(JumpAnswer.self, await send("GET", "/alignments/\(ebook)/\(audio)/position",
@@ -387,6 +392,17 @@ public final class APIClient: Sendable {
         try decode(ReadingStats.self, await send("GET", "/stats", query: [
             URLQueryItem(name: "from", value: from), URLQueryItem(name: "to", value: to), URLQueryItem(name: "today", value: today),
         ]))
+    }
+
+    private struct Goals: Encodable {
+        var minutesADay: Int?
+        var booksAYear: Int?
+        enum CodingKeys: String, CodingKey { case minutesADay = "minutes_a_day", booksAYear = "books_a_year" }
+    }
+
+    /// Sets both reading goals; nil takes one away.
+    public func setGoals(minutesADay: Int?, booksAYear: Int?) async throws {
+        _ = try await send("PUT", "/stats/goals", body: Goals(minutesADay: minutesADay, booksAYear: booksAYear))
     }
 
     /// The drawing on one page, as the bytes that were pushed.

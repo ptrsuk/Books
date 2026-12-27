@@ -18,6 +18,10 @@ Settings (environment variables):
   ALIGN_POLL_SECONDS  how often to look for work (default 30)
   ALIGN_AUTO        set to 0 to line up only the books somebody asks for; by
                     default every book with an audiobook is taken up
+  ALIGN_LANGUAGES   the languages scanned books are in, for Tesseract, such as
+                    eng (default) or eng+deu; their data must be installed
+  ALIGN_LISTEN      set to 0 to read the words of scanned books only, and fetch
+                    no speech model
   ALIGN_ONCE        set to 1 to stop when the queue is empty (and with exit
                     code 3 when the speech model cannot be fetched)
   ALIGN_NAME        what to be called beside a job (default: the machine's name)
@@ -45,6 +49,8 @@ MODELS_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
 SAMPLE_RATE = 16000
 # Exit code for "no speech model"; the server's `aligner.rs` knows it.
 NO_MODEL = 3
+# And the one for "asked to read scans only, but Tesseract is not installed".
+NO_TESSERACT = 4
 
 
 def log(*parts):
@@ -360,7 +366,71 @@ class Listener:
 # --------------------------------------------------------------------- jobs
 
 
-def run_job(server: Server, listener: Listener, job: dict):
+def read_scans(server: Server, name: str, threads: int):
+    """Read the words off the pages of scanned PDFs, for as long as the server
+    has one nobody has looked at. Quick for a PDF that has words already."""
+    if not pdf.can_read_pictures():
+        return
+    while True:
+        try:
+            scan = server.json("/api/scans/claim", "POST", {"worker": name})
+        except urllib.error.HTTPError as error:
+            if error.code in (404, 405):  # a server from before this
+                return
+            raise
+        if not scan:
+            return
+        edition = scan["edition_id"]
+        try:
+            with server.open(f"/api/editions/{edition}/file") as response:
+                data = response.read()
+            answer = {"pages": scan_of(edition, data, threads)}
+        except Exception as error:
+            log("could not read the pages of", edition, repr(error))
+            answer = {"error": str(error) or repr(error)}
+        store_scan(server, edition, answer)
+
+
+def scan_of(edition: str, data: bytes, threads: int, tick=lambda done, of: None) -> list | None:
+    """The words of a scanned PDF, or None if it has its own."""
+    if not pdf.is_scan(data):
+        return None
+    log("reading the scanned pages of", edition)
+    said = time.monotonic()
+
+    def progress(done: int, of: int):
+        nonlocal said
+        if time.monotonic() - said > 30:
+            said = time.monotonic()
+            log(f"  {done} of {of} pages")
+        tick(done, of)
+
+    return pdf.read_scan(data, threads, os.environ.get("ALIGN_LANGUAGES") or "eng", progress)
+
+
+def store_scan(server: Server, edition: str, answer: dict):
+    try:
+        server.json(f"/api/scans/{edition}", "PUT", answer)
+    except urllib.error.HTTPError as error:
+        if error.code not in (404, 405):  # the book is gone, or an older server
+            raise
+
+
+def words_of_scan(server: Server, edition: str, data: bytes, threads: int, tick) -> list | None:
+    """What a scanned PDF says: as read before, or read now."""
+    try:
+        return server.json(f"/api/editions/{edition}/scan")["pages"]
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+    if not pdf.can_read_pictures():
+        return None
+    pages = scan_of(edition, data, threads, tick)
+    store_scan(server, edition, {"pages": pages})
+    return pages
+
+
+def run_job(server: Server, listener: Listener, job: dict, threads: int = 1):
     job_id = job["id"]
     audio = server.json(f"/api/editions/{job['audio_edition_id']}")
     tracks = audio.get("tracks") or []
@@ -388,7 +458,14 @@ def run_job(server: Server, listener: Listener, job: dict):
     with server.open(f"/api/editions/{job['ebook_edition_id']}/file") as response:
         data = response.read()
     # Before the long part, so that a book that cannot be used says so at once.
-    resources = pdf.read_pdf(data) if data[:1024].find(b"%PDF-") >= 0 else align.read_epub(io.BytesIO(data))
+    if data[:1024].find(b"%PDF-") >= 0:
+        scan = words_of_scan(
+            server, job["ebook_edition_id"], data, threads,
+            lambda done, of: report(0, f"reading page {done} of {of}"),
+        )
+        resources = pdf.read_pdf(data, scan)
+    else:
+        resources = align.read_epub(io.BytesIO(data))
     del data
 
     heard: list = []
@@ -444,8 +521,33 @@ def main() -> int:
     # Take up every book that has an audiobook, without being asked for each.
     auto = os.environ.get("ALIGN_AUTO", "1") != "0"
     name = os.environ.get("ALIGN_NAME") or socket.gethostname()
+    listen = os.environ.get("ALIGN_LISTEN", "1") != "0"
     listener = None
+
+    def look_at_scans() -> bool:
+        """Whether the server could be asked."""
+        if not auto:
+            return True
+        try:
+            read_scans(server, name, threads)
+        except (urllib.error.URLError, OSError) as error:
+            log("scanned books:", error)
+            return False
+        return True
+
     log(f"aligner started: server {server.base}, model {model}, {threads} threads")
+    # First, as it takes minutes where listening takes hours.
+    if not listen:
+        if not pdf.can_read_pictures():
+            log("Tesseract is not installed, so scanned books cannot be read")
+            return NO_TESSERACT
+        while True:
+            reached = look_at_scans()
+            if once:
+                return 0 if reached else 1
+            time.sleep(poll)
+    if once:
+        look_at_scans()
     # Fetched now rather than with the first book, so that a machine that
     # cannot reach the download says so at once and not hours later.
     try:
@@ -458,6 +560,7 @@ def main() -> int:
             return NO_MODEL
         log("could not fetch the speech model yet:", error, "(it is tried again with the first book)")
     while True:
+        look_at_scans()
         try:
             job = server.json("/api/alignments/jobs/claim", "POST", {"worker": name, "auto": auto, "pdf": True})
         except (urllib.error.URLError, OSError) as error:
@@ -474,7 +577,7 @@ def main() -> int:
         try:
             # The model is loaded only when there is work: it takes memory.
             listener = listener or Listener(model, folder, threads)
-            run_job(server, listener, job)
+            run_job(server, listener, job, threads)
             log("job", job["id"], "done")
         except Stopped:
             log("job", job["id"], "was removed; stopping it")

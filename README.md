@@ -6,7 +6,7 @@ A self-hosted reader for ebooks and audiobooks. One small server owns your
 library; the apps download books, work fully offline and keep your place,
 highlights and notes in step between devices.
 
-- **Read and listen**: EPUB and PDF, and audiobooks in M4B, MP3, M4A, FLAC
+- **Read and listen**: EPUB, PDF and comics (CBZ), and audiobooks in M4B, MP3, M4A, FLAC
   and Opus, with chapters.
 - **Offline first**: download a book and it works with no connection. What
   you do offline syncs when you are back.
@@ -22,6 +22,8 @@ highlights and notes in step between devices.
   follow the voice as it reads, and "What did I miss?" shows the last few
   minutes in the text. When the server is not sure two files are one book, it
   asks, and you can link any two yourself.
+- **Read aloud**: a book with no audiobook is read out by a voice of the
+  device itself, with the sentence marked and the pages turning along.
 - **Time left**: in the chapter and the book, from how fast you read.
 - **Yours**: no accounts with anyone else, no telemetry, nothing fetched
   from the internet. Your files stay where they are and are never changed.

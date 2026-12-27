@@ -333,6 +333,7 @@ struct PlayerView: View {
                 }
             }
             Toggle("Skip silence", systemImage: "forward.frame", isOn: $player.skipSilence)
+            Toggle("Voice boost", systemImage: "waveform", isOn: $player.voiceBoost)
             Toggle("Go back a little after a pause", systemImage: "gobackward", isOn: $player.rewindAfterPause)
             if player.skipSilence, player.silenceSavedMs >= 1000 {
                 Text("Saved \(player.silenceSavedMs / 1000) s so far")

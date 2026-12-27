@@ -9,7 +9,7 @@ this file will say so.
 
 Nothing yet. Changes made after 0.1.0 go here.
 
-## 0.1.0 (not yet released)
+## 0.1.0 (2026-12-26)
 
 Known as Books until December 2026, when it became **Earmark**, with a new
 logo and look. The repository, the Docker image and the app's identifiers
@@ -28,6 +28,20 @@ Mac that you build and install yourself.
 - After a sleep timer has stopped an audiobook, the next day offers to go
   back to where the timer was set.
 - In the app, a swipe up or down the left edge changes the brightness.
+- Voice boost lifts a quiet narrator and evens out loud and soft.
+- Each word is marked as the audiobook says it, in books lined up from now on.
+- Goals for each day and each year, next to the streak in the stats.
+- A highlight can be made into a picture to share.
+- An app installed with a free Apple account says until when it works, and can
+  remind you the day before.
+- The lock screen shows the chapter and how long the book still takes.
+- Scanned PDFs can be searched and lined up with their audiobooks: the server
+  reads the words off the pictures of their pages.
+- Comics (CBZ) are listed and read like any book, manga from right to left.
+- Books without an audiobook can be read aloud by a voice of the device, with
+  each sentence marked and the pages turning along.
+- An Apple Watch app, a remote for the audiobook on the iPhone. It is built
+  only when asked for: see `app/README.md`.
 
 ### Server
 
@@ -149,3 +163,4 @@ Mac that you build and install yourself.
   KOReader's own code running without a screen).
 - The Open Library lookup against the live service.
 - The aligner running as a container on a NAS.
+- The Apple Watch app on a real watch: only its picture in a simulator.

@@ -75,6 +75,11 @@ and authors come from the files' own metadata first and from folder names only
 as a fallback.
 
 - Every `.epub` and `.pdf` is a book.
+- Every `.cbz` is a comic. Its title, series and writer come from the
+  `ComicInfo.xml` in it, else from its name ("The Night Bus 003.cbz" is number 3
+  of The Night Bus). The apps get it as a PDF, which the server makes when it is
+  asked for and keeps for a while in `/config/comics` (4 GB at most). `.cbr`
+  files are not read: convert them to `.cbz` first.
 - Every `.m4b` is an audiobook.
 - Other audio files (`.mp3`, `.m4a`, `.flac`, `.opus`, ...) that share a folder
   are one audiobook, played in file-name order. `CD 1`, `Disc 2`-style

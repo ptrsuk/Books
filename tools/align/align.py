@@ -355,6 +355,29 @@ def _drop_strays(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
 CLOSE = 0.5
 
 
+def word_times(points: list[list[int]], matched: list[tuple[int, int, int]]) -> list[list[int]]:
+    """For each point, when the later words of its sentence are said.
+
+    Flat pairs, each counted from the pair before it (the first from the
+    point): so many characters on, so many milliseconds on. A word that was
+    not heard as it is printed is simply not there.
+    """
+    said: list[list[int]] = [[] for _ in points]
+    index, char, ms = -1, 0, 0
+    for resource, at, time in matched:
+        while index + 1 < len(points) and points[index + 1][:2] <= [resource, at]:
+            index += 1
+            _, char, ms = points[index]
+        if index < 0 or points[index][0] != resource or at <= char or time < ms:
+            continue
+        # Nor any that runs into the next sentence, by a slip of the transcript.
+        if index + 1 < len(points) and time > points[index + 1][2]:
+            continue
+        said[index] += [at - char, time - ms]
+        char, ms = at, time
+    return said
+
+
 def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
     words = book_words(resources)
     pairs = match([w.norm for w in words], [w.norm for w in heard])
@@ -377,6 +400,8 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
         last_ms = ms
         points.append([word.resource, word.char, ms])
 
+    said = word_times(points, [(words[b].resource, words[b].char, heard[a].ms) for b, a in pairs])
+
     sentences = len({(w.resource, w.sentence_start) for w in words})
     coverage = len(pairs) / max(1, len(heard))
     return {
@@ -388,6 +413,7 @@ def build_map(resources: list[Resource], heard: list[HeardWord]) -> dict:
             for r in resources
         ],
         "points": points,
+        "words": said,
         "stats": {
             "book_words": len(words),
             "heard_words": len(heard),

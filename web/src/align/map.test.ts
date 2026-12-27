@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, toAudio, toBook, type AlignmentMap, boxesOf, isPaged, nearAudio, nearBook } from "./map";
+import { firstOnPage, heardBetween, heardOnPage, isMap, sentenceAt, wordAt, toAudio, toBook, type AlignmentMap, boxesOf, isPaged, nearAudio, nearBook } from "./map";
 
 const map: AlignmentMap = {
   version: 1,
@@ -135,5 +135,26 @@ describe("a PDF", () => {
     ]);
     expect(isPaged(map)).toBe(true);
     expect(isPaged({ version: 1, resources: [{ href: "a.xhtml", chars: 5 }], points: [] })).toBe(false);
+  });
+});
+
+describe("the word being said", () => {
+  const map: AlignmentMap = {
+    version: 1,
+    resources: [{ href: "one.xhtml", chars: 60 }],
+    points: [[0, 0, 1000], [0, 30, 9000]],
+    // "Three little words." at 0, 6 and 13.
+    words: [[6, 400, 7, 500], []],
+  };
+  it("is found by the times of the sentence's words", () => {
+    expect(wordAt(map, 500)).toBeNull();
+    expect(wordAt(map, 1000)).toEqual({ href: "one.xhtml", at: 0 });
+    expect(wordAt(map, 1400)?.at).toBe(6);
+    expect(wordAt(map, 1950)?.at).toBe(13);
+    expect(wordAt(map, 9100)?.at).toBe(30);
+  });
+  it("is not claimed long after the last one, or by an older map", () => {
+    expect(wordAt(map, 7000)).toBeNull();
+    expect(wordAt({ ...map, words: undefined }, 1000)).toBeNull();
   });
 });

@@ -6,7 +6,8 @@
 
 use axum::{
     extract::{Path, Query, State},
-    routing::get,
+    http::StatusCode,
+    routing::{get, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,96 @@ struct StatsOut {
     books: Vec<BookOut>,
     /// Over all time, not only the range.
     streak: Streak,
+    goals: Goals,
+}
+
+/// What the person means to read, and how far they are.
+#[derive(Serialize)]
+struct Goals {
+    /// `null` when there is no such goal.
+    minutes_a_day: Option<i64>,
+    books_a_year: Option<i64>,
+    /// Read and listened today.
+    today_ms: i64,
+    /// Days in a row the daily goal was met; today breaks nothing before it is over.
+    days_met: i64,
+    /// Books finished since 1 January.
+    books_this_year: i64,
+}
+
+#[derive(Deserialize)]
+struct GoalsIn {
+    minutes_a_day: Option<i64>,
+    books_a_year: Option<i64>,
+}
+
+type GoalRow = (Option<i64>, Option<i64>);
+
+async fn goals(state: &AppState, user: &AuthUser, today: i64) -> ApiResult<Goals> {
+    let (minutes_a_day, books_a_year): GoalRow =
+        sqlx::query_as("SELECT minutes_a_day, books_a_year FROM reading_goal WHERE user_id = ?")
+            .bind(&user.user_id)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or_default();
+    let (today_ms,): (i64,) = sqlx::query_as(
+        "SELECT COALESCE(SUM(duration_ms), 0) FROM reading_session
+         WHERE user_id = ? AND deleted = 0 AND day = ?",
+    )
+    .bind(&user.user_id)
+    .bind(day_name(today))
+    .fetch_one(&state.db)
+    .await?;
+    let days_met = match minutes_a_day {
+        None => 0,
+        Some(minutes) => {
+            let met: Vec<(String,)> = sqlx::query_as(
+                "SELECT day FROM reading_session WHERE user_id = ? AND deleted = 0
+                 GROUP BY day HAVING SUM(duration_ms) >= ? ORDER BY day",
+            )
+            .bind(&user.user_id)
+            .bind(minutes * 60_000)
+            .fetch_all(&state.db)
+            .await?;
+            let met: Vec<i64> = met.iter().filter_map(|(d,)| day_number(d)).collect();
+            streak(&met, today).current
+        }
+    };
+    let new_year = day_number(&format!("{}-01-01", &day_name(today)[..4])).unwrap_or(today);
+    Ok(Goals {
+        minutes_a_day,
+        books_a_year,
+        today_ms,
+        days_met,
+        books_this_year: crate::home::finished_since(state, user, new_year * DAY_MS).await?,
+    })
+}
+
+/// Sets both goals at once; one that is left out or `null` is taken away.
+async fn set_goals(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(wanted): Json<GoalsIn>,
+) -> ApiResult<StatusCode> {
+    let fits = |value: Option<i64>, most: i64| value.is_none_or(|n| (1..=most).contains(&n));
+    if !fits(wanted.minutes_a_day, 1440) || !fits(wanted.books_a_year, 1000) {
+        return Err(ApiError::bad_request(
+            "minutes_a_day must be 1 to 1440 and books_a_year 1 to 1000",
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO reading_goal (user_id, minutes_a_day, books_a_year, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET minutes_a_day = excluded.minutes_a_day,
+             books_a_year = excluded.books_a_year, updated_at = excluded.updated_at",
+    )
+    .bind(&user.user_id)
+    .bind(wanted.minutes_a_day)
+    .bind(wanted.books_a_year)
+    .bind(now_ms())
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 const SUMS: &str =
@@ -229,6 +320,7 @@ async fn stats(
         days,
         books,
         streak: streak(&active, today),
+        goals: goals(&state, &user, today).await?,
     }))
 }
 
@@ -433,6 +525,7 @@ async fn delete_sessions(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/stats", get(stats))
+        .route("/stats/goals", put(set_goals))
         .route(
             "/stats/sessions",
             get(list_sessions).delete(delete_sessions),

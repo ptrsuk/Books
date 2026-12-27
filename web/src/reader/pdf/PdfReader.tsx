@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
@@ -7,12 +7,17 @@ import { OfferGate, offerDetail } from "../../sync/offers";
 import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
 import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
-import { changeAnnotation, createAnnotation, deleteAnnotation, tint, type Color } from "../annotations";
+import { changeAnnotation, createAnnotation, deleteAnnotation, quoteOf, tint, type Color } from "../annotations";
 import { boxesOf, heardBetween, type Box, type Handover, type Sentence } from "../../align";
 import { audioPlace, switchToListening, usePair } from "../../align/switching";
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { navigate } from "../../router";
 import { VoiceBar } from "../VoiceBar";
+import { AloudBar } from "../aloud/AloudBar";
+import { canSpeak, Speaker } from "../aloud/speaker";
+import { pdfSpeech } from "./aloud";
+import { QuoteCard } from "../../notes/QuoteCard";
+import type { Quote } from "../../notes/cardPicture";
 import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
@@ -23,6 +28,7 @@ import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel"
 import type { Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
 import { findOutline } from "./headings";
+import { loadScan, type Scan, type ScanLine } from "./scan";
 import { searchPdf } from "./search";
 import { inkOf, samplePages, trimFor, usualOf, WHOLE, type Trim, type Usual } from "./trim";
 import { persistentStore } from "../../store";
@@ -74,13 +80,33 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
   /** The search result being shown on its page, until the next tap. */
   const [shownHit, setShownHit] = useState<Hit | null>(null);
+  /** The words of a scanned book, once they have been fetched. */
+  const [scan, setScan] = useState<Scan | null>(null);
+  const fetched = useRef<Promise<Scan | null>>(Promise.resolve(null));
+  useEffect(() => {
+    if (!pdf) return;
+    let alive = true;
+    fetched.current = loadScan(pdf, edition.id).catch(() => null);
+    void fetched.current.then((found) => alive && setScan(found));
+    return () => {
+      alive = false;
+    };
+  }, [pdf, edition.id]);
   const searchIn = useCallback<Search>(
-    (query, signal, onHits) => (pdf ? searchPdf(pdf, query, signal, onHits) : Promise.resolve([])),
+    async (query, signal, onHits) => (pdf ? searchPdf(pdf, query, signal, onHits, await fetched.current) : []),
     [pdf],
   );
   const paged = prefs.pdfPaged !== false;
   const pair = usePair(work, edition);
+  /** The device's own voice, for a book with no audiobook to play. */
+  const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
+  const speech = useMemo(() => {
+    if (!pdf || !silent || !canSpeak()) return null;
+    const source = pdfSpeech(pdf, () => fetched.current, work.language ?? navigator.language ?? "en");
+    return { source, speaker: new Speaker(source) };
+  }, [pdf, silent, work.language]);
   /** The sentence being read out, while the audiobook plays over the book, and whether the pages turn with it. */
+  const [card, setCard] = useState<Quote | null>(null);
   const [voice, setVoice] = useState<Sentence | null>(null);
   const [following, setFollowing] = useState(true);
   const followed = useRef(0);
@@ -91,6 +117,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const pageRef = useRef(page);
 
   // ----------------------------------------------------------------- load
+  const [leftwards, setLeftwards] = useState(false);
+  const right: 1 | -1 = leftwards ? -1 : 1;
+  const left: 1 | -1 = leftwards ? 1 : -1;
   useEffect(() => {
     let alive = true;
     let task: ReturnType<typeof import("pdfjs-dist").getDocument> | null = null;
@@ -121,6 +150,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         if (!alive) return void task.destroy().catch(() => {});
         const document = await task.promise;
         if (!alive) return;
+        // Manga is read from right to left, and its pages lie the other way round.
+        const told = await document.getViewerPreferences().catch(() => null);
+        if (alive) setLeftwards(told?.get("Direction") === "R2L");
         const first = await document.getPage(1);
         const view = first.getViewport({ scale: 1 });
         if (!alive) return;
@@ -370,9 +402,10 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const turned = useRef<1 | -1 | 0>(0);
   const rowOnShow = () => scroller.current?.querySelector<HTMLElement>('.pdf-row:not([data-away="true"])') ?? null;
   useLayoutEffect(() => {
-    if (turned.current) glideIn(rowOnShow(), turned.current, readerPrefs.get().turnsDown);
+    const down = readerPrefs.get().turnsDown;
+    if (turned.current) glideIn(rowOnShow(), leftwards && !down ? (turned.current === 1 ? -1 : 1) : turned.current, down);
     turned.current = 0;
-  }, [page]);
+  }, [page, leftwards]);
   // A swipe turns the page, unless the page is zoomed in and is being moved about instead.
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
   const swiped = useRef(0);
@@ -431,11 +464,11 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
       } else if (letter === "p") {
         voiceKey.current();
       } else if (event.key === "ArrowRight") {
-        if (paged) turn(1);
-        else jump(pageRef.current + 1);
+        if (paged) turn(right);
+        else jump(pageRef.current + right);
       } else if (event.key === "ArrowLeft") {
-        if (paged) turn(-1);
-        else jump(pageRef.current - 1);
+        if (paged) turn(left);
+        else jump(pageRef.current + left);
       } else if (paged && ["PageDown", "PageUp", " "].includes(event.key)) {
         // On a button, Space presses that button.
         if (event.key === " " && (event.target as HTMLElement).closest("button, a, summary")) return;
@@ -445,7 +478,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [jump, paged, turn]);
+  }, [jump, paged, turn, left, right]);
 
   // ------------------------------------------------- another device moved
   useEffect(() => {
@@ -589,6 +622,14 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   listenKey.current = listenInstead;
   /** Plays the audiobook from the top of this page, staying in the book. */
   const readAloud = () => {
+    if (speech) {
+      if (speech.speaker.state.get().status !== "off") return speech.speaker.toggle();
+      pause();
+      setFollowing(true);
+      followed.current = performance.now();
+      void speech.speaker.start(`page=${page}`, 0);
+      return setChrome(false);
+    }
     if (!pair) return;
     if (playingNow(pair.audioId)) return pause();
     const ms = audioPlace(pair, readingPlace());
@@ -617,6 +658,10 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     // Back on the voice's own page: go along with it again.
     else if (shownPages().includes(Number(sentence.href.replace("page=", "")))) setFollowing(true);
   };
+  const returnToVoice = () => {
+    setFollowing(true);
+    if (voice) goWithVoice(voice);
+  };
   const commitScrub = () => {
     if (scrub === null) return;
     jump(scrub);
@@ -627,11 +672,12 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const washes = useMemo(() => {
     const map = pair?.exact?.map;
     const marks: PageWash[] = [];
+    if (speech && voice) return [{ kind: "voice" as const, href: voice.href, boxes: speech.source.boxes(voice.href, voice.from, voice.to) }];
     if (!map) return marks;
     if (missed) for (const passage of heardBetween(map, missed.startMs, missed.endMs)) marks.push({ kind: "missed", href: passage.href, boxes: boxesOf(map, passage) });
     if (voice) marks.push({ kind: "voice", href: voice.href, boxes: boxesOf(map, voice) });
     return marks;
-  }, [pair, missed, voice]);
+  }, [pair, missed, voice, speech]);
 
   if (failure) {
     return (
@@ -693,6 +739,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         <div
           className="pdf-scroll"
           data-paged={paged}
+          data-leftwards={leftwards || undefined}
           data-whole={paged && zoom === "page"}
           ref={scroller}
           onScroll={onScroll}
@@ -723,7 +770,8 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
             touch.current = null;
             const row = rowOnShow();
             const at = rows.findIndex((each) => each.includes(pageRef.current));
-            const way = from && finger ? swipeWay(finger.clientX - from.x, finger.clientY - from.y, Date.now() - from.at, prefs.turnsDown) : 0;
+            const swipe = from && finger ? swipeWay(finger.clientX - from.x, finger.clientY - from.y, Date.now() - from.at, prefs.turnsDown) : 0;
+            const way = swipe === 0 || prefs.turnsDown ? swipe : swipe === 1 ? right : left;
             if (row && way && rows[at + way]) row.style.translate = "";
             else if (row) settleBack(row);
             if (!from || !finger || window.getSelection()?.toString()) return;
@@ -735,7 +783,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           }}
           onWheel={(event) => {
             if (!paged || event.ctrlKey || !roomy()) return;
-            const way = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            const way = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX * right : event.deltaY;
             // One flick of a wheel or trackpad is many events; it turns one page.
             const quiet = Date.now() - wheeled.current;
             if (Math.abs(way) < 8 || quiet < 350) return;
@@ -754,7 +802,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
             const across = (event.clientX - box.left) / box.width;
             if (paged && (across < 0.2 || across > 0.8)) {
               setChrome(false);
-              return turn(across < 0.5 ? -1 : 1);
+              return turn(across < 0.5 ? left : right);
             }
             setChrome((shown) => !shown);
           }}
@@ -774,6 +822,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               sizes={sizes}
               scale={scale}
               root={scroller}
+              scan={scan}
               onMeasured={measured}
               onInk={inked}
               trimOf={trimOf}
@@ -809,16 +858,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           </button>
         </div>
       )}
-      {pair && (
-        <VoiceBar
-          pair={pair}
-          following={following}
-          onVoice={onVoice}
-          onReturn={() => {
-            setFollowing(true);
-            if (voice) goWithVoice(voice);
-          }}
-        />
+      {speech && <AloudBar speaker={speech.speaker} language={speech.source.language} following={following} onVoice={onVoice} onReturn={returnToVoice} />}
+      {pair && !speech && (
+        <VoiceBar pair={pair} following={following} onVoice={onVoice} onReturn={returnToVoice} />
       )}
 
       {total > 0 && (
@@ -848,7 +890,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
             </p>
           </div>
-          {pair && !pair.differs && (
+          {(speech || (pair && !pair.differs)) && (
             <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
               <SpeakerIcon />
             </button>
@@ -929,12 +971,14 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           hasNote={Boolean(active.text)}
           onColor={(color) => changeAnnotation(active, { color })}
           onNote={() => setNoteId(active.id)}
+          onCard={() => setCard({ text: quoteOf(active), title: work.title, author: work.authors.join(", ") })}
           onDelete={() => {
             deleteAnnotation(active);
             setActiveId(null);
           }}
         />
       )}
+      {card && <QuoteCard quote={card} onClose={() => setCard(null)} />}
       {noted && (
         <NoteEditor
           annotation={noted}
@@ -970,6 +1014,7 @@ interface PagesProps {
   sizes: Size[];
   scale: number;
   root: React.RefObject<HTMLDivElement | null>;
+  scan: Scan | null;
   onMeasured: (index: number, size: Size) => void;
   /** Told where the printing is on a page that has been drawn. */
   onInk: (page: number, ink: Trim | null) => void;
@@ -984,7 +1029,7 @@ interface PagesProps {
 }
 
 /** Every page as a box of the right size; the ones near the screen are drawn. */
-function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, onInk, trimOf, highlights, total, found, washes, editionId }: PagesProps) {
+function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, scan, onMeasured, onInk, trimOf, highlights, total, found, washes, editionId }: PagesProps) {
   const ink = useInk(editionId);
   const foundPage = found ? pageFromLocator(asRow(found.locator), total) : null;
   const byPage = useMemo(() => {
@@ -1046,7 +1091,10 @@ function Pages({ rows, only, pdf, pdfjs, sizes, scale, root, onMeasured, onInk, 
             style={{ width: across, height: down, marginLeft: -Math.round(across * trim.left), marginTop: -Math.round(down * trim.top) }}
           >
             {(only !== null || near.includes(number)) && (
-              <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} onInk={onInk} />
+              <>
+                <PageCanvas pdf={pdf} pdfjs={pdfjs} number={number} scale={scale} onMeasured={onMeasured} onInk={onInk} />
+                {scan?.has(number) && <ScanLayer lines={scan.get(number)!} scale={scale} height={size.height} width={size.width} />}
+              </>
             )}
             {ink.has(index) && (
               // Handwriting made with a Pencil on another device, as the picture that device sent.
@@ -1213,6 +1261,36 @@ function lookAt(page: HTMLCanvasElement): Trim | null {
     small.getContext("2d")!.drawImage(page, 0, 0, small.width, small.height);
   }
   return inkOf(small.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, small.width, small.height).data, small.width, small.height);
+}
+
+let ruler: CanvasRenderingContext2D | null = null;
+
+/** The words read off a scanned page, unseen over their picture, to be selected like any others. */
+function ScanLayer({ lines, scale, width, height }: { lines: ScanLine[]; scale: number; width: number; height: number }) {
+  const fits = useMemo(() => {
+    ruler ??= document.createElement("canvas").getContext("2d");
+    return lines.map(([text, , , across, down]) => {
+      if (!ruler) return 1;
+      ruler.font = `${down * height}px serif`;
+      return (across * width) / (ruler.measureText(text).width || 1);
+    });
+  }, [lines, width, height]);
+  return (
+    <div className="textLayer scanned" style={{ "--total-scale-factor": scale } as React.CSSProperties}>
+      {lines.map(([text, x, y, , down], index) => (
+        <Fragment key={index}>
+          <span
+            style={
+              { left: `${x * 100}%`, top: `${y * 100}%`, fontFamily: "serif", "--font-height": `${down * height}px`, "--scale-x": fits[index] } as React.CSSProperties
+            }
+          >
+            {text}
+          </span>
+          <br />
+        </Fragment>
+      ))}
+    </div>
+  );
 }
 
 function PageCanvas({ pdf, pdfjs, number, scale, onMeasured, onInk }: CanvasProps) {

@@ -319,6 +319,7 @@ export class Api {
     );
   stats = (from: string, today: string) =>
     this.request<ReadingStats>("GET", `/stats?from=${from}&to=${today}&today=${today}`);
+  setGoals = (goals: { minutes_a_day: number | null; books_a_year: number | null }) => this.request<void>("PUT", "/stats/goals", goals);
   workStats = (workId: string) => this.request<WorkStats>("GET", `/works/${workId}/stats`);
   pull = (since: number) => this.request<PullResponse>("GET", `/sync/pull?since=${since}`);
 

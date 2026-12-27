@@ -401,6 +401,9 @@ work may have no cover, or the cover of its other edition.
 
 ### Files
 - `GET /api/editions/{id}/file`: the EPUB or PDF, or a single-file audiobook.
+  A comic (CBZ) is handed out as a PDF with a picture on each page: its
+  edition has kind `pdf` and the `size` of that PDF. A manga's PDF says, in
+  its viewer preferences, that it is read from right to left (`/Direction /R2L`).
 - `GET /api/editions/{id}/tracks/{index}`: one audio track.
 
 Both support `Range` requests (`206` with `Content-Range`, and
@@ -520,6 +523,21 @@ For workers:
 - Store the map with `PUT /api/alignments/{ebook}/{audio}`, then
   `POST /api/alignments/jobs/{id}/finish` with `{"message"}`, or with
   `{"error": "why"}` if it failed.
+
+### Scanned PDFs
+
+- `GET /api/editions/{id}/scan`: the words of a PDF whose pages are pictures,
+  `{"pages": [{"page": 12, "lines": [["the words", x, y, width, height]]}]}`.
+  Pages count from 1; places are fractions of the page from its top left. Pages
+  without words are left out. `404` for a PDF that has words of its own, or has not
+  been read yet.
+
+For workers, administrators only:
+
+- `POST /api/scans/claim` with `{"worker": "a name"}`: a PDF nobody has looked
+  at, as `{"edition_id"}`, or `204`.
+- `PUT /api/scans/{edition_id}` with `{"pages": [...]}` as above, with
+  `{"pages": null}` if it has words of its own, or with `{"error": "why"}`.
 
 ### `POST /api/library/upload?path={relative path}`
 
@@ -930,7 +948,8 @@ figures once it has synced. All times are milliseconds.
   "books": [
     { "work_id": "0193...", "title": "Moby-Dick", "read_ms": 3900000, "listen_ms": 2700000, "last_at": 1765791000000 }
   ],
-  "streak": { "current": 3, "longest": 3, "last_day": "2026-12-15" }
+  "streak": { "current": 3, "longest": 3, "last_day": "2026-12-15" },
+  "goals": { "minutes_a_day": 20, "books_a_year": 12, "today_ms": 1500000, "days_met": 3, "books_this_year": 9 }
 }
 ```
 
@@ -945,6 +964,15 @@ figures once it has synced. All times are milliseconds.
 - `streak` is over all time, not the range: days in a row with any reading
   or listening. `current` is still alive when today has nothing yet but
   yesterday had.
+
+- `goals` are the person's own, `null` where they have none. `days_met` is how
+  many days in a row the daily one was met, up to today or yesterday.
+  `books_this_year` counts what stands as finished since 1 January.
+
+#### `PUT /api/stats/goals`
+
+`{"minutes_a_day": 20, "books_a_year": 12}`. Sets both; one left out or `null`
+is taken away. Answers `204`.
 
 #### `GET /api/works/{id}/stats`
 

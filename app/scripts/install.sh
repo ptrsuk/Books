@@ -7,7 +7,8 @@
 # It needs Xcode, signed in to an Apple ID, and a filled-in Signing.xcconfig
 # (see app/README.md) in any copy of the code in your home folder. That copy is
 # only read: the app is built in a folder of this script's own, so your changes
-# are safe. Set EARMARK_BRANCH to install something other than main.
+# are safe. Set EARMARK_BRANCH to install something other than main, and
+# EARMARK_WATCH=1 to put the Apple Watch app in as well.
 set -u
 
 HOME_OF_BUILD="$HOME/Library/Caches/EarmarkInstall"
@@ -141,7 +142,8 @@ main() {
     | openssl x509 -noout -subject 2>/dev/null | sed -nE 's/.*OU ?= ?([A-Z0-9]{10}).*/\1/p')"
   [ -n "$TEAM" ] || stop "no Apple team. Fill in DEVELOPMENT_TEAM in $signing."
   cd "$CODE/app" || exit 1
-  xcodegen generate >"$LOG" 2>&1 </dev/null || { cat "$LOG"; stop "could not make the Xcode project."; }
+  local spec=project.yml; [ -z "${EARMARK_WATCH:-}" ] || spec=project-watch.yml
+  xcodegen generate --spec "$spec" >"$LOG" 2>&1 </dev/null || { cat "$LOG"; stop "could not make the Xcode project."; }
 
   local list tries=0; list="$(devices)"
   [ -n "$list" ] || say "Plug the iPad into this Mac and unlock it (tap Trust if it asks). Waiting..."

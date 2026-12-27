@@ -22,7 +22,7 @@ extension AppModel {
     /// The kinds of file the picker offers.
     public static var importTypes: [UTType] {
         var types: [UTType] = [.epub, .pdf, .audio, .mpeg4Audio, .mp3]
-        for ending in ["m4b", "flac", "opus", "ogg", "oga"] {
+        for ending in ["cbz", "m4b", "flac", "opus", "ogg", "oga"] {
             if let type = UTType(filenameExtension: ending) { types.append(type) }
         }
         return types

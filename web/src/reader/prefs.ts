@@ -87,6 +87,8 @@ export interface ReaderPrefs {
   pdfDarkPages: boolean;
   /** PDF: leave out the empty edges of the pages. */
   pdfTrim: boolean;
+  /** Marks each word as it is said, in books lined up closely enough to know. */
+  markWords: boolean;
   /** Warmer pages, for the eyes at night. */
   warmth: Warmth;
   warmthStrength: number;
@@ -116,6 +118,7 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   pdfSpread: "auto",
   pdfDarkPages: false,
   pdfTrim: true,
+  markWords: true,
   warmth: "off",
   warmthStrength: 0.6,
 };

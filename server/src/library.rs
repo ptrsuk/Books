@@ -16,7 +16,7 @@ use tower_http::services::ServeFile;
 
 use crate::{
     auth::{AdminUser, AuthUser},
-    covers, db,
+    comics, covers, db,
     error::{ApiError, ApiResult},
     AppState, ScanStatus,
 };
@@ -144,7 +144,7 @@ struct EditionRow {
 }
 
 const EDITION_COLUMNS: &str =
-    "id, work_id, kind, mime, size, file_hash, duration_ms, pages, narrators, \
+    "id, work_id, kind, mime, COALESCE(made_size, size) AS size, file_hash, duration_ms, pages, narrators, \
      publisher, published, identifier, has_cover, problem, added_at, updated_at, \
      (SELECT json_group_array(other) FROM ( \
         SELECT audio_edition_id AS other FROM alignment \
@@ -567,15 +567,15 @@ async fn edition_cover(
     serve_cover(&state, &id, &q, request).await
 }
 
-/// Download an EPUB or PDF, or a single-file audiobook.
+/// Download an EPUB or PDF (a comic is made into one), or a single-file audiobook.
 async fn edition_file(
     State(state): State<AppState>,
     _user: AuthUser,
     Path(id): Path<String>,
     request: Request,
 ) -> ApiResult<Response> {
-    let (path, mime, kind): (String, Option<String>, String) =
-        sqlx::query_as("SELECT path, mime, kind FROM edition WHERE id = ?")
+    let (path, mime, kind, hash): (String, Option<String>, String, String) =
+        sqlx::query_as("SELECT path, mime, kind, file_hash FROM edition WHERE id = ?")
             .bind(&id)
             .fetch_optional(&state.db)
             .await?
@@ -586,7 +586,8 @@ async fn edition_file(
         ));
     }
     let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
-    serve_file(FsPath::new(&path), &mime, request).await
+    let file = comics::file_of(&state, path, hash).await?;
+    serve_file(&file, &mime, request).await
 }
 
 /// Stream or download one audio track. Supports Range requests.

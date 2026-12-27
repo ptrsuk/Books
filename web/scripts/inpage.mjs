@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 export const ENTRY = at("../src/reader/inpage.ts");
 export const OUTPUT = at("../../app/BooksKit/Sources/BooksUI/Scripts/inpage.js");
-const SOURCES = ["inpage.ts", "headings.ts", "pagebreaks.ts", "epub/sentence.ts", "footnote.ts"];
+const SOURCES = ["inpage.ts", "headings.ts", "pagebreaks.ts", "epub/sentence.ts", "footnote.ts", "wash.ts"];
 
 /** Changes when any file the script is built from does. */
 export function fingerprint() {

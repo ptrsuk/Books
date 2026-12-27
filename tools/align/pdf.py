@@ -3,11 +3,20 @@
 A PDF has no chapters of flowing text, so each page counts as one
 `Resource`, called `page=12`, and carries where its lines are on the page:
 that is what lets an app mark the sentence being spoken. Needs pypdfium2.
+
+A scanned book has pictures of its pages and no words. Those are read off
+the pictures with Tesseract, where it is installed.
 """
 
 from __future__ import annotations
 
+import csv
+import io
+import os
 import re
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from align import Resource
 
@@ -17,6 +26,18 @@ _HYPHENS = "-\u00ad\u2010\x02\ufffe"
 
 # Fewer words than this in a whole book means the pages are pictures.
 _FEWEST_WORDS = 50
+
+
+# A page is drawn this many points long before its words are read: about 200
+# dots to the inch for a page of a book, more for two pages side by side.
+_LONG_SIDE, _LONG_SIDE_WIDE = 2400, 3200
+
+# Tesseract says how sure it is of a word, up to 100. Below this it is mostly
+# dirt on the paper and bits of drawings.
+_LEAST_SURE = 30
+
+# A page that takes longer than this is no page of text.
+_PAGE_SECONDS = 180
 
 
 class NoText(RuntimeError):
@@ -97,8 +118,126 @@ def flow(lines: list[tuple[str, tuple]]) -> tuple[str, list[int]]:
     return text, starts
 
 
-def read_pdf(data: bytes) -> list[Resource]:
-    """The pages of a PDF as plain text."""
+def can_read_pictures() -> bool:
+    """Whether the program that reads words off pictures is installed."""
+    return shutil.which("tesseract") is not None
+
+
+def is_scan(data: bytes) -> bool:
+    """Whether most pages show something but have no words of their own. A
+    scan may well have a page or two of real text put in front."""
+    import pypdfium2
+
+    document = pypdfium2.PdfDocument(data)
+    try:
+        return len(_pictures(document)) * 2 > len(document)
+    finally:
+        document.close()
+
+
+def _pictures(document) -> list[int]:
+    """The pages with something on them and no words."""
+    found = []
+    for index in range(len(document)):
+        page = document[index]
+        try:
+            if next(iter(page.get_objects(max_depth=1)), None) is not None and not _lines(page):
+                found.append(index)
+        finally:
+            page.close()
+    return found
+
+
+def lines_from_tsv(tsv: str, width: int, height: int) -> list[list]:
+    """Tesseract's table of words as lines: `[text, x, y, width, height]`, in
+    fractions of the page from its top left."""
+    lines: dict[tuple, list] = {}
+    for row in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
+        try:
+            word = (row["text"] or "").strip()
+            if row["level"] != "5" or not word or float(row["conf"]) < _LEAST_SURE:
+                continue
+            x, y, w, h = (int(row[k]) for k in ("left", "top", "width", "height"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        key = (row["block_num"], row["par_num"], row["line_num"])
+        line = lines.setdefault(key, [[], x, y, x + w, y + h])
+        line[0].append(word)
+        line[1:] = [min(line[1], x), min(line[2], y), max(line[3], x + w), max(line[4], y + h)]
+    out = []
+    for words, x0, y0, x1, y1 in lines.values():
+        text = " ".join(words)
+        if any(letter.isalnum() for letter in text):
+            out.append([
+                text, round(x0 / width, 4), round(y0 / height, 4),
+                round((x1 - x0) / width, 4), round((y1 - y0) / height, 4),
+            ])
+    return out
+
+
+def _read_picture(picture: bytes, width: int, height: int, languages: str) -> list[list]:
+    done = subprocess.run(
+        ["tesseract", "stdin", "stdout", "-l", languages, "tsv"],
+        input=picture, capture_output=True, timeout=_PAGE_SECONDS,
+        # Pages are read side by side instead, which is a good deal quicker.
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+    )
+    if done.returncode != 0:
+        raise RuntimeError("tesseract: " + done.stderr.decode(errors="replace").strip()[-300:])
+    return lines_from_tsv(done.stdout.decode("utf-8", "replace"), width, height)
+
+
+def _draw(page) -> tuple[bytes, int, int]:
+    """A page as a grey picture (PGM), the right way up."""
+    width, height = page.get_size()
+    long_side = _LONG_SIDE_WIDE if width > height else _LONG_SIDE
+    bitmap = page.render(scale=long_side / max(width, height, 1), grayscale=True)
+    try:
+        raw, row = bytes(bitmap.buffer), bitmap.stride
+        if row != bitmap.width:
+            raw = b"".join(raw[n * row : n * row + bitmap.width] for n in range(bitmap.height))
+        return b"P5 %d %d 255\n" % (bitmap.width, bitmap.height) + raw, bitmap.width, bitmap.height
+    finally:
+        bitmap.close()
+
+
+def read_scan(data: bytes, threads: int = 1, languages: str = "eng", tick=lambda done, of: None) -> list[dict]:
+    """The words of the pages that are only pictures: for each such page with
+    any, `{"page": 12, "lines": [[text, x, y, width, height], ...]}`."""
+    import pypdfium2
+
+    found = []
+    document = pypdfium2.PdfDocument(data)
+    try:
+        wanted = _pictures(document)
+        with ThreadPoolExecutor(threads) as pool:
+            # A handful at a time: a drawn page is several megabytes. The
+            # drawing itself cannot be shared out, PDFium does one at a time.
+            for start in range(0, len(wanted), threads * 2):
+                batch = []
+                for index in wanted[start : start + threads * 2]:
+                    page = document[index]
+                    try:
+                        batch.append((index + 1, pool.submit(_read_picture, *_draw(page), languages)))
+                    finally:
+                        page.close()
+                for number, reading in batch:
+                    try:
+                        lines = reading.result()
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if lines:
+                        found.append({"page": number, "lines": lines})
+                tick(min(len(wanted), start + threads * 2), len(wanted))
+    finally:
+        document.close()
+    return found
+
+
+def read_pdf(data: bytes, scan: list[dict] | None = None) -> list[Resource]:
+    """The pages of a PDF as plain text. `scan` has the words of pages that
+    have none of their own, from `read_scan`."""
+    read = {page["page"]: page["lines"] for page in scan or []}
     import pypdfium2
 
     pages: list[Resource] = []
@@ -112,6 +251,9 @@ def read_pdf(data: bytes) -> list[Resource]:
                 crop, turned = page.get_cropbox(), page.get_rotation()
             finally:
                 page.close()
+            if not lines and index + 1 in read:
+                lines = [(text, (x, 1 - y - h, x + w, 1 - y)) for text, x, y, w, h in read[index + 1]]
+                crop, turned = (0, 0, 1, 1), 0
             text, starts = flow(lines)
             words += len(text.split())
             pages.append(Resource(

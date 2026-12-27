@@ -45,6 +45,7 @@ public struct RootView: View {
                 if let window { model.focus(window) }
                 model.refresh()
                 model.setInSight(true)
+                ExpiryReminder.renew()
             case .background:
                 model.flush()
                 model.setInSight(false)

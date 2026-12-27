@@ -1,5 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { findAll, LIMIT, pattern, type Hit } from "../epub/search";
+import type { Scan } from "./scan";
+import { scannedPage } from "./scan";
 import { mergeRects, pdfHighlightLocator, type PageSize, type Rect } from "./locator";
 
 // Search inside a PDF: the words of each page are read with PDF.js in the
@@ -81,7 +83,7 @@ export function matchRects(
   return mergeRects(rects);
 }
 
-interface Loaded {
+export interface Loaded {
   text: PageText;
   along: Along;
   size: PageSize;
@@ -91,7 +93,7 @@ interface Loaded {
 // Reading a page's words is the slow part, so they are kept for the next search.
 const loaded = new WeakMap<PDFDocumentProxy, Map<number, Loaded>>();
 
-async function load(pdf: PDFDocumentProxy, number: number): Promise<Loaded> {
+export async function load(pdf: PDFDocumentProxy, number: number, scan: Scan | null): Promise<Loaded> {
   let pages = loaded.get(pdf);
   if (!pages) loaded.set(pdf, (pages = new Map()));
   const known = pages.get(number);
@@ -108,6 +110,8 @@ async function load(pdf: PDFDocumentProxy, number: number): Promise<Loaded> {
       return [px / viewport.width, py / viewport.height];
     },
   };
+  const read = scan?.get(number);
+  if (read && !entry.text.text.trim()) Object.assign(entry, scannedPage(read));
   pages.set(number, entry);
   return entry;
 }
@@ -132,13 +136,14 @@ function measured(styles: Record<string, { fontFamily?: string }>): Along {
 /**
  * Searches the whole PDF, a page at a time so the screen stays responsive.
  * `onHits` gets the results so far; the search stops early when `signal`
- * is aborted. Scanned pages with no text layer simply have no results.
+ * is aborted. Scanned pages have results if the aligner has read them (`scan`).
  */
 export async function searchPdf(
   pdf: PDFDocumentProxy,
   query: string,
   signal: AbortSignal,
   onHits: (hits: Hit[]) => void,
+  scan: Scan | null = null,
 ): Promise<Hit[]> {
   const expression = pattern(query);
   const hits: Hit[] = [];
@@ -149,7 +154,7 @@ export async function searchPdf(
     if (signal.aborted || hits.length >= LIMIT) break;
     let page: Loaded;
     try {
-      page = await load(pdf, number);
+      page = await load(pdf, number, scan);
     } catch (error) {
       console.warn(error);
       continue;

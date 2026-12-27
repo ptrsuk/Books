@@ -36,6 +36,15 @@ enum SharedModel {
 
 #if os(iOS)
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    #if !targetEnvironment(macCatalyst)
+    /// Also when it is the watch that woke the app.
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        WatchLink.shared.start()
+        return true
+    }
+    #endif
+
     /// iOS relaunches the app in the background when downloads finish while
     /// it was not running.
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,

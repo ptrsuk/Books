@@ -144,6 +144,18 @@ test("highlights and notes from every book are listed, filtered, and open the bo
     await page.locator(".toast", { hasText: "Highlight and its note deleted" }).getByRole("button", { name: "Undo" }).click();
     await expect(river$.getByText("Remember the herons at dusk")).toBeVisible();
 
+    // As a picture to share: it downloads where nothing can be shared to.
+    await river$.getByRole("button", { name: "Make a quote card" }).click();
+    const card = page.getByRole("dialog", { name: "Quote card" });
+    await card.getByRole("button", { name: "Night" }).click();
+    await card.locator("canvas").screenshot({ path: test.info().outputPath("quote-card.png") });
+    await check(page, "quote card");
+    await page.evaluate(() => Object.defineProperty(navigator, "canShare", { value: undefined, configurable: true }));
+    const [picture] = await Promise.all([page.waitForEvent("download"), card.locator(".button.primary").click()]);
+    expect(picture.suggestedFilename()).toBe("quote.png");
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+
     // Picking one opens the book there.
     await page.locator(".notes-mark").click();
     await bookReady(page);

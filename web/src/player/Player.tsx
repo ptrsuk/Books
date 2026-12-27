@@ -38,6 +38,7 @@ import {
   setRewind,
   canSkipSilence,
   setSkipSilence,
+  setVoiceBoost,
   setSleepTimer,
   setVolume,
   skip,
@@ -324,6 +325,20 @@ export default function Player({ editionId }: { editionId: string }) {
                   ? "Pauses in the reading are passed at speed. On some phones this stops playback when the screen locks."
                   : "Not available for an audiobook played from another address than this page's."}
               </small>
+            </span>
+          </label>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={prefs.voiceBoost ?? false}
+              disabled={!canSkipSilence()}
+              onChange={(event) => {
+                if (!setVoiceBoost(event.target.checked)) showToast({ title: "The voice cannot be boosted here", detail: "This browser does not let the page change the sound of this audiobook." });
+              }}
+            />
+            <span>
+              Voice boost
+              <small>Lifts a quiet narrator and evens out loud and soft, without distortion.</small>
             </span>
           </label>
           <label className="toggle-row">

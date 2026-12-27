@@ -225,3 +225,18 @@ button.notes-mark:hover {
     flex-direction: column;
   }
 }
+
+.quote-card {
+  display: grid;
+  gap: 16px;
+  width: min(460px, 100%);
+}
+.quote-card canvas {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: min(56dvh, 520px);
+  margin: 0 auto;
+  border-radius: 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+}

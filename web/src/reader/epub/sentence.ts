@@ -13,11 +13,14 @@ interface Letters {
   /** For each counted character: which text node it is in, and where. A gap between words is counted with the letter before it. */
   node: number[];
   at: number[];
+  /** The gaps between two blocks, such as paragraphs. */
+  parted: Set<number>;
 }
 
 function lettersOf(root: Element): Letters {
-  const letters: Letters = { nodes: [], node: [], at: [] };
+  const letters: Letters = { nodes: [], node: [], at: [], parted: new Set() };
   let gap = false;
+  let block = false;
   const visit = (parent: Node) => {
     for (let child = parent.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === 3 || child.nodeType === 4) {
@@ -30,19 +33,20 @@ function lettersOf(root: Element): Letters {
             continue;
           }
           if (gap && letters.node.length > 0) {
+            if (block) letters.parted.add(letters.node.length);
             letters.node.push(letters.node[letters.node.length - 1]!);
             letters.at.push(letters.at[letters.at.length - 1]!);
           }
-          gap = false;
+          gap = block = false;
           letters.node.push(index);
           letters.at.push(at);
         }
       } else if (child.nodeType === 1) {
         const name = (child as Element).localName.toLowerCase();
         if (SKIP.has(name)) continue;
-        if (BLOCK.has(name)) gap = true;
+        if (BLOCK.has(name)) gap = block = true;
         visit(child);
-        if (BLOCK.has(name)) gap = true;
+        if (BLOCK.has(name)) gap = block = true;
       }
     }
   };
@@ -64,6 +68,19 @@ export function textLength(root: Element): number {
   return lettersOf(root).node.length;
 }
 
+/** The text itself, a character for each offset: a line break between blocks, and spaces for the number of a note. */
+export function textOf(root: Element): string {
+  const { nodes, node, at, parted } = lettersOf(root);
+  const numbers = nodes.map((each) => /^[\s\d*†‡§()[\]]+$/.test(each.data) && Boolean(each.parentElement?.closest("sup, a[role='doc-noteref']")));
+  let text = "";
+  for (let index = 0; index < node.length; index += 1) {
+    if (parted.has(index)) text += "\n";
+    else if ((node[index] === node[index - 1] && at[index] === at[index - 1]) || numbers[node[index]!]) text += " ";
+    else text += nodes[node[index]!]!.data[at[index]!];
+  }
+  return text;
+}
+
 /** How many characters come before an element. */
 export function offsetOf(root: Element, element: Element): number {
   const letters = lettersOf(root);
@@ -83,6 +100,17 @@ export function offsetRange(doc: Document, from: number, to: number): Range | nu
   range.setStart(letters.nodes[letters.node[first]!]!, letters.at[first]!);
   range.setEnd(letters.nodes[letters.node[last]!]!, letters.at[last]! + 1);
   return range;
+}
+
+/** The word that starts at an offset, without the punctuation after it. */
+export function wordRange(doc: Document, offset: number): Range | null {
+  const { node, at, nodes } = lettersIn(doc);
+  if (offset < 0 || offset >= node.length) return null;
+  let end = offset + 1;
+  // A gap between words is counted with the letter before it.
+  while (end < node.length && !(node[end] === node[end - 1] && at[end] === at[end - 1])) end += 1;
+  while (end > offset + 1 && !/[\p{L}\p{N}]/u.test(nodes[node[end - 1]!]!.data[at[end - 1]!]!)) end -= 1;
+  return offsetRange(doc, offset, end);
 }
 
 /** Which way the text runs off the screen: down when scrolling, else towards the next page. */

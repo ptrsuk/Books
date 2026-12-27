@@ -2,7 +2,7 @@
 // The scanner reads titles and authors from the files themselves, so the
 // folder names only keep the files of one book together.
 
-export const BOOK_TYPES = ["epub", "pdf"];
+export const BOOK_TYPES = ["epub", "pdf", "cbz"];
 export const AUDIO_TYPES = ["m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav"];
 const SIDE_TYPES = ["jpg", "jpeg", "png", "webp", "json", "opf", "txt", "cue", "nfo"];
 /** For the file picker. */

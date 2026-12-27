@@ -373,6 +373,11 @@ impl Config {
         self.config_dir.join("covers")
     }
 
+    /// Where the PDFs made from comics are kept for a while.
+    pub fn comics_dir(&self) -> PathBuf {
+        self.config_dir.join("comics")
+    }
+
     pub fn backups_dir(&self) -> PathBuf {
         self.config_dir.join("backups")
     }

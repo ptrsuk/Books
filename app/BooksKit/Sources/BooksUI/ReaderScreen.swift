@@ -62,6 +62,8 @@ struct ReaderScreen: View {
                 case .ready:
                     if let host = reader.host {
                         NavigatorHost(controller: host)
+                            // Pages that were opened anew take the place of the old.
+                            .id(ObjectIdentifier(host))
                             // Moved before it is let out of the safe area: the other way round,
                             // a page that has moved no longer reaches the top, and drops by that too.
                             .offset(y: drop(reader, safeTop: safeTop))
@@ -93,6 +95,8 @@ struct ReaderScreen: View {
                     }
                 } else if let pair, pair.isExact, let reader, reader.state == .ready {
                     VoiceBar(reader: reader, pair: pair)
+                } else if let reader, reader.state == .ready, let aloud = reader.aloud, aloud.status != .off {
+                    ReadAloudBar(reader: reader, aloud: aloud)
                 }
             }
             .padding(.bottom, reader?.showControls == true ? 205 : 70)
@@ -126,6 +130,13 @@ struct ReaderScreen: View {
             pair = await model.pair(for: reading.edition)
             reader?.map = pair?.map
         }
+        .task {
+            guard reading.edition.kind == .pdf else { return }
+            let scan = await model.scanText(for: reading.edition)
+            // The book may still be opening.
+            while reader == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            reader?.scan = scan
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { reader?.putDown() } }
         .onAppear { window.readerIsUp = true }
         .onDisappear {
@@ -141,7 +152,7 @@ struct ReaderScreen: View {
         }
         .sheet(item: editingBinding) { row in
             if let reader {
-                AnnotationEditor(reader: reader, row: row)
+                AnnotationEditor(reader: reader, row: row, work: reading.work)
                     .presentationDetents([.medium, .large])
             }
         }
@@ -249,6 +260,17 @@ struct ReaderScreen: View {
                 }
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            if canBeReadOut(reader) {
+                Button {
+                    // One voice at a time.
+                    model.player.close()
+                    reader.readAloud(title: reading.work.title, language: reading.work.language)
+                } label: {
+                    let isOn = reader.aloud.map { $0.status != .off } ?? false
+                    Label(isOn ? "Stop reading aloud" : "Read aloud", systemImage: isOn ? "speaker.wave.2.fill" : "speaker.wave.2")
+                }
+                .buttonStyle(.glass)
+            }
             if model.counterpart(of: reading.edition) != nil {
                 HStack(spacing: 10) {
                     ModeSwitch(mode: .read, isBusy: model.isSwitching) { listen(reader) }
@@ -272,6 +294,11 @@ struct ReaderScreen: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
+    }
+
+    /// By the device's own voice, where there is no audiobook that tells the same book.
+    private func canBeReadOut(_ reader: ReaderModel) -> Bool {
+        (model.counterpart(of: reading.edition) == nil || model.isDifferentVersion(reading.edition)) && reader.canSpeak
     }
 
     private func placeLine(_ reader: ReaderModel, page: Int) -> String {
@@ -394,6 +421,21 @@ private struct VoiceBar: View {
         .onChange(of: mine && player.isPlaying, initial: true) { _, playing in if playing { isUp = true } }
         .onChange(of: player.positionMs, initial: true) { _, ms in tell(ms, mine) }
         .onChange(of: isUp) { _, _ in tell(player.positionMs, mine) }
+        .task(id: [isUp, mine, player.isPlaying, reader.settings.marksWords]) { await markWords(mine) }
+    }
+
+    /// A word lasts a fraction of a second, so it is looked for more often than the place moves.
+    private func markWords(_ mine: Bool) async {
+        guard isUp, mine, reader.settings.marksWords, !reader.isPDF, let map = pair.map, map.words != nil else { return reader.mark(nil) }
+        var last: SpokenWord?
+        repeat {
+            let word = map.word(at: model.player.exactPositionMs)
+            if word != last {
+                last = word
+                reader.mark(word)
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+        } while !Task.isCancelled && model.player.isPlaying
     }
 
     private func tell(_ ms: Int64, _ mine: Bool) {
@@ -715,11 +757,14 @@ private struct UndoRemovedBar: View {
 private struct AnnotationEditor: View {
     let reader: ReaderModel
     let row: AnnotationRow
+    let work: Work
     @Environment(\.dismiss) private var dismiss
     @State private var color: HighlightColor
     @State private var note: String
+    @State private var card: QuoteCard.Quote?
 
-    init(reader: ReaderModel, row: AnnotationRow) {
+    init(reader: ReaderModel, row: AnnotationRow, work: Work) {
+        self.work = work
         self.reader = reader
         self.row = row
         _color = State(initialValue: HighlightColor.named(row.color))
@@ -756,6 +801,13 @@ private struct AnnotationEditor: View {
                 Section("Note") {
                     TextField("Add a note", text: $note, axis: .vertical).lineLimit(3...10)
                 }
+                if let quote = row.quote {
+                    Section {
+                        Button("Make a quote card", systemImage: "quote.opening") {
+                            card = .init(text: quote, title: work.title, author: work.authorLine)
+                        }
+                    }
+                }
                 Section {
                     Button("Remove highlight", role: .destructive) {
                         reader.remove(row)
@@ -764,6 +816,7 @@ private struct AnnotationEditor: View {
                 }
             }
             .navigationTitle("Highlight")
+            .sheet(item: $card) { QuoteCardSheet(quote: $0) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -22,8 +22,11 @@ final class SilenceWatcher: @unchecked Sendable {
     private var quietSeconds: Double = 0
     private var announcedQuiet = false
     private let onChange: @Sendable (Bool) -> Void
+    /// Touched only on the audio thread.
+    private var boost: VoiceBoost?
 
-    init(onChange: @escaping @Sendable (Bool) -> Void) {
+    init(boost: Bool = false, onChange: @escaping @Sendable (Bool) -> Void) {
+        self.boost = boost ? VoiceBoost() : nil
         self.onChange = onChange
     }
 
@@ -97,6 +100,12 @@ final class SilenceWatcher: @unchecked Sendable {
         if let change = Self.step(peak: peak, seconds: Double(frames) / rate, quietSeconds: &quietSecondsLocked, announced: &announcedLocked) {
             onChange(change)
         }
+        // After listening: a pause is one however loud the voice is made.
+        if float, bits == 32 {
+            boost?.lift(buffers.compactMap { buffer in
+                buffer.mData.map { UnsafeMutableBufferPointer(start: $0.assumingMemoryBound(to: Float.self), count: Int(buffer.mDataByteSize) / MemoryLayout<Float>.size) }
+            }, seconds: Double(frames) / rate)
+        }
     }
 
     // The two values `step` moves, reached under the lock.
@@ -127,5 +136,61 @@ final class SilenceWatcher: @unchecked Sendable {
             }
         }
         return nil
+    }
+}
+
+/// Brings a quiet narrator up to an ordinary loudness and keeps it even,
+/// without the clipping that simply turning everything up would bring.
+struct VoiceBoost {
+    /// How loud a voice is made (root mean square; about -14 dB).
+    static let target: Float = 0.2
+    /// At most 12 dB: more would mostly lift the hiss of the recording.
+    static let most: Float = 4
+    /// Quieter than this is the room, not the voice, and is not measured.
+    static let floor: Float = 0.004
+
+    private var level: Float = 0
+    private(set) var gain: Float = 1
+
+    /// The gain to move to, from how loud the last stretch was.
+    mutating func next(rms: Float, seconds: Double) -> Float {
+        guard rms > Self.floor else { return gain }
+        // Loudness is taken note of quickly, quiet only when it lasts.
+        let share = Float(min(1, seconds / (rms > level ? 0.25 : 1.5)))
+        level = level == 0 ? rms : level + (rms - level) * share
+        let wanted = min(Self.most, max(1, Self.target / level))
+        gain += (wanted - gain) * Float(min(1, seconds / (wanted < gain ? 0.08 : 0.6)))
+        return gain
+    }
+
+    /// Leaves ordinary sound alone and bends the loudest under full scale.
+    static func limit(_ sample: Float) -> Float {
+        let size = abs(sample)
+        guard size > 0.7 else { return sample }
+        let bent = 0.7 + 0.3 * tanhf((size - 0.7) / 0.3)
+        return sample < 0 ? -bent : bent
+    }
+
+    /// The buffers are the channels of one stretch of sound, or one buffer with the channels in turn.
+    mutating func lift(_ channels: [UnsafeMutableBufferPointer<Float>], seconds: Double) {
+        var sum: Float = 0
+        var count = 0
+        for channel in channels {
+            var index = 0
+            while index < channel.count { sum += channel[index] * channel[index]; index += 4; count += 1 }
+        }
+        guard count > 0 else { return }
+        let before = gain
+        let after = next(rms: (sum / Float(count)).squareRoot(), seconds: seconds)
+        guard before > 1.001 || after > 1.001 else { return }
+        for channel in channels {
+            // Slid from one gain to the next, so the change is not heard as a click.
+            let step = (after - before) / Float(max(1, channel.count))
+            var now = before
+            for index in channel.indices {
+                channel[index] = Self.limit(channel[index] * now)
+                now += step
+            }
+        }
     }
 }

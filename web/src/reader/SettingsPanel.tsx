@@ -81,6 +81,9 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
           <Slider label="Warmth" field="warmthStrength" min={0.2} max={1} step={0.1} fallback={0.6} format={(v) => `${Math.round(v * 100)}%`} required />
         )}
 
+        {kind !== "pdf" && kind !== "fixed" && (
+          <Toggle label="Mark each word as it is said" checked={prefs.markWords} onChange={(markWords) => updatePrefs({ markWords })} />
+        )}
         {kind === "pdf" ? (
           <>
             <Group label="Reading">

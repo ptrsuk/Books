@@ -44,7 +44,8 @@ All optional, on the server's container:
 | `ALIGN` | `true` | `false` turns the built-in aligner off. |
 | `ALIGN_MODEL` | `base.en` | `tiny.en`, `base.en`, `small.en`, `medium.en` for English; `tiny`, `base`, `small`, `medium` for other languages. Bigger is slower and a little more exact. |
 | `ALIGN_THREADS` | half the cores, at most 4 | CPU threads to use. |
-| `ALIGN_AUTO` | `true` | `false` to line up only the books someone asks for. |
+| `ALIGN_AUTO` | `true` | `false` to line up only the books someone asks for, and to leave scanned PDFs alone until then. |
+| `ALIGN_LANGUAGES` | `eng` | The languages scanned PDFs are in: see [below](#scanned-pdfs). |
 
 Without Docker the server has no aligner until `ALIGN_WORKER` names
 `tools/align/worker.py`, with `pip install -r tools/align/requirements.txt`
@@ -69,6 +70,8 @@ macOS or Windows. Its settings:
 | `ALIGN_THREADS` | all cores | CPU threads to use. |
 | `ALIGN_POLL_SECONDS` | `30` | How often to look for work. |
 | `ALIGN_AUTO` | `1` | `0` to line up only the books someone asks for. |
+| `ALIGN_LANGUAGES` | `eng` | The languages scanned PDFs are in: see [below](#scanned-pdfs). |
+| `ALIGN_LISTEN` | `1` | `0` to only read scanned PDFs: no speech model is downloaded. |
 | `ALIGN_ONCE` | | Set to `1` to stop when the queue is empty. |
 | `ALIGN_NAME` | the machine's name | What the job list calls it. |
 | `PUID`, `PGID` | `1000` | In the container: the user and group that work and own the models folder. |
@@ -78,6 +81,30 @@ keeps its sign-in beside the models so that restarts do not add devices to
 the account. Models come from the
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) project's releases on
 GitHub.
+
+### Scanned PDFs
+
+The aligner looks once at every PDF in the library. If most pages are
+pictures without words, it reads the words off them with
+[Tesseract](https://github.com/tesseract-ocr/tesseract), which is part of both
+images, and stores them with their place on the page (`GET
+/api/editions/{id}/scan`). The book can then be searched in the web reader and
+the app, its text can be selected, and it can be lined up with its
+audiobook. The file itself is not changed. A page takes a second or two, and no speech model
+is needed.
+
+English is built in. For another language, make an image of your own with its
+data added and name the languages:
+
+```dockerfile
+FROM ghcr.io/ptrsuk/books-server:edge
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr-deu
+ENV ALIGN_LANGUAGES=eng+deu
+```
+
+Old, crooked or faint scans come out with mistakes, and some words will then not
+be found. Without Docker, install `tesseract` where the worker runs; without it
+scanned PDFs are left as they are.
 
 ### By hand, from a transcript
 
@@ -103,8 +130,8 @@ also takes PDFs.
 
 **PDFs** are read page by page (`tools/align/pdf.py`, with PDFium). A PDF is
 lined up when its title has no EPUB; where there is one, that is used, as its
-text is cleaner. A scanned PDF is only pictures of pages: there is no text to
-match, and the job says so.
+text is cleaner. A scanned PDF is only pictures of pages; its words are read
+off them first, as described [below](#scanned-pdfs).
 
 **An audiobook that differs from the book** is not kept in step with it. When
 less than half of what is said is found in the book, it is a different version
@@ -207,6 +234,11 @@ Stored with `PUT /api/alignments/{ebook edition}/{audio edition}` as
   time, counted from the start of the whole audiobook (as `position_ms` in
   an audio locator). Points are sorted, and rise in both book order and
   time.
+- `words`, when there, has one list for each point: the later words of its
+  sentence as flat pairs `[characters on, milliseconds on, ...]`, each counted
+  from the pair before it and the first from the point. The apps mark the
+  word being said with them. Maps made before December 2026 have none, and
+  words the transcript heard differently are left out.
 - There is about one point per sentence. Sentences that could not be placed
   have none.
 - Offsets count characters of the chapter's text with tags removed and
@@ -238,14 +270,13 @@ reading and listening" in [api.md](api.md).
 - Other languages: the matching is language-neutral except for word
   splitting, which assumes spaces between words (so not Chinese, Japanese or
   Thai yet).
-- Word-by-word highlighting while listening would need the more exact CTC
-  pass as a second stage.
+- Word-by-word marking uses the transcript's own word times, which can be
+  some tenths of a second off. The CTC pass would make them more exact.
 - EPUBs that already carry Media Overlays (from Storyteller, for example)
   can be converted with `align.read_media_overlays` instead of being aligned
   again; the sample library script does this. It is not yet wired into the
   server or the aligner, which would have to match the audio inside the EPUB
   to the audiobook edition.
-- Scanned PDFs would need their words recognised (OCR) first.
 - Running heads and page numbers of a PDF count as text of the page. They do
   not match anything, but are marked along with a sentence that runs over
   the page.

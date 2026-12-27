@@ -14,6 +14,20 @@ export interface Word {
 /** Longer than this and a word is shown in parts. */
 const LONGEST = 18;
 
+/** The words on either side of a long dash: "precisely—having" is two. */
+function apart(word: string): string[] {
+  const out: string[] = [];
+  let open = "";
+  for (const piece of word.match(/[^—]+—*|—+/gu) ?? []) {
+    if (/[\p{L}\p{N}]/u.test(piece)) {
+      out.push(open + piece);
+      open = "";
+    } else if (out.length > 0) out[out.length - 1] += piece;
+    else open += piece;
+  }
+  return out;
+}
+
 export function wordsOf(text: string): Word[] {
   const out: Word[] = [];
   let first = true;
@@ -29,17 +43,19 @@ export function wordsOf(text: string): Word[] {
     const ends = /[.!?…]["'”’)\]»]*$/u.test(plain) && !/^(?:\p{Lu}|Mrs?|Ms|Dr|St|Prof|Mme|etc|vs)\.$/u.test(plain);
     const pause = /[,;:—–]["'”’)\]»]*$/u.test(plain);
     const parts: string[] = [];
-    for (let rest = plain; rest; ) {
-      // At a dash inside it where there is one: "bush-from".
-      const dash = rest.length > LONGEST ? rest.slice(0, LONGEST).search(/[-–—/][^-–—/]*$/u) : -1;
-      const cut = rest.length <= LONGEST ? rest.length : dash > 2 ? dash + 1 : LONGEST;
-      parts.push(rest.slice(0, cut));
-      rest = rest.slice(cut);
+    for (let rest of apart(plain)) {
+      while (rest) {
+        // At a dash inside it where there is one: "bush-from".
+        const dash = rest.length > LONGEST ? rest.slice(0, LONGEST).search(/[-–/][^-–/]*$/u) : -1;
+        const cut = rest.length <= LONGEST ? rest.length : dash > 2 ? dash + 1 : LONGEST;
+        parts.push(rest.slice(0, cut));
+        rest = rest.slice(cut);
+      }
     }
     parts.forEach((part, index) => {
       const last = index === parts.length - 1;
       const length = part.length > 8 ? 1 + (part.length - 8) * 0.06 : 1;
-      out.push({ text: part, at: match.index, weight: length * (last && ends ? 2.2 : last && pause ? 1.5 : 1), first: first && index === 0 });
+      out.push({ text: part, at: match.index, weight: length * (last && ends ? 2.2 : (last && pause) || (!last && part.endsWith("—")) ? 1.5 : 1), first: first && index === 0 });
     });
     first = ends;
   }

@@ -292,6 +292,11 @@ struct HandsFreeBar: View {
     let hands: HandsFree
     let waiting: Bool
     private let aids = ReadingAids.shared
+    /// It covers the last lines of the page, so it steps aside once it has been seen,
+    /// and is back with the other controls when the page is tapped.
+    @State private var aside = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    private var hidden: Bool { aside && hands.playing && !reader.showControls && !voiceOver }
 
     init(reader: ReaderModel, hands: HandsFree, waiting: Bool) {
         self.reader = reader
@@ -332,6 +337,14 @@ struct HandsFreeBar: View {
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Hands-free reading")
+        .opacity(hidden ? 0 : 1)
+        .allowsHitTesting(!hidden)
+        .animation(.easeInOut(duration: 0.3), value: hidden)
+        .task(id: "\(aids.pace) \(hands.playing) \(waiting) \(reader.showControls)") {
+            aside = false
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { aside = true }
+        }
         .onChange(of: waiting, initial: true) { _, now in hands.waiting = now }
         // One thing at a time turns the pages.
         .onAppear { if model.isReadingAlong { model.player.pause() } }

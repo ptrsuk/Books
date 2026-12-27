@@ -16,6 +16,12 @@ describe("words one at a time", () => {
     expect(long.length).toBeGreaterThan(1);
     expect(long.map((word) => word.text).join("")).toBe("incomprehensibilities-loving");
   });
+  it("takes a long dash for a space", () => {
+    const words = wordsOf("“—Well,” how long precisely—having no—”");
+    expect(words.map((word) => word.text)).toEqual(["“—Well,”", "how", "long", "precisely—", "having", "no—”"]);
+    expect(words[3]!.weight).toBeGreaterThan(1.5);
+    expect(words[4]!.at).toBe(words[3]!.at);
+  });
   it("rests on a letter just before the middle", () => {
     expect(["a", "ran", "stopped,", "“there!”"].map((word) => word[pivotOf(word)])).toEqual(["a", "a", "o", "h"]);
   });

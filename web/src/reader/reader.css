@@ -1368,6 +1368,12 @@
 
 .hands-free {
   overflow: hidden;
+  transition: opacity 0.3s;
+}
+/* Back when the page is tapped, with the rest of the controls. */
+.reader:not([data-chrome="true"]) .hands-free.aside:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
 }
 .hands-free .voice-time {
   white-space: nowrap;

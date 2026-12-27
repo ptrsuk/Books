@@ -4,12 +4,18 @@ import Testing
 
 @Test func wordsStayAsLongAsTheyNeed() {
     let words = SpeedText.words(in: "“Well,” said Mr. Bumble. He—paused  *** and sat.")
-    #expect(words.map(\.text) == ["“Well,”", "said", "Mr.", "Bumble.", "He—paused", "and", "sat."])
-    #expect(words.map(\.first) == [true, false, false, false, true, false, false])
+    #expect(words.map(\.text) == ["“Well,”", "said", "Mr.", "Bumble.", "He—", "paused", "and", "sat."])
+    #expect(words.map(\.first) == [true, false, false, false, true, false, false, false])
     #expect(words[0].weight == 1.5 && words[1].weight == 1 && words[2].weight == 1 && words[3].weight == 2.2)
     // The stars after it are a pause.
-    #expect(words[4].weight == 2)
+    #expect(words[4].weight == 1.5 && words[5].weight == 2)
     #expect(words[1].at == 8)
+}
+
+@Test func aLongDashStandsBetweenTwoWords() {
+    let words = SpeedText.words(in: "“—Well,” how long precisely—having no—”")
+    #expect(words.map(\.text) == ["“—Well,”", "how", "long", "precisely—", "having", "no—”"])
+    #expect(words[4].at == words[3].at)
 }
 
 @Test func aVeryLongWordComesInParts() {

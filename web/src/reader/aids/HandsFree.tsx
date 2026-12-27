@@ -103,9 +103,18 @@ export function HandsFree({ page, chars, scroll, view, onNext, waiting, onClose 
     return () => cancelAnimationFrame(frame);
   }, [playing]);
 
+  // It covers the last lines of the page, so it steps aside once it has been seen.
+  const [aside, setAside] = useState(false);
+  useEffect(() => {
+    setAside(false);
+    if (!playing || waiting) return;
+    const timer = window.setTimeout(() => setAside(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [playing, waiting, pace]);
+
   const change = (way: 1 | -1) => aids.set((all) => ({ ...all, pace: clamp(all.pace + way * PACES.step, PACES) }));
   return (
-    <div className="voice-bar hands-free glass" role="region" aria-label="Hands-free reading">
+    <div className={`voice-bar hands-free glass ${aside ? "aside" : ""}`} role="region" aria-label="Hands-free reading">
       <button className="icon-button voice-play" aria-label={playing ? "Pause" : "Go on"} onClick={() => setPlaying((on) => !on)}>
         {playing ? <PauseIcon /> : <PlayIcon />}
       </button>

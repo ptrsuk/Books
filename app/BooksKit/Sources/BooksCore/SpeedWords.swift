@@ -47,7 +47,7 @@ public enum SpeedText {
             for (index, part) in pieces.enumerated() {
                 let last = index == pieces.count - 1
                 let length = part.count > 8 ? 1 + Double(part.count - 8) * 0.06 : 1
-                out.append(SpeedWord(text: part, at: start, weight: length * (last && ends ? 2.2 : last && pause ? 1.5 : 1), first: first && index == 0))
+                out.append(SpeedWord(text: part, at: start, weight: length * (last && ends ? 2.2 : (last && pause) || (!last && part.last == "—") ? 1.5 : 1), first: first && index == 0))
             }
             first = ends
         }
@@ -59,7 +59,27 @@ public enum SpeedText {
         short.contains(word) || (word.count == 2 && word.last == "." && word.first?.isUppercase == true)
     }
 
-    private static func parts(of word: String) -> [String] {
+    private static func parts(of word: String) -> [String] { apart(word).flatMap(cut) }
+
+    /// The words on either side of a long dash: "precisely—having" is two.
+    private static func apart(_ word: String) -> [String] {
+        var pieces: [String] = []
+        for letter in word {
+            // A new piece begins with whatever follows a dash.
+            if let last = pieces.last, last.last != "—" || letter == "—" { pieces[pieces.count - 1].append(letter) } else { pieces.append(String(letter)) }
+        }
+        var out: [String] = []
+        var open = ""
+        for piece in pieces {
+            if piece.contains(where: { $0.isLetter || $0.isNumber }) {
+                out.append(open + piece)
+                open = ""
+            } else if out.isEmpty { open += piece } else { out[out.count - 1] += piece }
+        }
+        return out
+    }
+
+    private static func cut(_ word: String) -> [String] {
         var found: [String] = []
         var rest = Array(word)
         while !rest.isEmpty {
@@ -68,7 +88,7 @@ public enum SpeedText {
                 break
             }
             // At a dash inside it where there is one: "bush-from".
-            let dash = rest[..<longest].lastIndex { "-–—/".contains($0) }
+            let dash = rest[..<longest].lastIndex { "-–/".contains($0) }
             let cut = dash.map { $0 > 2 ? $0 + 1 : longest } ?? longest
             found.append(String(rest[..<cut]))
             rest.removeFirst(cut)

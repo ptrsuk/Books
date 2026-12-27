@@ -155,6 +155,11 @@ for (const [kind, title] of [
     await expect(bar.getByRole("status")).toContainText(/\d+ words\/min/);
     for (let press = 0; press < 25 && !(await bar.getByRole("button", { name: "Faster" }).isDisabled()); press += 1) await bar.getByRole("button", { name: "Faster" }).click();
     await expect(pageLabel(page)).not.toHaveText(before, { timeout: 45_000 });
+    // It has stepped aside from the last lines, and a tap on the page brings it back.
+    await expect(bar).toHaveCSS("opacity", "0", { timeout: 15_000 });
+    const box = page.viewportSize()!;
+    await page.mouse.click(box.width / 2, box.height / 2);
+    await expect(bar).toHaveCSS("opacity", "1");
     await bar.getByRole("button", { name: "Pause" }).click();
     await expect(bar.getByRole("button", { name: "Go on" })).toBeVisible();
     await bar.getByRole("button", { name: "Stop hands-free reading" }).click();

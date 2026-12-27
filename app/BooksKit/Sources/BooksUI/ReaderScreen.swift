@@ -71,7 +71,59 @@ struct ReaderScreen: View {
         return max(0, safeTop + 44 + 12 - ReaderModel.textTop(compact: verticalSizeClass == .compact))
     }
 
+    /// The page with all that can come up over it.
     private func page(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
+        withCompanion(bookPage(safeTop: safeTop, openContents: openContents))
+        .sheet(isPresented: $showContents) {
+            if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
+        }
+        .sheet(isPresented: $showSearch) {
+            if let reader { SearchList(reader: reader) }
+        }
+        .sheet(item: editingBinding) { row in
+            if let reader {
+                AnnotationEditor(reader: reader, row: row, work: reading.work)
+                    .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(item: footnoteBinding) { note in
+            FootnoteView(note: note) { reader?.goToFootnote() }
+        }
+        .sheet(isPresented: $showSettings) {
+            if let reader {
+                ReaderSettingsView(reader: reader)
+                    .presentationDetents([.medium, .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+        }
+        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
+            Button("Jump") {
+                if let row = model.incomingProgress { reader?.jump(to: row) }
+                model.clearIncomingProgress()
+            }
+            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
+        } message: {
+            if let row = model.incomingProgress {
+                Text("\(JumpOfferGate.detail(ahead: row.percent > (reader?.percent ?? 0), listening: false)) It is \(Int((row.percent * 100).rounded()))% through this book.")
+            }
+        }
+    }
+
+    private func withCompanion(_ page: some View) -> some View {
+        page
+        .task(id: [companion != nil, model.ai.on]) {
+            await companion?.follow()
+        }
+        .onChange(of: companion?.isUseful, initial: true) { _, useful in reader?.canAskNames = useful == true }
+        .onChange(of: reader?.askedAbout) { _, asked in
+            guard let asked else { return }
+            reader?.askedAbout = nil
+            about = asked
+        }
+        .companionSheet($about, companion: companion, here: { reader?.soFar }, links: placeLinks)
+    }
+
+    private func bookPage(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
         ZStack {
             if let reader {
                 SwiftUI.Color(reader.pageBackground).ignoresSafeArea()
@@ -184,49 +236,6 @@ struct ReaderScreen: View {
             reader?.saveNow()
             reader?.close()
             model.flush() // closes the reading session and sends it
-        }
-        .task(id: [companion != nil, model.ai.on]) {
-            await companion?.follow()
-        }
-        .onChange(of: companion?.isUseful, initial: true) { _, useful in reader?.canAskNames = useful == true }
-        .onChange(of: reader?.askedAbout) { _, asked in
-            guard let asked else { return }
-            reader?.askedAbout = nil
-            about = asked
-        }
-        .companionSheet($about, companion: companion, here: { reader?.soFar }, links: placeLinks)
-        .sheet(isPresented: $showContents) {
-            if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
-        }
-        .sheet(isPresented: $showSearch) {
-            if let reader { SearchList(reader: reader) }
-        }
-        .sheet(item: editingBinding) { row in
-            if let reader {
-                AnnotationEditor(reader: reader, row: row, work: reading.work)
-                    .presentationDetents([.medium, .large])
-            }
-        }
-        .sheet(item: footnoteBinding) { note in
-            FootnoteView(note: note) { reader?.goToFootnote() }
-        }
-        .sheet(isPresented: $showSettings) {
-            if let reader {
-                ReaderSettingsView(reader: reader)
-                    .presentationDetents([.medium, .large])
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            }
-        }
-        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
-            Button("Jump") {
-                if let row = model.incomingProgress { reader?.jump(to: row) }
-                model.clearIncomingProgress()
-            }
-            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
-        } message: {
-            if let row = model.incomingProgress {
-                Text("\(JumpOfferGate.detail(ahead: row.percent > (reader?.percent ?? 0), listening: false)) It is \(Int((row.percent * 100).rounded()))% through this book.")
-            }
         }
     }
 

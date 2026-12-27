@@ -208,6 +208,39 @@ extension BookNotes {
         return found.enumerated().sorted { ($1.element.seen, $0.offset) < ($0.element.seen, $1.offset) }.map(\.element)
     }
 
+    /// Somebody named in a chapter: where, and what they may be called there.
+    public struct NameMark: Codable, Equatable, Sendable {
+        public var id: Int
+        public var at: Int
+        public var words: [String]
+    }
+
+    /// The people met so far, where they are named in the chapter being read: once a page or so for each.
+    public func names(in end: BookSpot) -> [NameMark] {
+        guard !audio, let until = spot(of: end) else { return [] }
+        let known = partsBefore(until)
+        var marks: [NameMark] = []
+        for each in names where each.kind == "person" && each.names.contains(where: { $0.part < known }) {
+            // "The widow" is no name to anybody; "the Duke" is, but for its first word.
+            var words: [String] = []
+            for name in each.called + each.names where name.part < known {
+                let bare = name.text.replacingOccurrences(of: "^(?:the|an?)\\s+", with: "", options: [.regularExpression, .caseInsensitive])
+                if bare.first?.isUppercase == true, !words.contains(bare) { words.append(bare) }
+            }
+            guard !words.isEmpty else { continue }
+            var last = -Self.apart
+            for (index, spot) in each.seen.enumerated() where spot.section == until.section && spot.at - last >= Self.apart {
+                if let from = each.seenFrom, from.indices.contains(index), from[index] >= known { continue }
+                last = spot.at
+                marks.append(NameMark(id: each.id, at: spot.at, words: words))
+            }
+        }
+        return marks.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+    }
+
+    /// A name stands underlined about once a page, not every time.
+    private static let apart = 1500
+
     /// What happened in each part that has been read, the latest first.
     public func story(at end: BookSpot) -> [ToldPart] {
         guard let until = spot(of: end) else { return [] }

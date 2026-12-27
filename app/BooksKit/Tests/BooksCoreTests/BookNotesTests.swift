@@ -50,6 +50,19 @@ private func page(_ from: Int, _ to: Int, _ href: String = "text/two.xhtml") -> 
     #expect(early.people(at: page(400, 520, "text/one 1.xhtml"))[0].ties.isEmpty)
 }
 
+/// Only people already met, once a page or so, under names and not under "the widow".
+@Test func namesInTheChapterAreThoseOfPeopleMet() {
+    #expect(notes.names(in: page(0, 300, "text/one 1.xhtml").end).isEmpty)
+    let marks = notes.names(in: page(60, 200).end)
+    #expect(marks == [.init(id: 1, at: 20, words: ["Tobin"]), .init(id: 0, at: 50, words: ["Marta", "Mrs. Quill", "Marta Quill"])])
+    var far = notes
+    far.names[1].seen = [.init(1, 20), .init(1, 1400), .init(1, 1600), .init(1, 3200)]
+    far.names[1].seenFrom = [1, 1, 1, 2]
+    #expect(far.names(in: page(60, 200).end).filter { $0.id == 1 }.map(\.at) == [20, 1600])
+    far.names[1].kind = "place"
+    #expect(far.names(in: page(60, 200).end).map(\.id) == [0])
+}
+
 /// Somebody named on the first pages turns out, two parts on, to be Tobin.
 @Test func aNameIsKeptBackUntilItIsToldWhoseItIs() {
     var later = notes

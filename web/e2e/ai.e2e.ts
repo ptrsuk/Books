@@ -145,6 +145,62 @@ test("a book is prepared, and shows who has been met and nothing of what comes",
   await expect(page.getByRole("button", { name: /^Back to/ }).first()).toBeVisible();
 });
 
+test("people already met are underlined, and a tap tells who they are", async ({ page }) => {
+  const headers = await ready(page);
+  // The first paragraph of chapter 2 begins with the name of somebody met in chapter 1.
+  const { works } = (await (await page.request.get("/api/works", { headers })).json()) as { works: { title: string; editions: { id: string }[] }[] };
+  const book = works.find((work) => work.title === "The River Book")!.editions[0]!.id;
+  let name = "";
+  await signIn(page);
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 2\. Upper Reaches/);
+  const chapter = async () => {
+    for (const each of page.frames()) {
+      if (each === page.mainFrame()) continue;
+      const seen = await each.evaluate(() => (frameElement as HTMLElement | null)?.style.visibility !== "hidden" && Boolean(document.querySelector("p"))).catch(() => false);
+      if (seen) return each;
+    }
+    throw new Error("no chapter on show");
+  };
+  const frame = await chapter();
+  const file = decodeURIComponent(await frame.evaluate(() => document.body.innerText));
+  name = /\b[A-Z][a-z]{3,}\b/.exec(file.replace(/^.*\n/, ""))![0];
+  const at = file.replace(/\s+/g, " ").trim().indexOf(name, 12);
+  await page.route(/\/ai\/notes$/, (route) =>
+    route.fulfill({
+      json: {
+        source: book, audio: false, model: "pretend-1", state: "done", done: 1, total: 1, sections: ["OEBPS/c1.xhtml", "OEBPS/c2.xhtml"],
+        parts: [{ start: [0, 0], end: [0, 10], summary: "A start." }],
+        names: [{ id: 7, kind: "person", names: [{ part: 0, text: name }], called: [{ part: 0, text: name }], notes: [{ part: 0, text: "Keeps the boats." }], ties: [], seen: [[1, at]] }],
+      },
+    }),
+  );
+  await page.reload();
+  await bookReady(page);
+  const lined = async () =>
+    (await chapter()).evaluate(() => {
+      const marks = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get("earmark-names");
+      return [...(marks ?? [])].map((range) => {
+        const box = range.getClientRects()[0]!;
+        return { text: range.toString(), x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+    });
+  await expect.poll(async () => (await lined()).map((each) => each.text), { timeout: 15_000 }).toEqual([name]);
+  const [mark] = await lined();
+  const box = (await (await (await chapter()).frameElement()).boundingBox())!;
+  await page.mouse.click(box.x + mark!.x, box.y + mark!.y);
+  const card = page.getByRole("dialog", { name: `Who is ${name}?` });
+  await expect(card.getByText("Keeps the boats.")).toBeVisible();
+  await card.getByRole("button", { name: "Close" }).click();
+
+  // Whoever does not want the lines turns them off.
+  await showBars(page);
+  await page.getByRole("button", { name: "Display settings" }).click();
+  await page.getByRole("switch", { name: "Underline people" }).click();
+  await expect.poll(async () => (await lined()).length).toBe(0);
+});
+
 test("a name on the page is asked about, and a service in trouble says so", async ({ page }) => {
   await ready(page);
   await signIn(page);

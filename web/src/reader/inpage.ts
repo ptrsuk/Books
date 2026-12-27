@@ -2,6 +2,7 @@ import { screenSpan, offsetRange, textLength, wordRange, wordsAt, type Flow } fr
 import { isNoteMark, noteText } from "./footnote";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
+import { markNames, nameAt, type NameMark } from "./names";
 import { markPassage, type Wash } from "./wash";
 
 // What the iPhone, iPad and Mac app runs inside each chapter of an EPUB, so
@@ -18,6 +19,13 @@ let total = 0;
 /** The link pressed last, which the app asks about before it goes anywhere. */
 let pressed: Element | null = null;
 addEventListener("click", (event) => { pressed = (event.target as Element | null)?.closest?.("a[href]") ?? null; }, true);
+
+/** The underlined name a finger came down on last, and when. */
+let named: { id: number; text: string; when: number } | null = null;
+addEventListener("pointerdown", (event) => {
+  const found = (event.target as Element | null)?.closest?.("a[href]") ? null : nameAt(document, event.clientX, event.clientY);
+  named = found && { ...found, when: Date.now() };
+}, true);
 
 const earmark = {
   /** The stretch of the chapter's text on the screen, and its first words, as JSON; empty when there is none. */
@@ -57,6 +65,16 @@ const earmark = {
     if (!box) return "";
     if (scrolls()) return JSON.stringify({ away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0, at: Math.round(scrollY) });
     return JSON.stringify({ away: Math.floor((box.left + 1) / innerWidth), at: Math.round(scrollX) });
+  },
+  /** Underlines the names of people the reader has met; none takes the lines away. */
+  names(marks: NameMark[]): void {
+    markNames(window, marks);
+  },
+  /** The underlined name that was just tapped, as JSON; empty when there was none. */
+  nameTapped(): string {
+    const name = named && Date.now() - named.when < 1500 ? JSON.stringify({ id: named.id, text: named.text }) : "";
+    named = null;
+    return name;
   },
   /** Whether the link just pressed is a footnote's mark. */
   onNoteMark(): boolean {

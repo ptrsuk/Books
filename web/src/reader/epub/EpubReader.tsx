@@ -54,6 +54,8 @@ import { Ruler, rulerKey } from "../aids/Ruler";
 import { SpeedReader } from "../aids/SpeedReader";
 import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { glideIn, swipesDown } from "../glide";
+import { useStore } from "../../store";
+import { markNames, nameAt, type NameMark } from "../names";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import type { OpenBook } from "./book";
@@ -236,6 +238,9 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       : { total: page.scrollWidth, view: frame.innerWidth, paged: true };
   };
   const flow: Flow = direction.vertical ? (direction.vertical === "rl" ? "left" : "right") : prefs.scroll && !fixedLayout ? "down" : direction.rightToLeft ? "left" : "right";
+  /** The names to underline in this chapter, and what a tap on one does. */
+  const namesNow = useRef<NameMark[]>([]);
+  const tellNow = useRef((_id: number, _text: string) => {});
   /** Works out which stretch of text is on the screen. */
   const look = useRef(() => {});
   look.current = () => {
@@ -245,6 +250,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     const at = nav?.currentLocator;
     if (!at || !frame || !chapter || fixedLayout) return;
     const here = missedText.find((passage) => passage.href === splitFragment(at.href)[0]);
+    markNames(frame, namesNow.current);
     markPassage(frame, "missed", here ? offsetRange(frame.document, here.from, here.to) : null);
     const span = screenSpan(frame, flow);
     const next: Shown = {
@@ -525,6 +531,9 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       }
     };
 
+    /** The underlined name the finger came down on. */
+    let nameMark: { id: number; text: string } | null = null;
+
     // A tap on a highlight is reported twice: as a plain tap, and a moment
     // later as the highlight being chosen. The plain tap waits that moment,
     // so choosing a highlight near the edge does not also turn the page.
@@ -538,6 +547,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         }
       });
       const width = (frame?.innerWidth ?? window.innerWidth) * (frame?.devicePixelRatio ?? window.devicePixelRatio);
+      const name = nameMark;
+      nameMark = null;
       const across = width > 0 ? event.x / width : 0.5;
       window.clearTimeout(pendingTap.current);
       pendingTap.current = window.setTimeout(() => {
@@ -546,6 +557,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         if (marking.current) {
           // With a highlight's bar up, a tap on the page only puts it away.
           setActiveId(null);
+        } else if (name) {
+          tellNow.current(name.id, name.text);
         } else if (across < 0.25) {
           turnToward("left");
         } else if (across > 0.75) {
@@ -600,6 +613,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
             const link = (event.target as Element | null)?.closest?.("a[href]");
             noteMark = link && isNoteMark(link) ? Date.now() : 0;
             linkMark = link ? Date.now() : 0;
+            nameMark = link ? null : nameAt(frame.document, event.clientX, event.clientY);
           },
           true,
         );
@@ -1257,6 +1271,13 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       setChrome(false);
     },
   });
+  const { names: underline } = useStore(aids);
+  namesNow.current = underline ? companion.names : [];
+  tellNow.current = companion.tell;
+  useEffect(() => {
+    const frame = frameOnScreen();
+    if (ready && frame && !fixedLayout) markNames(frame, underline ? companion.names : []);
+  }, [companion.names, underline, ready, fixedLayout, frameOnScreen]);
   const whoIsSelected = selected ? companion.whoIs((selected.locator as { text?: { highlight?: string } }).text?.highlight ?? "") : undefined;
 
   /** The moments bookmarked in the audiobook, listed with the book's own. */
@@ -1541,6 +1562,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
           onClose={() => setPanel(null)}
           onHandsFree={() => startAid("hands")}
           onSpeedRead={fixedLayout ? undefined : () => startAid("speed")}
+          hasNames={!fixedLayout && companion.knows}
         />
       )}
       {panel === "search" && (

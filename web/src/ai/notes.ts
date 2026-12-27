@@ -3,6 +3,8 @@
 // tell the whole book, its end too, so everything on screen comes through
 // here first.
 
+import type { NameMark } from "../reader/names";
+
 /** A section of the book and the characters into it; for an audiobook 0 and milliseconds. */
 export type Spot = [number, number];
 
@@ -152,6 +154,30 @@ export function peopleAt(notes: BookNotes, page: At, end: At): Person[] {
       ];
     })
     .sort((a, b) => b.seen - a.seen);
+}
+
+/** A name stands underlined about once a page, not every time. */
+const APART = 1500;
+
+/** The people met so far, where they are named in the chapter being read: once a page or so for each. */
+export function namesIn(notes: BookNotes, end: At): NameMark[] {
+  const until = spotOf(notes, end);
+  if (!until || notes.audio) return [];
+  const known = partsBefore(notes, until);
+  return notes.names
+    .flatMap((each) => {
+      if (each.kind !== "person" || !each.names.some((name) => name.part < known)) return [];
+      // "The widow" is no name to anybody; "the Duke" is, but for its first word.
+      const words = [...new Set([...each.called, ...each.names].filter((name) => name.part < known).map((name) => name.text.replace(/^(?:the|an?)\s+/i, "")))].filter((name) => /^\p{Lu}/u.test(name));
+      if (words.length === 0) return [];
+      let last = -APART;
+      return each.seen.flatMap(([section, at], index) => {
+        if (section !== until[0] || (each.seen_from?.[index] ?? 0) >= known || at - last < APART) return [];
+        last = at;
+        return [{ id: each.id, at, words }];
+      });
+    })
+    .sort((a, b) => a.at - b.at);
 }
 
 /** What happened in each part that has been read, the latest first. */

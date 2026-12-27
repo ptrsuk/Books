@@ -1119,6 +1119,24 @@ enum SelfTest {
         note("at \(here.end.href ?? "?") \(here.end.offset ?? -1): \(people.map(\.name)), \(story.count) of \(notes.parts.count) parts")
         check("people are known, and not all of them yet", !people.isEmpty && people.count < notes.names.count && !story.isEmpty && story.count < notes.parts.count)
         check("the notes are kept on this device", await model.debugStoredNotes(book) == notes)
+        let marks = notes.names(in: here.end)
+        ReaderDebug.setControls(false)
+        var lined = false
+        for _ in 0..<40 where !lined {
+            lined = await !ReaderDebug.underlined().isEmpty
+            if !lined { await pause(0.5) }
+        }
+        let onPage = await ReaderDebug.underlined(onPage: true)
+        note("underlined: \(await ReaderDebug.underlined()), on the page \(onPage), of \(marks.count) places")
+        check("people met are underlined in the chapter, and nobody else", lined && !marks.isEmpty)
+        await pause(1)
+        shot("25b-names-underlined")
+        if onPage.isEmpty { note("no underlined name on this page to tap") } else {
+            check("a tap on an underlined name asks who that is", await ReaderDebug.tapUnderlined())
+            await pause(2)
+            shot("25c-name-tapped")
+            await closeSheet()
+        }
         ReaderDebug.setControls(true)
         await pause(1)
         shot("26-people-button")

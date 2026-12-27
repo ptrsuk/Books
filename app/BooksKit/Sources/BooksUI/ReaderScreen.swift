@@ -127,6 +127,8 @@ struct ReaderScreen: View {
             await companion?.follow()
         }
         .onChange(of: companion?.isUseful, initial: true) { _, useful in reader?.canAskNames = useful == true }
+        .onChange(of: companion?.notes, initial: true) { _, notes in reader?.notes = notes }
+        .onChange(of: ReadingAids.shared.names) { reader?.paintNamesSoon() }
         .onChange(of: reader?.askedAbout) { _, asked in
             guard let asked else { return }
             reader?.askedAbout = nil

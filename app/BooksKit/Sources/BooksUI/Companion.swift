@@ -550,12 +550,13 @@ private struct QuestionList: View {
 
 /// What to show of an open book: a name that was pointed at, or everything.
 enum CompanionView: Identifiable, Equatable {
-    case who(String)
+    /// Whose name it is, when that is known.
+    case who(String, person: Int? = nil)
     case book(tab: CompanionSheet.Tab = .people, person: Int? = nil, ask: AskKind? = nil)
 
     var id: String {
         switch self {
-        case .who(let name): "who \(name)"
+        case .who(let name, let person): "who \(name) \(person ?? -1)"
         case .book(let tab, let person, let ask): "book \(tab.rawValue) \(person ?? -1) \(ask?.rawValue ?? "")"
         }
     }
@@ -567,8 +568,8 @@ extension View {
         sheet(item: shown) { view in
             if let companion, let now = here() {
                 switch view {
-                case .who(let name):
-                    WhoSheet(name: name, companion: companion, here: now, links: links) { shown.wrappedValue = .book(person: $0) }
+                case .who(let name, let person):
+                    WhoSheet(name: name, whose: person, companion: companion, here: now, links: links) { shown.wrappedValue = .book(person: $0) }
                 case .book(let tab, let person, let ask):
                     CompanionSheet(companion: companion, here: now, links: links, tab: tab, person: person, ask: ask)
                 }
@@ -581,6 +582,7 @@ extension View {
 
 struct WhoSheet: View {
     let name: String
+    var whose: Int?
     let companion: Companion
     let here: ReadSoFar
     let links: PlaceLinks
@@ -591,7 +593,9 @@ struct WhoSheet: View {
     @State private var asking = false
 
     var body: some View {
-        let people = NameText.called(name, among: companion.notes?.people(at: here) ?? [])
+        let met = companion.notes?.people(at: here) ?? []
+        let one = met.filter { $0.id == whose }
+        let people = one.isEmpty ? NameText.called(name, among: met) : one
         // Two people may share a name: the reader picks.
         let person = people.count == 1 ? people.first : people.first { $0.id == picked }
         let going = PlaceLinks(label: links.label) { spot in
@@ -685,7 +689,7 @@ struct ReadAhead: View {
                     words("Reading ahead stopped", found.book?.problem ?? "Something went wrong.")
                     Button("Try again", action: prepare).buttonStyle(.glassProminent).disabled(busy)
                 case .done:
-                    words("People and story", "Ready. In the book, use the people button, or select a name and choose “Who's this?”.")
+                    words("People and story", "Ready. In the book, use the people button, tap a name with a dotted line, or select a name and choose “Who's this?”.")
                     if model.canEditLibrary { Button("Remove") { confirming = true }.buttonStyle(.glass) }
                 }
             } else if let problem {

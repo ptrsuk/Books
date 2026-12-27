@@ -40,13 +40,15 @@ interface Props {
   /** In an open book: turning pages by itself, and the words one at a time. */
   onHandsFree?: () => void;
   onSpeedRead?: () => void;
+  /** People in this book are known, and can be underlined. */
+  hasNames?: boolean;
 }
 
 // The font buttons are drawn in their own fonts.
 installFonts();
 
 /** Display settings. Changes apply to the page behind as they are made. */
-export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, onSpeedRead }: Props) {
+export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, onSpeedRead, hasNames }: Props) {
   const prefs = useReaderPrefs();
   const box = useDialogFocus<HTMLElement>();
   const mine = useCustomPreset();
@@ -129,7 +131,7 @@ export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, on
           </Group>
         )}
 
-        <Aids onHandsFree={onHandsFree} onSpeedRead={onSpeedRead} />
+        <Aids onHandsFree={onHandsFree} onSpeedRead={onSpeedRead} hasNames={hasNames} />
 
         <Group label="Warm pages">
           <div className="segmented">
@@ -378,8 +380,8 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 }
 
 /** The ruler, and the ways to read with no hands or one word at a time. */
-function Aids({ onHandsFree, onSpeedRead }: { onHandsFree?: () => void; onSpeedRead?: () => void }) {
-  const { ruler, rulerHeight, rulerDim } = useStore(aids);
+function Aids({ onHandsFree, onSpeedRead, hasNames }: Pick<Props, "onHandsFree" | "onSpeedRead" | "hasNames">) {
+  const { names, ruler, rulerHeight, rulerDim } = useStore(aids);
   const range = (label: string, value: number, least: number, most: number, step: number, change: (value: number) => void) => (
     <label className="choice">
       <span>{label}</span>
@@ -397,6 +399,12 @@ function Aids({ onHandsFree, onSpeedRead }: { onHandsFree?: () => void; onSpeedR
   );
   return (
     <Group label="Reading aids">
+      {hasNames && (
+        <>
+          <Toggle label="Underline people" checked={names} onChange={(names) => aids.set((all) => ({ ...all, names }))} />
+          <p className="panel-hint">Tap a name with a dotted line to see who it is.</p>
+        </>
+      )}
       <Toggle label="Reading ruler" checked={ruler} onChange={(ruler) => aids.set((all) => ({ ...all, ruler }))} />
       {ruler && (
         <>

@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 46bfb0a061cb5eec
+// Sources: 49f5d064e310abcd
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -93,6 +93,13 @@
 		range.setStart(letters.nodes[letters.node[first]], letters.at[first]);
 		range.setEnd(letters.nodes[letters.node[last]], letters.at[last] + 1);
 		return range;
+	}
+	/** The text between two offsets, with a space for every gap. */
+	function textBetween(doc, from, to) {
+		const { node, at, nodes } = lettersIn(doc);
+		let text = "";
+		for (let index = Math.max(0, from); index < Math.min(node.length, to); index += 1) text += node[index] === node[index - 1] && at[index] === at[index - 1] ? " " : nodes[node[index]].data[at[index]];
+		return text;
 	}
 	/** The word that starts at an offset, without the punctuation after it. */
 	function wordRange(doc, offset) {
@@ -310,6 +317,72 @@
 		doc.head.append(style);
 	}
 
+// src/reader/names.ts
+	const NAME = "earmark-names";
+	/** A place carried over from another edition of the book may be this far off. */
+	const NEAR = 80;
+	/** How far beside a name a finger may come down. */
+	const SLACK = 6;
+	const shown = /* @__PURE__ */ new WeakMap();
+	const letter = (text) => text !== void 0 && /[\p{L}\p{N}]/u.test(text);
+	/** Where one of these words stands nearest to a place, and which; the longest of those that begin there. */
+	function findName(text, near, words) {
+		let best = null;
+		for (const word of words) {
+			if (!word) continue;
+			for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) {
+				if (letter(text[at - 1]) || letter(text[at + word.length])) continue;
+				const nearer = best ? Math.abs(at - near) - Math.abs(best.at - near) : -1;
+				if (nearer < 0 || nearer === 0 && word.length > best.word.length) best = {
+					at,
+					word
+				};
+			}
+		}
+		return best;
+	}
+	/** Underlines these names in a chapter, in place of those from before; in browsers that can mark text without changing the page. */
+	function markNames(frame, marks) {
+		const { document: doc } = frame;
+		const inside = frame;
+		const highlights = inside.CSS?.highlights;
+		if (!highlights || !inside.Highlight || !doc.body) return;
+		const key = JSON.stringify(marks);
+		const before = shown.get(doc);
+		if (before ? before.key === key && before.names.every((each) => each.range.startContainer.isConnected) : marks.length === 0) return;
+		const names = [];
+		for (const mark of marks) {
+			const from = Math.max(0, mark.at - NEAR);
+			const found = findName(textBetween(doc, from, mark.at + 160), mark.at - from, mark.words);
+			const range = found && offsetRange(doc, from + found.at, from + found.at + found.word.length);
+			if (range) names.push({
+				id: mark.id,
+				text: found.word,
+				range
+			});
+		}
+		shown.set(doc, {
+			key,
+			names
+		});
+		if (names.length === 0) return highlights.delete(NAME);
+		if (doc.head && !doc.head.querySelector("style[data-names]")) {
+			const style = doc.createElement("style");
+			style.setAttribute("data-names", "");
+			style.textContent = `::highlight(${NAME}){text-decoration:underline dotted rgb(74,163,150);text-decoration-thickness:2px;text-underline-offset:.2em}`;
+			doc.head.append(style);
+		}
+		highlights.set(NAME, new inside.Highlight(...names.map((each) => each.range)));
+	}
+	/** The underlined name at a point of the chapter's window, if there is one. */
+	function nameAt(doc, x, y) {
+		for (const { id, text, range } of shown.get(doc)?.names ?? []) for (const box of range.getClientRects()) if (x >= box.left - SLACK && x <= box.right + SLACK && y >= box.top - SLACK && y <= box.bottom + SLACK) return {
+			id,
+			text
+		};
+		return null;
+	}
+
 // src/reader/wash.ts
 /** The kinds of passage that are washed with colour without touching the page. */
 	const COLOURS = {
@@ -351,6 +424,15 @@
 	let pressed = null;
 	addEventListener("click", (event) => {
 		pressed = event.target?.closest?.("a[href]") ?? null;
+	}, true);
+	/** The underlined name a finger came down on last, and when. */
+	let named = null;
+	addEventListener("pointerdown", (event) => {
+		const found = event.target?.closest?.("a[href]") ? null : nameAt(document, event.clientX, event.clientY);
+		named = found && {
+			...found,
+			when: Date.now()
+		};
 	}, true);
 	Object.assign(window, { earmark: {
 		/** The stretch of the chapter's text on the screen, and its first words, as JSON; empty when there is none. */
@@ -406,6 +488,19 @@
 				away: Math.floor((box.left + 1) / innerWidth),
 				at: Math.round(scrollX)
 			});
+		},
+		/** Underlines the names of people the reader has met; none takes the lines away. */
+		names(marks) {
+			markNames(window, marks);
+		},
+		/** The underlined name that was just tapped, as JSON; empty when there was none. */
+		nameTapped() {
+			const name = named && Date.now() - named.when < 1500 ? JSON.stringify({
+				id: named.id,
+				text: named.text
+			}) : "";
+			named = null;
+			return name;
 		},
 		/** Whether the link just pressed is a footnote's mark. */
 		onNoteMark() {

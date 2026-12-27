@@ -721,6 +721,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.shownHref = locator.href.string
                 self.shownFor = locator
                 await self.paintMissed()
+                await self.paintNames()
                 answers += 1
                 // The words are those of the page, but the place may be one from before it got
                 // here: then this brings the right one. The same place again is no news.
@@ -1213,6 +1214,38 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     var askedAbout: CompanionView?
     /// There is something known, or somebody to ask.
     @ObservationIgnored var canAskNames = false
+    /// What is known of the people in this book.
+    var notes: BookNotes? {
+        didSet { if notes != oldValue { paintNamesSoon() } }
+    }
+    /// People in it are known, and can be underlined.
+    var hasNames: Bool { isReflowable && notes?.names.isEmpty == false }
+    /// There are underlined names in the chapter on the screen.
+    @ObservationIgnored private var namesUnderlined = false
+
+    func paintNamesSoon() { Task { await paintNames() } }
+
+    /// Underlines the people met so far, where the chapter on the screen names them.
+    private func paintNames() async {
+        guard isReflowable, let epub, hasNames || namesUnderlined else { return }
+        var marks: [BookNotes.NameMark] = []
+        if ReadingAids.shared.names, let notes {
+            guard let here = soFar else { return }
+            marks = notes.names(in: here.end)
+        }
+        guard let data = try? JSONEncoder().encode(marks) else { return }
+        namesUnderlined = !marks.isEmpty
+        _ = await epub.evaluateJavaScript("window.earmark && earmark.names(\(String(decoding: data, as: UTF8.self)))")
+    }
+
+    /// Tells who somebody is, if the finger came down on an underlined name.
+    private func askAboutTapped() async -> Bool {
+        struct Tapped: Decodable { let id: Int; let text: String }
+        guard let epub, case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.nameTapped() : ''"),
+              let json = answer as? String, let name = try? JSONDecoder().decode(Tapped.self, from: Data(json.utf8)) else { return false }
+        askedAbout = .who(name.text, person: name.id)
+        return true
+    }
     private static let whoAction = EditingAction(title: "Who's this?", action: #selector(ReaderHostController.whoIsSelection))
 
     /// Only for what could be a name, and only where there is an answer to be had.
@@ -1802,22 +1835,31 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return made
     }
 
+    private func pageTapped(at x: CGFloat, of width: CGFloat?) {
+        if movement != .scroll, !isDrawing, let width {
+            let edge = isPDF ? max(64, width * 0.24) : max(80, width * 0.3)
+            let side = x < edge ? -1 : x > width - edge ? 1 : 0
+            if side != 0 { return turnPage(isRightToLeft ? -side : side) }
+        }
+        userTouchedControls = true
+        showControls.toggle()
+    }
+
     /// Puts pages on the screen, with everything that answers to a finger or a key.
     private func show(_ navigator: any UIViewController & VisualNavigator) {
         // A tap in the middle of the page shows or hides the controls.
         // At the sides it turns the page, unless the book is one long strip.
         navigator.addObserver(.tap { [weak self, weak navigator] event in
             guard let self else { return false }
-            if self.movement != .scroll, !self.isDrawing, let width = navigator?.view.bounds.width {
-                let edge = self.isPDF ? max(64, width * 0.24) : max(80, width * 0.3)
-                let side = event.location.x < edge ? -1 : event.location.x > width - edge ? 1 : 0
-                if side != 0 {
-                    self.turnPage(self.isRightToLeft ? -side : side)
-                    return true
-                }
+            let width = navigator?.view.bounds.width
+            guard self.namesUnderlined else {
+                self.pageTapped(at: event.location.x, of: width)
+                return true
             }
-            self.userTouchedControls = true
-            self.showControls.toggle()
+            // A tap on an underlined name tells who that is, wherever on the page it stands.
+            Task {
+                if await !self.askAboutTapped() { self.pageTapped(at: event.location.x, of: width) }
+            }
             return true
         })
         // So do the arrow keys and the space bar.
@@ -2923,6 +2965,18 @@ public enum ReaderDebug {
         return (answer as? String) ?? ""
     }
     public static func saveNow() { current?.saveNow() }
+    /// The underlined names in the chapter on the screen, and those of them on the page, asked of the page itself.
+    public static func underlined(onPage: Bool = false) async -> [String] {
+        guard let epub = current?.epub, case .success(let answer) = await epub.evaluateJavaScript("JSON.stringify([...((window.CSS && CSS.highlights && CSS.highlights.get('earmark-names')) || [])].filter(r => { const b = r.getBoundingClientRect(); return !\(onPage) || (b.left >= 0 && b.right <= innerWidth) }).map(r => r.toString()))"),
+              let json = answer as? String else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+    }
+    /// Taps an underlined name on the page, as far as the page can tell. True when it was one.
+    public static func tapUnderlined() async -> Bool {
+        guard let c = current, let epub = c.epub else { return false }
+        _ = await epub.evaluateJavaScript("(() => { for (const r of CSS.highlights.get('earmark-names') || []) { const b = r.getClientRects()[0]; if (b.left >= 0 && b.right <= innerWidth) return dispatchEvent(new PointerEvent('pointerdown', { clientX: b.left + 4, clientY: b.top + 4 })) } })()")
+        return await c.askAboutTapped()
+    }
     /// "Who's this?" for a name, or the people, story and questions.
     public static func ask(who name: String) { current?.askedAbout = .who(name) }
     public static func openCompanion(_ tab: String, story: Bool = false) {

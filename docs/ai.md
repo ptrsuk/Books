@@ -6,6 +6,9 @@ and answer questions about it, without giving away what comes later. It is
 
 ## What you get
 
+- **Underlined names.** People you have met have a dotted line under their
+  name about once a page; tap it to see who they are. Turn it off in the
+  display settings, under Reading aids. (EPUBs that have been prepared.)
 - **Who's this?** Select a name in a book: who they are, how they know the
   others, and when you last saw them.
 - **People and places**: a list that grows as you read.

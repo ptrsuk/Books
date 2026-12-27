@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPieces, calledBy, daysAway, mayBeName, partsBefore, peopleAt, spotOf, storyAt, type BookNotes } from "./notes";
+import { answerPieces, calledBy, daysAway, mayBeName, namesIn, partsBefore, peopleAt, spotOf, storyAt, type BookNotes } from "./notes";
 
 const notes: BookNotes = {
   source: "e",
@@ -54,6 +54,18 @@ describe("what may be shown", () => {
     expect(tobin!.notes).toEqual(["Carries the oil."]);
     expect(tobin!.seen).toBe(3);
     expect(JSON.stringify([people, storyAt(notes, page(60, 899)[1])])).not.toMatch(/thief|robbed|victim|widow/);
+  });
+
+  it("underlines only people already met, once a page or so, and not 'the widow'", () => {
+    expect(namesIn(notes, page(0, 300, "text/one 1.xhtml")[1])).toEqual([]);
+    const end = page(60, 200)[1];
+    expect(namesIn(notes, end)).toEqual([
+      { id: 1, at: 20, words: ["Tobin"] },
+      { id: 0, at: 50, words: ["Marta", "Mrs. Quill", "Marta Quill"] },
+    ]);
+    const tobin = { ...notes.names[1]!, seen: [[1, 20], [1, 1400], [1, 1600], [1, 3200]] as [number, number][], seen_from: [1, 1, 1, 2] };
+    expect(namesIn({ ...notes, names: [tobin] }, end).map((each) => each.at)).toEqual([20, 1600]);
+    expect(namesIn({ ...notes, names: [{ ...tobin, kind: "place" }] }, end)).toEqual([]);
   });
 
   it("does not name somebody a tie leads to before they are met", () => {

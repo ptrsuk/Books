@@ -2,6 +2,8 @@
 // every device and work with no connection. All three are under the SIL Open
 // Font License 1.1 (see THIRD-PARTY-FONTS.md).
 
+import type { OwnFont } from "../api/types";
+import { fontBlob, ownFonts } from "./ownFonts";
 import literata from "@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url";
 import literataItalic from "@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url";
 import literataExt from "@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url";
@@ -51,6 +53,19 @@ const FACES: Face[] = [
   { family: "OpenDyslexic", file: dyslexicBoldItalic, weight: "700", italic: true, range: LATIN },
 ];
 
+/** The faces of a family someone brought themselves. */
+function ownFaces(family: string): OwnFont[] {
+  return ownFonts().filter((font) => font.family === family);
+}
+
+function ownRule(font: OwnFont, address: string): string {
+  const format = { ttf: "truetype", otf: "opentype", woff: "woff", woff2: "woff2" }[font.format];
+  return (
+    `@font-face{font-family:"${font.family.replace(/["\\]/g, "")}";font-style:${font.italic ? "italic" : "normal"};` +
+    `font-weight:${font.weights ?? font.weight};font-display:swap;src:url("${address}") format("${format}")}`
+  );
+}
+
 function rule(face: Face, address: string): string {
   return (
     `@font-face{font-family:"${face.family}";font-style:${face.italic ? "italic" : "normal"};` +
@@ -73,24 +88,28 @@ export function installFonts() {
   document.head.append(style);
 }
 
+const firstOf = (stack: string | null | undefined) => stack?.split(",")[0]?.trim().replace(/^["']|["']$/g, "");
+
 /** The bundled family a font stack starts with, if it does. */
 export function bundledFamily(stack: string | null | undefined): string | null {
-  const first = stack?.split(",")[0]?.trim().replace(/^["']|["']$/g, "");
+  const first = firstOf(stack);
   return FACES.some((face) => face.family === first) ? first! : null;
 }
 
 const blobs = new Map<string, Promise<string>>();
 
 /** A font file as a blob address, fetched once and kept for the visit. */
-function blobFor(file: string): Promise<string> {
+const blobFor = (file: string): Promise<string> =>
+  blobOf(file, async () => {
+    const response = await fetch(new URL(file, document.baseURI));
+    if (!response.ok) throw new Error(`font ${response.status}`);
+    return response.blob();
+  });
+
+function blobOf(file: string, get: () => Promise<Blob>): Promise<string> {
   let made = blobs.get(file);
   if (!made) {
-    made = fetch(new URL(file, document.baseURI))
-      .then((response) => {
-        if (!response.ok) throw new Error(`font ${response.status}`);
-        return response.blob();
-      })
-      .then((blob) => URL.createObjectURL(blob));
+    made = get().then((blob) => URL.createObjectURL(blob));
     // A failed fetch may work next time, as when coming back online.
     made.catch(() => blobs.delete(file));
     blobs.set(file, made);
@@ -99,20 +118,22 @@ function blobFor(file: string): Promise<string> {
 }
 
 /**
- * Makes one bundled family available inside a book's page. Those pages only
+ * Makes one family, bundled or the reader's own, available inside a book's page. Those pages only
  * allow fonts from blob and data addresses, so the files are fetched here
  * and handed over as blobs. Does nothing for a stack of system fonts.
  */
 export async function installFontsInFrame(doc: Document, stack: string | null | undefined): Promise<void> {
-  const family = bundledFamily(stack);
+  const own = ownFaces(firstOf(stack) ?? "");
+  const family = own[0]?.family ?? bundledFamily(stack);
   if (!family || !doc.head || doc.head.querySelector(`style[${MARK}="${family}"]`)) return;
-  const faces = FACES.filter((face) => face.family === family);
+  const faces = own.length > 0 ? [] : FACES.filter((face) => face.family === family);
   try {
     const addresses = await Promise.all(faces.map((face) => blobFor(face.file)));
+    const rules = await Promise.all(own.map(async (font) => ownRule(font, await blobOf(font.id, () => fontBlob(font)))));
     if (!doc.head || doc.head.querySelector(`style[${MARK}="${family}"]`)) return;
     const style = doc.createElement("style");
     style.setAttribute(MARK, family);
-    style.textContent = faces.map((face, index) => rule(face, addresses[index]!)).join("\n");
+    style.textContent = [...rules, ...faces.map((face, index) => rule(face, addresses[index]!))].join("\n");
     doc.head.append(style);
   } catch (error) {
     // The stack's next font is used instead.

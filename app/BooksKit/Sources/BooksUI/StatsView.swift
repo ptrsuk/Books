@@ -6,6 +6,7 @@ import SwiftUI
 struct StatsView: View {
     @Environment(AppModel.self) private var model
     @State private var stats: ReadingStats?
+    @State private var year: YearCalendar?
     @State private var loaded = false
     @State private var goalFailed = false
 
@@ -22,8 +23,12 @@ struct StatsView: View {
                         LabeledContent("Streak", value: Self.days(streak.current))
                         LabeledContent("Longest streak", value: Self.days(streak.longest))
                     }
+                    if let words = stats.total.wordsAMinute { LabeledContent("Reading speed", value: "\(words) words a minute") }
                 }
                 if let goals = stats.goals { goalsSection(goals) }
+                if let year, year.daysRead > 0 {
+                    Section("The last year") { YearView(year: year).padding(.vertical, 6) }
+                }
                 if stats.days.isEmpty {
                     Section {
                         Text("Nothing read or listened to in the last \(Self.span) days. Time is counted while a book is open and pages are turning, or while an audiobook is playing.")
@@ -112,6 +117,8 @@ struct StatsView: View {
     private func load() async {
         stats = await model.stats(days: Self.span)
         loaded = true
+        guard let all = await model.stats(days: 365) else { return }
+        year = YearCalendar(times: Dictionary(all.days.map { ($0.day, $0.readMs + $0.listenMs) }, uniquingKeysWith: +), today: Date())
     }
 
     private struct Bar: Identifiable {

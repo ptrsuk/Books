@@ -11,10 +11,12 @@ import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
 import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
-import { BookIcon, HeadphonesIcon, PlusIcon, SearchIcon } from "../ui/icons";
+import { BookIcon, GridIcon, HeadphonesIcon, ListIcon, PlusIcon, SearchIcon } from "../ui/icons";
 import { carryOn } from "../align/switching";
 import { getApi } from "../session";
+import { comparing, SORTS, type Sort } from "./arrange";
 import { Cover, coverColour } from "./Cover";
+import { Inside, useInside } from "./Inside";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
 import { PairPrompt } from "./Pairs";
@@ -26,12 +28,12 @@ import { WorkSheet } from "./WorkSheet";
 const ImportSheet = lazy(() => import("./Import").then((module) => ({ default: module.ImportSheet })));
 
 type Filter = "all" | "read" | "audio" | "kept" | "series";
-type Sort = "title" | "author" | "added" | "recent";
+type Layout = "grid" | "list";
 
 /** A reading list to show, or everything. */
 type List = BookStatus | "any";
 
-const view = persistentStore<{ filter: Filter; sort: Sort; list?: List }>("books.library.view", {
+const view = persistentStore<{ filter: Filter; sort: Sort; list?: List; layout?: Layout }>("books.library.view", {
   filter: "all",
   sort: "title",
 });
@@ -53,15 +55,11 @@ function matches(work: Work, filter: Filter, kept: Record<string, unknown>): boo
 
 /** How many titles go on the page at a time. */
 const PAGE = 120;
-// One collator, made once: far quicker than localeCompare over thousands of titles.
-const alphabet = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-
-const lastName = (work: Work) => (work.authors[0] ?? "￿").split(" ").pop()!.toLowerCase();
 
 export function Library({ openWorkId }: { openWorkId: string | null }) {
   const library = useLibrary();
   const progress = useAllProgress();
-  const { filter, sort, list: readingList = "any" } = useStore(view);
+  const { filter, sort, list: readingList = "any", layout = "grid" } = useStore(view);
   const states = useBookStates();
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.trim().toLowerCase());
@@ -83,16 +81,19 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         text.toLowerCase().includes(search),
       );
     });
-    const by: Record<Sort, (a: Work, b: Work) => number> = {
-      title: (a, b) => alphabet.compare(a.sort_title, b.sort_title),
-      author: (a, b) => alphabet.compare(lastName(a), lastName(b)) || alphabet.compare(a.sort_title, b.sort_title),
-      added: (a, b) => b.created_at - a.created_at,
-      recent: (a, b) =>
-        (latestProgress(b, progress)?.updated_at ?? 0) - (latestProgress(a, progress)?.updated_at ?? 0) ||
-        alphabet.compare(a.sort_title, b.sort_title),
-    };
-    return seriesName ? inOrder(list) : list.sort(by[sort]);
+    return seriesName ? inOrder(list) : list.sort(comparing(sort, progress, states));
   }, [library.works, filter, sort, search, progress, kept, shelf, readingList, states, seriesName]);
+
+  // While searching: the titles that match, or the books that say it.
+  const words = useDeferredValue(query.trim());
+  const inside = useInside(words);
+  const [where, setWhere] = useState<"titles" | "inside" | null>(null);
+  useEffect(() => {
+    if (!search) setWhere(null);
+  }, [search]);
+  // Not a title: then it was most likely something in a book.
+  const looksInside = search !== "" && (where ?? (shown.length === 0 && library.works.length > 0 && inside.status !== "failed" ? "inside" : "titles")) === "inside";
+  const insideCount = inside.status === "done" ? ` (${inside.found.results.length}${inside.found.more ? "+" : ""})` : "";
 
   // The Series view: every series among the titles that pass the filters, as cards.
   const seriesList = useMemo(() => (filter === "series" && !seriesName ? seriesIn(shown) : []), [filter, seriesName, shown]);
@@ -120,7 +121,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
     );
     watcher.observe(mark);
     return () => watcher.disconnect();
-  }, [rest, reach]);
+  }, [rest, reach, looksInside]);
 
   // What is under way, most recent first.
   const continuing = useMemo(() => {
@@ -366,6 +367,19 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
 
         {!search && (continuing.length > 0 || recent.length > 0 || upNext.length > 0) && <h2 className="section-title">All books</h2>}
 
+        {search && (
+          <div className="segmented search-where" role="group" aria-label="Where to look">
+            <button aria-pressed={!looksInside} onClick={() => setWhere("titles")}>
+              Titles ({shown.length})
+            </button>
+            <button aria-pressed={looksInside} onClick={() => setWhere("inside")}>
+              Inside books{insideCount}
+            </button>
+          </div>
+        )}
+
+        {!looksInside && (
+        <>
         <ShelfBar selected={shelf} onSelect={setShelfId} />
 
         {seriesName && (
@@ -422,14 +436,27 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             value={sort}
             onChange={(e) => view.set((v) => ({ ...v, sort: e.target.value as Sort }))}
           >
-            <option value="title">Title</option>
-            <option value="author">Author</option>
-            <option value="added">Recently added</option>
-            <option value="recent">Recently opened</option>
+            {SORTS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
+          <button
+            className="icon-button"
+            aria-label={layout === "list" ? "Show covers" : "Show a list"}
+            title={layout === "list" ? "Show covers" : "Show a list"}
+            onClick={() => view.set((v) => ({ ...v, layout: layout === "list" ? "grid" : "list" }))}
+          >
+            {layout === "list" ? <GridIcon /> : <ListIcon />}
+          </button>
         </div>
+        </>
+        )}
 
-        {loadingFirst ? (
+        {looksInside ? (
+          <Inside words={words} state={inside} />
+        ) : loadingFirst ? (
           <div className="empty">
             <div className="spinner" role="progressbar" aria-label="Loading the library" />
           </div>
@@ -485,6 +512,48 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
               ))}
             </div>
           )
+        ) : layout === "list" ? (
+          <div className="book-list">
+            {shown.slice(0, reach).map((work) => {
+              const row = latestProgress(work, progress);
+              const standing = standingOf(work, progress, states);
+              const rating = states[work.id]?.rating;
+              return (
+                <button key={work.id} className="book-line" onClick={() => navigate({ name: "work", workId: work.id })}>
+                  <span className="book-line-cover">
+                    <Cover work={work} square={false} />
+                  </span>
+                  <span className="book-line-words">
+                    <span className="title">{work.title}</span>
+                    <span className="author">
+                      {[work.authors.join(", "), work.series && [work.series, numberLabel(work)].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                  <span className="book-line-kinds">
+                    {[...new Set(work.editions.map((e) => kindLabel[e.kind]))].join(", ")}
+                    {work.editions.some((edition) => edition.id in kept) ? ", downloaded" : ""}
+                  </span>
+                  <span className="book-line-rating">{rating ? `★ ${rating}` : ""}</span>
+                  <span className="book-line-far">
+                    {standing.status === "finished" || row?.finished ? (
+                      "Finished"
+                    ) : row && row.percent > 0 ? (
+                      <>
+                        <span className="meter">
+                          <i style={{ width: `${row.percent * 100}%` }} />
+                        </span>
+                        {Math.round(row.percent * 100)}%
+                      </>
+                    ) : standing.status ? (
+                      STATUS_LABEL[standing.status]
+                    ) : (
+                      ""
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         ) : (
           <div className="grid">
             {shown.slice(0, reach).map((work) => {
@@ -516,7 +585,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             })}
           </div>
         )}
-        {rest > 0 && <div ref={more} className="grid-more" aria-hidden="true" />}
+        {rest > 0 && !looksInside && <div ref={more} className="grid-more" aria-hidden="true" />}
       </main>
 
       {openWork && <WorkSheet work={openWork} />}

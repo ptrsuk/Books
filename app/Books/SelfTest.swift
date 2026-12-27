@@ -540,6 +540,8 @@ enum SelfTest {
         }
 
         await testVersions(model)
+        await testCompanion(model)
+        await testAids(model)
 
         // A second window keeps its own place; actions follow the window last used.
         do {
@@ -961,7 +963,9 @@ enum SelfTest {
             // The checks before this one jumped about too, and the way back is to where the first jump began.
             ReaderDebug.forgetWayBack()
             ReaderDebug.goToContentsEntry(index)
-            let there = await wait("the chapter", seconds: 40) { ReaderDebug.page == entries[index].page && ReaderDebug.wayBack == start }
+            // With two pages beside each other the chapter may begin on the right one, and the place is the left one's.
+            let aim = entries[index].page ?? 0
+            let there = await wait("the chapter", seconds: 40) { (aim - 1...aim).contains(ReaderDebug.page ?? -1) && ReaderDebug.wayBack == start }
             await pause(2)
             note("went to \(entries[index].title), page \(entries[index].page ?? 0): on \(ReaderDebug.page ?? 0) in \(ReaderDebug.chapterNow ?? "?"), way back to \(ReaderDebug.wayBack ?? 0)")
             check("the chapter on the screen is the one gone to", there && ReaderDebug.chapterNow == entries[index].title)
@@ -979,7 +983,7 @@ enum SelfTest {
         for (name, look) in looks {
             ReaderDebug.change(look)
             await pause(2.5)
-            let words = ReaderDebug.firstWords
+            let words = ReaderDebug.firstWords, began = Date()
             shot("21-look-\(name)")
             Task { await ReaderDebug.drag(1, to: name == "curl-down" ? 0.3 : 0.5, holding: .seconds(2.5), turning: false) }
             await pause(1.4)
@@ -990,6 +994,12 @@ enum SelfTest {
             let on = await wait("the page to turn", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
             ReaderDebug.turn(-1)
             let back = await wait("the page to turn back", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+            if !(kept && on && back) {
+                note("turning: put back \(kept), on \(on), back \(back); page \(ReaderDebug.page ?? 0)")
+                for stage in ReaderDebug.stages.filter({ $0.at > began.addingTimeInterval(-6) }).prefix(40) {
+                    note("  turning, \(Int(stage.at.timeIntervalSince(began) * 1000)) ms: \(stage.what)")
+                }
+            }
             check("a page turns with a \(name)", kept && on && back)
         }
         // Three quick taps while pages are in the air: none is lost and nothing is left lying about.
@@ -1082,6 +1092,196 @@ enum SelfTest {
         ReaderDebug.forget()
         await pause(1.5)
         check("the two are separated again", await model.debugSeparate(pdf) == nil)
+    }
+
+    /// Who is who and what happened, with a pretend AI service: as far as the page, and no further.
+    private static func testCompanion(_ model: AppModel) async {
+        guard let address = env["BOOKS_SELFTEST_AI"], !address.isEmpty else { return note("no AI service to try") }
+        guard let work = model.snapshot.works.first(where: { $0.edition(.epub) != nil && $0.title.contains("Moby") }), let book = work.edition(.epub) else { return note("no book for the AI") }
+        if let problem = await model.debugSetAi(address) { return check("an AI service is set up: \(problem)", false) }
+        let notes = await model.debugReadAhead(book)
+        note("read ahead: \(notes?.done ?? -1) of \(notes?.total ?? -1) parts, \(notes?.names.count ?? -1) names")
+        check("the server reads a book ahead", notes?.state == .done && (notes?.names.count ?? 0) > 3)
+        model.libraryPath = [work.id]
+        await pause(2)
+        shot("25-book-prepared")
+        if model.download(book)?.isComplete != true { model.startDownload(book) }
+        _ = await wait("the book to be downloaded", seconds: 60) { model.download(book)?.isComplete == true }
+        model.openBook(work, book)
+        _ = await wait("the book to open", seconds: 40) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+        await pause(3)
+        ReaderDebug.goToPage(30)
+        _ = await wait("page 30", seconds: 30) { ReaderDebug.page == 30 && ReaderDebug.soFar != nil }
+        await pause(2)
+        _ = await wait("names to be there to ask about", seconds: 20) { ReaderDebug.canAskNames }
+        guard let notes, let here = ReaderDebug.soFar else { return check("the reader knows how far it has got", false) }
+        let people = notes.people(at: here), story = notes.story(at: here.end)
+        note("at \(here.end.href ?? "?") \(here.end.offset ?? -1): \(people.map(\.name)), \(story.count) of \(notes.parts.count) parts")
+        check("people are known, and not all of them yet", !people.isEmpty && people.count < notes.names.count && !story.isEmpty && story.count < notes.parts.count)
+        check("the notes are kept on this device", await model.debugStoredNotes(book) == notes)
+        ReaderDebug.setControls(true)
+        await pause(1)
+        shot("26-people-button")
+        ReaderDebug.openCompanion("People")
+        await pause(2)
+        shot("27-people")
+        await closeSheet()
+        ReaderDebug.openCompanion("Story", story: true)
+        await pause(4)
+        shot("28-story")
+        await closeSheet()
+        ReaderDebug.openCompanion("Ask")
+        await pause(2)
+        shot("29-ask")
+        await closeSheet()
+        ReaderDebug.ask(who: people.first?.name ?? "Ishmael")
+        await pause(2)
+        shot("30-who")
+        await closeSheet()
+        ReaderDebug.ask(who: "Radney")
+        await pause(4)
+        shot("31-who-asked")
+        await closeSheet()
+        // The way to where somebody was first met.
+        if let first = people.first?.first {
+            let wanted = ReaderDebug.pageNumber(of: first)
+            ReaderDebug.visit(first)
+            let went = await wait("the page of the first meeting", seconds: 40) { ReaderDebug.page == wanted || ReaderDebug.page == wanted.map { $0 - 1 } }
+            await pause(2)
+            note("first met on page \(wanted ?? -1), at page \(ReaderDebug.page ?? -1), way back to \(ReaderDebug.wayBack ?? -1)")
+            check("a place in the notes is gone to, with a way back", went && (wanted == 30 || ReaderDebug.wayBack == 30))
+        }
+        model.reading = nil
+        ReaderDebug.forget()
+        await pause(1.5)
+        model.libraryPath = []
+        await model.debugForgetNotes(book)
+        check("the AI service is turned off", await model.debugSetAi(nil) == nil && !model.ai.on)
+    }
+
+    /// The ruler, pages that turn by themselves, a word at a time, a font of one's own, and words found inside books.
+    private static func testAids(_ model: AppModel) async {
+        guard let work = model.snapshot.works.first(where: { $0.edition(.epub) != nil && $0.title.contains("Moby") }), let book = work.edition(.epub) else { return note("no book for the reading aids") }
+        if model.download(book)?.isComplete != true { model.startDownload(book) }
+        _ = await wait("the book to be downloaded", seconds: 60) { model.download(book)?.isComplete == true }
+        model.openBook(work, book)
+        _ = await wait("the book to open", seconds: 40) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
+        await pause(3)
+        ReaderDebug.goToPage(20)
+        _ = await wait("page 20", seconds: 30) { ReaderDebug.page == 20 && ReaderDebug.shownRange != nil }
+        await pause(3)
+        ReaderDebug.setControls(false)
+
+        ReaderDebug.setRuler(true)
+        await pause(1.5)
+        var words = ReaderDebug.firstWords
+        ReaderDebug.moveRuler(1)
+        await pause(1)
+        shot("32-ruler")
+        check("the ruler moves down the page", ReaderDebug.firstWords == words)
+        for _ in 0..<40 where ReaderDebug.firstWords == words {
+            ReaderDebug.moveRuler(1)
+            await pause(0.3)
+        }
+        check("past the foot of the page the ruler turns it", await wait("the ruler to turn the page", seconds: 20) { ReaderDebug.firstWords != words })
+        ReaderDebug.setRuler(false)
+        await pause(2)
+
+        words = ReaderDebug.firstWords
+        ReaderDebug.setHandsFree(true, pace: 220)
+        await pause(3)
+        shot("33-hands-free")
+        ReaderDebug.setHandsFree(true, pace: 100_000)
+        check("pages turn by themselves", await wait("a page to turn by itself", seconds: 40) { ReaderDebug.firstWords != words })
+        ReaderDebug.setHandsFree(false)
+        // At the start of a chapter, with enough of it to scroll through.
+        ReaderDebug.goToPage(20)
+        _ = await wait("page 20 again", seconds: 30) { ReaderDebug.page == 20 }
+        ReaderDebug.setMovement(.scroll)
+        await pause(5)
+        let from = ReaderDebug.stripOffset
+        ReaderDebug.setHandsFree(true, pace: 5000)
+        let moved = await wait("the page to scroll by itself", seconds: 20) { (ReaderDebug.stripOffset ?? 0) > (from ?? .infinity) + 20 }
+        note("scrolled from \(from ?? -1) to \(ReaderDebug.stripOffset ?? -1), now at \(ReaderDebug.place?.href ?? "?") \(ReaderDebug.shownRange.map { "\($0)" } ?? "?"), going \(ReaderDebug.isHandsFree)")
+        check("a long page scrolls by itself", moved)
+        ReaderDebug.setHandsFree(false)
+        ReaderDebug.setMovement(.sideways)
+        await pause(4)
+
+        ReaderDebug.askSpeedReading()
+        _ = await wait("the first word", seconds: 20) { ReaderDebug.speedWord != nil }
+        let first = ReaderDebug.speedWord
+        await pause(4)
+        shot("34-speed")
+        let later = ReaderDebug.speedWord
+        note("a word at a time: \(first?.text ?? "?") at \(first?.at ?? -1), then \(later?.text ?? "?") at \(later?.at ?? -1)")
+        check("words go by", (later?.at ?? 0) > (first?.at ?? 0))
+        ReaderDebug.pauseSpeedReading()
+        await pause(1)
+        shot("34b-speed-paused")
+        let stopped = ReaderDebug.speedWord?.at ?? -1
+        ReaderDebug.endSpeedReading()
+        check("the page goes to where speed reading stopped", await wait("the page with that word", seconds: 30) { ReaderDebug.shownRange?.contains(stopped) == true })
+        await pause(2)
+
+        if let problem = await ReaderDebug.addFont(named: "Testface") { check("a font is added: \(problem)", false) }
+        note("own fonts: \(ReaderDebug.ownFonts)")
+        let place = ReaderDebug.shownRange?.lowerBound ?? 0
+        if let face = ReaderDebug.ownFonts.first {
+            ReaderDebug.change { $0.fontFamily = face }
+            var used = false
+            for _ in 0..<40 where !used {
+                await pause(0.5)
+                used = await ReaderDebug.fontInUse(face)
+            }
+            check("the book is set in a font of one's own", used)
+            check("and stays at its page", await wait("the same words", seconds: 30) { ReaderDebug.shownRange?.contains(place) == true })
+            await pause(2)
+            shot("35-own-font")
+            ReaderDebug.change { $0.fontFamily = nil }
+            await ReaderDebug.removeFonts()
+            check("the font is taken away again", ReaderDebug.ownFonts.isEmpty)
+        } else {
+            check("the font is on this device", false)
+        }
+        await pause(3)
+        let left = ReaderDebug.page
+        model.reading = nil
+        ReaderDebug.forget()
+        await pause(1.5)
+
+        model.tab = .library
+        model.debugSearch = "Queequeg"
+        await pause(5)
+        shot("36-inside-books")
+        model.debugSearch = nil
+        if let found = await model.debugOpenFound("Queequeg", in: "Moby") {
+            _ = await wait("the book to open at the words", seconds: 40) { ReaderDebug.isOpen }
+            let there = await wait("the words that were found", seconds: 40) { ReaderDebug.shownRange?.contains(found.offset) == true }
+            await pause(3)
+            note("found at \(found.href) \(found.offset); on page \(ReaderDebug.page ?? 0), way back to \(ReaderDebug.wayBack ?? 0), was on \(left ?? 0)")
+            shot("37-found-words")
+            check("words found from the library are gone to, with a way back", there && ReaderDebug.wayBack != nil)
+            model.reading = nil
+            ReaderDebug.forget()
+            await pause(1.5)
+        } else {
+            check("words are found inside books", false)
+        }
+        UserDefaults.standard.set(true, forKey: "library.asList")
+        await pause(2)
+        shot("38-library-list")
+        UserDefaults.standard.set(false, forKey: "library.asList")
+        await pause(1)
+    }
+
+    private static func closeSheet() async {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.rootViewController?.presentedViewController != nil }
+        // The book itself is presented too; what is on top of it goes.
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        top?.dismiss(animated: false)
+        await pause(1.5)
     }
 
     private static func finish() {

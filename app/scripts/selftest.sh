@@ -16,6 +16,9 @@
 # goes round them that many times, to watch memory). BOOKS_TEST_MODE=library
 # measures loading and memory with a large library (tools/synth-library/gen.py).
 #
+# BOOKS_TEST_AI=http://localhost:8099/v1 also tries people, story and questions,
+# with the pretend service that `python3 scripts/pretend-ai.py 8099` starts.
+#
 # The server's library needs an EPUB, a PDF and an audiobook; tools/demo-library
 # makes one that will do (with BOOKS_TEST_PDF_WORD=whale and
 # BOOKS_TEST_PDF_PHRASE="the sea", words that are in its PDF). The app plays
@@ -47,7 +50,8 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 set -- "BOOKS_SELFTEST_DIR=$OUT" "BOOKS_SELFTEST_SERVER=$BOOKS_TEST_SERVER" "BOOKS_SELFTEST_USER=$BOOKS_TEST_USER" \
   "BOOKS_SELFTEST_PASSWORD=$BOOKS_TEST_PASSWORD" "BOOKS_SELFTEST_MODE=${BOOKS_TEST_MODE:-}" "BOOKS_SELFTEST_ONLY=${BOOKS_TEST_ONLY:-}" \
-  "BOOKS_SELFTEST_REPEAT=${BOOKS_TEST_REPEAT:-}" "BOOKS_SELFTEST_PDF_WORD=${BOOKS_TEST_PDF_WORD:-}" "BOOKS_SELFTEST_PDF_PHRASE=${BOOKS_TEST_PDF_PHRASE:-}"
+  "BOOKS_SELFTEST_REPEAT=${BOOKS_TEST_REPEAT:-}" "BOOKS_SELFTEST_PDF_WORD=${BOOKS_TEST_PDF_WORD:-}" "BOOKS_SELFTEST_PDF_PHRASE=${BOOKS_TEST_PDF_PHRASE:-}" \
+  "BOOKS_SELFTEST_AI=${BOOKS_TEST_AI:-}"
 if [ -n "${BOOKS_TEST_SIMULATOR:-}" ]; then
   APP_FOLDER=build/Build/Products/Debug-iphonesimulator/Books.app
   xcrun simctl boot "$UDID" 2>/dev/null

@@ -28,6 +28,9 @@ struct ReaderScreen: View {
     @State private var pair: ReadListenPair?
     /// Set when the reader came with "What did I miss?".
     @State private var missed: AppModel.Missed?
+    /// Who is who, and what happened so far.
+    @State private var companion: Companion?
+    @State private var about: CompanionView?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -68,7 +71,71 @@ struct ReaderScreen: View {
         return max(0, safeTop + 44 + 12 - ReaderModel.textTop(compact: verticalSizeClass == .compact))
     }
 
+    /// The page with all that can come up over it.
     private func page(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
+        withCompanion(bookPage(safeTop: safeTop, openContents: openContents))
+        .sheet(isPresented: $showContents) {
+            if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
+        }
+        .sheet(isPresented: $showSearch) {
+            if let reader { SearchList(reader: reader) }
+        }
+        .sheet(item: editingBinding) { row in
+            if let reader {
+                AnnotationEditor(reader: reader, row: row, work: reading.work)
+                    .presentationDetents([.medium, .large])
+            }
+        }
+        .sheet(item: footnoteBinding) { note in
+            FootnoteView(note: note) { reader?.goToFootnote() }
+        }
+        .fullScreenCover(isPresented: Binding(get: { reader?.speedReading != nil }, set: { if !$0 { reader?.endSpeedReading() } })) {
+            if let reader, let speed = reader.speedReading { SpeedReaderView(reader: reader, speed: speed) { reader.endSpeedReading() } }
+        }
+        .onChange(of: reader?.speedAsked) { _, asked in
+            guard asked == true else { return }
+            reader?.speedAsked = false
+            speedRead()
+        }
+        .sheet(isPresented: $showSettings, onDismiss: {
+            guard reader?.speedWaits == true else { return }
+            reader?.speedWaits = false
+            speedRead()
+        }) {
+            if let reader {
+                ReaderSettingsView(reader: reader)
+                    .presentationDetents([.medium, .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+        }
+        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
+            Button("Jump") {
+                if let row = model.incomingProgress { reader?.jump(to: row) }
+                model.clearIncomingProgress()
+            }
+            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
+        } message: {
+            if let row = model.incomingProgress {
+                Text("\(JumpOfferGate.detail(ahead: row.percent > (reader?.percent ?? 0), listening: false)) It is \(Int((row.percent * 100).rounded()))% through this book.")
+            }
+        }
+    }
+
+    private func withCompanion(_ page: some View) -> some View {
+        page
+        .task(id: [companion != nil, model.ai.on]) {
+            await companion?.follow()
+        }
+        .onChange(of: companion?.isUseful, initial: true) { _, useful in reader?.canAskNames = useful == true }
+        .onChange(of: reader?.askedAbout) { _, asked in
+            guard let asked else { return }
+            reader?.askedAbout = nil
+            about = asked
+        }
+        .companionSheet($about, companion: companion, here: { reader?.soFar }, links: placeLinks)
+    }
+
+    private func bookPage(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
         ZStack {
             if let reader {
                 SwiftUI.Color(reader.pageBackground).ignoresSafeArea()
@@ -100,6 +167,7 @@ struct ReaderScreen: View {
                             }
                             .animation(.snappy(duration: 0.25), value: reader.bookmarkHere != nil)
                     }
+                    if ReadingAids.shared.ruler { RulerView(reader: reader, compact: verticalSizeClass == .compact) }
                     if !reader.showControls, !reader.isPDF, reader.movement != .scroll {
                         PageLinesView(reader: reader, title: reading.work.title, compact: verticalSizeClass == .compact)
                             .transition(.opacity)
@@ -113,7 +181,10 @@ struct ReaderScreen: View {
                 NoticeBar()
                 if let reader { UndoRemovedBar(reader: reader) }
                 if let reader, reader.state == .ready { WayBackButton(reader: reader) }
-                if let missed, let reader {
+                // First of all: while pages turn by themselves there must be a way to stop them.
+                if let reader, let hands = reader.handsFree {
+                    HandsFreeBar(reader: reader, hands: hands, waiting: isCovered)
+                } else if let missed, let reader {
                     MissedBar(missed: missed) {
                         reader.saveNow()
                         model.focus(window)
@@ -121,6 +192,13 @@ struct ReaderScreen: View {
                     } dismiss: {
                         self.missed = nil
                         reader.missed = []
+                    }
+                } else if let companion, let days = companion.away, companion.canAsk, let reader, reader.soFar != nil {
+                    RecapBar(title: reading.work.title, days: days) {
+                        companion.away = nil
+                        about = .book(tab: .story, ask: .recap)
+                    } dismiss: {
+                        companion.away = nil
                     }
                 } else if let pair, pair.isExact, let reader, reader.state == .ready {
                     VoiceBar(reader: reader, pair: pair)
@@ -146,6 +224,8 @@ struct ReaderScreen: View {
                 model?.saveInk(editionID: editionID, page: page, drawing: drawing, preview: preview)
             })
             created.systemIsDark = colorScheme == .dark
+            created.pageRead = { [weak model] chars, ms in model?.pageRead(chars: chars, ms: ms) }
+            companion = Companion(edition: reading.edition, work: reading.work, model: model)
             created.map = pair?.map
             reader = created
             if let asked = model.startMissed.removeValue(forKey: editionID) {
@@ -154,6 +234,9 @@ struct ReaderScreen: View {
             }
             await created.open(savedProgress: model.progress(reading.edition), at: model.takeStartPlace(editionID: editionID))
             if let mark = model.takePendingMark(editionID: editionID) { created.go(to: mark) }
+            if let found = model.takePendingFind(editionID: editionID) {
+                await created.show(found, wasRead: model.progress(reading.edition) != nil)
+            }
         }
         .onChange(of: colorScheme) { _, scheme in reader?.systemIsDark = scheme == .dark }
         .task {
@@ -174,39 +257,6 @@ struct ReaderScreen: View {
             reader?.close()
             model.flush() // closes the reading session and sends it
         }
-        .sheet(isPresented: $showContents) {
-            if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
-        }
-        .sheet(isPresented: $showSearch) {
-            if let reader { SearchList(reader: reader) }
-        }
-        .sheet(item: editingBinding) { row in
-            if let reader {
-                AnnotationEditor(reader: reader, row: row, work: reading.work)
-                    .presentationDetents([.medium, .large])
-            }
-        }
-        .sheet(item: footnoteBinding) { note in
-            FootnoteView(note: note) { reader?.goToFootnote() }
-        }
-        .sheet(isPresented: $showSettings) {
-            if let reader {
-                ReaderSettingsView(reader: reader)
-                    .presentationDetents([.medium, .large])
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            }
-        }
-        .alert("Jump to the other device's place?", isPresented: jumpBinding) {
-            Button("Jump") {
-                if let row = model.incomingProgress { reader?.jump(to: row) }
-                model.clearIncomingProgress()
-            }
-            Button("Stay here", role: .cancel) { model.declineIncomingProgress() }
-        } message: {
-            if let row = model.incomingProgress {
-                Text("\(JumpOfferGate.detail(ahead: row.percent > (reader?.percent ?? 0), listening: false)) It is \(Int((row.percent * 100).rounded()))% through this book.")
-            }
-        }
     }
 
     private var jumpBinding: Binding<Bool> {
@@ -226,6 +276,27 @@ struct ReaderScreen: View {
 
     private var editingBinding: Binding<AnnotationRow?> {
         Binding(get: { reader?.editing }, set: { reader?.editing = $0 })
+    }
+
+    private var placeLinks: PlaceLinks {
+        PlaceLinks { spot in
+            reader?.pageNumber(of: spot).map { "Page \($0)" }
+        } go: { spot in
+            reader?.visit(spot)
+            reader?.userTouchedControls = true
+            reader?.showControls = false
+        }
+    }
+
+    /// Something stands over the page.
+    private var isCovered: Bool {
+        showContents || showSettings || showSearch || about != nil || reader?.editing != nil || reader?.footnote != nil || reader?.speedReading != nil
+    }
+
+    private func speedRead() {
+        if model.isReadingAlong { model.player.pause() }
+        let edition = reading.edition.id
+        reader?.startSpeedReading { [weak model] in model?.noteActivity(editionID: edition, kind: "read") }
     }
 
     private func close() {
@@ -251,6 +322,7 @@ struct ReaderScreen: View {
         guard let place = reader.place else { return }
         missed = nil
         reader.missed = []
+        reader.stopHandsFree()
         model.focus(window)
         model.readAlong(from: reading, href: place.href, progression: place.progression, until: reader.placeUntil)
         reader.userTouchedControls = true
@@ -340,7 +412,7 @@ struct ReaderScreen: View {
         VStack {
             if reader.showControls {
                 // A PDF has the most buttons, more than fit across a phone at the usual distance.
-                let tight = reader.isPDF && horizontalSizeClass == .compact
+                let tight = (reader.isPDF || companion?.isUseful == true) && horizontalSizeClass == .compact
                 HStack(spacing: tight ? 2 : 12) {
                     Button(action: close) { Image(systemName: "chevron.down").frame(width: 28, height: 28) }
                         .accessibilityLabel("Close book")
@@ -349,6 +421,10 @@ struct ReaderScreen: View {
                     if !(tight && reader.isDrawing) {
                         Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
                             .accessibilityLabel("Search in this book")
+                    }
+                    if companion?.isUseful == true, !(tight && reader.isDrawing) {
+                        Button { about = .book() } label: { Image(systemName: "person.2").frame(width: 28, height: 28) }
+                            .accessibilityLabel("People, story and questions")
                     }
                     Button { reader.toggleBookmark() } label: {
                         Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: 28, height: 28)
@@ -522,6 +598,11 @@ private struct PDFLayoutMenu: View {
             .pickerStyle(.menu)
             if UIDevice.current.userInterfaceIdiom != .mac {
                 Toggle("Swipe left edge for brightness", systemImage: "sun.max", isOn: $reader.settings.edgeBrightness)
+            }
+            Section("Reading aids") {
+                Toggle("Reading ruler", systemImage: "ruler", isOn: Bindable(ReadingAids.shared).ruler)
+                Button(reader.movement == .scroll ? "Scroll by itself" : "Turn pages by itself", systemImage: "hand.raised.slash") { reader.startHandsFree() }
+                Button("Speed reading", systemImage: "bolt") { reader.speedAsked = true }
             }
         } label: {
             Image(systemName: reader.pdfPaged ? "book.pages" : "scroll").frame(width: 28, height: 28)

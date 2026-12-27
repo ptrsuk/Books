@@ -43,6 +43,12 @@ struct WorkDetailView: View {
                             OtherVersions(work: work)
                         }
                     }
+                    if model.ai.canAsk, let book = work.edition(.epub) ?? work.edition(.pdf), book.isUsable {
+                        ReadAhead(editionID: book.id) { _ = try? await model.fetchNotes(book.id) }
+                            .id(book.id)
+                            .padding()
+                            .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+                    }
                     if model.canEditLibrary { PairingCard(work: work, onLinked: { gone in if gone { dismiss() } }) }
                     if let description = work.description, !description.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {

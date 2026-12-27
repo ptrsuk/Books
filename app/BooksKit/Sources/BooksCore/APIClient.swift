@@ -94,13 +94,18 @@ public final class APIClient: Sendable {
     }
 
     private func send(_ method: String, _ path: String, query: [URLQueryItem] = [],
-                      body: (any Encodable)? = nil, authorized: Bool = true) async throws -> Data {
+                      body: (any Encodable)? = nil, bytes: Data? = nil, authorized: Bool = true, patience: TimeInterval? = nil) async throws -> Data {
         var request = authorized ? authorizedRequest(path, query: query) : URLRequest(url: url(path, query: query))
         if authorized, request.value(forHTTPHeaderField: "Authorization") == nil { throw APIError.notSignedIn }
         request.httpMethod = method
+        if let patience { request.timeoutInterval = patience }
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let bytes {
+            request.httpBody = bytes
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         }
         let data: Data
         let response: URLResponse
@@ -344,6 +349,46 @@ public final class APIClient: Sendable {
         public var place: BookPlace { BookPlace(href: href, progression: progression, offset: offset, percent: percent) }
     }
 
+    // MARK: People, story and questions
+
+    public func ai() async throws -> AiAbout { try decode(AiAbout.self, await send("GET", "/ai")) }
+
+    public func setAi(_ draft: AiDraft) async throws -> AiAbout { try decode(AiAbout.self, await send("PUT", "/ai", body: draft)) }
+
+    public func aiModels(_ draft: AiDraft) async throws -> [AiModel] {
+        struct Found: Decodable { var models: [AiModel] }
+        return try decode(Found.self, await send("POST", "/ai/models", body: draft, patience: 60)).models
+    }
+
+    public func testAi(_ draft: AiDraft) async throws -> AiTest {
+        try decode(AiTest.self, await send("POST", "/ai/test", body: draft, patience: 300))
+    }
+
+    public func aiBooks() async throws -> [AiBook] {
+        struct Found: Decodable { var books: [AiBook] }
+        return try decode(Found.self, await send("GET", "/ai/books")).books
+    }
+
+    public func aiBook(_ edition: String) async throws -> AiBookAbout {
+        try decode(AiBookAbout.self, await send("GET", "/editions/\(edition)/ai", patience: 60))
+    }
+
+    /// Has the server read a book ahead.
+    public func prepareBook(_ edition: String) async throws -> AiBookAbout {
+        try decode(AiBookAbout.self, await send("POST", "/editions/\(edition)/ai", patience: 60))
+    }
+
+    public func forgetBook(_ edition: String) async throws { _ = try await send("DELETE", "/editions/\(edition)/ai") }
+
+    public func bookNotes(_ edition: String) async throws -> BookNotes {
+        try decode(BookNotes.self, await send("GET", "/editions/\(edition)/ai/notes", patience: 60))
+    }
+
+    /// A model at home can take minutes over it.
+    public func askBook(_ edition: String, _ ask: AiAsk) async throws -> AiAnswer {
+        try decode(AiAnswer.self, await send("POST", "/editions/\(edition)/ai/ask", body: ask, patience: 300))
+    }
+
     public func samePlace(in edition: String, as place: BookPlace, of other: String) async throws -> SamePlace {
         var query = [URLQueryItem(name: "from", value: other), URLQueryItem(name: "progression", value: String(place.progression))]
         if let href = place.href { query.append(URLQueryItem(name: "href", value: href)) }
@@ -404,6 +449,26 @@ public final class APIClient: Sendable {
     /// Takes back the reading sessions this device has sent (tests tidy up with it).
     public func clearOwnSessions() async throws {
         _ = try await send("DELETE", "/stats/sessions", query: [URLQueryItem(name: "device_id", value: "current")])
+    }
+
+    /// Which books say this, and where; or everywhere one of them does.
+    public func searchInside(_ words: String, workID: String? = nil) async throws -> InsideResults {
+        var query = [URLQueryItem(name: "q", value: words)]
+        if let workID { query += [URLQueryItem(name: "work_id", value: workID), URLQueryItem(name: "each", value: "200")] }
+        return try decode(InsideResults.self, await send("GET", "/search/inside", query: query))
+    }
+
+    public func fonts() async throws -> [OwnFont] {
+        struct Found: Decodable { var fonts: [OwnFont] }
+        return try decode(Found.self, await send("GET", "/fonts")).fonts
+    }
+
+    public func fontFile(_ id: String) async throws -> Data { try await send("GET", "/fonts/\(id)", patience: 120) }
+
+    public func removeFont(_ id: String) async throws { _ = try await send("DELETE", "/fonts/\(id)") }
+
+    public func addFont(_ bytes: Data, name: String) async throws -> OwnFont {
+        try decode(OwnFont.self, await send("POST", "/fonts", query: [URLQueryItem(name: "name", value: name)], bytes: bytes, patience: 120))
     }
 
     /// Reading and listening time between two days (2026-12-15), as seen from `today` on this device.

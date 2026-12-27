@@ -221,6 +221,22 @@ pub fn extract_epub(path: &Path) -> anyhow::Result<Extracted> {
         }
     }
     walk(&doc.toc, 0, &mut out.chapters);
+    if out.chapters.is_empty() {
+        // An EPUB 3 need not have the older kind of contents.
+        let lines = crate::epubnav::contents(path).unwrap_or_else(|e| {
+            tracing::debug!("the contents of {} were not read: {e:#}", path.display());
+            Vec::new()
+        });
+        out.chapters = lines
+            .into_iter()
+            .map(|(title, level, href)| ChapterInfo {
+                title,
+                level,
+                start_ms: None,
+                href: Some(href),
+            })
+            .collect();
+    }
 
     out.cover = doc.get_cover().map(|(bytes, _mime)| Cover::Encoded(bytes));
     Ok(out)

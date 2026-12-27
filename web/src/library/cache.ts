@@ -52,6 +52,16 @@ export async function writeList(key: string, value: unknown): Promise<void> {
   }
 }
 
+/** Forgets every list whose key begins so. */
+export async function dropLists(prefix: string): Promise<void> {
+  if (!usable()) return;
+  try {
+    await run("readwrite", (store) => store.delete(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+  } catch {
+    // Nothing kept.
+  }
+}
+
 export async function dropList(key: string): Promise<void> {
   if (!usable()) return;
   try {

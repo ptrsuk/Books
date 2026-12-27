@@ -130,6 +130,8 @@ struct Totals {
     sessions: i64,
     /// Days with any reading or listening.
     days: i64,
+    /// Reading speed; `null` until enough pages were measured.
+    words_a_minute: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -240,6 +242,13 @@ const SUMS: &str =
     "COALESCE(SUM(CASE WHEN s.kind = 'read' THEN s.duration_ms ELSE 0 END), 0) AS read_ms, \
      COALESCE(SUM(CASE WHEN s.kind = 'listen' THEN s.duration_ms ELSE 0 END), 0) AS listen_ms";
 
+/// A word is taken to be six characters, its space included, which is close
+/// for most languages written with spaces. Under two minutes of measured
+/// pages say nothing yet.
+fn words_a_minute(chars: i64, ms: i64) -> Option<i64> {
+    (ms >= 120_000).then(|| (chars * 10_000 + ms / 2) / ms)
+}
+
 fn date_param(name: &str, value: Option<&str>) -> ApiResult<Option<i64>> {
     match value {
         None => Ok(None),
@@ -288,8 +297,8 @@ async fn stats(
     .fetch_all(&state.db)
     .await?;
 
-    let (sessions,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM reading_session
+    let (sessions, chars, chars_ms): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(chars), 0), COALESCE(SUM(chars_ms), 0) FROM reading_session
          WHERE user_id = ?1 AND deleted = 0 AND duration_ms > 0 AND day >= ?2 AND day <= ?3",
     )
     .bind(&user.user_id)
@@ -302,6 +311,7 @@ async fn stats(
         listen_ms: days.iter().map(|d| d.listen_ms).sum(),
         sessions,
         days: days.len() as i64,
+        words_a_minute: words_a_minute(chars, chars_ms),
     };
 
     let active: Vec<(String,)> = sqlx::query_as(
@@ -339,6 +349,7 @@ struct WorkStats {
     read_ms: i64,
     listen_ms: i64,
     sessions: i64,
+    words_a_minute: Option<i64>,
     /// When the first and the last session began; `null` when there is none.
     first_at: Option<i64>,
     last_at: Option<i64>,
@@ -376,9 +387,10 @@ async fn work_stats(
     .bind(&id)
     .fetch_all(&state.db)
     .await?;
-    let (sessions, first_at, last_at): (i64, Option<i64>, Option<i64>) =
+    let (sessions, first_at, last_at, chars, chars_ms): (i64, Option<i64>, Option<i64>, i64, i64) =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT COUNT(*), MIN(s.started_at), MAX(s.started_at) {OF_WORK}"
+            "SELECT COUNT(*), MIN(s.started_at), MAX(s.started_at),
+                    COALESCE(SUM(s.chars), 0), COALESCE(SUM(s.chars_ms), 0) {OF_WORK}"
         )))
         .bind(&user.user_id)
         .bind(&id)
@@ -389,6 +401,7 @@ async fn work_stats(
         read_ms: days.iter().map(|d| d.read_ms).sum(),
         listen_ms: days.iter().map(|d| d.listen_ms).sum(),
         sessions,
+        words_a_minute: words_a_minute(chars, chars_ms),
         first_at,
         last_at,
         days,
@@ -442,7 +455,7 @@ async fn list_sessions(
 ) -> ApiResult<Json<serde_json::Value>> {
     let filter = filter.checked(&user)?;
     let rows: Vec<crate::sync::SessionOut> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT id, edition_id, kind, started_at, duration_ms, day, updated_at,
+        "SELECT id, edition_id, kind, started_at, duration_ms, day, chars, chars_ms, updated_at,
                 server_updated_at, deleted, device_id
          FROM reading_session WHERE {} ORDER BY started_at DESC, id LIMIT ?6",
         SessionFilter::WHERE

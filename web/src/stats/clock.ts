@@ -70,6 +70,17 @@ export class SessionClock {
     if (now - this.lastSaved >= SAVE_EVERY_MS) this.hand(now);
   }
 
+  /** A page of this many characters was read in this long: counted for the reading speed. */
+  page(chars: number, ms: number) {
+    const row = this.row;
+    if (!row) return;
+    const tookMs = (row.chars_ms ?? 0) + Math.round(ms);
+    // Never more than the session itself; what is over belongs to the one before.
+    if (tookMs > row.duration_ms + COUNTED_GAP_MS) return;
+    row.chars = (row.chars ?? 0) + Math.round(chars);
+    row.chars_ms = tookMs;
+  }
+
   /** Reading or playing has stopped for now: count up to `now` and hand the session over. */
   pause(now = Date.now()) {
     const row = this.row;
@@ -94,6 +105,8 @@ export class SessionClock {
     row.updated_at = Math.max(now, row.updated_at + 1);
     this.savedDuration = row.duration_ms;
     this.lastSaved = now;
-    this.save({ ...row });
+    // A page can be measured a moment before its time has been counted.
+    const whole = (row.chars_ms ?? 0) <= row.duration_ms;
+    this.save({ ...row, chars_ms: whole ? row.chars_ms : row.duration_ms, chars: whole ? row.chars : Math.round((row.chars! * row.duration_ms) / row.chars_ms!) });
   }
 }

@@ -69,6 +69,8 @@ export interface Handover {
   percent?: number;
   /** Set when the listener asked what they missed: the stretch of audio to mark. */
   missed?: { startMs: number; endMs: number };
+  /** Set when it was found by searching the library: the words, to be marked on the page. */
+  found?: { before: string; match: string; after: string };
 }
 
 /**

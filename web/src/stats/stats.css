@@ -206,3 +206,63 @@
   border-radius: 10px;
   background: var(--fill);
 }
+
+/* The last year, a square for each day. */
+.stat-year {
+  padding: 4px 16px 14px;
+}
+.stat-year-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: 6px;
+}
+.stat-year-grid {
+  display: grid;
+  grid-template-rows: 18px repeat(7, 13px);
+  gap: 3px;
+  width: max-content;
+}
+.stat-year-month {
+  grid-row: 1;
+  width: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.stat-year i {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.stat-year i[data-depth="1"] {
+  background: color-mix(in srgb, var(--series-read) 30%, transparent);
+}
+.stat-year i[data-depth="2"] {
+  background: color-mix(in srgb, var(--series-read) 52%, transparent);
+}
+.stat-year i[data-depth="3"] {
+  background: color-mix(in srgb, var(--series-read) 76%, transparent);
+}
+.stat-year i[data-depth="4"] {
+  background: var(--series-read);
+}
+.stat-year-grid i:hover {
+  outline: 2px solid color-mix(in srgb, var(--text) 45%, transparent);
+}
+.stat-year-foot {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.stat-year-foot span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

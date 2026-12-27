@@ -123,7 +123,7 @@ async fn time_adds_up_by_day_and_by_book() {
     assert_eq!(s["to"], "2026-12-15");
     assert_eq!(
         s["total"],
-        json!({ "read_ms": 65 * 60_000, "listen_ms": 55 * 60_000, "sessions": 5, "days": 3 })
+        json!({ "read_ms": 65 * 60_000, "listen_ms": 55 * 60_000, "sessions": 5, "days": 3, "words_a_minute": null })
     );
     assert_eq!(
         s["days"],
@@ -369,4 +369,41 @@ async fn goals_are_kept_for_the_person_and_counted() {
     let last = stats(&f, "?today=2027-01-02").await;
     assert_eq!(last["goals"]["minutes_a_day"], Value::Null);
     assert_eq!(last["goals"]["books_this_year"], 0);
+}
+
+#[tokio::test]
+async fn reading_speed_comes_from_measured_pages() {
+    let f = fixture().await;
+    let with = |mut row: Value, chars: i64, ms: i64| {
+        row["chars"] = json!(chars);
+        row["chars_ms"] = json!(ms);
+        row
+    };
+    let at = DEC_15 + 3_600_000;
+    let one = with(session(1, &f.epub, "read", at, 10), 1000, 60_000);
+    let pushed = push(&f, &f.phone, vec![one]).await;
+    assert_eq!(pushed["sessions"][0]["current"]["chars"], 1000);
+    // A minute says nothing yet.
+    let none = stats(&f, "?today=2026-12-15").await;
+    assert_eq!(none["total"]["words_a_minute"], Value::Null);
+    push(
+        &f,
+        &f.phone,
+        vec![
+            with(session(2, &f.epub, "read", at, 10), 5000, 180_000),
+            // More than anyone reads, and longer than the session: not counted.
+            with(session(3, &f.epub, "read", at, 1), 900_000, 60_000),
+            with(session(4, &f.epub, "read", at, 1), 1000, 600_000),
+            session(5, &f.epub, "read", at, 60),
+        ],
+    )
+    .await;
+    // 6000 characters are 1000 words, in four minutes.
+    let some = stats(&f, "?today=2026-12-15").await;
+    assert_eq!(some["total"]["words_a_minute"], 250);
+    let work = f
+        .server
+        .get(&format!("/api/works/{}/stats", f.work), &f.phone)
+        .await;
+    assert_eq!(work.json()["words_a_minute"], 250);
 }

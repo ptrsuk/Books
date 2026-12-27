@@ -1,3 +1,5 @@
+import type { AiAbout, AiAnswer, AiAsk, AiBookAbout, AiDraft, AiModel, AiTest } from "../ai/types";
+import type { AiBook, BookNotes } from "../ai/notes";
 import type {
   AlignmentJobs,
   SamePlace, PairSuggestion,
@@ -6,7 +8,9 @@ import type {
   Collection,
   Device,
   Edition,
+  InsideResults,
   LoginResult,
+  OwnFont,
   ProgressRow,
   PullResponse,
   PushResponse,
@@ -305,6 +309,38 @@ export class Api {
   queueAlignment = (pair: { ebook_edition_id: string; audio_edition_id: string } | { missing: true }) =>
     this.request<AlignmentJobs>("POST", "/alignments/jobs", pair);
   removeAlignmentJob = (id: string) => this.request<void>("DELETE", `/alignments/jobs/${id}`);
+  /** The AI service of this server, and whether this person may use it. */
+  ai = () => this.request<AiAbout>("GET", "/ai");
+  setAi = (draft: AiDraft) => this.request<AiAbout>("PUT", "/ai", draft);
+  aiModels = (draft: AiDraft, signal?: AbortSignal) => this.request<{ models: AiModel[] }>("POST", "/ai/models", draft, { signal, timeoutMs: 40_000 });
+  /** A model at home may have to be loaded first, which takes minutes. */
+  testAi = (draft: AiDraft) => this.request<AiTest>("POST", "/ai/test", draft, { timeoutMs: 300_000 });
+  aiBooks = () => this.request<{ books: (AiBook & { work_id?: string; title?: string })[] }>("GET", "/ai/books");
+  aiBook = (editionId: string) => this.request<AiBookAbout>("GET", `/editions/${editionId}/ai`, undefined, { timeoutMs: 60_000 });
+  prepareBook = (editionId: string) => this.request<AiBookAbout>("POST", `/editions/${editionId}/ai`, undefined, { timeoutMs: 60_000 });
+  forgetBook = (editionId: string) => this.request<void>("DELETE", `/editions/${editionId}/ai`);
+  aiNotes = (editionId: string) => this.request<BookNotes>("GET", `/editions/${editionId}/ai/notes`, undefined, { timeoutMs: 60_000 });
+  askBook = (editionId: string, ask: AiAsk, signal?: AbortSignal) =>
+    this.request<AiAnswer>("POST", `/editions/${editionId}/ai/ask`, ask, { signal, timeoutMs: 300_000 });
+  /** The words inside every book; with a work, all the places in that one. */
+  searchInside = (words: string, workId: string | null, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ q: words, ...(workId ? { work_id: workId, each: "200" } : {}) });
+    return this.request<InsideResults>("GET", `/search/inside?${query}`, undefined, { signal });
+  };
+  fonts = () => this.request<{ fonts: OwnFont[] }>("GET", "/fonts");
+  addFont = async (file: File): Promise<OwnFont> => {
+    const url = this.url(`/fonts?name=${encodeURIComponent(file.name)}`);
+    const response = await fetch(url, { method: "POST", headers: { ...this.authHeaders, "Content-Type": "application/octet-stream" }, body: file }).catch(() => {
+      throw new NetworkError(url);
+    });
+    const answer = await response.json().catch(() => null);
+    if (!response.ok) {
+      const tooLarge = response.status === 413 ? "The file is too large: 20 MB is the most." : `The server answered ${response.status}.`;
+      throw new ApiError(response.status, answer?.error?.code ?? "http_error", answer?.error?.message ?? tooLarge);
+    }
+    return answer as OwnFont;
+  };
+  removeFont = (id: string) => this.request<void>("DELETE", `/fonts/${id}`);
   users = () => this.request<UserRow[]>("GET", "/users");
   addUser = (username: string, password: string, isAdmin: boolean) =>
     this.request<unknown>("POST", "/users", { username, password, is_admin: isAdmin });

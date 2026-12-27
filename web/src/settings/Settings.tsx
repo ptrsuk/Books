@@ -1,4 +1,5 @@
 import { LibraryCard, UsersCard } from "./Admin";
+import { AiCard } from "./Ai";
 import { AlignCard } from "./Align";
 import { ReadingCard } from "./Reading";
 import { ConnectCard } from "./Connect";
@@ -6,6 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
 import type { Device } from "../api/types";
 import { setAppearance, useAppearance, type Appearance } from "../appearance";
+import { forgetNotes } from "../ai/data";
 import { goBack } from "../router";
 import { formatSize } from "../library/data";
 import { closeOffline, getOffline, useKept } from "../offline";
@@ -73,6 +75,7 @@ export function Settings() {
                 className="button small danger"
                 onClick={() => {
                   // Books kept here belong to this account: they go with it.
+                  void forgetNotes();
                   void getOffline()
                     .removeAll()
                     .catch(() => {})
@@ -146,6 +149,8 @@ export function Settings() {
           <LibraryCard />
 
           <AlignCard />
+
+          <AiCard />
 
           <UsersCard />
         </div>

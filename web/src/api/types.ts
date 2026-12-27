@@ -193,8 +193,53 @@ export interface SessionRow {
   duration_ms: number;
   /** The date on the device when the session began: 2026-12-15. */
   day: string;
+  /** Characters on the pages that were read, and how long those pages took. */
+  chars?: number;
+  chars_ms?: number;
   updated_at: number;
   deleted: boolean;
+}
+
+/** A font file someone added for themselves. */
+export interface OwnFont {
+  id: string;
+  family: string;
+  weight: number;
+  italic: boolean;
+  /** The weights a variable font covers, `200 900`. */
+  weights: string | null;
+  format: "ttf" | "otf" | "woff" | "woff2";
+  size: number;
+  created_at: number;
+}
+
+/** A passage of a book that has the words searched for. */
+export interface InsidePlace {
+  /** A chapter's file, or `page=12`. */
+  href: string;
+  /** Characters into it. */
+  offset: number;
+  fraction: number;
+  chapter?: string;
+  text: string;
+  /** Where the words are in `text`: start and length. */
+  marks: [number, number][];
+}
+
+export interface InsideFound {
+  work: Work;
+  edition_id: string;
+  kind: "epub" | "pdf";
+  count: number;
+  places: InsidePlace[];
+}
+
+/** `GET /api/search/inside`. */
+export interface InsideResults {
+  results: InsideFound[];
+  more: boolean;
+  /** Books whose words the server has not taken in yet. */
+  waiting: number;
 }
 
 export interface DayTime {
@@ -207,7 +252,8 @@ export interface DayTime {
 export interface ReadingStats {
   from: string;
   to: string;
-  total: { read_ms: number; listen_ms: number; sessions: number; days: number };
+  /** `words_a_minute` is null until enough pages were measured, and missing on older servers. */
+  total: { read_ms: number; listen_ms: number; sessions: number; days: number; words_a_minute?: number | null };
   days: DayTime[];
   books: { work_id: string | null; title: string | null; read_ms: number; listen_ms: number; last_at: number }[];
   streak: { current: number; longest: number; last_day: string | null };

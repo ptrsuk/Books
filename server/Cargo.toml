@@ -26,6 +26,7 @@ argon2 = "0.6"
 base64 = "0.22"
 axum = { version = "0.8", features = ["ws", "macros"] }
 epub = "2.1"
+flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
@@ -47,6 +48,7 @@ tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip", "cors", "fs", "set-header", "trace"] }
 tracing = "0.1"
+unicode-normalization = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 walkdir = "2"

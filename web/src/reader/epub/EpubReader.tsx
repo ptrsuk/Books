@@ -8,6 +8,8 @@ import {
 } from "@readium/navigator";
 import { Locator } from "@readium/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Here } from "../../ai/Companion";
+import { useCompanion } from "../../ai/useCompanion";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getSync, useAnnotations } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
@@ -44,8 +46,12 @@ import { markPassage } from "../wash";
 import { installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
 import { tidyHeadings } from "../pagebreaks";
-import { readingActivity } from "../../stats";
+import { pageRead, readingActivity } from "../../stats";
 import { closeHelp, helpKey } from "../../ui/shortcuts";
+import { HandsFree } from "../aids/HandsFree";
+import { aids } from "../aids/prefs";
+import { Ruler, rulerKey } from "../aids/Ruler";
+import { SpeedReader } from "../aids/SpeedReader";
 import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { glideIn, swipesDown } from "../glide";
 import { SettingsPanel } from "../SettingsPanel";
@@ -70,6 +76,8 @@ interface Props {
   start: ProgressRow | undefined;
   /** A place carried over from the audiobook, to open at exactly (see place.ts). */
   startAt?: Handover;
+  /** Where they had read to, when `start` is somewhere a search found. */
+  cameFrom?: ProgressRow;
 }
 
 /** What the screen is showing: a stretch of one chapter's text. */
@@ -128,7 +136,7 @@ function firstWords(start: Props["start"], startAt: Props["startAt"]): { href: s
   return left.href && typeof left.locations?.textOffset === "number" ? { href: left.href, offset: left.locations.textOffset } : null;
 }
 
-export function EpubReader({ work, edition, book, start, startAt }: Props) {
+export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs, useDark());
   const stage = useRef<HTMLDivElement>(null);
@@ -142,7 +150,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   const [search, setSearch] = useState<SearchState>({ query: "", hits: [] });
   const searchIn = useCallback<Search>((query, signal, onHits) => searchBook(book, query, signal, onHits), [book]);
   /** The search result being shown on the page. */
-  const [shownHit, setShownHit] = useState<Hit | null>(null);
+  const [shownHit, setShownHit] = useState<Hit | null>(() => {
+    if (!startAt?.found || !startAt.href) return null;
+    const { before, match, after } = startAt.found;
+    const locator = { href: startAt.href, type: "application/xhtml+xml", locations: { progression: startAt.progression ?? 0 }, text: { before: before.slice(-48), highlight: match, after: after.slice(0, 48) } };
+    return { locator, chapter: "", before, match, after };
+  });
   /** The footnote being shown over the page, and the way to where it is printed. */
   const [card, setCard] = useState<Quote | null>(null);
   const [footnote, setFootnote] = useState<{ text: string; go: () => void } | null>(null);
@@ -270,10 +283,13 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   // How fast this person reads, from the pages they turn one after another.
   const [pace, setPace] = useState(loadPace);
   const pageBefore = useRef<{ shown: Shown; since: number } | null>(null);
+  /** The pages turn by themselves: at a pace that was set, not by how fast somebody reads. */
+  const byItself = useRef(false);
+  const chapterHrefs = useMemo(() => book.publication.readingOrder.items.map((link) => splitFragment(link.href)[0]), [book]);
   useEffect(() => {
     const before = pageBefore.current;
     pageBefore.current = shown && { shown, since: performance.now() };
-    if (!shown || !before || voiceAt.current || document.visibilityState !== "visible") return;
+    if (!shown || !before || voiceAt.current || byItself.current || document.visibilityState !== "visible") return;
     const next =
       shown.href === before.shown.href
         ? Math.abs(shown.from - before.shown.to) <= 40
@@ -283,11 +299,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       if (shown.href === before.shown.href && Math.abs(shown.from - before.shown.from) <= 40) pageBefore.current!.since = before.since;
       return;
     }
-    setPace((now) => {
-      const learnt = readPage(now, before.shown.to - before.shown.from, performance.now() - before.since);
-      if (learnt !== now) savePace(learnt);
-      return learnt;
-    });
+    const chars = before.shown.to - before.shown.from;
+    const ms = performance.now() - before.since;
+    const now = loadPace();
+    const learnt = readPage(now, chars, ms);
+    if (learnt === now) return;
+    savePace(learnt);
+    setPace(learnt);
+    pageRead(chars, ms);
   }, [shown]);
   useEffect(() => {
     // Time with the page out of sight is not reading.
@@ -330,6 +349,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   };
   /** Plays the audiobook from the top of this page, staying in the book. */
   const readAloud = () => {
+    setAid(null);
     if (speaker) {
       if (speaker.state.get().status !== "off") return speaker.toggle();
       const place = readingPlace();
@@ -359,6 +379,10 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
   voiceKey.current = readAloud;
   const listenKey = useRef(() => {});
   listenKey.current = listenInstead;
+  /** Pages that turn by themselves, or the words one at a time. */
+  const [aid, setAid] = useState<"hands" | "speed" | null>(null);
+  byItself.current = aid === "hands";
+  const aidKey = useRef((_aid: "hands" | "speed") => {});
   /** What the B key does now; the keys are set up once, the bookmark changes with the page. */
   const bookmarkKey = useRef((_waits?: number) => {});
   /** The timer of a tap on the page that has not been acted on yet. */
@@ -478,6 +502,14 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       } else if (letter === "m") {
         event.preventDefault();
         barsKey();
+      } else if (letter === "r") {
+        event.preventDefault();
+        aids.set((all) => ({ ...all, ruler: !all.ruler }));
+      } else if (letter === "h" || letter === "s") {
+        event.preventDefault();
+        aidKey.current(letter === "h" ? "hands" : "speed");
+      } else if (rulerKey(event)) {
+        // The ruler has moved.
       } else if (event.key === " " && (event.target as HTMLElement | null)?.closest?.("button, a, summary")) {
         // On a button, Space presses that button.
       } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
@@ -906,6 +938,11 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     if (fixedLayout) leaving(locator ? { href: "", from: 0, page: position, at: locator } : null);
     else leaving(shown && { href: shown.href, from: shown.from, page });
   };
+  // Opened at something a search of the library found: the way back is to where they had read to.
+  useEffect(() => {
+    const words = ready && cameFrom && firstWords(cameFrom, undefined);
+    if (words) leaving({ href: words.href, from: words.offset, page: null });
+  }, [ready, cameFrom, leaving]);
   const goBackThere = () => {
     if (!back) return;
     forget();
@@ -1099,6 +1136,27 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
     if (!word) for (const each of frames.current) markPassage(each, "word", null);
     else if (frame) markPassage(frame, "word", splitFragment(navigator.current?.currentLocator?.href ?? "")[0] === word.href ? wordRange(frame.document, word.at) : null);
   };
+  const startAid = (wanted: "hands" | "speed") => {
+    if (aid === wanted) return setAid(null);
+    if (wanted === "speed" && fixedLayout) return;
+    // One voice, or one pace, at a time.
+    if (playingNow(pair?.audioId ?? "")) pause();
+    speaker?.stop();
+    setPanel(null);
+    setChrome(false);
+    setAid(wanted);
+  };
+  aidKey.current = startAid;
+  /** Scrolls the chapter on show; false when it is at its foot. */
+  const scrollOn = (pixels: number): boolean => {
+    const frame = frameOnScreen();
+    if (!frame) return true;
+    const before = frame.scrollY;
+    frame.scrollBy({ top: pixels, behavior: "instant" });
+    readingActivity();
+    return Math.abs(frame.scrollY - before) >= 0.5;
+  };
+  const scrolls = prefs.scroll && !fixedLayout && !direction.vertical;
   const goToAnnotation = (annotation: Annotation) => {
     const at = annotation.locator as { href?: string; locations?: { textOffset?: number } };
     const target = Locator.deserialize(annotation.locator);
@@ -1170,6 +1228,36 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       return pageAt(pages, href, size > 0 ? offset / size : 0);
     });
   }, [book, pages]);
+
+  /** Where this is in the book, for who is who and what happened: only what lies before the end of this page counts. */
+  const here = useMemo((): Here | null => {
+    if (!shown || fixedLayout) return null;
+    const entry = book.toc[chapterIndex];
+    const [href, id] = splitFragment(entry?.href ?? shown.href);
+    return {
+      page: { href: shown.href, offset: shown.from },
+      end: { href: shown.href, offset: shown.to },
+      chapter: { href, offset: entry?.offset ?? (id ? book.offsetOfId(href, id) : 0) },
+    };
+  }, [shown, chapterIndex, book, fixedLayout]);
+  const companion = useCompanion({
+    work,
+    editionId: edition.id,
+    here,
+    label: (spot) => {
+      const number = spot.href ? pageOf(spot.href, spot.offset ?? 0) : null;
+      return number === null ? null : `Page ${number}`;
+    },
+    onGo: (spot) => {
+      if (!spot.href) return;
+      setFollowing(false);
+      leavingNow.current();
+      landOn(spot.href, spot.offset ?? 0);
+      setPanel(null);
+      setChrome(false);
+    },
+  });
+  const whoIsSelected = selected ? companion.whoIs((selected.locator as { text?: { highlight?: string } }).text?.highlight ?? "") : undefined;
 
   /** The moments bookmarked in the audiobook, listed with the book's own. */
   const audioMarks = useAnnotations(pair?.exact ? pair.audioId : "");
@@ -1282,6 +1370,7 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         onSearch={fixedLayout ? undefined : () => setPanel("search")}
         mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
       >
+        {companion.button}
         <button
           className="icon-button"
           aria-label={bookmark ? "Remove bookmark" : "Bookmark this page"}
@@ -1312,6 +1401,12 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
         </p>
         <div className="reader-container" ref={container} role="group" aria-label={`${work.title}, book text`} />
         {ready && <Corner folded={bookmark !== undefined} onToggle={() => toggleBookmark()} />}
+        {ready && (
+          <Ruler
+            page={shown ? (scrolls ? shown.href : `${shown.href}:${shown.from}`) : String(position)}
+            onPast={(way) => (scrolls ? scrollOn(way * Math.max(80, (frameOnScreen()?.innerHeight ?? 0) - 1.5 * aids.get().rulerHeight)) || turn(way) : turn(way))}
+          />
+        )}
         {!ready && (
           <div className="reader-loading">
             <div className="spinner" role="progressbar" aria-label="Opening the book" />
@@ -1349,6 +1444,37 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           onVoice={onVoice}
           onWord={prefs.markWords ? onWord : undefined}
           onReturn={returnToVoice}
+        />
+      )}
+      {aid === "hands" && (
+        <HandsFree
+          page={shown && !scrolls ? `${shown.href}:${shown.from}` : (shown?.href ?? String(position))}
+          chars={fixedLayout ? ABOUT_A_PAGE : shown && shown.to - shown.from}
+          scroll={scrolls ? scrollOn : null}
+          view={() => frameOnScreen()?.innerHeight ?? 0}
+          onNext={() => {
+            if (!navigator.current?.canGoForward) return false;
+            turn(1);
+            return true;
+          }}
+          waiting={panel !== null || companion.isOpen || marking.current || noted !== undefined || footnote !== null || card !== null}
+          onClose={() => setAid(null)}
+        />
+      )}
+      {aid === "speed" && (
+        <SpeedReader
+          hrefs={chapterHrefs}
+          text={book.spoken}
+          start={shown ? { href: shown.href, offset: shown.from } : { href: currentHref, offset: 0 }}
+          label={(href, offset) => {
+            const number = pageOf(href, offset);
+            return number === null ? work.title : `Page ${number} of ${last}`;
+          }}
+          onClose={(place) => {
+            setAid(null);
+            setFollowing(false);
+            if (!shown || place.href !== shown.href || place.offset < shown.from || place.offset >= shown.to) landOn(place.href, place.offset);
+          }}
         />
       )}
       {pair && !speaker && (
@@ -1408,7 +1534,15 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
       </div>
 
       {panel === "contents" && !beside && <Contents {...contents} />}
-      {panel === "settings" && <SettingsPanel kind={fixedLayout ? "fixed" : "epub"} sideways={direction.vertical !== null} onClose={() => setPanel(null)} />}
+      {panel === "settings" && (
+        <SettingsPanel
+          kind={fixedLayout ? "fixed" : "epub"}
+          sideways={direction.vertical !== null}
+          onClose={() => setPanel(null)}
+          onHandsFree={() => startAid("hands")}
+          onSpeedRead={fixedLayout ? undefined : () => startAid("speed")}
+        />
+      )}
       {panel === "search" && (
         <SearchPanel
           search={searchIn}
@@ -1429,8 +1563,17 @@ export function EpubReader({ work, edition, book, start, startAt }: Props) {
           }}
         />
       )}
-      {selected && !noted && panel === null && (
+      {companion.layer}
+      {selected && !noted && panel === null && !companion.isOpen && (
         <MarkBar
+          onWho={
+            whoIsSelected &&
+            (() => {
+              whoIsSelected();
+              selected.frame.getSelection()?.removeAllRanges();
+              setSelected(null);
+            })
+          }
           onColor={highlight}
           onNote={() => setNoteId(highlight("yellow"))}
           onExtend={prefs.scroll || direction.vertical ? undefined : extendSelection}

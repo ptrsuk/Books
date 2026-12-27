@@ -1,3 +1,5 @@
+import { fetchNotes, useAi } from "../ai/data";
+import { ReadAhead } from "../ai/ReadAhead";
 import { openSeries } from "./series";
 import { useDialogFocus } from "../ui/dialog";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -70,6 +72,7 @@ export function WorkSheet({ work }: { work: Work }) {
   const sheet = useDialogFocus<HTMLDivElement>();
   const close = () => navigate({ name: "library" }, { replace: true });
   const admin = getSession()?.user.is_admin ?? false;
+  const ai = useAi();
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
@@ -186,7 +189,11 @@ export function WorkSheet({ work }: { work: Work }) {
                           onClick={() =>
                             void getOffline()
                               .download(work, edition.id)
-                              .then(() => downloadedNote(edition.id))
+                              .then(() => {
+                                downloadedNote(edition.id);
+                                // Who is who comes along, for reading without a connection.
+                                if (ai.on) void fetchNotes(edition.id).catch(() => {});
+                              })
                               .catch((error) =>
                                 showToast({
                                   title: "The download did not finish",
@@ -218,6 +225,7 @@ export function WorkSheet({ work }: { work: Work }) {
         <WorkStanding work={work} />
         {work.description && <p className="description">{stripTags(work.description)}</p>}
         <TimeSpent workId={work.id} />
+        {ai.on && ai.allowed && book && <ReadAhead key={book.id} editionId={book.id} ai={ai} />}
         <WorkShelves work={work} />
         {admin && <WorkPairing key={work.id} work={work} />}
         {admin && (

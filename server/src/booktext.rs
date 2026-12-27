@@ -7,8 +7,10 @@
 //! units. An offset from any of them therefore means the same here.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -330,60 +332,81 @@ fn from_pages(pages: impl IntoIterator<Item = (usize, String)>) -> BookText {
 
 /// The last few books read, so that turning to one again costs nothing.
 #[derive(Default)]
-pub struct Shelf(Mutex<Vec<(String, Arc<BookText>)>>);
+pub struct Shelf {
+    books: Mutex<Vec<(String, Arc<BookText>)>>,
+    /// Held while a file is read, so that nobody reads the same one again
+    /// meanwhile.
+    reading: tokio::sync::Mutex<()>,
+    /// Files that turned out to have no text, and until when files that
+    /// could not be read are left alone when nobody asks for them.
+    blank: Mutex<Vec<(String, Option<Instant>)>>,
+    /// Books being made ready.
+    warming: Mutex<HashSet<String>>,
+}
 
-const KEPT: usize = 4;
-
-/// The text of an edition, or `None` for one that has none (an audiobook, a
-/// comic, a scan nobody has read yet).
-pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<Arc<BookText>>> {
-    let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT kind, path, file_hash, made_size FROM edition
-         WHERE id = ? AND missing_since IS NULL",
-    )
-    .bind(edition_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((kind, path, hash, made)) = row else {
-        return Ok(None);
-    };
-    if made.is_some() || (kind != "epub" && kind != "pdf") {
-        return Ok(None);
+impl Shelf {
+    fn take(&self, key: &str) -> Option<Arc<BookText>> {
+        let mut books = self.books.lock().unwrap_or_else(|e| e.into_inner());
+        let at = books.iter().position(|(k, _)| k == key)?;
+        let found = books.remove(at);
+        let text = found.1.clone();
+        books.push(found);
+        Some(text)
     }
-    let scan: Option<(String, i64)> = sqlx::query_as(
-        "SELECT pages, updated_at FROM page_text WHERE edition_id = ? AND state = 'done'",
-    )
-    .bind(edition_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let key = format!(
-        "{edition_id} {} {}",
-        hash.unwrap_or_default(),
-        scan.as_ref().map_or(0, |(_, at)| *at)
-    );
-    {
-        let mut shelf = state.texts.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = shelf.iter().position(|(k, _)| *k == key) {
-            let found = shelf.remove(at);
-            let text = found.1.clone();
-            shelf.push(found);
-            return Ok(Some(text));
+
+    /// Whether this file is known to have no text.
+    fn is_blank(&self, key: &str) -> bool {
+        let blank = self.blank.lock().unwrap_or_else(|e| e.into_inner());
+        blank.iter().any(|(k, until)| k == key && until.is_none())
+    }
+
+    fn is_broken(&self, key: &str) -> bool {
+        let blank = self.blank.lock().unwrap_or_else(|e| e.into_inner());
+        blank
+            .iter()
+            .any(|(k, until)| k == key && until.is_some_and(|until| until > Instant::now()))
+    }
+
+    fn note(&self, key: String, until: Option<Instant>) {
+        let mut blank = self.blank.lock().unwrap_or_else(|e| e.into_inner());
+        blank.retain(|(k, _)| *k != key);
+        blank.push((key, until));
+        if blank.len() > 200 {
+            blank.remove(0);
         }
     }
-    let path = PathBuf::from(path);
-    let pdfium = state.config.pdfium_lib_path.clone();
-    let text = tokio::task::spawn_blocking(move || -> anyhow::Result<BookText> {
-        if kind == "epub" {
-            return read_epub(&path);
+}
+
+const KEPT: usize = 6;
+
+/// Where the text of an edition comes from.
+pub struct Source {
+    /// Another file, or pages read since, make another key.
+    key: String,
+    path: PathBuf,
+    epub: bool,
+    /// The pages that are pictures, as the aligner read them.
+    scan: Option<String>,
+    pdfium: Option<PathBuf>,
+}
+
+impl Source {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Reads the file. Slow: not for an async task.
+    pub fn read(self) -> anyhow::Result<BookText> {
+        if self.epub {
+            return read_epub(&self.path);
         }
         let mut text = from_pages(
-            extract::pdf_text(&path, pdfium.as_deref())?
+            extract::pdf_text(&self.path, self.pdfium.as_deref())?
                 .into_iter()
                 .enumerate()
                 .map(|(i, t)| (i + 1, t)),
         );
-        // The pages that are pictures, as the aligner read them.
-        if let Some((pages, _)) = scan {
+        if let Some(pages) = self.scan {
             #[derive(Deserialize)]
             struct Page {
                 page: usize,
@@ -407,18 +430,131 @@ pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<A
             }
         }
         Ok(text)
-    })
-    .await??;
+    }
+}
+
+/// `None` for an edition that is gone or has no text (an audiobook, a comic).
+pub async fn source(state: &AppState, edition_id: &str) -> sqlx::Result<Option<Source>> {
+    let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT kind, path, file_hash, made_size FROM edition
+         WHERE id = ? AND missing_since IS NULL",
+    )
+    .bind(edition_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((kind, path, hash, made)) = row else {
+        return Ok(None);
+    };
+    if made.is_some() || (kind != "epub" && kind != "pdf") {
+        return Ok(None);
+    }
+    let scan: Option<(String, i64)> = sqlx::query_as(
+        "SELECT pages, updated_at FROM page_text WHERE edition_id = ? AND state = 'done'",
+    )
+    .bind(edition_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(Some(Source {
+        key: format!(
+            "{edition_id} {} {}",
+            hash.unwrap_or_default(),
+            scan.as_ref().map_or(0, |(_, at)| *at)
+        ),
+        path: PathBuf::from(path),
+        epub: kind == "epub",
+        scan: scan.map(|(pages, _)| pages),
+        pdfium: state.config.pdfium_lib_path.clone(),
+    }))
+}
+
+/// The text of an edition, or `None` for one that has none (an audiobook, a
+/// comic, a scan nobody has read yet).
+pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<Arc<BookText>>> {
+    let Some(source) = source(state, edition_id).await? else {
+        return Ok(None);
+    };
+    let key = source.key.clone();
+    if let Some(text) = state.texts.take(&key) {
+        return Ok(Some(text));
+    }
+    if state.texts.is_blank(&key) {
+        return Ok(None);
+    }
+    let _reading = state.texts.reading.lock().await;
+    if let Some(text) = state.texts.take(&key) {
+        return Ok(Some(text));
+    }
+    if state.texts.is_blank(&key) {
+        return Ok(None);
+    }
+    let read = tokio::task::spawn_blocking(move || source.read())
+        .await
+        .map_err(anyhow::Error::from)
+        .flatten();
+    let text = match read {
+        Ok(text) => text,
+        Err(e) => {
+            let until = Instant::now() + Duration::from_secs(600);
+            state.texts.note(key, Some(until));
+            return Err(e);
+        }
+    };
     if text.units() == 0 {
+        state.texts.note(key, None);
         return Ok(None);
     }
     let text = Arc::new(text);
-    let mut shelf = state.texts.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shelf = state.texts.books.lock().unwrap_or_else(|e| e.into_inner());
     shelf.push((key, text.clone()));
     if shelf.len() > KEPT {
         shelf.remove(0);
     }
     Ok(Some(text))
+}
+
+/// While a book that is there as an EPUB and as a PDF is being read, have the
+/// text of both at hand: changing from one to the other then waits for nothing.
+pub fn warm(state: &AppState, editions: Vec<String>) {
+    if editions.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        for edition in editions {
+            let twins: Vec<String> = sqlx::query_scalar(
+                "SELECT id FROM edition WHERE missing_since IS NULL AND kind IN ('epub', 'pdf')
+                 AND work_id = (SELECT work_id FROM edition WHERE id = ?)",
+            )
+            .bind(&edition)
+            .fetch_all(&state.db)
+            .await
+            .unwrap_or_default();
+            if !(2..=KEPT - 1).contains(&twins.len()) || !twins.contains(&edition) {
+                continue;
+            }
+            let warming = || {
+                state
+                    .texts
+                    .warming
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+            };
+            // The page before asked for the same.
+            if !warming().insert(edition.clone()) {
+                continue;
+            }
+            for twin in twins {
+                match source(&state, &twin).await {
+                    Ok(Some(source)) if !state.texts.is_broken(source.key()) => {}
+                    _ => continue,
+                }
+                if let Err(e) = load(&state, &twin).await {
+                    tracing::debug!(edition = twin, "text not read: {e:#}");
+                }
+            }
+            warming().remove(&edition);
+        }
+    });
 }
 
 // ------------------------------------------------- the same words elsewhere
@@ -473,11 +609,37 @@ const RUN: usize = 4;
 /// How far on, in windows, to look for words both files have.
 const WINDOWS: usize = 12;
 
-/// Where the words at `spot` of one file are in another file of the same
-/// book. `None` when it does not have them, or not clearly.
+/// Two files of the same book, to find places of the one in the other.
+pub struct Both<'a> {
+    pub from: &'a BookText,
+    pub to: &'a BookText,
+    source: Vec<Word>,
+    target: Vec<Word>,
+}
+
+impl<'a> Both<'a> {
+    pub fn new(from: &'a BookText, to: &'a BookText) -> Self {
+        Self {
+            from,
+            to,
+            source: words(from),
+            target: words(to),
+        }
+    }
+
+    /// Where the words at `spot` are in the other file. `None` when it does
+    /// not have them, or not clearly.
+    pub fn find(&self, spot: Spot) -> Option<Spot> {
+        find(self.from, spot, &self.source, &self.target)
+    }
+}
+
+/// The same for a single place.
 pub fn same_words(from: &BookText, spot: Spot, to: &BookText) -> Option<Spot> {
-    let source = words(from);
-    let target = words(to);
+    Both::new(from, to).find(spot)
+}
+
+fn find(from: &BookText, spot: Spot, source: &[Word], target: &[Word]) -> Option<Spot> {
     if source.len() < RUN || target.len() < RUN {
         return None;
     }

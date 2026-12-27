@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { Here } from "../../ai/Companion";
+import { useCompanion } from "../../ai/useCompanion";
 import type { Annotation, Edition, LocatorJson, ProgressRow, Work } from "../../api/types";
 import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
@@ -13,6 +15,11 @@ import { audioPlace, switchToListening, usePair } from "../../align/switching";
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { navigate } from "../../router";
 import { VoiceBar } from "../VoiceBar";
+import { readingActivity } from "../../stats";
+import { HandsFree } from "../aids/HandsFree";
+import { aids } from "../aids/prefs";
+import { Ruler, rulerKey } from "../aids/Ruler";
+import { SpeedReader } from "../aids/SpeedReader";
 import { AloudBar } from "../aloud/AloudBar";
 import { canSpeak, Speaker } from "../aloud/speaker";
 import { pdfSpeech } from "./aloud";
@@ -27,7 +34,7 @@ import { glideIn, glides, settleBack, swipeWay } from "../glide";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
 import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel";
-import type { Hit } from "../epub/search";
+import { findAll, pattern, type Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
 import { findOutline } from "./headings";
 import { loadScan, type Scan, type ScanLine } from "./scan";
@@ -44,6 +51,8 @@ interface Props {
   start: ProgressRow | undefined;
   /** Set when `start` came from the audiobook. */
   startAt?: Handover;
+  /** Where they had read to, when `start` is somewhere a search found. */
+  cameFrom?: ProgressRow;
   /** The file itself, when it is kept on this device. */
   data?: ArrayBuffer;
 }
@@ -62,7 +71,9 @@ function rememberTrim(editionId: string, usual: Usual) {
 /** Pages kept drawn at once; the rest are blank boxes of the right size. */
 const MAX_DRAWN = 8;
 
-export function PdfReader({ work, edition, start, startAt, data }: Props) {
+const numberOf = (href?: string) => Number(/page=(\d+)/.exec(href ?? "")?.[1]) || null;
+
+export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs, useDark());
   const scroller = useRef<HTMLDivElement>(null);
@@ -104,11 +115,11 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const pair = usePair(work, edition);
   /** The device's own voice, for a book with no audiobook to play. */
   const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
-  const speech = useMemo(() => {
-    if (!pdf || !silent || !canSpeak()) return null;
-    const source = pdfSpeech(pdf, () => fetched.current, work.language ?? navigator.language ?? "en");
-    return { source, speaker: new Speaker(source) };
-  }, [pdf, silent, work.language]);
+  const words = useMemo(() => pdf && pdfSpeech(pdf, () => fetched.current, work.language ?? navigator.language ?? "en"), [pdf, work.language]);
+  const speech = useMemo(() => (words && silent && canSpeak() ? { source: words, speaker: new Speaker(words) } : null), [words, silent]);
+  /** Pages that turn by themselves, or the words one at a time. */
+  const [aid, setAid] = useState<"hands" | "speed" | null>(null);
+  const aidKey = useRef((_aid: "hands" | "speed") => {});
   /** The sentence being read out, while the audiobook plays over the book, and whether the pages turn with it. */
   const [card, setCard] = useState<Quote | null>(null);
   const [voice, setVoice] = useState<Sentence | null>(null);
@@ -393,6 +404,28 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
 
   /** Where the reader was before a jump they asked for. */
   const { back, leaving, forget } = useWayBack<number>((from) => from === page);
+  // Opened at something a search of the library found: it is marked, and the way back is to where they had read to.
+  useEffect(() => {
+    if (!words || !startAt?.found || !startAt.href) return;
+    const number = numberOf(startAt.href);
+    const { match } = startAt.found;
+    const from = cameFrom && pageFromLocator(cameFrom, total);
+    if (from && from !== number) leaving(from);
+    let alive = true;
+    void Promise.resolve(words.text(startAt.href)).then((text) => {
+      const expression = pattern(match);
+      const places = expression ? findAll(text, expression, 200) : [];
+      // The server's letters are not counted quite as they are here: the nearest is the one.
+      const place = places.sort((a, b) => Math.abs(a.index - startAt.offset!) - Math.abs(b.index - startAt.offset!))[0];
+      if (!alive || !place || number === null) return;
+      const rects = words.boxes(startAt.href!, place.index, place.index + place.length) as Rect[];
+      setShownHit({ ...startAt.found!, chapter: `Page ${number}`, locator: pdfHighlightLocator(number, total, match, rects, sizes[number - 1] ?? { width: 1, height: 1 }) });
+    });
+    return () => {
+      alive = false;
+    };
+    // Once, when the book has opened.
+  }, [words]);
   const visit = (target: number) => {
     leaving(pageRef.current);
     jump(target);
@@ -470,6 +503,13 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           setChrome(true);
           window.setTimeout(() => bar?.querySelector<HTMLElement>("button")?.focus(), 60);
         }
+      } else if (letter === "r") {
+        aids.set((all) => ({ ...all, ruler: !all.ruler }));
+      } else if (letter === "h" || letter === "s") {
+        event.preventDefault();
+        aidKey.current(letter === "h" ? "hands" : "speed");
+      } else if (rulerKey(event)) {
+        // The ruler has moved.
       } else if (letter === "l") {
         listenKey.current();
       } else if (letter === "p") {
@@ -633,6 +673,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   listenKey.current = listenInstead;
   /** Plays the audiobook from the top of this page, staying in the book. */
   const readAloud = () => {
+    setAid(null);
     if (speech) {
       if (speech.speaker.state.get().status !== "off") return speech.speaker.toggle();
       pause();
@@ -654,6 +695,43 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   };
   voiceKey.current = readAloud;
   const shownPages = () => (two ? (rows.find((row) => row.includes(pageRef.current)) ?? [pageRef.current]) : [pageRef.current]);
+  const startAid = (wanted: "hands" | "speed") => {
+    if (aid === wanted) return setAid(null);
+    // One voice, or one pace, at a time.
+    if (playingNow(pair?.audioId ?? "")) pause();
+    speech?.speaker.stop();
+    setPanel(null);
+    setChrome(false);
+    setAid(wanted);
+  };
+  aidKey.current = startAid;
+  /** How much there is to read on the page or pair of pages on show. */
+  const [pageChars, setPageChars] = useState<number | null>(null);
+  const onShow = shownPages().join(" ");
+  useEffect(() => {
+    if (aid !== "hands" || !words) return;
+    let alive = true;
+    setPageChars(null);
+    void Promise.all(onShow.split(" ").map((number) => words.text(`page=${number}`))).then(
+      // A page that is a picture is looked at for a while.
+      (texts) => alive && setPageChars(texts.reduce((sum, text) => sum + text.length, 0) || 600),
+      () => alive && setPageChars(600),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [aid, words, onShow]);
+  /** Scrolls the long strip; false when it is at its foot. */
+  const scrollOn = (pixels: number): boolean => {
+    const box = scroller.current;
+    if (!box) return true;
+    const before = box.scrollTop;
+    moved.current = true;
+    box.scrollBy({ top: pixels, behavior: "instant" });
+    readingActivity();
+    return Math.abs(box.scrollTop - before) >= 0.5;
+  };
+  const viewHeight = () => scroller.current?.clientHeight ?? 0;
   const goWithVoice = (sentence: Sentence) => {
     const target = Number(sentence.href.replace("page=", ""));
     if (!target || shownPages().includes(target)) return;
@@ -689,6 +767,32 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     if (voice) marks.push({ kind: "voice", href: voice.href, boxes: boxesOf(map, voice) });
     return marks;
   }, [pair, missed, voice, speech]);
+
+  /** Where this is in the book, for who is who and what happened: a page counts as read when it is on show. */
+  const chapterPage = outline[outlineIndex]?.page;
+  const here = useMemo(
+    (): Here | null =>
+      total === 0
+        ? null
+        : {
+            page: { href: `page=${page}`, progression: 0 },
+            end: { href: `page=${page}`, progression: 1 },
+            chapter: chapterPage ? { href: `page=${chapterPage}`, progression: 0 } : undefined,
+          },
+    [page, total, chapterPage],
+  );
+  const companion = useCompanion({
+    work,
+    editionId: edition.id,
+    here,
+    label: (spot) => (numberOf(spot.href) ? `Page ${numberOf(spot.href)}` : null),
+    onGo: (spot) => {
+      visit(numberOf(spot.href) ?? page);
+      setPanel(null);
+      setChrome(false);
+    },
+  });
+  const whoIsSelected = selected ? companion.whoIs(selected.text) : undefined;
 
   if (failure) {
     return (
@@ -750,6 +854,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         onSearch={total > 0 ? () => setPanel("search") : undefined}
         mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
       >
+        {companion.button}
         {total > 0 && (
           <label className="page-jump">
             <span className="visually-hidden">Page</span>
@@ -882,6 +987,9 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
             />
           )}
         </div>
+        {total > 0 && (
+          <Ruler page={paged ? String(page) : "scroll"} onPast={(way) => (paged ? turn(way) : void scrollOn(way * Math.max(80, viewHeight() - 1.5 * aids.get().rulerHeight)))} />
+        )}
         {total > 0 && <Corner folded={bookmark !== undefined} onToggle={toggleBookmark} />}
       </div>
       <footer className="reader-foot over" aria-hidden={chrome}>
@@ -918,6 +1026,34 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         </div>
       )}
       {speech && <AloudBar speaker={speech.speaker} language={speech.source.language} following={following} onVoice={onVoice} onReturn={returnToVoice} />}
+      {aid === "hands" && (
+        <HandsFree
+          page={paged ? String(page) : "scroll"}
+          // In the long scroll, what counts is what one screenful holds.
+          chars={pageChars === null || paged ? pageChars : pageChars * (viewHeight() / Math.max(1, (shownSize(page)?.height ?? 1) * scale))}
+          scroll={paged ? null : scrollOn}
+          view={viewHeight}
+          onNext={() => {
+            if (!paged || rows.at(-1)?.includes(pageRef.current)) return false;
+            turn(1);
+            return true;
+          }}
+          waiting={panel !== null || companion.isOpen || selected !== null || active !== undefined || noted !== undefined || card !== null}
+          onClose={() => setAid(null)}
+        />
+      )}
+      {aid === "speed" && words && (
+        <SpeedReader
+          hrefs={words.hrefs}
+          text={words.text}
+          start={{ href: `page=${page}`, offset: 0 }}
+          label={(href) => `Page ${numberOf(href)} of ${total}`}
+          onClose={(place) => {
+            setAid(null);
+            jump(numberOf(place.href) ?? page);
+          }}
+        />
+      )}
       {pair && !speech && (
         <VoiceBar pair={pair} following={following} onVoice={onVoice} onReturn={returnToVoice} />
       )}
@@ -961,7 +1097,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
       )}
 
       {panel === "contents" && !beside && <Contents {...contents} />}
-      {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} />}
+      {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} onHandsFree={() => startAid("hands")} onSpeedRead={() => startAid("speed")} />}
       {panel === "search" && (
         <SearchPanel
           search={searchIn}
@@ -976,8 +1112,17 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           }}
         />
       )}
-      {selected && !noted && panel === null && (
+      {companion.layer}
+      {selected && !noted && panel === null && !companion.isOpen && (
         <MarkBar
+          onWho={
+            whoIsSelected &&
+            (() => {
+              whoIsSelected();
+              window.getSelection()?.removeAllRanges();
+              setSelected(null);
+            })
+          }
           onColor={highlight}
           onNote={() => setNoteId(highlight("yellow"))}
           onCopy={() => {

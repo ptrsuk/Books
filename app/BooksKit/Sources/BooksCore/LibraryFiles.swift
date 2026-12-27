@@ -18,7 +18,7 @@ public struct LibraryFiles: Sendable {
         let root = support.appendingPathComponent("Books", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let files = LibraryFiles(root: root)
-        for var folder in [files.downloadsFolder, files.coversFolder] {
+        for var folder in [files.downloadsFolder, files.coversFolder, files.notesFolder] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
@@ -30,6 +30,8 @@ public struct LibraryFiles: Sendable {
     public var databasePath: String { root.appendingPathComponent("books.sqlite").path }
     public var downloadsFolder: URL { root.appendingPathComponent("Downloads", isDirectory: true) }
     public var coversFolder: URL { root.appendingPathComponent("Covers", isDirectory: true) }
+    /// What the server found in books by reading them ahead.
+    public var notesFolder: URL { root.appendingPathComponent("Notes", isDirectory: true) }
 
     public func folder(editionID: String) -> URL {
         downloadsFolder.appendingPathComponent(editionID, isDirectory: true)

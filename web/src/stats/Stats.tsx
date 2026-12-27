@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DayTime, Goals, ReadingStats } from "../api/types";
 import { goBack, navigate } from "../router";
 import { getApi } from "../session";
@@ -48,6 +48,20 @@ export function byWeek(days: DayTime[]): DayTime[] {
   return weeks;
 }
 
+/** A year of days in weeks from Monday (or Sunday, where weeks begin then), as columns; null before it began. */
+export function weeksOf(days: DayTime[], firstDay = 1): (DayTime | null)[][] {
+  if (days.length === 0) return [];
+  const lead = (new Date(noonOf(days[0]!.day)).getDay() - firstDay + 7) % 7;
+  const cells: (DayTime | null)[] = [...Array.from({ length: lead }, () => null), ...days];
+  return Array.from({ length: Math.ceil(cells.length / 7) }, (_, week) => cells.slice(week * 7, week * 7 + 7));
+}
+
+/** How deep a day's colour is, 0 to 4: set by the clock, so that a quiet month does not look like a busy one. */
+export const depthOf = ({ read_ms, listen_ms }: DayTime) => {
+  const minutes = (read_ms + listen_ms) / 60_000;
+  return minutes < 1 ? 0 : minutes < 15 ? 1 : minutes < 30 ? 2 : minutes < 60 ? 3 : 4;
+};
+
 export function Stats() {
   const [range, setRange] = useState<number>(30);
   const [stats, setStats] = useState<ReadingStats | null>(null);
@@ -71,6 +85,21 @@ export function Stats() {
       alive = false;
     };
   }, [range, today, asked]);
+
+  // The calendar is always of the last year, whatever period the rest is for.
+  const [year, setYear] = useState<DayTime[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getApi()
+      .stats(localDay(noonOf(today) - 364 * DAY_MS), today)
+      .then(
+        (found) => alive && setYear(fillDays(found.days, today, 365)),
+        () => {},
+      );
+    return () => {
+      alive = false;
+    };
+  }, [today]);
 
   const bars = useMemo(() => {
     if (!stats) return [];
@@ -112,6 +141,7 @@ export function Stats() {
               <section className="stat-tiles" aria-label="Totals">
                 <Tile label="Reading" value={formatTime(stats.total.read_ms)} />
                 <Tile label="Listening" value={formatTime(stats.total.listen_ms)} />
+                {stats.total.words_a_minute != null && <Tile label="Words a minute" value={String(stats.total.words_a_minute)} detail="Reading, not listening" />}
                 <Tile label="Days with a book" value={String(stats.total.days)} />
                 <Tile
                   label="Days in a row"
@@ -151,6 +181,13 @@ export function Stats() {
                 )}
               </section>
 
+              {year && year.some((day) => depthOf(day) > 0) && (
+                <section className="card">
+                  <h3>The last year</h3>
+                  <YearCalendar days={year} />
+                </section>
+              )}
+
               {stats.books.length > 0 && (
                 <section className="card">
                   <h3>Books</h3>
@@ -183,6 +220,69 @@ export function Stats() {
         </div>
       </main>
     </>
+  );
+}
+
+/** Where weeks begin: Monday, unless the browser knows better. */
+function firstDayOfWeek(): number {
+  try {
+    const locale = new Intl.Locale(navigator.language) as Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
+    return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1) % 7;
+  } catch {
+    return 1;
+  }
+}
+
+/** A square for each day of the last year, deeper the longer the reading. */
+function YearCalendar({ days }: { days: DayTime[] }) {
+  const weeks = useMemo(() => weeksOf(days, firstDayOfWeek()), [days]);
+  const [picked, setPicked] = useState<DayTime | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // On a phone the year is wider than the screen: today is what to see first.
+  useEffect(() => {
+    if (box.current) box.current.scrollLeft = box.current.scrollWidth;
+  }, []);
+  const read = days.filter((day) => depthOf(day) > 0).length;
+  const months = weeks.map((week, index) => {
+    const first = week.find((day) => day?.day.endsWith("-01"));
+    // The first column gets its month's name too, when the next is far enough away.
+    const day = first ?? (index === 0 && !weeks.slice(1, 3).some((each) => each.some((one) => one?.day.endsWith("-01"))) ? week.find((each) => each !== null) : null);
+    return day ? new Date(noonOf(day.day)).toLocaleDateString(undefined, { month: "short" }) : "";
+  });
+  const line = (day: DayTime) => `${dayName(day.day, true)}: ${depthOf(day) > 0 ? formatTime(day.read_ms + day.listen_ms) : "nothing"}`;
+  return (
+    <div className="stat-year">
+      <div className="stat-year-scroll" ref={box} tabIndex={0} role="img" aria-label={`A calendar of the last year: a book on ${read} of ${days.length} days`} onPointerLeave={() => setPicked(null)}>
+        <div className="stat-year-grid" style={{ gridTemplateColumns: `repeat(${weeks.length}, 13px)` }}>
+          {months.map((name, index) => (
+            <span key={index} className="stat-year-month" style={{ gridColumn: index + 1 }}>
+              {name}
+            </span>
+          ))}
+          {weeks.flatMap((week, column) =>
+            week.map(
+              (day, row) =>
+                day && (
+                  <i
+                    key={day.day}
+                    data-depth={depthOf(day)}
+                    data-day={day.day}
+                    style={{ gridColumn: column + 1, gridRow: row + 2 }}
+                    onPointerEnter={() => setPicked(day)}
+                    onPointerDown={() => setPicked(day)}
+                  />
+                ),
+            ),
+          )}
+        </div>
+      </div>
+      <div className="stat-year-foot">
+        <span role="status">{picked ? line(picked) : `A book on ${read} ${read === 1 ? "day" : "days"}`}</span>
+        <span aria-hidden="true">
+          Less {[0, 1, 2, 3, 4].map((depth) => <i key={depth} data-depth={depth} />)} More
+        </span>
+      </div>
+    </div>
   );
 }
 

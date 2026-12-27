@@ -7,6 +7,30 @@ this file will say so.
 
 ## Unreleased
 
+### More ways to read and to find (web and app)
+
+- Search finds words inside all your books at once, and opens the page.
+- A reading ruler that dims the rest of the page; hands-free reading, which
+  turns the pages or scrolls at your pace; and speed reading, one word at a
+  time.
+- Read in fonts of your own: add them in the display settings, and they are on all your
+  devices.
+- The library can be a list, and be sorted by series, by how far along you
+  are and by your rating.
+- The reading stats show a calendar of the last year and how many words you
+  read a minute.
+
+### People, story and questions (web and app)
+
+- With an AI service of your choosing (Google Gemini, OpenRouter, Anthropic,
+  OpenAI, Ollama at home, or another), Earmark tells you who somebody is,
+  what just happened, and answers questions about the book, only up to the
+  page you are on. Off until an administrator sets it up under Settings, with
+  the price shown first and a limit for each month. See `docs/ai.md`.
+- After a few days away from a book, an offer of a short reminder.
+- Going from the PDF of a book to its EPUB no longer waits for the server to
+  read both files first.
+
 ### Look and reading (web and app)
 
 - Fifteen page colours and one of your own, with a page for the day and one

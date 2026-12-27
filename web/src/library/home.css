@@ -541,3 +541,136 @@
   gap: 8px;
   justify-content: flex-end;
 }
+
+/* ------------------------------------------------- the library as a list */
+.book-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.book-line {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 170px 56px 130px;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 14px;
+  text-align: left;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.book-line + .book-line {
+  border-top: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+}
+.book-line:hover {
+  background: var(--fill);
+}
+.book-line .cover {
+  border-radius: 6px;
+}
+.book-line-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.book-line .title {
+  font-weight: 620;
+  font-size: 15px;
+  color: var(--text);
+}
+.book-line .title,
+.book-line .author,
+.book-line-kinds {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.book-line-far {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.book-line-far .meter {
+  flex: 1;
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .book-line {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 8px 2px;
+  }
+  .book-line-kinds,
+  .book-line-rating,
+  .book-line-far .meter {
+    display: none;
+  }
+}
+
+/* --------------------------------------------- found inside the books */
+.search-where {
+  margin-bottom: 18px;
+}
+.inside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 26px;
+  max-width: 860px;
+  transition: opacity 0.15s ease;
+}
+.inside[aria-busy="true"] {
+  opacity: 0.55;
+}
+.inside-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.inside-book {
+  display: grid;
+  grid-template-columns: clamp(56px, 12vw, 84px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.inside-book h3 {
+  font: 600 18px/1.25 var(--font-title);
+  margin: 0;
+}
+.inside-by {
+  margin: 2px 0 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.inside-book ul {
+  list-style: none;
+  margin: 0 -10px;
+  padding: 0;
+}
+.inside-book li button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 12px;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.inside-book li button:hover {
+  background: var(--fill);
+}
+.inside-book mark {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+.inside-book li small {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.inside-book .button {
+  margin-top: 6px;
+}

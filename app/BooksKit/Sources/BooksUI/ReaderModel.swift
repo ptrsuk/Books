@@ -659,7 +659,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 // Readium hears nothing of a move made while it still counts the chapter as
                 // loading, and would show and save the chapter's beginning as the place. The
                 // page is on show, so it is made to say again where it stands.
-                if now.away == 0, self.shownHref == href, let shown = self.shown, offset < shown.from || offset >= shown.to {
+                // Or it does say the beginning, with words from further on the screen.
+                if now.away == 0, self.shownHref == href, let shown = self.shown,
+                   offset < shown.from || offset >= shown.to || self.saysBeginning(over: shown) {
+                    held = min(held, 5)
                     _ = await self.epub?.evaluateJavaScript("window.dispatchEvent(new Event('scroll'))")
                 }
             }
@@ -672,6 +675,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         let chars = pages?.chapter(href)?.chars ?? 0
         return Locator(href: link.url(), mediaType: link.mediaType ?? .xhtml,
                        locations: .init(progression: chars > 0 ? min(1, Double(offset) / Double(chars)) : 0))
+    }
+
+    /// Readium's place is the chapter's first page, though the words on the screen are not its first.
+    private func saysBeginning(over shown: ShownText) -> Bool {
+        (location?.locations.progression ?? 0) == 0 && shown.from > 2 * (shown.to - shown.from)
     }
 
     /// When a finger or a key last did something to the page.

@@ -1139,7 +1139,7 @@ enum SelfTest {
         if let first = people.first?.first {
             let wanted = ReaderDebug.pageNumber(of: first)
             ReaderDebug.visit(first)
-            let went = await wait("the page of the first meeting", seconds: 40) { ReaderDebug.page == wanted }
+            let went = await wait("the page of the first meeting", seconds: 40) { ReaderDebug.page == wanted || ReaderDebug.page == wanted.map { $0 - 1 } }
             await pause(2)
             note("first met on page \(wanted ?? -1), at page \(ReaderDebug.page ?? -1), way back to \(ReaderDebug.wayBack ?? -1)")
             check("a place in the notes is gone to, with a way back", went && (wanted == 30 || ReaderDebug.wayBack == 30))

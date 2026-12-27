@@ -97,7 +97,10 @@ downloads a speech model (about 200 MB) from the sherpa-onnx project's
 releases on GitHub. Nothing about you or your books is sent, the listening
 happens on your machine, and `ALIGN=false` turns it off.
 
-Otherwise it makes none by itself, with two opt-in exceptions: single sign-on
+Otherwise it makes none by itself, with three opt-in exceptions: an AI service, if an
+administrator sets one up, is sent the text of books somebody has prepared or
+asks about (see [ai.md](ai.md); its key is stored in the database, and so in
+the database backups too); single sign-on
 talks to the provider you configure, and `METADATA_LOOKUP=openlibrary` sends
 the title and first author of books that lack a description or cover to
 openlibrary.org, and downloads cover pictures from there (which may redirect

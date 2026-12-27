@@ -514,6 +514,7 @@ pub fn cited(answer: &str, passages: Vec<Passage>) -> (String, Vec<Passage>) {
         });
         match (inside, numbers) {
             (Some(inside), Some(numbers)) if !numbers.is_empty() => {
+                let before = out.len();
                 for number in numbers {
                     if let Some(passage) = passages.iter().find(|p| p.number == number) {
                         let at = kept.iter().position(|k| k.spot == passage.spot);
@@ -528,6 +529,10 @@ pub fn cited(answer: &str, passages: Vec<Passage>) -> (String, Vec<Passage>) {
                     }
                 }
                 rest = &tail[inside.len() + 2..];
+                // Nothing stands here now, so no space is wanted before the full stop.
+                if out.len() == before && !rest.starts_with(char::is_alphanumeric) {
+                    out.truncate(out.trim_end_matches(' ').len());
+                }
             }
             _ => {
                 out.push('[');
@@ -613,8 +618,8 @@ mod tests {
                 text: String::new(),
             })
             .collect();
-        let (text, kept) = cited("Under the stone [3]. She ran [1, 3][9]. An [aside].", given);
-        assert_eq!(text, "Under the stone [1]. She ran [2][1]. An [aside].");
+        let (text, kept) = cited("In the rain [7]. Under the stone [3]. She ran [1, 3][9]. An [aside].", given);
+        assert_eq!(text, "In the rain. Under the stone [1]. She ran [2][1]. An [aside].");
         assert_eq!(
             kept.iter().map(|p| p.spot.offset).collect::<Vec<_>>(),
             [3, 1]

@@ -962,7 +962,9 @@ enum SelfTest {
             // The checks before this one jumped about too, and the way back is to where the first jump began.
             ReaderDebug.forgetWayBack()
             ReaderDebug.goToContentsEntry(index)
-            let there = await wait("the chapter", seconds: 40) { ReaderDebug.page == entries[index].page && ReaderDebug.wayBack == start }
+            // With two pages beside each other the chapter may begin on the right one, and the place is the left one's.
+            let aim = entries[index].page ?? 0
+            let there = await wait("the chapter", seconds: 40) { (aim - 1...aim).contains(ReaderDebug.page ?? -1) && ReaderDebug.wayBack == start }
             await pause(2)
             note("went to \(entries[index].title), page \(entries[index].page ?? 0): on \(ReaderDebug.page ?? 0) in \(ReaderDebug.chapterNow ?? "?"), way back to \(ReaderDebug.wayBack ?? 0)")
             check("the chapter on the screen is the one gone to", there && ReaderDebug.chapterNow == entries[index].title)

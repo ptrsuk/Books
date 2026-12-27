@@ -7,8 +7,8 @@ import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PEOPLE = ["Ishmael", "Queequeg", "Ahab", "Peter Coffin", "Father Mapple", "Bildad", "Peleg", "Starbuck", "Stubb"]
-PLACES = ["Nantucket", "New Bedford", "Spouter-Inn"]
+PEOPLE = ["Marta Quill", "Tobin", "Ishmael", "Queequeg", "Ahab", "Peter Coffin", "Father Mapple", "Bildad", "Peleg", "Starbuck", "Stubb"]
+PLACES = ["Farrow Point", "Nantucket", "New Bedford", "Spouter-Inn"]
 
 
 class Pretend(BaseHTTPRequestHandler):

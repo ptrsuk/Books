@@ -505,6 +505,8 @@
 
 .setting {
   display: grid;
+  /* A row of buttons scrolls rather than widening everything beside it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
 }
 .setting h3 {

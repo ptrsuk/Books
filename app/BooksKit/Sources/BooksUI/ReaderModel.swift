@@ -508,6 +508,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
                 _ = await self?.epub?.evaluateJavaScript(Self.tellPlace)
+                // Forth and straight back again is no news to Readium, which says nothing; the
+                // words may have been looked up in between, and are those of the other page.
+                if !Task.isCancelled { self?.look() }
             }
         }
     }

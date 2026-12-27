@@ -35,5 +35,6 @@ xcrun simctl install "$watch" "$app"
 SIMCTL_CHILD_EARMARK_SAMPLE=1 xcrun simctl launch "$watch" "$id"
 sleep 15
 xcrun simctl io "$watch" screenshot "$out/watch.png"
-xcrun simctl spawn "$watch" launchctl list | grep -q "$id" || { echo "FAIL: it is no longer running"; exit 1; }
+# Read to the end: a list cut short counts as a failure of its own.
+xcrun simctl spawn "$watch" launchctl list | grep "$id" > /dev/null || { echo "FAIL: it is no longer running"; exit 1; }
 echo "PASS: it runs"

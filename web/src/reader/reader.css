@@ -249,6 +249,10 @@
   padding: 22px 20px;
   overflow: auto;
   display: grid;
+  /* No wider than the drawer, whatever is in it: phones 320 points wide. */
+  grid-template-columns: minmax(0, 1fr);
+  /* And no row squashed by a long list under it. */
+  grid-auto-rows: max-content;
   gap: 18px;
   align-content: start;
   background: var(--glass-strong);
@@ -964,8 +968,6 @@
 .drawer .segmented {
   overflow-x: auto;
   scrollbar-width: none;
-  /* A grid row may squash anything that scrolls; this one keeps its height. */
-  min-height: max-content;
 }
 
 /* The note editor's colour row. */

@@ -283,10 +283,12 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   // How fast this person reads, from the pages they turn one after another.
   const [pace, setPace] = useState(loadPace);
   const pageBefore = useRef<{ shown: Shown; since: number } | null>(null);
+  /** The pages turn by themselves: at a pace that was set, not by how fast somebody reads. */
+  const byItself = useRef(false);
   useEffect(() => {
     const before = pageBefore.current;
     pageBefore.current = shown && { shown, since: performance.now() };
-    if (!shown || !before || voiceAt.current || document.visibilityState !== "visible") return;
+    if (!shown || !before || voiceAt.current || byItself.current || document.visibilityState !== "visible") return;
     const next =
       shown.href === before.shown.href
         ? Math.abs(shown.from - before.shown.to) <= 40
@@ -378,6 +380,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   listenKey.current = listenInstead;
   /** Pages that turn by themselves, or the words one at a time. */
   const [aid, setAid] = useState<"hands" | "speed" | null>(null);
+  byItself.current = aid === "hands";
   const aidKey = useRef((_aid: "hands" | "speed") => {});
   /** What the B key does now; the keys are set up once, the bookmark changes with the page. */
   const bookmarkKey = useRef((_waits?: number) => {});

@@ -260,7 +260,7 @@ impl Known<'_> {
                 let near = back(self.book, self.at, 1500);
                 prompt.push_str(&format!("{}\n</book>\n", self.book.between(near, self.at)));
                 prompt.push_str(&format!(
-                    "\nThe reader points at “{text}” on the page they are on (the last text above) and asks who or what that is. Answer in two or three sentences, in the language of the book: who or what it is, and what they had to do with the story so far. If the text does not tell, say in a few words that the book has not said yet."
+                    "\nThe reader points at “{text}” on the page they are on (the last text above) and asks who or what that is. Answer in two or three sentences, in the language of the book: who or what it is, and what they had to do with the story so far. If the text does not tell, say only, in one full sentence that names “{text}”, that the book has not said yet who or what that is, and nothing about anybody else."
                 ));
                 room = 400;
             }
@@ -618,8 +618,14 @@ mod tests {
                 text: String::new(),
             })
             .collect();
-        let (text, kept) = cited("In the rain [7]. Under the stone [3]. She ran [1, 3][9]. An [aside].", given);
-        assert_eq!(text, "In the rain. Under the stone [1]. She ran [2][1]. An [aside].");
+        let (text, kept) = cited(
+            "In the rain [7]. Under the stone [3]. She ran [1, 3][9]. An [aside].",
+            given,
+        );
+        assert_eq!(
+            text,
+            "In the rain. Under the stone [1]. She ran [2][1]. An [aside]."
+        );
         assert_eq!(
             kept.iter().map(|p| p.spot.offset).collect::<Vec<_>>(),
             [3, 1]

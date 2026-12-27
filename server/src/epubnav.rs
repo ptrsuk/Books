@@ -101,6 +101,88 @@ pub fn spine(path: &Path) -> anyhow::Result<Vec<SpineItem>> {
     Ok(items)
 }
 
+/// One line of a book's contents: what it is called, how deep it is
+/// indented, and where it leads, as a path from the archive root.
+pub type ContentsLine = (String, i64, String);
+
+/// The contents page of an EPUB 3 (its navigation document). Empty for a
+/// book without one, which has an NCX file instead.
+pub fn contents(path: &Path) -> anyhow::Result<Vec<ContentsLine>> {
+    let mut archive = zip::ZipArchive::new(File::open(path)?)?;
+    let container = read_entry(&mut archive, "META-INF/container.xml")?;
+    let package_path = parse(&container)?
+        .descendants()
+        .find(|n| n.has_tag_name("rootfile"))
+        .and_then(|n| n.attribute("full-path"))
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("no package file named in the container"))?;
+    let folder = package_path.rsplit_once('/').map_or("", |(f, _)| f);
+    let package = read_entry(&mut archive, &package_path)?;
+    let Some(nav) = parse(&package)?
+        .descendants()
+        .filter(|n| n.has_tag_name("item"))
+        .find(|n| {
+            n.attribute("properties")
+                .is_some_and(|p| p.split_whitespace().any(|p| p == "nav"))
+        })
+        .and_then(|n| n.attribute("href"))
+        .map(|href| resolve(folder, href))
+    else {
+        return Ok(Vec::new());
+    };
+    let markup = tame_entities(&read_entry(&mut archive, &decode(&nav))?);
+    let folder = nav.rsplit_once('/').map_or("", |(f, _)| f);
+    Ok(contents_of(&parse(&markup)?, folder, &nav))
+}
+
+fn contents_of(page: &roxmltree::Document, folder: &str, own: &str) -> Vec<ContentsLine> {
+    let navs = || page.descendants().filter(|n| n.has_tag_name("nav"));
+    let kind = |n: &roxmltree::Node| {
+        n.attributes()
+            .find(|a| a.name() == "type")
+            .is_some_and(|a| a.value().split_whitespace().any(|k| k == "toc"))
+    };
+    let Some(nav) = navs().find(kind).or_else(|| navs().next()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // Every link in the order of the page; its depth is how many lists it is in.
+    for link in nav.descendants().filter(|n| n.has_tag_name("a")) {
+        let Some(href) = link.attribute("href") else {
+            continue;
+        };
+        let title: String = link
+            .descendants()
+            .filter(|n| n.is_text())
+            .filter_map(|n| n.text())
+            .collect();
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || href.contains("://") {
+            continue;
+        }
+        let depth = link
+            .ancestors()
+            .take_while(|n| *n != nav)
+            .filter(|n| n.has_tag_name("ol"))
+            .count();
+        let (file, fragment) = match href.split_once('#') {
+            Some((file, fragment)) => (file, format!("#{fragment}")),
+            None => (href, String::new()),
+        };
+        let file = if file.is_empty() {
+            own.to_string()
+        } else {
+            resolve(folder, file)
+        };
+        out.push((
+            title,
+            depth.saturating_sub(1) as i64,
+            decode(&file) + &fragment,
+        ));
+    }
+    out
+}
+
 /// The markup of one item of the reading order.
 pub fn read_item(path: &Path, item: &SpineItem) -> anyhow::Result<String> {
     let mut archive = zip::ZipArchive::new(File::open(path)?)?;
@@ -378,6 +460,27 @@ mod tests {
             assert!(back <= target + 1e-9, "{target} came back as {back}");
             assert!(target - back <= 0.2 + 1e-9, "{target} came back as {back}");
         }
+    }
+
+    #[test]
+    fn the_contents_page_is_read_with_its_depths() {
+        let page = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <nav epub:type="landmarks"><ol><li><a href="cover.xhtml">Cover</a></li></ol></nav>
+            <nav epub:type="toc"><h1>Contents</h1><ol>
+              <li><a href="../text/a%20b.xhtml">Part
+                <i>One</i></a><ol><li><a href="c.xhtml#s2">Two</a></li></ol></li>
+              <li><span>No link</span></li>
+              <li><a href="#here">Here</a></li>
+            </ol></nav></body></html>"##;
+        let line = |title: &str, level, href: &str| (title.to_string(), level, href.to_string());
+        assert_eq!(
+            contents_of(&parse(page).unwrap(), "OEBPS/nav", "OEBPS/nav/nav.xhtml"),
+            [
+                line("Part One", 0, "OEBPS/text/a b.xhtml"),
+                line("Two", 1, "OEBPS/nav/c.xhtml#s2"),
+                line("Here", 0, "OEBPS/nav/nav.xhtml#here"),
+            ]
+        );
     }
 
     #[test]

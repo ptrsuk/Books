@@ -192,6 +192,12 @@ pub struct SessionIn {
     /// The reader's own calendar day the session began on, `2026-12-15`.
     /// Left out, the day in UTC is used.
     pub day: Option<String>,
+    /// Characters on the pages that were read, not leafed through, and how
+    /// long those pages took. Left out by apps that do not measure it.
+    #[serde(default)]
+    pub chars: i64,
+    #[serde(default)]
+    pub chars_ms: i64,
     pub updated_at: i64,
     #[serde(default)]
     pub deleted: bool,
@@ -206,6 +212,8 @@ pub struct SessionOut {
     pub started_at: i64,
     pub duration_ms: i64,
     pub day: String,
+    pub chars: i64,
+    pub chars_ms: i64,
     pub updated_at: i64,
     pub server_updated_at: i64,
     pub deleted: bool,
@@ -838,7 +846,8 @@ async fn push_collection(
     }
 }
 
-const SESSION_COLUMNS: &str = "id, edition_id, kind, started_at, duration_ms, day, updated_at, \
+const SESSION_COLUMNS: &str =
+    "id, edition_id, kind, started_at, duration_ms, day, chars, chars_ms, updated_at, \
      server_updated_at, deleted, device_id";
 
 /// No sitting lasts longer than a day; a longer one is a stuck timer.
@@ -876,6 +885,13 @@ async fn push_session(
     if !(0..=MAX_SESSION_MS).contains(&item.duration_ms) {
         return Ok(rejected(&id, "duration_invalid", stored));
     }
+    // 200 characters a second is more than anyone reads.
+    let (chars, chars_ms) = match (item.chars, item.chars_ms) {
+        (chars, ms) if ms > 0 && ms <= item.duration_ms && (0..=ms / 5).contains(&chars) => {
+            (chars, ms)
+        }
+        _ => (0, 0),
+    };
     if item.started_at < 0 || item.started_at > now.saturating_add(MAX_FUTURE_MS) {
         return Ok(rejected(&id, "started_at_invalid", stored));
     }
@@ -906,13 +922,14 @@ async fn push_session(
         Decision::Applied => {
             sqlx::query(
                 "INSERT INTO reading_session
-                    (id, user_id, edition_id, kind, started_at, duration_ms, day, updated_at,
-                     server_updated_at, deleted, device_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, user_id, edition_id, kind, started_at, duration_ms, day, chars,
+                     chars_ms, updated_at, server_updated_at, deleted, device_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT (id) DO UPDATE SET
                     edition_id = excluded.edition_id, kind = excluded.kind,
                     started_at = excluded.started_at, duration_ms = excluded.duration_ms,
-                    day = excluded.day, updated_at = excluded.updated_at,
+                    day = excluded.day, chars = excluded.chars,
+                    chars_ms = excluded.chars_ms, updated_at = excluded.updated_at,
                     server_updated_at = excluded.server_updated_at,
                     deleted = excluded.deleted, device_id = excluded.device_id",
             )
@@ -923,6 +940,8 @@ async fn push_session(
             .bind(item.started_at)
             .bind(item.duration_ms)
             .bind(&day)
+            .bind(chars)
+            .bind(chars_ms)
             .bind(item.updated_at)
             .bind(now)
             .bind(item.deleted)

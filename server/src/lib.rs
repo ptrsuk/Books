@@ -15,7 +15,9 @@ pub mod db;
 pub mod enrich;
 pub mod epubnav;
 pub mod error;
+pub mod fonts;
 pub mod home;
+pub mod inside;
 pub mod kosync;
 pub mod library;
 pub mod notes;
@@ -142,6 +144,8 @@ pub struct Inner {
     pub lookup: enrich::LookupState,
     /// The words of the books read last, see `booktext`.
     pub texts: booktext::Shelf,
+    /// The words of all books, for searching, see `inside`.
+    pub inside: inside::Inside,
     /// People, places and the story so far, see `ai`.
     pub ai: ai::AiState,
 }
@@ -173,6 +177,7 @@ impl AppState {
             aligner_seen_at: Default::default(),
             aligner: Default::default(),
             texts: Default::default(),
+            inside: Default::default(),
             ai: Default::default(),
         }))
     }
@@ -301,6 +306,8 @@ pub fn build_app(state: AppState) -> Router {
         .merge(stats::routes())
         .merge(home::routes())
         .merge(search::routes())
+        .merge(inside::routes())
+        .merge(fonts::routes())
         .merge(upload::routes());
     if !state.config.cors_origins.is_empty() {
         api = api.layer(cors_layer(&state.config.cors_origins));

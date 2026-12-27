@@ -350,54 +350,34 @@ impl Shelf {
 
 const KEPT: usize = 6;
 
-/// The text of an edition, or `None` for one that has none (an audiobook, a
-/// comic, a scan nobody has read yet).
-pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<Arc<BookText>>> {
-    let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT kind, path, file_hash, made_size FROM edition
-         WHERE id = ? AND missing_since IS NULL",
-    )
-    .bind(edition_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((kind, path, hash, made)) = row else {
-        return Ok(None);
-    };
-    if made.is_some() || (kind != "epub" && kind != "pdf") {
-        return Ok(None);
+/// Where the text of an edition comes from.
+pub struct Source {
+    /// Another file, or pages read since, make another key.
+    key: String,
+    path: PathBuf,
+    epub: bool,
+    /// The pages that are pictures, as the aligner read them.
+    scan: Option<String>,
+    pdfium: Option<PathBuf>,
+}
+
+impl Source {
+    pub fn key(&self) -> &str {
+        &self.key
     }
-    let scan: Option<(String, i64)> = sqlx::query_as(
-        "SELECT pages, updated_at FROM page_text WHERE edition_id = ? AND state = 'done'",
-    )
-    .bind(edition_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let key = format!(
-        "{edition_id} {} {}",
-        hash.unwrap_or_default(),
-        scan.as_ref().map_or(0, |(_, at)| *at)
-    );
-    if let Some(text) = state.texts.take(&key) {
-        return Ok(Some(text));
-    }
-    let _reading = state.texts.reading.lock().await;
-    if let Some(text) = state.texts.take(&key) {
-        return Ok(Some(text));
-    }
-    let path = PathBuf::from(path);
-    let pdfium = state.config.pdfium_lib_path.clone();
-    let text = tokio::task::spawn_blocking(move || -> anyhow::Result<BookText> {
-        if kind == "epub" {
-            return read_epub(&path);
+
+    /// Reads the file. Slow: not for an async task.
+    pub fn read(self) -> anyhow::Result<BookText> {
+        if self.epub {
+            return read_epub(&self.path);
         }
         let mut text = from_pages(
-            extract::pdf_text(&path, pdfium.as_deref())?
+            extract::pdf_text(&self.path, self.pdfium.as_deref())?
                 .into_iter()
                 .enumerate()
                 .map(|(i, t)| (i + 1, t)),
         );
-        // The pages that are pictures, as the aligner read them.
-        if let Some((pages, _)) = scan {
+        if let Some(pages) = self.scan {
             #[derive(Deserialize)]
             struct Page {
                 page: usize,
@@ -421,8 +401,58 @@ pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<A
             }
         }
         Ok(text)
-    })
-    .await??;
+    }
+}
+
+/// `None` for an edition that is gone or has no text (an audiobook, a comic).
+pub async fn source(state: &AppState, edition_id: &str) -> sqlx::Result<Option<Source>> {
+    let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT kind, path, file_hash, made_size FROM edition
+         WHERE id = ? AND missing_since IS NULL",
+    )
+    .bind(edition_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((kind, path, hash, made)) = row else {
+        return Ok(None);
+    };
+    if made.is_some() || (kind != "epub" && kind != "pdf") {
+        return Ok(None);
+    }
+    let scan: Option<(String, i64)> = sqlx::query_as(
+        "SELECT pages, updated_at FROM page_text WHERE edition_id = ? AND state = 'done'",
+    )
+    .bind(edition_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(Some(Source {
+        key: format!(
+            "{edition_id} {} {}",
+            hash.unwrap_or_default(),
+            scan.as_ref().map_or(0, |(_, at)| *at)
+        ),
+        path: PathBuf::from(path),
+        epub: kind == "epub",
+        scan: scan.map(|(pages, _)| pages),
+        pdfium: state.config.pdfium_lib_path.clone(),
+    }))
+}
+
+/// The text of an edition, or `None` for one that has none (an audiobook, a
+/// comic, a scan nobody has read yet).
+pub async fn load(state: &AppState, edition_id: &str) -> anyhow::Result<Option<Arc<BookText>>> {
+    let Some(source) = source(state, edition_id).await? else {
+        return Ok(None);
+    };
+    let key = source.key.clone();
+    if let Some(text) = state.texts.take(&key) {
+        return Ok(Some(text));
+    }
+    let _reading = state.texts.reading.lock().await;
+    if let Some(text) = state.texts.take(&key) {
+        return Ok(Some(text));
+    }
+    let text = tokio::task::spawn_blocking(move || source.read()).await??;
     if text.units() == 0 {
         return Ok(None);
     }

@@ -4,7 +4,7 @@ import { unzipSync } from "fflate";
 import { computePositions, EpubError, readPackage, type Archive, type PackageInfo } from "./package";
 import { hrefToPath, typeFromPath } from "./paths";
 import { headingsIn } from "../headings";
-import { offsetOf, textLength, textOf } from "./sentence";
+import { offsetOf, offsetsOf, textLength, textOf } from "./sentence";
 import { rewriteCss, rewriteHtml } from "./rewrite";
 
 /** A zip archive held in memory; entries are unpacked one at a time, on demand. */
@@ -128,6 +128,8 @@ export interface OpenBook {
   spoken(href: string): string;
   /** How much text a chapter holds, counted as in sentence.ts. */
   size(href: string): number;
+  /** How far into a chapter's text the element with this id is; 0 when there is none. */
+  offsetOfId(href: string, id: string): number;
   /** The words of the footnote with this id in a file of the book; empty when it is not one. */
   note(href: string, id: string): string;
   /** Frees the blob URLs made for this book. */
@@ -189,6 +191,20 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     return found;
   };
 
+  const ids = new Map<string, Map<string, number>>();
+  const offsetOfId = (href: string, id: string): number => {
+    let found = ids.get(href);
+    if (!found) {
+      // Every entry of the contents that points into this file at once, as reading a file is the slow part.
+      const bytes = archive.read(hrefToPath(href));
+      const body = bytes ? parseChapter(new TextDecoder().decode(bytes)).body : null;
+      const wanted = new Set(toc.flatMap((entry) => (entry.href.startsWith(`${href}#`) ? [entry.href.slice(href.length + 1)] : [])));
+      found = body ? offsetsOf(body, wanted) : new Map();
+      ids.set(href, found);
+    }
+    return found.get(id) ?? 0;
+  };
+
   // No contents worth the name: make one from the headings in the text.
   if (toc.length < 2) {
     const found = headingToc(
@@ -203,7 +219,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     if (found.length > toc.length) toc.splice(0, toc.length, ...found);
   }
 
-  return { publication, positions, toc, text, spoken, size, note, close: () => fetcher.close() };
+  return { publication, positions, toc, text, spoken, size, offsetOfId, note, close: () => fetcher.close() };
 }
 
 /** A table of contents from the headings in the chapters. */

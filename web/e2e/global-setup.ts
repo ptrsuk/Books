@@ -1,7 +1,7 @@
 import type { FullConfig } from "@playwright/test";
 
-/** What make-library.mjs writes: five everyday titles and five awkward ones. */
-const TITLES = 10;
+/** What make-library.mjs writes: six everyday titles and five awkward ones. */
+const TITLES = 11;
 
 /** Waits until the server has finished reading the test library. */
 export default async function globalSetup(config: FullConfig) {

@@ -90,6 +90,32 @@ export function offsetOf(root: Element, element: Element): number {
   return Math.max(0, at);
 }
 
+/** The same for the elements with these ids, all in one go. An empty one, such as an anchor, counts from the text after it. */
+export function offsetsOf(root: Element, ids: ReadonlySet<string>): Map<string, number> {
+  const letters = lettersOf(root);
+  const starts = new Map<number, number>();
+  letters.node.forEach((node, index) => {
+    if (!starts.has(node)) starts.set(node, index);
+  });
+  const order = new Map(letters.nodes.map((node, index) => [node as Node, index]));
+  const found = new Map<string, number>();
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
+  let waiting: string[] = [];
+  for (let at: Node | null = root; at; at = walker.nextNode()) {
+    if (at.nodeType === Node.ELEMENT_NODE) {
+      const id = (at as Element).id || (at as Element).getAttribute("name");
+      if (id && ids.has(id) && !found.has(id)) waiting.push(id);
+      continue;
+    }
+    const start = waiting.length > 0 ? starts.get(order.get(at) ?? -1) : undefined;
+    if (start === undefined) continue;
+    for (const id of waiting) found.set(id, start);
+    waiting = [];
+  }
+  for (const id of waiting) found.set(id, letters.node.length);
+  return found;
+}
+
 /** The stretch of a chapter between two offsets, or null when it starts past the end. */
 export function offsetRange(doc: Document, from: number, to: number): Range | null {
   const letters = lettersIn(doc);

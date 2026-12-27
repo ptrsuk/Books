@@ -32,6 +32,8 @@ final class PageCurlView: UIView {
             background.setFill()
             context.fill(page.bounds)
             drawn = page.drawHierarchy(in: page.bounds, afterScreenUpdates: false)
+                // On a Mac there may be no picture of the page as it was last on the screen.
+                || page.drawHierarchy(in: page.bounds, afterScreenUpdates: true)
         }
         guard drawn, let picture = image.cgImage else { return nil }
         self.picture = picture

@@ -150,10 +150,11 @@ public enum PageTexture: String, Codable, CaseIterable, Sendable {
                 }
             }
         case .parchment:
-            add(64, 0.07, 31)
-            add(32, 0.05, 32)
-            add(8, 0.03, 33)
-            add(1, 0.025, 34)
+            // Broad and faint: any stronger, and it looks stained.
+            add(128, 0.045, 31)
+            add(64, 0.025, 32)
+            add(4, 0.02, 33)
+            add(1, 0.035, 34)
         }
         return shade.map { UInt8(min(max($0, 0), 1) * 255) }
     }

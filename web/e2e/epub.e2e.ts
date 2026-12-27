@@ -49,7 +49,7 @@ test("typography settings change the page", async ({ page }) => {
   if (!/iPhone|iPad/.test(await page.evaluate(() => navigator.userAgent))) {
     await expect.poll(sizeOf).toBeGreaterThan(before);
   }
-  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.getByRole("button", { name: "Slate", exact: true }).click();
   await expect(page.locator(".reader")).toHaveAttribute("data-theme", "dark");
 });
 
@@ -80,7 +80,7 @@ test("a highlight can run over the page, changes colour, and comes back when its
   await expect(bar).toBeVisible();
   // A drag stops at the edge of the page; this carries the selection on to the foot of the next one.
   await bar.getByRole("button", { name: "Continue onto the next page" }).click();
-  await expect(page.locator(".reader-foot")).toContainText("Chapter 3.");
+  await expect(page.locator(".page-line")).toContainText("Chapter 3.");
   await expect(bar).toBeVisible();
   await page.waitForTimeout(600);
   await bar.getByRole("button", { name: "Highlight blue" }).click();

@@ -366,7 +366,24 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         }
         guard let epub else { return false }
         let options = NavigatorGoOptions(animated: false)
-        return way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options)
+        let moved = way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options)
+        if moved { tellAgain() }
+        return moved
+    }
+
+    @ObservationIgnored private var telling: Task<Void, Never>?
+    /// The page tells where it stands when it scrolls, and WebKit now and then keeps that from it
+    /// while the page is hidden under the one being turned. So it is made to tell again: the same
+    /// place twice is no news to Readium.
+    private func tellAgain() {
+        telling?.cancel()
+        telling = Task { [weak self] in
+            for wait in [500, 1200] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard !Task.isCancelled else { return }
+                _ = await self?.epub?.evaluateJavaScript("window.dispatchEvent(new Event('scroll'))")
+            }
+        }
     }
 
     private func mayDragPage(_ way: Int, from point: CGPoint) -> Bool {
@@ -1656,9 +1673,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 if pdfPaged { NotificationCenter.default.post(name: .PDFViewVisiblePagesChanged, object: view) } else { view.scaleFactor = view.scaleFactorForSizeToFit }
             }
         } else if let href = currentHref, let offset = shownOffset {
-            land(href: href, offset: offset)
+            // A narrower page often begins with earlier words. Made wide again with no page turned
+            // meanwhile, it goes back to the words it had, and does not creep towards the front.
+            let first = kept.flatMap { $0.href == href && $0.touched == touched ? $0.offset : nil } ?? offset
+            kept = (href, first, touched)
+            land(href: href, offset: first)
         }
     }
+    /// The first words when the page's width was last changed, and when the reader had last touched it.
+    @ObservationIgnored private var kept: (href: String, offset: Int, touched: Date)?
 
     func go(to entry: ContentsEntry) {
         leaving()
@@ -2603,6 +2626,7 @@ public enum ReaderDebug {
     /// The page that "Back to page" offers, and going there.
     public static var wayBack: Int? { current?.wayBack?.page }
     public static func goBack() { current?.goBack() }
+    public static func forgetWayBack() { current?.forgetWayBack() }
     public static var chapterNow: String? { current?.chapterNow }
     /// Each entry of the contents and the page it begins on.
     public static var entryPages: [(title: String, page: Int?)] { current.map { c in c.contents.map { ($0.title, c.pageNumber(of: $0)) } } ?? [] }

@@ -303,7 +303,7 @@ extension AppModel {
     /// The place in one file of a book of a place in another; by how far through it is when the server cannot say.
     private func samePlace(in edition: Edition, as left: ProgressRow, of other: Edition) async -> (place: BookPlace, exact: Bool) {
         let place = ReadListenPair.place(left.locator, percent: left.percent)
-        if let api, let found = await soon(seconds: 4, { try? await api.samePlace(in: edition.id, as: place, of: other.id) }) {
+        if let api, let found = await soon(seconds: 8, { try? await api.samePlace(in: edition.id, as: place, of: other.id) }) {
             return (found.place, found.exact)
         }
         return (BookPlace(href: nil, progression: 0, percent: left.percent), false)

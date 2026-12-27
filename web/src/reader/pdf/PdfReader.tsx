@@ -18,7 +18,9 @@ import { canSpeak, Speaker } from "../aloud/speaker";
 import { pdfSpeech } from "./aloud";
 import { QuoteCard } from "../../notes/QuoteCard";
 import type { Quote } from "../../notes/cardPicture";
-import { Contents, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
+import { keepBeside, useBeside } from "../beside";
+import { useWayBack, WayBack } from "../WayBack";
+import { type ContentsProps, Contents, ContentsBeside, Corner, MarkBar, NoteEditor, ReaderTop, themeProps, WarmPage } from "../Chrome";
 import { ModeSwitch } from "../ModeSwitch";
 import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
 import { glideIn, glides, settleBack, swipeWay } from "../glide";
@@ -62,7 +64,7 @@ const MAX_DRAWN = 8;
 
 export function PdfReader({ work, edition, start, startAt, data }: Props) {
   const prefs = useReaderPrefs();
-  const theme = resolveTheme(prefs.theme, useDark());
+  const theme = resolveTheme(prefs, useDark());
   const scroller = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pdfjs, setPdfjs] = useState<typeof import("pdfjs-dist") | null>(null);
@@ -97,6 +99,8 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     [pdf],
   );
   const paged = prefs.pdfPaged !== false;
+  /** The contents, open beside the page: null where there is no room for that. */
+  const beside = useBeside();
   const pair = usePair(work, edition);
   /** The device's own voice, for a book with no audiobook to play. */
   const silent = pair ? pair.differs === true : !work.editions.some((each) => each.kind === "audio");
@@ -387,6 +391,13 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     [scrollToPage, total, onScroll],
   );
 
+  /** Where the reader was before a jump they asked for. */
+  const { back, leaving, forget } = useWayBack<number>((from) => from === page);
+  const visit = (target: number) => {
+    leaving(pageRef.current);
+    jump(target);
+  };
+
   /** Turns to the next or previous page, or pair of pages, or a screenful along the long scroll. */
   const turn = useCallback(
     (way: 1 | -1) => {
@@ -664,7 +675,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
   };
   const commitScrub = () => {
     if (scrub === null) return;
-    jump(scrub);
+    visit(scrub);
     setScrub(null);
   };
 
@@ -689,15 +700,52 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
     );
   }
 
+  const contents: ContentsProps = {
+    entries: outline.map((entry, index) => ({
+            title: entry.title,
+            level: entry.level,
+            current: index === outlineIndex,
+            key: `${index}-${entry.page}`,
+            page: entry.page,
+          })),
+    onClose: () => setPanel(null),
+    marks: {
+            all: annotations,
+            order: (annotation) => pageFromLocator(asRow(annotation.locator), total) ?? 0,
+            onPick: (annotation) => {
+              visit(pageFromLocator(asRow(annotation.locator), total) ?? page);
+              setPanel(null);
+            },
+          },
+    pages:
+            pdf && (
+              <Thumbnails
+                pdf={pdf}
+                sizes={sizes}
+                current={page}
+                marked={new Set(annotations.map((annotation) => pageFromLocator(asRow(annotation.locator), total) ?? 0))}
+                onPick={(number) => {
+                  visit(number);
+                  setPanel(null);
+                }}
+              />
+            ),
+    onPick: (index: number) => {
+            visit(outline[index]!.page);
+            setPanel(null);
+          },
+  };
+
   const darkPages = prefs.pdfDarkPages && theme.dark;
 
   return (
-    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages} data-chrome={chrome}>
+    <div className="reader" {...themeProps(theme)} data-dark-pages={darkPages} data-chrome={chrome} data-beside={beside === true}>
       <WarmPage />
+      {beside && <ContentsBeside {...contents} />}
       <ReaderTop
         title={work.title}
         visible={chrome}
-        onContents={() => setPanel("contents")}
+        onContents={() => (beside ? keepBeside(false) : setPanel("contents"))}
         onSettings={() => setPanel("settings")}
         onSearch={total > 0 ? () => setPanel("search") : undefined}
         mode={pair && <ModeSwitch mode="read" onSwitch={listenInstead} />}
@@ -712,7 +760,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
               aria-label="Go to page"
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
-                  jump(Number(event.currentTarget.value) || page);
+                  visit(Number(event.currentTarget.value) || page);
                   event.currentTarget.blur();
                 }
               }}
@@ -840,6 +888,17 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         <span>{outline[outlineIndex]?.title ?? ""}</span>
         <span>{total > 0 ? `Page ${page} of ${total}` : ""}</span>
       </footer>
+      {back !== null && panel === null && !selected && !active && !noted && (
+        <WayBack
+          page={back}
+          raised={chrome}
+          onBack={() => {
+            forget();
+            jump(back);
+          }}
+          onStay={forget}
+        />
+      )}
 
       {missed && pair && (
         <div className="voice-bar missed-bar glass" role="region" aria-label="What you missed">
@@ -901,43 +960,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
         </div>
       )}
 
-      {panel === "contents" && (
-        <Contents
-          entries={outline.map((entry, index) => ({
-            title: entry.title,
-            level: entry.level,
-            current: index === outlineIndex,
-            key: `${index}-${entry.page}`,
-          }))}
-          onClose={() => setPanel(null)}
-          marks={{
-            all: annotations,
-            order: (annotation) => pageFromLocator(asRow(annotation.locator), total) ?? 0,
-            onPick: (annotation) => {
-              jump(pageFromLocator(asRow(annotation.locator), total) ?? page);
-              setPanel(null);
-            },
-          }}
-          pages={
-            pdf && (
-              <Thumbnails
-                pdf={pdf}
-                sizes={sizes}
-                current={page}
-                marked={new Set(annotations.map((annotation) => pageFromLocator(asRow(annotation.locator), total) ?? 0))}
-                onPick={(number) => {
-                  jump(number);
-                  setPanel(null);
-                }}
-              />
-            )
-          }
-          onPick={(index) => {
-            jump(outline[index]!.page);
-            setPanel(null);
-          }}
-        />
-      )}
+      {panel === "contents" && !beside && <Contents {...contents} />}
       {panel === "settings" && <SettingsPanel kind="pdf" onClose={() => setPanel(null)} />}
       {panel === "search" && (
         <SearchPanel
@@ -946,7 +969,7 @@ export function PdfReader({ work, edition, start, startAt, data }: Props) {
           onState={setSearch}
           onClose={() => setPanel(null)}
           onPick={(hit) => {
-            jump(pageFromLocator(asRow(hit.locator), total) ?? page);
+            visit(pageFromLocator(asRow(hit.locator), total) ?? page);
             setShownHit(hit);
             setPanel(null);
             setChrome(false);

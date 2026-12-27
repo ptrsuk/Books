@@ -1,18 +1,19 @@
 import { useWarmTint } from "./warmth";
 import { useDialogFocus } from "../ui/dialog";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { Annotation } from "../api/types";
 import { goBack } from "../router";
-import { BackIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, PencilIcon, QuoteCardIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
+import { BackIcon, BesideIcon, CloseIcon, CopyIcon, ListIcon, NoteIcon, OverleafIcon, PencilIcon, QuoteCardIcon, SearchIcon, TextIcon, TrashIcon } from "../ui/icons";
 import { COLORS, changeAnnotation, deleteAnnotation, quoteOf, tint, whereOf, type Color } from "./annotations";
-import type { Theme } from "./prefs";
+import { keepBeside, useBeside } from "./beside";
+import { smallPrint, type Theme } from "./prefs";
 
 /** The reader's colours, handed to CSS so the bars match the page. */
 export function themeProps(theme: Theme) {
   return {
     // The bars and drawers follow the page, not the rest of the app.
     "data-theme": theme.dark ? "dark" : "light",
-    style: { "--page": theme.background, "--ink": theme.text } as CSSProperties,
+    style: { "--page": theme.background, "--ink": theme.text, "--small-print": smallPrint(theme) } as CSSProperties,
   };
 }
 
@@ -83,8 +84,8 @@ export interface ExtraMark {
   onPick: () => void;
 }
 
-interface ContentsProps {
-  entries: { title: string; level: number; current: boolean; key: string }[];
+export interface ContentsProps {
+  entries: { title: string; level: number; current: boolean; key: string; page?: number | null }[];
   onPick: (index: number) => void;
   onClose: () => void;
   /** Bookmarks and highlights, shown on their own tabs. */
@@ -112,16 +113,63 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "highlights", label: "Highlights" },
 ];
 
-/** The drawer beside the page: the table of contents, and what the reader marked. */
-export function Contents({ entries, onPick, onClose, marks, pages }: ContentsProps) {
+/** The table of contents, and what the reader marked: in a drawer over the page. */
+export function Contents(props: ContentsProps) {
+  const box = useDialogFocus<HTMLElement>();
+  const beside = useBeside();
+  return (
+    <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
+      <ContentsList
+        {...props}
+        box={box}
+        pin={
+          beside === null ? undefined : (
+            <button
+              className="icon-button pin"
+              aria-label="Keep open beside the page"
+              title="Keep open beside the page"
+              onClick={() => {
+                keepBeside(true);
+                props.onClose();
+              }}
+            >
+              <BesideIcon />
+            </button>
+          )
+        }
+      />
+    </div>
+  );
+}
+
+/** The same, staying open beside the page. */
+export function ContentsBeside(props: ContentsProps) {
+  return (
+    <ContentsList
+      {...props}
+      pin={
+        <button className="icon-button pin" aria-label="Close the contents" title="Close the contents" onClick={() => keepBeside(false)}>
+          <CloseIcon width={18} height={18} />
+        </button>
+      }
+    />
+  );
+}
+
+function ContentsList({ entries, onPick, marks, pages, box, pin }: ContentsProps & { box?: RefObject<HTMLElement | null>; pin?: ReactNode }) {
   const tabs = TABS.filter((tab) => {
     if (tab.id === "contents") return entries.length > 0;
     if (tab.id === "pages") return pages !== undefined;
     return marks !== undefined && (tab.id === "bookmarks" || marks.highlights !== false);
   });
   const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? "contents");
-  const box = useDialogFocus<HTMLElement>();
   const [renaming, setRenaming] = useState<string | null>(null);
+  // The chapter being read is brought into view when it changes, and not while the list is being looked through.
+  const list = useRef<HTMLOListElement>(null);
+  const here = entries.findIndex((entry) => entry.current);
+  useEffect(() => {
+    list.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "center" });
+  }, [here, tab]);
   const shown = (marks?.all ?? [])
     .filter((annotation) => (tab === "bookmarks" ? annotation.kind === "bookmark" : annotation.kind !== "bookmark"))
     .map((annotation) => ({ annotation, order: marks!.order(annotation) }));
@@ -130,8 +178,13 @@ export function Contents({ entries, onPick, onClose, marks, pages }: ContentsPro
     ...(tab === "bookmarks" ? (marks?.extra ?? []) : []).map((extra) => ({ order: extra.order, extra })),
   ].sort((a, b) => a.order - b.order);
   return (
-    <div className="scrim clear" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <aside className="drawer glass" role="dialog" ref={box} aria-label={TABS.find((each) => each.id === tab)!.label}>
+      <aside
+        className={box ? "drawer glass" : "drawer beside"}
+        role={box ? "dialog" : undefined}
+        ref={box}
+        aria-label={TABS.find((each) => each.id === tab)!.label}
+      >
+        {pin}
         {tabs.length > 1 ? (
           <div className="segmented" role="group" aria-label="Show">
             {tabs.map((each) => (
@@ -145,22 +198,17 @@ export function Contents({ entries, onPick, onClose, marks, pages }: ContentsPro
         )}
         {tab === "pages" && pages}
         {tab === "contents" && (
-          <ol>
+          <ol ref={list}>
             {entries.map((entry, index) => (
               <li key={entry.key}>
                 <button
                   aria-current={entry.current}
+                  aria-description={entry.page ? `Page ${entry.page}` : undefined}
                   style={{ paddingLeft: 14 + entry.level * 18 }}
                   onClick={() => onPick(index)}
-                  ref={
-                    entry.current
-                      ? (element) => {
-                          element?.scrollIntoView({ block: "center" });
-                        }
-                      : undefined
-                  }
                 >
-                  {entry.title}
+                  <span>{entry.title}</span>
+                  {entry.page ? <small aria-hidden="true">{entry.page}</small> : null}
                 </button>
               </li>
             ))}
@@ -226,7 +274,6 @@ export function Contents({ entries, onPick, onClose, marks, pages }: ContentsPro
           </ul>
         )}
       </aside>
-    </div>
   );
 }
 

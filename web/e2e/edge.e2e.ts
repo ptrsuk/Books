@@ -266,7 +266,7 @@ test("a book whose styles would cut its text off is shown in full all the same",
 
   // The book spells out black ink; on a dark page the words must still show.
   await page.keyboard.press("d");
-  await page.getByRole("dialog", { name: "Display settings" }).getByRole("button", { name: "Dark", exact: true }).click();
+  await page.getByRole("dialog", { name: "Display settings" }).getByRole("button", { name: "Slate", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect
     .poll(() =>

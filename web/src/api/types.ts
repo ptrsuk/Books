@@ -290,9 +290,22 @@ export interface UserRow extends User {
 
 /** One request to line up a book with its audiobook, as the aligner works through it (docs/api.md, "Alignment jobs"). */
 /** A book and an audiobook, now two titles, that the server takes for one. */
+/** A place in one edition, found again in another of the same title. */
+export interface SamePlace {
+  href: string;
+  offset: number;
+  progression: number;
+  percent: number;
+  /** The very words were found; otherwise it is as far through the book. */
+  exact: boolean;
+}
+
 export interface PairSuggestion {
   ebook: Work;
+  /** The audiobook, or the PDF where `form` says so. */
   audiobook: Work;
+  /** What the second one is; a server from before PDFs were matched does not say. */
+  form?: "audio" | "pdf";
   /** 0 to 1. */
   confidence: number;
   /** Why, as a sentence without its full stop. */

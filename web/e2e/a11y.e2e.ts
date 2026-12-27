@@ -66,7 +66,7 @@ test("each page colour in the reader keeps its bars and panels readable", async 
   await signIn(page);
   await openTitle(page, "The River Book", "Read");
   await bookReady(page);
-  for (const colour of ["White", "Paper", "Sepia", "Green", "Gray", "Dark", "Black"]) {
+  for (const colour of ["White", "Sepia", "Green", "Cherry", "Solarized", "Gray", "Slate", "Deep sea", "Plum"]) {
     await page.keyboard.press("d");
     const panel = page.getByRole("dialog", { name: "Display settings" });
     await panel.getByRole("button", { name: colour, exact: true }).click();

@@ -35,7 +35,9 @@ function useSuggestions(): PairSuggestion[] {
   return useStore(suggestions);
 }
 
-/** Make a book and an audiobook one title. The book's own title and details stand. */
+const isPdf = (pair: PairSuggestion) => pair.form === "pdf";
+
+/** Make a book and its audiobook, or its PDF, one title. The book's own title and details stand. */
 async function link(ebook: Work, audiobook: Work): Promise<boolean> {
   try {
     await getApi().mergeWorks(ebook.id, [audiobook.id]);
@@ -45,7 +47,10 @@ async function link(ebook: Work, audiobook: Work): Promise<boolean> {
   }
   suggestions.set((list) => list.filter((each) => each.audiobook.id !== audiobook.id && each.ebook.id !== ebook.id));
   await refreshLibrary();
-  showToast({ title: "Linked", detail: `“${ebook.title}” now has its audiobook.` });
+  showToast({
+    title: "Linked",
+    detail: audiobook.editions.some((edition) => edition.kind === "audio") ? `“${ebook.title}” now has its audiobook.` : "The two are one book now, at one place.",
+  });
   return true;
 }
 
@@ -71,16 +76,16 @@ export function PairPrompt() {
     void work().finally(() => setBusy(false));
   };
   return (
-    <section className="pair-prompt" aria-label="Link a book and its audiobook">
+    <section className="pair-prompt" aria-label={isPdf(first) ? "Link a book and its PDF" : "Link a book and its audiobook"}>
       <div className="pair-covers" aria-hidden="true">
         <Cover work={ebook} square={false} />
-        <Cover work={audiobook} />
+        <Cover work={audiobook} square={isPdf(first) ? false : undefined} />
       </div>
       <div className="pair-ask">
         <h2>Are these the same book?</h2>
         <p>
           <b>{ebook.title}</b>
-          {ebook.authors.length > 0 && ` by ${ebook.authors.join(", ")}`} <span className="pair-and">and the audiobook</span>{" "}
+          {ebook.authors.length > 0 && ` by ${ebook.authors.join(", ")}`} <span className="pair-and">and the {isPdf(first) ? "PDF" : "audiobook"}</span>{" "}
           <b>{audiobook.title}</b>
           {audiobook.authors.length > 0 && ` by ${audiobook.authors.join(", ")}`}
         </p>
@@ -109,7 +114,60 @@ export function PairPrompt() {
  */
 export function WorkPairing({ work }: { work: Work }) {
   const both = work.editions.some(isEbook) && work.editions.some((edition) => edition.kind === "audio");
-  return both ? <Linked work={work} /> : <Unlinked work={work} />;
+  return (
+    <>
+      <SameBook work={work} />
+      {both ? <Linked work={work} /> : <Unlinked work={work} />}
+    </>
+  );
+}
+
+/** An EPUB and a PDF that look like one book. */
+function SameBook({ work }: { work: Work }) {
+  const pairs = useStore(suggestions).filter((each) => isPdf(each) && (each.ebook.id === work.id || each.audiobook.id === work.id));
+  const [busy, setBusy] = useState(false);
+  if (pairs.length === 0) return null;
+  const act = (what: () => Promise<unknown>) => {
+    setBusy(true);
+    void what().finally(() => setBusy(false));
+  };
+  return (
+    <section className="pairing" aria-label="The same book">
+      <h3>Is this the same book?</h3>
+      <ul className="edit-rows">
+        {pairs.map((pair) => {
+          const other = pair.ebook.id === work.id ? pair.audiobook : pair.ebook;
+          return (
+            <li key={other.id}>
+              <span>
+                {other.title}
+                <small>
+                  {pair.ebook.id === work.id ? "PDF" : "EPUB"} · {pair.reason}.
+                </small>
+              </span>
+              <span className="pair-buttons">
+                <button className="button small" disabled={busy} aria-label={`Not the same book: ${other.title}`} onClick={() => act(() => refuse(pair))}>
+                  No
+                </button>
+                <button
+                  className="button small primary"
+                  disabled={busy}
+                  aria-label={`The same book as ${other.title}`}
+                  onClick={() =>
+                    act(async () => {
+                      if (await link(pair.ebook, pair.audiobook)) navigate({ name: "work", workId: pair.ebook.id }, { replace: true });
+                    })
+                  }
+                >
+                  Same book
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 function Unlinked({ work }: { work: Work }) {
@@ -119,7 +177,7 @@ function Unlinked({ work }: { work: Work }) {
   const [choosing, setChoosing] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const likely = list.filter((each) => (wantsAudio ? each.ebook : each.audiobook).id === work.id);
+  const likely = list.filter((each) => !isPdf(each) && (wantsAudio ? each.ebook : each.audiobook).id === work.id);
   const others = useMemo(() => linkable(work, library.works), [work, library.works]);
   const shown = useMemo(() => (choosing ? choicesFor(work, others, query).slice(0, 8) : []), [choosing, others, query, work]);
   if (others.length === 0) return null;

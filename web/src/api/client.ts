@@ -1,6 +1,6 @@
 import type {
   AlignmentJobs,
-  PairSuggestion,
+  SamePlace, PairSuggestion,
   Annotation,
   BookState,
   Collection,
@@ -255,8 +255,15 @@ export class Api {
   editWork = (id: string, changes: Record<string, unknown>) => this.request<Work>("PATCH", `/works/${id}`, changes);
   /** Administrators: fold other works into this one, as editions of the same book. */
   mergeWorks = (id: string, others: string[]) => this.request<Work>("POST", `/works/${id}/merge`, { work_ids: others });
-  /** Administrators: books and audiobooks that are probably the same title, the surest first. */
-  pairSuggestions = () => this.request<{ suggestions: PairSuggestion[] }>("GET", "/pairs/suggestions");
+  /** Administrators: books and audiobooks, and EPUBs and PDFs, that are probably the same title, the surest first. */
+  pairSuggestions = () => this.request<{ suggestions: PairSuggestion[] }>("GET", "/pairs/suggestions?forms=all");
+  /** Where a place in one edition is in another of the same title. */
+  samePlace = (editionId: string, from: string, place: { href: string; progression: number; offset?: number; percent: number }) => {
+    const query = new URLSearchParams({ from, progression: String(place.progression), percent: String(place.percent) });
+    if (place.href) query.set("href", place.href);
+    if (place.offset !== undefined) query.set("offset", String(place.offset));
+    return this.request<SamePlace>("GET", `/editions/${editionId}/place?${query}`);
+  };
   /** Administrators: these two are different books. Not suggested again, and no scan joins them. */
   refusePair = (ebookWorkId: string, audiobookWorkId: string) =>
     this.request<void>("POST", "/pairs/refuse", { ebook_work_id: ebookWorkId, audiobook_work_id: audiobookWorkId });

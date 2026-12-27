@@ -158,9 +158,11 @@ test("the EPUB and the PDF of a book are one book, at one place", async ({ page 
   expect(one).toBeTruthy();
   expect(other).toBe(one);
   await sheet.getByRole("button", { name: "Continue" }).last().click();
-  await expect(page.locator(".toast")).toContainText("Carrying on from the page you were reading in the book");
-  await expect(page.locator(".toast")).not.toContainText("guess");
-  await expect(page.locator(".pdf-page").first()).toBeVisible();
+  const toast = page.locator(".toast");
+  await expect(toast).toContainText("Carrying on from the page you were reading in the book");
+  // Read at once: the toast leaves by itself.
+  expect(await toast.allTextContents()).not.toContain("guess");
+  await expect(page.locator(".pdf-page canvas").locator("visible=true").first()).toBeVisible();
   // The very chapter, by the PDF's own contents.
   await expect(page.locator(".reader-foot span").first()).toHaveText("Ridge");
 });

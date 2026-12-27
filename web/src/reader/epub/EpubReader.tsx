@@ -403,9 +403,17 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   const shakingUntil = useRef(0);
   /** Counts the reader's own moves. */
   const turnsMade = useRef(0);
+  /** Counts every move to a place, so that one still waiting gives way to the next. */
+  const moves = useRef(0);
+  /** The reader goes somewhere: whatever was still on its way to another place is off. */
+  const moved = useRef(() => {
+    turnsMade.current += 1;
+    moves.current += 1;
+    window.clearTimeout(settling.current);
+  }).current;
   const turn = useCallback(
     (way: 1 | -1) => {
-      turnsMade.current += 1;
+      moved();
       bound.current = null;
       const nav = navigator.current;
       if (!nav) return;
@@ -947,7 +955,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   );
   const leavingNow = useRef(() => {});
   leavingNow.current = () => {
-    turnsMade.current += 1;
+    moved();
     if (!ready) return;
     if (fixedLayout) leaving(locator ? { href: "", from: 0, page: position, at: locator } : null);
     else leaving(shown && { href: shown.href, from: shown.from, page });
@@ -1045,14 +1053,18 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
    * Goes to a place in the book. Readium drops a move asked for while another
    * is still under way, so this waits for the one under way to finish first.
    */
-  const goTo = (target: Locator, waits = 20) => {
+  const goTo = (target: Locator, waits = 20, move = ++moves.current) => {
     const nav = navigator.current;
-    if (!nav) return;
-    if (waits === 20) bound.current = null;
+    // One asked for later has taken its place.
+    if (!nav || move !== moves.current) return;
+    if (waits === 20) {
+      bound.current = null;
+      window.clearTimeout(settling.current);
+    }
     // Readium keeps this to itself; if a later version drops it, the move is simply made at once.
     const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
     if (busy && waits > 0) {
-      window.setTimeout(() => navigator.current === nav && goTo(target, waits - 1), 100);
+      window.setTimeout(() => navigator.current === nav && goTo(target, waits - 1, move), 100);
       return;
     }
     nav.go(target, false, () => {});

@@ -63,6 +63,7 @@ async fn main() -> anyhow::Result<()> {
     books_server::warn_about_data_folder(&state.config.config_dir);
     tokio::spawn(scanner::background_loop(state.clone()));
     tokio::spawn(backup::background_loop(state.clone()));
+    tokio::spawn(books_server::ai::prepare::background_loop(state.clone()));
     if state.config.metadata_lookup {
         tracing::info!(
             catalogue = %state.config.openlibrary_url,

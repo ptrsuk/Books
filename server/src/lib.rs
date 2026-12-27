@@ -2,6 +2,7 @@
 
 pub mod abs;
 pub mod admin;
+pub mod ai;
 pub mod align;
 pub mod aligner;
 pub mod auth;
@@ -141,6 +142,8 @@ pub struct Inner {
     pub lookup: enrich::LookupState,
     /// The words of the books read last, see `booktext`.
     pub texts: booktext::Shelf,
+    /// People, places and the story so far, see `ai`.
+    pub ai: ai::AiState,
 }
 
 #[derive(Clone)]
@@ -170,6 +173,7 @@ impl AppState {
             aligner_seen_at: Default::default(),
             aligner: Default::default(),
             texts: Default::default(),
+            ai: Default::default(),
         }))
     }
 }
@@ -283,6 +287,7 @@ pub fn build_app(state: AppState) -> Router {
     let mut api = Router::new()
         .route("/health", get(health))
         .route("/ready", get(ready))
+        .merge(ai::routes())
         .merge(auth::routes())
         .merge(backup::routes())
         .merge(booktext::routes())

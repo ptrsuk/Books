@@ -192,6 +192,19 @@ public struct Work: Codable, Identifiable, Equatable, Hashable, Sendable {
     }
 
     public var authorLine: String { authors.joined(separator: ", ") }
+
+    /// The one to read: the EPUB where there is one, as its text fits any screen, or else the PDF.
+    public var bookToRead: Edition? {
+        for kind in [EditionKind.epub, .pdf] {
+            if let found = editions.first(where: { $0.kind == kind && $0.isUsable }) { return found }
+        }
+        return editions.first { $0.kind != .audio }
+    }
+    /// The same book in other files, such as the PDF of an EPUB. They share one reading place.
+    public var otherVersions: [Edition] {
+        let first = bookToRead?.id
+        return editions.filter { $0.kind != .audio && $0.id != first }
+    }
     public func edition(_ kind: EditionKind) -> Edition? { editions.first { $0.kind == kind } }
 }
 
@@ -574,9 +587,13 @@ public struct PairSuggestion: Codable, Equatable, Identifiable, Sendable {
     public var confidence: Double
     /// Why, as a sentence without its full stop.
     public var reason: String
+    /// "audio" or "pdf": what the second of the two is. A server from before PDFs were asked about does not say.
+    public var form: String?
+    public var isAudio: Bool { form != "pdf" }
     public var id: String { "\(ebook.id)-\(audiobook.id)" }
 
-    public init(ebook: Work, audiobook: Work, confidence: Double, reason: String) {
+    public init(ebook: Work, audiobook: Work, confidence: Double, reason: String, form: String? = nil) {
+        self.form = form
         self.ebook = ebook
         self.audiobook = audiobook
         self.confidence = confidence

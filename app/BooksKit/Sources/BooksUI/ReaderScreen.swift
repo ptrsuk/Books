@@ -32,11 +32,35 @@ struct ReaderScreen: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
+    /// The contents stay open beside the page, where there is room for both.
+    @AppStorage("reader.contentsBeside") private var contentsBeside = false
+    private static let besideWidth: CGFloat = 320
+
     var body: some View {
         GeometryReader { screen in
-            page(safeTop: screen.safeAreaInsets.top)
+            let hasRoom = screen.size.width >= 900
+            let beside = hasRoom && contentsBeside
+            HStack(spacing: 0) {
+                if beside, let reader, reader.state == .ready {
+                    ContentsList(reader: reader, edition: reading.edition) { contentsBeside = false }
+                        .environment(model)
+                        .frame(width: Self.besideWidth)
+                    Divider().ignoresSafeArea()
+                }
+                page(safeTop: screen.safeAreaInsets.top) {
+                    if hasRoom { contentsBeside.toggle() } else { showContents = true }
+                }
+            }
+            .task(id: beside ? Double(screen.size.width) : 0) {
+                // The page has a new width once this has been laid out.
+                defer { wasBeside = beside }
+                guard beside || wasBeside else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                if !Task.isCancelled { reader?.resized() }
+            }
         }
     }
+    @State private var wasBeside = false
 
     /// How far the page moves down to bring its first line out from under the buttons.
     private func drop(_ reader: ReaderModel, safeTop: CGFloat) -> CGFloat {
@@ -44,7 +68,7 @@ struct ReaderScreen: View {
         return max(0, safeTop + 44 + 12 - ReaderModel.textTop(compact: verticalSizeClass == .compact))
     }
 
-    private func page(safeTop: CGFloat) -> some View {
+    private func page(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
         ZStack {
             if let reader {
                 SwiftUI.Color(reader.pageBackground).ignoresSafeArea()
@@ -76,7 +100,11 @@ struct ReaderScreen: View {
                             }
                             .animation(.snappy(duration: 0.25), value: reader.bookmarkHere != nil)
                     }
-                    controls(reader)
+                    if !reader.showControls, !reader.isPDF, reader.movement != .scroll {
+                        PageLinesView(reader: reader, title: reading.work.title, compact: verticalSizeClass == .compact)
+                            .transition(.opacity)
+                    }
+                    controls(reader, openContents: openContents)
                 }
             }
         }
@@ -84,6 +112,7 @@ struct ReaderScreen: View {
             VStack(spacing: 10) {
                 NoticeBar()
                 if let reader { UndoRemovedBar(reader: reader) }
+                if let reader, reader.state == .ready { WayBackButton(reader: reader) }
                 if let missed, let reader {
                     MissedBar(missed: missed) {
                         reader.saveNow()
@@ -101,6 +130,7 @@ struct ReaderScreen: View {
             }
             .padding(.bottom, reader?.showControls == true ? 205 : 70)
             .animation(.easeInOut(duration: 0.2), value: model.notice)
+            .animation(.easeInOut(duration: 0.25), value: reader?.wayBack)
         }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
@@ -145,7 +175,7 @@ struct ReaderScreen: View {
             model.flush() // closes the reading session and sends it
         }
         .sheet(isPresented: $showContents) {
-            if let reader { ContentsList(reader: reader, edition: reading.edition).environment(model) }
+            if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
         }
         .sheet(isPresented: $showSearch) {
             if let reader { SearchList(reader: reader) }
@@ -306,7 +336,7 @@ struct ReaderScreen: View {
     }
 
     @ViewBuilder
-    private func controls(_ reader: ReaderModel) -> some View {
+    private func controls(_ reader: ReaderModel, openContents: @escaping () -> Void) -> some View {
         VStack {
             if reader.showControls {
                 // A PDF has the most buttons, more than fit across a phone at the usual distance.
@@ -324,7 +354,7 @@ struct ReaderScreen: View {
                         Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: 28, height: 28)
                     }
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
-                    Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
+                    Button(action: openContents) { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
                     if reader.isPDF {
                         PDFLayoutMenu(reader: reader)
@@ -363,7 +393,7 @@ struct ReaderScreen: View {
                 Button("Close book") { close() }.keyboardShortcut(.escape, modifiers: [])
                 Button("Search in book") { showSearch = true }.keyboardShortcut("f", modifiers: .command)
                 Button("Bookmark page") { reader.toggleBookmark() }.keyboardShortcut("d", modifiers: .command)
-                Button("Contents") { showContents = true }.keyboardShortcut("t", modifiers: .command)
+                Button("Contents", action: openContents).keyboardShortcut("t", modifiers: .command)
                 Button("Listen from here") { listen(reader) }.keyboardShortcut("l", modifiers: .command)
                 Button("Read aloud") { if pair?.isExact == true { readAlong(reader) } }.keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Larger text") { reader.settings.fontSize = min(reader.settings.fontSize + 0.1, ReaderSettings.fontSizeRange.upperBound) }
@@ -479,7 +509,12 @@ private struct PDFLayoutMenu: View {
                 Label("Scroll", systemImage: PageMovement.scroll.symbol).tag(PageMovement.scroll)
             }
             Toggle("Two pages side by side", systemImage: "rectangle.split.2x1", isOn: $reader.pdfSpread)
-            if reader.pdfPaged { Toggle("Slide between pages", isOn: $reader.settings.animatePageTurns) }
+            if reader.pdfPaged {
+                Picker("Page turn", systemImage: "book.pages", selection: $reader.settings.turnStyle) {
+                    ForEach(TurnStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
             Toggle("Trim empty edges", systemImage: "crop", isOn: $reader.settings.trimsPDF)
             Picker("Warm pages", systemImage: "sun.horizon", selection: $reader.settings.warmth) {
                 ForEach(PageWarmth.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -503,14 +538,18 @@ private struct ContentsList: View {
 
     let reader: ReaderModel
     let edition: Edition
+    /// Set where it stands beside the page: puts it away. It stays when a place is gone to.
+    let close: (() -> Void)?
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss) private var dismissSheet
+    private func dismiss() { if close == nil { dismissSheet() } }
     @State private var pane: Pane
     @State private var heard: [AppModel.TwinMark] = []
     @State private var naming: AnnotationRow?
     @State private var newName = ""
 
-    init(reader: ReaderModel, edition: Edition) {
+    init(reader: ReaderModel, edition: Edition, close: (() -> Void)?) {
+        self.close = close
         self.reader = reader
         self.edition = edition
         _pane = State(initialValue: !reader.contents.isEmpty ? .contents : reader.isPDF ? .pages : .bookmarks)
@@ -540,7 +579,11 @@ private struct ContentsList: View {
                 .background(.bar)
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if let close {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Hide contents", systemImage: "sidebar.left", action: close) }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
             }
         }
     }
@@ -552,7 +595,7 @@ private struct ContentsList: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14)], spacing: 16) {
                     ForEach(0..<reader.pdfPageCount, id: \.self) { index in
                         Button {
-                            reader.goToPDFPage(index)
+                            reader.visitPDFPage(index)
                             dismiss()
                         } label: {
                             VStack(spacing: 6) {
@@ -580,18 +623,35 @@ private struct ContentsList: View {
         if reader.contents.isEmpty {
             ContentUnavailableView("No contents", systemImage: "list.bullet", description: Text("This book has no table of contents, and no headings to make one from."))
         } else {
-            List(reader.contents) { entry in
-                Button {
-                    reader.go(to: entry)
-                    dismiss()
-                } label: {
-                    Text(entry.title)
-                        .font(entry.level == 0 ? .body : .callout)
-                        .padding(.leading, CGFloat(entry.level) * 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            let current = reader.currentEntry?.id
+            ScrollViewReader { list in
+                List(reader.contents) { entry in
+                    let isHere = entry.id == current
+                    Button {
+                        reader.go(to: entry)
+                        dismiss()
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(entry.title)
+                                .font(entry.level == 0 ? .body : .callout)
+                                .fontWeight(isHere ? .semibold : nil)
+                                .foregroundStyle(isHere ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                                .padding(.leading, CGFloat(entry.level) * 16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let page = reader.pageNumber(of: entry) {
+                                Text("\(page)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
                         .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .id(entry.id)
+                    .accessibilityAddTraits(isHere ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
+                .onAppear { if let current { list.scrollTo(current, anchor: .center) } }
+                .onChange(of: current) { _, now in
+                    if close != nil, let now { withAnimation { list.scrollTo(now, anchor: .center) } }
+                }
             }
         }
     }
@@ -882,161 +942,4 @@ private struct SearchList: View {
     }
 }
 
-/// Typography: typeface, size, spacing, margins, theme.
-private struct ReaderSettingsView: View {
-    @Bindable var reader: ReaderModel
-    @State private var custom = ReaderSettings.loadCustom()
-
-    private var presets: [ReaderSettings.Preset] { ReaderSettings.presets + (custom.map { [$0] } ?? []) }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(presets) { preset in
-                                let selected = reader.settings.matches(preset)
-                                Button {
-                                    reader.settings = reader.settings.applying(preset)
-                                } label: {
-                                    Label(preset.name, systemImage: preset.symbol)
-                                        .font(.subheadline)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(selected ? .isSelected : [])
-                            }
-                        }
-                    }
-                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-                } header: {
-                    Text("Presets")
-                }
-                Section {
-                    HStack(spacing: 0) {
-                        ForEach(ReaderSettings.Theme.allCases, id: \.self) { theme in
-                            let selected = reader.settings.theme == theme
-                            Button { reader.settings.theme = theme } label: {
-                                VStack(spacing: 5) {
-                                    ZStack {
-                                        Circle().fill(swatch(theme))
-                                        Text("Aa").font(.system(.footnote, design: .serif).weight(.semibold))
-                                            .foregroundStyle(ink(theme))
-                                    }
-                                    .frame(width: 40, height: 40)
-                                    .overlay { Circle().strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: selected ? 3 : 1) }
-                                    Text(theme.label).font(.caption2)
-                                        .foregroundStyle(selected ? .primary : .secondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(theme.label) page")
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .listRowSeparator(.hidden)
-
-                    HStack {
-                        Button { step(\.fontSize, by: -0.1, in: ReaderSettings.fontSizeRange) } label: {
-                            Image(systemName: "textformat.size.smaller").frame(maxWidth: .infinity)
-                        }
-                        .accessibilityLabel("Smaller text")
-                        Text("\(Int((reader.settings.fontSize * 100).rounded()))%").monospacedDigit().frame(width: 64)
-                        Button { step(\.fontSize, by: 0.1, in: ReaderSettings.fontSizeRange) } label: {
-                            Image(systemName: "textformat.size.larger").frame(maxWidth: .infinity)
-                        }
-                        .accessibilityLabel("Larger text")
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-
-                    Picker("Typeface", selection: $reader.settings.fontFamily) {
-                        Text("Book's own").tag(String?.none)
-                        ForEach(ReaderSettings.fontFamilies, id: \.self) { name in
-                            Text(name).font(.custom(name, size: 17)).tag(String?.some(name))
-                        }
-                    }
-                }
-                Section {
-                    slider("Margins", "rectangle.portrait.inset.filled", \.pageMargins, ReaderSettings.pageMarginsRange)
-                    Picker("Turn pages", selection: $reader.movement) {
-                        ForEach(PageMovement.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    if !reader.settings.scroll {
-                        Picker("Columns", selection: $reader.settings.columns) {
-                            ForEach(ReaderSettings.Columns.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }
-                        Toggle("Slide between pages", isOn: $reader.settings.animatePageTurns)
-                    }
-                    slider("Boldness", "bold", \.fontWeight, ReaderSettings.fontWeightRange)
-                }
-                PageLightSection(reader: reader)
-                Section {
-                    Toggle("Use the book's own layout", isOn: $reader.settings.publisherStyles)
-                    if !reader.settings.publisherStyles {
-                        slider("Line spacing", "text.line.spacing", \.lineHeight, ReaderSettings.lineHeightRange)
-                        slider("Paragraph gaps", "text.append", \.paragraphSpacing, ReaderSettings.paragraphSpacingRange)
-                        slider("Word spacing", "arrow.left.and.right.text.vertical", \.wordSpacing, ReaderSettings.wordSpacingRange, step: 0.05)
-                        slider("Letter spacing", "character.textbox", \.letterSpacing, ReaderSettings.letterSpacingRange, step: 0.02)
-                        Toggle("Justify text", isOn: $reader.settings.justify)
-                        Toggle("Hyphenate", isOn: $reader.settings.hyphenate)
-                    }
-                } footer: {
-                    Text("Turn this off to set spacing, alignment and hyphenation yourself.")
-                }
-                Section {
-                    Button("Save these as my preset") {
-                        reader.settings.saveAsCustom()
-                        custom = ReaderSettings.loadCustom()
-                    }
-                    .disabled(presets.contains { reader.settings.matches($0) })
-                    Button("Reset to defaults") { reader.settings = ReaderSettings() }
-                }
-            }
-            .navigationTitle("Text")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    private func step(_ key: WritableKeyPath<ReaderSettings, Double>, by amount: Double, in range: ClosedRange<Double>) {
-        let next = ((reader.settings[keyPath: key] + amount) * 10).rounded() / 10
-        reader.settings[keyPath: key] = min(max(next, range.lowerBound), range.upperBound)
-    }
-
-    private func swatch(_ theme: ReaderSettings.Theme) -> AnyShapeStyle {
-        guard let hex = theme.colors?.page else {
-            return AnyShapeStyle(LinearGradient(colors: [.white, .white, .black, .black], startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        return AnyShapeStyle(Color(hex: hex))
-    }
-
-    private func ink(_ theme: ReaderSettings.Theme) -> Color {
-        theme.colors.map { Color(hex: $0.ink) } ?? .gray
-    }
-
-    private func slider(_ title: String, _ icon: String, _ key: WritableKeyPath<ReaderSettings, Double>,
-                        _ range: ClosedRange<Double>, step: Double = 0.1) -> some View {
-        LabeledContent {
-            Slider(value: Binding(get: { reader.settings[keyPath: key] },
-                                  set: { reader.settings[keyPath: key] = ($0 * 100).rounded() / 100 }),
-                   in: range, step: step)
-                .frame(maxWidth: 220)
-        } label: {
-            Label(title, systemImage: icon)
-        }
-    }
-}
-private extension Color {
-    /// A colour from "#RRGGBB".
-    init(hex: String) {
-        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
-        self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
-    }
-}
 #endif

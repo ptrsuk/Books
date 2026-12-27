@@ -248,6 +248,7 @@ enum SelfTest {
                 }
                 ReaderDebug.setMovement(.sideways)
                 await pause(1)
+                await testLook()
                 // A footnote opens over the page it is on.
                 let page = ReaderDebug.page
                 let pressed = await ReaderDebug.pressFootnote()
@@ -537,6 +538,8 @@ enum SelfTest {
             await linking(model, work: work, book: book, audio: audio)
             await pause(1)
         }
+
+        await testVersions(model)
 
         // A second window keeps its own place; actions follow the window last used.
         do {
@@ -946,6 +949,136 @@ enum SelfTest {
         shot("l-03-settings")
         note("library done, memory \(memoryMB()) MB, works \(model.snapshot.works.count)")
         finish()
+    }
+
+    /// The way back from a jump, the ways a page turns, what it is made of, and the contents beside it.
+    private static func testLook() async {
+        ReaderDebug.setControls(false)
+        let entries = ReaderDebug.entryPages
+        note("contents and their pages: \(entries.prefix(8).map { "\($0.title): \($0.page ?? -1)" })")
+        check("the contents say which page a chapter is on", entries.count > 2 && entries.allSatisfy { $0.page != nil })
+        if let start = ReaderDebug.page, let index = entries.lastIndex(where: { ($0.page ?? start) < start - 2 || ($0.page ?? start) > start + 2 }) {
+            ReaderDebug.goToContentsEntry(index)
+            let there = await wait("the chapter", seconds: 40) { ReaderDebug.page == entries[index].page && ReaderDebug.wayBack == start }
+            await pause(2)
+            note("went to \(entries[index].title), page \(entries[index].page ?? 0): on \(ReaderDebug.page ?? 0) in \(ReaderDebug.chapterNow ?? "?"), way back to \(ReaderDebug.wayBack ?? 0)")
+            check("the chapter on the screen is the one gone to", there && ReaderDebug.chapterNow == entries[index].title)
+            shot("20-way-back")
+            ReaderDebug.goBack()
+            check("the way back leads back", await wait("the page before the jump", seconds: 40) { ReaderDebug.page == start && ReaderDebug.wayBack == nil })
+        }
+        await pause(2)
+        let looks: [(String, (inout ReaderSettings) -> Void)] = [
+            ("curl", { $0.turnStyle = .curl; $0.theme = .paper; $0.texture = .paper; $0.movement = .sideways }),
+            ("curl-dark", { $0.theme = .nord; $0.texture = .none }),
+            ("curl-down", { $0.theme = .sepia; $0.texture = .parchment; $0.movement = .down }),
+            ("fade", { $0.turnStyle = .fade; $0.theme = .sky; $0.texture = .linen; $0.movement = .sideways }),
+        ]
+        for (name, look) in looks {
+            ReaderDebug.change(look)
+            await pause(2.5)
+            let words = ReaderDebug.firstWords
+            shot("21-look-\(name)")
+            Task { await ReaderDebug.drag(1, to: name == "curl-down" ? 0.3 : 0.5, holding: .seconds(2.5), turning: false) }
+            await pause(1.4)
+            shot("21-turn-\(name)")
+            _ = await wait("the page to be put back", seconds: 40) { !ReaderDebug.isTurning }
+            let kept = await wait("the words to be there again", seconds: 20) { ReaderDebug.firstWords == words }
+            ReaderDebug.turn(1)
+            let on = await wait("the page to turn", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
+            ReaderDebug.turn(-1)
+            let back = await wait("the page to turn back", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+            check("a page turns with a \(name)", kept && on && back)
+        }
+        // Three quick taps while pages are in the air: none is lost and nothing is left lying about.
+        ReaderDebug.change { $0.turnStyle = .curl }
+        await pause(1)
+        let words = ReaderDebug.firstWords
+        ReaderDebug.turn(1); ReaderDebug.turn(1); ReaderDebug.turn(-1); ReaderDebug.turn(-1)
+        await pause(2)
+        check("quick turns end where they should", await wait("quick turns", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words })
+        ReaderDebug.change { $0.turnStyle = .slide; $0.theme = .auto; $0.texture = .none; $0.topLine = .title; $0.leftLine = .clock; $0.rightLine = .percent }
+        await pause(1.5)
+        shot("21-lines")
+        ReaderDebug.change { $0.topLine = .chapter; $0.leftLine = .pagesLeft; $0.rightLine = .page }
+
+        let whole = ReaderDebug.pageWidth
+        if whole >= 900 {
+            ReaderDebug.setControls(false)
+            UserDefaults.standard.set(true, forKey: "reader.contentsBeside")
+            let narrower = await wait("the contents beside the page", seconds: 10) { ReaderDebug.pageWidth < whole - 300 }
+            await pause(5)
+            let kept = ReaderDebug.firstWords
+            note("contents beside: page \(ReaderDebug.pageWidth) of \(whole) wide; words \"\(words ?? "")\" then \"\(kept ?? "")\"")
+            shot("22-contents-beside")
+            let from = ReaderDebug.firstWords
+            ReaderDebug.turn(1)
+            let turned = await wait("a page to turn beside the contents", seconds: 30) { !ReaderDebug.isTurning && ReaderDebug.firstWords != from }
+            await pause(1.5)
+            shot("22b-contents-beside-next")
+            ReaderDebug.turn(-1)
+            _ = await wait("and back", seconds: 30) { !ReaderDebug.isTurning && ReaderDebug.firstWords == from }
+            UserDefaults.standard.set(false, forKey: "reader.contentsBeside")
+            let wide = await wait("the whole page again", seconds: 10) { ReaderDebug.pageWidth == whole }
+            check("the contents stand beside the page, which goes on working", narrower && turned && wide)
+            await pause(4)
+            shot("22c-contents-away")
+        }
+
+        // A look for this book only leaves the others alone.
+        let size = ReaderDebug.fontSize
+        ReaderDebug.keepForThisBook(true)
+        ReaderDebug.change { $0.fontSize = 2 }
+        let others = ReaderSettings.load().fontSize
+        ReaderDebug.keepForThisBook(false)
+        check("a book can have a look of its own", others == size && ReaderDebug.fontSize == size)
+        await pause(2)
+
+        var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.bounds.width > 100 }?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        let page = LookDebug.settingsPage()
+        top?.present(page, animated: false)
+        await pause(1.5)
+        shot("23-reading-settings")
+        page.dismiss(animated: false)
+        await pause(1)
+    }
+
+    /// A book as an EPUB and as a PDF: one title, one place.
+    private static func testVersions(_ model: AppModel) async {
+        let works = model.snapshot.works
+        guard let pdfWork = works.first(where: { $0.edition(.pdf) != nil && $0.edition(.epub) == nil && $0.title.contains("Moby") }),
+              let epubWork = works.first(where: { $0.edition(.epub) != nil && $0.edition(.pdf) == nil && $0.title.contains("Moby") }),
+              let pdf = pdfWork.edition(.pdf), let epub = epubWork.edition(.epub) else { return note("no book here is both an EPUB and a PDF") }
+        if let problem = await model.debugLink(ebook: epubWork, audiobook: pdfWork) { return check("an EPUB and a PDF are linked: \(problem)", false) }
+        guard await wait("the two to be one title", seconds: 20, until: { model.work(id: epubWork.id)?.edition(.pdf) != nil }), let work = model.work(id: epubWork.id) else { return }
+        for each in [pdf, epub] { model.startDownload(each) }
+        _ = await wait("both to be downloaded", seconds: 90) { model.download(pdf)?.isComplete == true && model.download(epub)?.isComplete == true }
+        model.libraryPath = [work.id]
+        await pause(1.5)
+        shot("24-one-book-two-files")
+        // What was read last counts, once it is clearly later.
+        let since = Date().timeIntervalSince1970 - Double(model.snapshot.progress[epub.id]?.updatedAt ?? 0) / 1000
+        if since < 32 { await pause(32 - since) }
+        model.openBook(work, pdf)
+        _ = await wait("the PDF", seconds: 30) { ReaderDebug.isOpen && ReaderDebug.isPDF }
+        await pause(2)
+        ReaderDebug.goToPage(4)
+        _ = await wait("page 4", seconds: 10) { ReaderDebug.page == 4 }
+        await pause(1.5)
+        model.reading = nil
+        ReaderDebug.forget()
+        await pause(2)
+        model.carryOn(work, epub)
+        _ = await wait("the EPUB at the PDF's page", seconds: 40) { ReaderDebug.isOpen && !ReaderDebug.isPDF && ReaderDebug.firstWords != nil }
+        await pause(5)
+        note("the PDF was on page 4; the EPUB opened at \(ReaderDebug.percent) in \(ReaderDebug.chapterNow ?? "?"): \"\(ReaderDebug.firstWords ?? "")\"; it says: \(model.notice ?? "nothing")")
+        shot("24b-epub-at-the-pdf-page")
+        check("the EPUB opens where the PDF was left", ReaderDebug.percent > 0 && ReaderDebug.percent < 0.05 && ReaderDebug.chapterNow?.lowercased().contains("chapter 1") == true)
+        model.reading = nil
+        ReaderDebug.forget()
+        await pause(1.5)
+        check("the two are separated again", await model.debugSeparate(pdf) == nil)
     }
 
     private static func finish() {

@@ -294,11 +294,54 @@ extension AppModel {
 
     // MARK: Carrying on from the library
 
-    /// Opens an edition from the library. When its other form was used more
-    /// recently, it opens where that one was left: the two are one book.
+    /// How far through a title someone is, by whichever of its files they were in last.
+    func sharedProgress(_ work: Work, _ edition: Edition) -> ProgressRow? {
+        guard edition.kind != .audio else { return progress(edition) }
+        return Shelf.newest(work.editions.filter { $0.kind != .audio }, snapshot.progress)?.row ?? progress(edition)
+    }
+
+    /// The place in one file of a book of a place in another; by how far through it is when the server cannot say.
+    private func samePlace(in edition: Edition, as left: ProgressRow, of other: Edition) async -> (place: BookPlace, exact: Bool) {
+        let place = ReadListenPair.place(left.locator, percent: left.percent)
+        if let api, let found = await soon(seconds: 4, { try? await api.samePlace(in: edition.id, as: place, of: other.id) }) {
+            return (found.place, found.exact)
+        }
+        return (BookPlace(href: nil, progression: 0, percent: left.percent), false)
+    }
+
+    /// Another file of the same book that was read since this one was.
+    private func readSince(_ work: Work, _ edition: Edition) -> (edition: Edition, row: ProgressRow)? {
+        guard edition.kind != .audio,
+              let last = Shelf.newest(work.editions.filter { $0.kind != .audio && $0.id != edition.id }, snapshot.progress),
+              !last.row.finished, last.row.percent > 0.001, last.row.updatedAt > (progress(edition)?.updatedAt ?? 0) + 30_000 else { return nil }
+        return last
+    }
+
+    /// Opens an edition from the library. When another form of it was used more
+    /// recently, it opens where that one was left: they are one book.
     public func carryOn(_ work: Work, _ edition: Edition) {
         let audio = edition.kind == .audio
         let open = { [self] in audio ? listen(work, edition) : openBook(work, edition) }
+        if let last = readSince(work, edition), last.row.updatedAt >= (counterpart(of: edition).flatMap { progress($0.edition)?.updatedAt } ?? 0) {
+            Task {
+                let found = await samePlace(in: edition, as: last.row, of: last.edition)
+                self.open(work, edition, at: found.place)
+                say("Carrying on from the page you were reading in the \(last.edition.kind == .pdf ? "PDF" : "ebook")." + (found.exact ? "" : " The place is a close guess."))
+            }
+            return
+        }
+        // The audiobook goes with the ebook; the PDF, if that was read last, is a step further.
+        if audio, let book = counterpart(of: edition), !differ(edition, book.edition), let last = readSince(book.work, book.edition),
+           last.row.updatedAt > (progress(edition)?.updatedAt ?? 0) + 30_000 {
+            Task {
+                let found = await samePlace(in: book.edition, as: last.row, of: last.edition)
+                guard let pair = await soon({ await self.pair(for: edition) }), let ms = pair.audioMs(at: found.place) else { return open() }
+                keepPlace(audio: edition, ms: ms, durationMs: pair.durationMs)
+                listen(work, edition, startAt: ms)
+                say("Carrying on from the page you were reading." + (pair.isExact && found.exact ? "" : " The place is a close guess."))
+            }
+            return
+        }
         guard let other = counterpart(of: edition)?.edition, !differ(edition, other), let left = progress(other), !left.finished, left.percent > 0.001,
               left.updatedAt > (progress(edition)?.updatedAt ?? 0) + 30_000 else { return open() }
         Task {
@@ -317,23 +360,23 @@ extension AppModel {
     }
 
     /// The answer if it comes within a moment; opening a book does not wait for a slow server.
-    private func soon(_ work: @escaping @MainActor () async -> ReadListenPair?) async -> ReadListenPair? {
-        let first = FirstAnswer()
+    private func soon<Answer: Sendable>(seconds: Double = 1.5, _ work: @escaping @MainActor () async -> Answer?) async -> Answer? {
+        let first = FirstAnswer<Answer>()
         return await withCheckedContinuation { continuation in
             first.continuation = continuation
             Task { first.answer(await work()) }
             Task {
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: .seconds(seconds))
                 first.answer(nil)
             }
         }
     }
 
     @MainActor
-    private final class FirstAnswer {
-        var continuation: CheckedContinuation<ReadListenPair?, Never>?
-        func answer(_ pair: ReadListenPair?) {
-            continuation?.resume(returning: pair)
+    private final class FirstAnswer<Answer: Sendable> {
+        var continuation: CheckedContinuation<Answer?, Never>?
+        func answer(_ found: Answer?) {
+            continuation?.resume(returning: found)
             continuation = nil
         }
     }

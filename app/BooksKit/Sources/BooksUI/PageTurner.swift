@@ -2,8 +2,8 @@
 import BooksCore
 import UIKit
 
-/// Turns pages by sliding the old one away, sideways or up, off the new one
-/// lying underneath. A drag moves the page with the finger, and letting go
+/// Turns pages by sliding, curling or fading the old one away off the new one
+/// lying underneath, sideways or up. A drag moves the page with the finger, and letting go
 /// either finishes the turn or puts the page back. The new page is shown by
 /// `step`, which may take a moment; the old one stays in place until then.
 @MainActor
@@ -20,7 +20,8 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     var hasPage: (_ way: Int) -> Bool = { _ in true }
     /// The next page is on the left.
     var rightToLeft: () -> Bool = { false }
-    var animates: () -> Bool = { true }
+    /// How the old page goes; with none, the new one is simply there.
+    var style: () -> TurnStyle = { .slide }
     var background: () -> UIColor = { .systemBackground }
 
     private struct Turn {
@@ -33,6 +34,7 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
         let from: CGFloat
         let extent: CGFloat
         let stepped: Task<Bool, Never>
+        let style: TurnStyle
         var progress: CGFloat = 0
         /// Being put back rather than turned.
         var undoing = false
@@ -40,6 +42,8 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
 
     private var turn: Turn?
     private var animator: UIViewPropertyAnimator?
+    /// A curl is moved frame by frame.
+    private var spring: SpringRun?
     /// Every step waits for the one before it.
     private var lastStep: Task<Bool, Never>?
     private var turns = 0
@@ -65,7 +69,7 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     func go(_ way: Int, axis: PageMovement) {
         finishNow()
         guard hasPage(way) else { return }
-        guard animates(), let id = begin(way, axis: axis) else {
+        guard style() != .none, let id = begin(way, axis: axis) else {
             take(way)
             return
         }
@@ -103,9 +107,9 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
             guard let axis = dragAxis() else { return }
             let way = way(axis == .down ? speed.y : speed.x, axis)
             pulling = !hasPage(way)
-            if !pulling, animates() { _ = begin(way, axis: axis) }
+            if !pulling, style() != .none { _ = begin(way, axis: axis) }
         case .changed:
-            if pulling, animates() {
+            if pulling, style() != .none {
                 let down = dragAxis() == .down
                 page.transform = CGAffineTransform(translationX: down ? 0 : moved.x * 0.15, y: down ? moved.y * 0.15 : 0)
             } else if let turn {
@@ -155,26 +159,36 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func begin(_ way: Int, axis: PageMovement) -> Int? {
-        guard let space = page.superview, page.window != nil, let picture = page.snapshotView(afterScreenUpdates: false) else { return nil }
+        guard let space = page.superview, page.window != nil else { return nil }
         let extent = axis == .down ? page.bounds.height : page.bounds.width
         guard extent > 0 else { return nil }
+        let mirrored = axis != .down && rightToLeft()
+        let from: CGFloat = (way > 0) != mirrored ? 1 : -1
+        var style = style()
+        var made: UIView?
+        if style == .curl {
+            made = PageCurlView(of: page, axis: axis, from: from, background: background())
+            if made == nil { style = .slide }
+        }
+        guard let picture = made ?? page.snapshotView(afterScreenUpdates: false) else { return nil }
         turns += 1
         let id = turns
         picture.frame = page.frame
         picture.isUserInteractionEnabled = false
         picture.isAccessibilityElement = false
-        picture.layer.shadowColor = UIColor.black.cgColor
-        picture.layer.shadowOpacity = 0.22
-        picture.layer.shadowRadius = 14
-        picture.layer.shadowOffset = .zero
-        picture.layer.shadowPath = UIBezierPath(rect: picture.bounds).cgPath
+        if style == .slide {
+            picture.layer.shadowColor = UIColor.black.cgColor
+            picture.layer.shadowOpacity = 0.22
+            picture.layer.shadowRadius = 14
+            picture.layer.shadowOffset = .zero
+            picture.layer.shadowPath = UIBezierPath(rect: picture.bounds).cgPath
+        }
         space.backgroundColor = background()
         space.insertSubview(picture, aboveSubview: page)
         // Out of sight until it is the new page.
         page.alpha = 0
         let stepped = take(way)
-        let mirrored = axis != .down && rightToLeft()
-        turn = Turn(id: id, picture: picture, axis: axis, way: way, from: (way > 0) != mirrored ? 1 : -1, extent: extent, stepped: stepped)
+        turn = Turn(id: id, picture: picture, axis: axis, way: way, from: from, extent: extent, stepped: stepped, style: style)
         lay()
         Task { @MainActor [weak self] in
             let moved = await stepped.value
@@ -186,6 +200,11 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
 
     private func lay() {
         guard let turn else { return }
+        switch turn.style {
+        case .curl: return (turn.picture as? PageCurlView)?.show(turn.progress) ?? ()
+        case .fade: return turn.picture.alpha = 1 - turn.progress
+        case .slide, .none: break
+        }
         func shifted(_ by: CGFloat) -> CGAffineTransform {
             turn.axis == .down ? CGAffineTransform(translationX: 0, y: by) : CGAffineTransform(translationX: by, y: 0)
         }
@@ -204,6 +223,16 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
             let undoing = turn.undoing || !moved
             let left = undoing ? turn.progress : 1 - turn.progress
             let towards = undoing ? -velocity : velocity
+            if turn.style == .curl {
+                self.spring = SpringRun(from: turn.progress, to: undoing ? 0 : 1, speed: min(max(velocity, -8), 8), moved: { [weak self] now in
+                    guard let self, self.turn?.id == id else { return }
+                    self.drag(to: now)
+                }, done: { [weak self] in
+                    guard let self, self.turn?.id == id else { return }
+                    self.end()
+                })
+                return
+            }
             let spring = UISpringTimingParameters(dampingRatio: 1, initialVelocity: CGVector(dx: left > 0.01 ? min(max(towards / left, 0), 12) : 0, dy: 0))
             let animator = UIViewPropertyAnimator(duration: 0.5, timingParameters: spring)
             self.animator = animator
@@ -222,6 +251,7 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
         guard let turn else { return }
         self.turn = nil
         animator = nil
+        spring = nil
         page.transform = .identity
         page.alpha = 1
         guard turn.undoing else {
@@ -242,6 +272,7 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     /// The next turn does not wait for the last one to come to rest.
     private func finishNow() {
         animator?.stopAnimation(true)
+        spring?.stop()
         end()
     }
 

@@ -31,6 +31,45 @@ final class WarmthView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+/// Lies over the page as the light and shade of what it seems to be made of.
+final class TextureView: UIView {
+    private static var made: [String: UIImage] = [:]
+    private var shown = ""
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Shade on a light page; on a dark one it would not be seen, so there it is light.
+    func show(_ texture: PageTexture, dark: Bool) {
+        let key = "\(texture.rawValue) \(dark)"
+        guard key != shown else { return }
+        shown = key
+        isHidden = texture == .none
+        guard texture != .none else { return backgroundColor = nil }
+        layer.compositingFilter = dark ? "screenBlendMode" : "multiplyBlendMode"
+        let image = Self.made[key] ?? Self.draw(texture, dark: dark)
+        Self.made[key] = image
+        backgroundColor = image.map { UIColor(patternImage: $0) }
+    }
+
+    private static func draw(_ texture: PageTexture, dark: Bool) -> UIImage? {
+        let side = PageTexture.side
+        let dots = texture.tile().map { dark ? UInt8(Double($0) * 0.6) : 255 - $0 }
+        guard let data = CGDataProvider(data: Data(dots) as CFData),
+              let picture = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                    provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return UIImage(cgImage: picture, scale: 2, orientation: .up)
+    }
+}
+
 /// Shown while the brightness is being changed.
 final class BrightnessLabel: UIVisualEffectView {
     private let icon = UIImageView(image: UIImage(systemName: "sun.max.fill"))
@@ -120,24 +159,24 @@ struct FootnoteView: View {
 
 /// Warmer pages and the brightness swipe, among the text settings.
 struct PageLightSection: View {
-    @Bindable var reader: ReaderModel
+    @Binding var settings: ReaderSettings
 
     var body: some View {
         Section {
-            Picker("Warm pages", selection: $reader.settings.warmth) {
+            Picker("Warm pages", selection: $settings.warmth) {
                 ForEach(PageWarmth.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            if reader.settings.warmth != .off {
+            if settings.warmth != .off {
                 LabeledContent("Warmth") {
-                    Slider(value: $reader.settings.warmthStrength, in: 0.2...1).frame(maxWidth: 220)
+                    Slider(value: $settings.warmthStrength, in: 0.2...1).frame(maxWidth: 220)
                 }
             }
-            Toggle("Mark each word as it is said", isOn: $reader.settings.marksWords)
+            Toggle("Mark each word as it is said", isOn: $settings.marksWords)
             if UIDevice.current.userInterfaceIdiom != .mac {
-                Toggle("Swipe the left edge for brightness", isOn: $reader.settings.edgeBrightness)
+                Toggle("Swipe the left edge for brightness", isOn: $settings.edgeBrightness)
             }
         } footer: {
-            if reader.settings.warmth == .evenings { Text("Pages turn warmer from 8 in the evening until 7 in the morning.") }
+            if settings.warmth == .evenings { Text("Pages turn warmer from 8 in the evening until 7 in the morning.") }
         }
     }
 }

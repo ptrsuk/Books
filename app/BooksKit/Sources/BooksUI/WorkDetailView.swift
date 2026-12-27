@@ -36,8 +36,11 @@ struct WorkDetailView: View {
                     }
                     ShelfAndRating(work: work)
                     VStack(spacing: 12) {
-                        ForEach(work.editions) { edition in
+                        ForEach(work.editions.filter { each in !work.otherVersions.contains { $0.id == each.id } }) { edition in
                             EditionCard(work: work, edition: edition)
+                        }
+                        if !work.otherVersions.isEmpty {
+                            OtherVersions(work: work)
                         }
                     }
                     if model.canEditLibrary { PairingCard(work: work, onLinked: { gone in if gone { dismiss() } }) }
@@ -161,6 +164,41 @@ struct WorkDetailView: View {
     }
 }
 
+/// The PDF of a book that is also an EPUB, and the like: the same book, at the same place.
+private struct OtherVersions: View {
+    let work: Work
+    @State private var open = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Button { withAnimation(.snappy(duration: 0.25)) { open.toggle() } } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Other versions").font(.subheadline.weight(.semibold))
+                        Text("\(kinds), at the same place in the book")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .accessibilityHint(open ? "Hides them" : "Shows them")
+            if open {
+                ForEach(work.otherVersions) { EditionCard(work: work, edition: $0) }
+            }
+        }
+    }
+
+    private var kinds: String {
+        let names = work.otherVersions.map { $0.kind == .pdf ? "PDF" : $0.kind == .epub ? "Ebook" : $0.kindRaw.capitalized }
+        return NSOrderedSet(array: names).array.compactMap { $0 as? String }.joined(separator: ", ")
+    }
+}
+
 /// One edition of a work: what it is, how far along, and the buttons to
 /// open and download it.
 struct EditionCard: View {
@@ -170,7 +208,7 @@ struct EditionCard: View {
     let edition: Edition
 
     var body: some View {
-        let progress = model.progress(edition)
+        let progress = model.sharedProgress(work, edition)
         let download = model.download(edition)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {

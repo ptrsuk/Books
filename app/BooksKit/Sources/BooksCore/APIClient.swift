@@ -330,7 +330,26 @@ public final class APIClient: Sendable {
     /// Books and audiobooks that are probably one title, the surest first (administrators).
     public func pairSuggestions() async throws -> [PairSuggestion] {
         struct Answer: Decodable { var suggestions: [PairSuggestion] }
-        return try decode(Answer.self, await send("GET", "/pairs/suggestions")).suggestions
+        return try decode(Answer.self, await send("GET", "/pairs/suggestions", query: [URLQueryItem(name: "forms", value: "all")])).suggestions
+    }
+
+    /// Where a place in one version of a book is in another, as between its PDF and its EPUB.
+    public struct SamePlace: Decodable, Sendable {
+        public var href: String
+        public var offset: Int?
+        public var progression: Double
+        public var percent: Double
+        /// The very words were found.
+        public var exact: Bool
+        public var place: BookPlace { BookPlace(href: href, progression: progression, offset: offset, percent: percent) }
+    }
+
+    public func samePlace(in edition: String, as place: BookPlace, of other: String) async throws -> SamePlace {
+        var query = [URLQueryItem(name: "from", value: other), URLQueryItem(name: "progression", value: String(place.progression))]
+        if let href = place.href { query.append(URLQueryItem(name: "href", value: href)) }
+        if let offset = place.offset { query.append(URLQueryItem(name: "offset", value: String(offset))) }
+        if let percent = place.percent { query.append(URLQueryItem(name: "percent", value: String(percent))) }
+        return try decode(SamePlace.self, await send("GET", "/editions/\(edition)/place", query: query))
     }
 
     private struct RefuseBody: Encodable {

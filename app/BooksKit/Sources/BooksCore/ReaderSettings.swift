@@ -3,29 +3,66 @@ import Foundation
 /// The reader's typography choices, shared by every book and kept on the device.
 public struct ReaderSettings: Codable, Equatable, Sendable {
     public enum Theme: String, Codable, CaseIterable, Sendable {
-        case auto, light, sepia, green, gray, dark
+        case auto
+        case light, paper, sepia, green, sky, cherry, solarized
+        case gray, slate, gruvbox, nord, deepSea, midnight, plum, dark
+        /// Colours of one's own, kept in `ownColors`.
+        case custom
         public var label: String {
             switch self {
             case .auto: return "Auto"
             case .light: return "White"
+            case .paper: return "Paper"
             case .sepia: return "Sepia"
             case .green: return "Green"
+            case .sky: return "Sky"
+            case .cherry: return "Cherry"
+            case .solarized: return "Solarized"
             case .gray: return "Grey"
+            case .slate: return "Slate"
+            case .gruvbox: return "Gruvbox"
+            case .nord: return "Nord"
+            case .deepSea: return "Deep sea"
+            case .midnight: return "Midnight"
+            case .plum: return "Plum"
             case .dark: return "Black"
+            case .custom: return "Mine"
             }
         }
-        /// Page and ink colours as #RRGGBB; nil for Auto, which follows the device.
-        public var colors: (page: String, ink: String)? {
+        /// Nil for Auto, which follows the device, and for one's own.
+        public var colors: PageColors? {
             switch self {
-            case .auto: return nil
-            case .light: return ("#FFFFFF", "#121212")
-            case .sepia: return ("#FAF4E8", "#3B2F20")
-            case .green: return ("#CFE8D2", "#22352A")
-            case .gray: return ("#4A4A4C", "#E2E2E2")
-            case .dark: return ("#000000", "#D6D6D6")
+            case .auto, .custom: return nil
+            case .light: return PageColors(page: "#FFFFFF", ink: "#121212")
+            case .paper: return PageColors(page: "#F7F4EC", ink: "#22201C")
+            case .sepia: return PageColors(page: "#FAF4E8", ink: "#3B2F20")
+            case .green: return PageColors(page: "#CFE8D2", ink: "#22352A")
+            case .sky: return PageColors(page: "#DDE9F4", ink: "#1D2E3F")
+            case .cherry: return PageColors(page: "#F9E3E5", ink: "#43212A")
+            case .solarized: return PageColors(page: "#FDF6E3", ink: "#4A5B62")
+            case .gray: return PageColors(page: "#4A4A4C", ink: "#E2E2E2")
+            case .slate: return PageColors(page: "#1C1C1E", ink: "#D6D6D8")
+            case .gruvbox: return PageColors(page: "#282828", ink: "#EBDBB2")
+            case .nord: return PageColors(page: "#2E3440", ink: "#D8DEE9")
+            case .deepSea: return PageColors(page: "#002B36", ink: "#A9B8B8")
+            case .midnight: return PageColors(page: "#10182B", ink: "#C6D1E5")
+            case .plum: return PageColors(page: "#2B1A22", ink: "#E6CDD6")
+            case .dark: return PageColors(page: "#000000", ink: "#D6D6D6")
             }
         }
-        public var isDark: Bool { self == .gray || self == .dark }
+        /// Those that Auto can turn to by day and by night.
+        public static let lights: [Theme] = [.light, .paper, .sepia, .green, .sky, .cherry, .solarized]
+        public static let darks: [Theme] = [.gray, .slate, .gruvbox, .nord, .deepSea, .midnight, .plum, .dark]
+    }
+
+    /// The colours of the page, with the device in light or dark mode.
+    public func colors(systemDark: Bool) -> PageColors {
+        let plain = PageColors(page: "#FFFFFF", ink: "#121212")
+        switch theme {
+        case .auto: return (systemDark ? darkTheme : lightTheme).colors ?? plain
+        case .custom: return ownColors
+        default: return theme.colors ?? plain
+        }
     }
 
     public enum Columns: String, Codable, CaseIterable, Sendable {
@@ -47,14 +84,27 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     /// 1.0 is the standard page margin.
     public var pageMargins: Double = 1.0
     public var theme: Theme = .auto
+    /// What Auto shows while the device is in light mode, and in dark mode.
+    public var lightTheme: Theme = .light
+    public var darkTheme: Theme = .dark
+    public var ownColors = PageColors(page: "#F3ECDD", ink: "#2B2621")
+    public var texture: PageTexture = .none
     public var justify: Bool = false
     public var scroll: Bool = false
     /// When on, the book's own spacing and alignment win over the two settings above.
     public var publisherStyles: Bool = true
     /// Columns of text on a wide screen.
     public var columns: Columns = .auto
-    /// Slide from page to page on a tap, rather than cutting straight to it.
-    public var animatePageTurns: Bool = true
+    /// How one page gives way to the next.
+    public var turnStyle: TurnStyle = .slide
+    public var animatePageTurns: Bool {
+        get { turnStyle != .none }
+        set { if newValue != animatePageTurns { turnStyle = newValue ? .slide : .none } }
+    }
+    /// What the top and the two bottom corners of the page say.
+    public var topLine: PageLine = .chapter
+    public var leftLine: PageLine = .pagesLeft
+    public var rightLine: PageLine = .page
     /// Pages turn with a swipe up instead of a swipe sideways.
     public var turnsDown: Bool = false
     public var hyphenate: Bool = true
@@ -89,7 +139,16 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         scroll = try c.decodeIfPresent(Bool.self, forKey: .scroll) ?? false
         publisherStyles = try c.decodeIfPresent(Bool.self, forKey: .publisherStyles) ?? true
         columns = (try? c.decodeIfPresent(Columns.self, forKey: .columns)) ?? .auto
-        animatePageTurns = try c.decodeIfPresent(Bool.self, forKey: .animatePageTurns) ?? true
+        // Before there were styles, turning was animated or it was not.
+        let animated = (try? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(Bool.self, forKey: .animatePageTurns)) ?? true
+        turnStyle = (try? c.decodeIfPresent(TurnStyle.self, forKey: .turnStyle)) ?? (animated ? .slide : .none)
+        lightTheme = (try? c.decodeIfPresent(Theme.self, forKey: .lightTheme)) ?? .light
+        darkTheme = (try? c.decodeIfPresent(Theme.self, forKey: .darkTheme)) ?? .dark
+        ownColors = (try? c.decodeIfPresent(PageColors.self, forKey: .ownColors)) ?? ownColors
+        texture = (try? c.decodeIfPresent(PageTexture.self, forKey: .texture)) ?? .none
+        topLine = (try? c.decodeIfPresent(PageLine.self, forKey: .topLine)) ?? .chapter
+        leftLine = (try? c.decodeIfPresent(PageLine.self, forKey: .leftLine)) ?? .pagesLeft
+        rightLine = (try? c.decodeIfPresent(PageLine.self, forKey: .rightLine)) ?? .page
         turnsDown = try c.decodeIfPresent(Bool.self, forKey: .turnsDown) ?? false
         hyphenate = try c.decodeIfPresent(Bool.self, forKey: .hyphenate) ?? true
         paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? 0
@@ -102,6 +161,8 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         trimsPDF = try c.decodeIfPresent(Bool.self, forKey: .trimsPDF) ?? true
         edgeBrightness = try c.decodeIfPresent(Bool.self, forKey: .edgeBrightness) ?? true
     }
+
+    private enum OldKeys: String, CodingKey { case animatePageTurns }
 
     public static let paragraphSpacingRange: ClosedRange<Double> = 0...2
     public static let letterSpacingRange: ClosedRange<Double> = 0...0.3
@@ -144,17 +205,19 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
 
     /// This preset's typography with the current theme and scroll choice kept.
     public func applying(_ preset: Preset) -> ReaderSettings {
-        var next = preset.settings
-        next.theme = theme
-        next.scroll = scroll
-        next.columns = columns
-        next.animatePageTurns = animatePageTurns
-        next.turnsDown = turnsDown
-        next.warmth = warmth
-        next.warmthStrength = warmthStrength
-        next.trimsPDF = trimsPDF
-        next.marksWords = marksWords
-        next.edgeBrightness = edgeBrightness
+        var next = self
+        let look = preset.settings
+        next.fontFamily = look.fontFamily
+        next.fontSize = look.fontSize
+        next.fontWeight = look.fontWeight
+        next.lineHeight = look.lineHeight
+        next.pageMargins = look.pageMargins
+        next.justify = look.justify
+        next.publisherStyles = look.publisherStyles
+        next.hyphenate = look.hyphenate
+        next.paragraphSpacing = look.paragraphSpacing
+        next.letterSpacing = look.letterSpacing
+        next.wordSpacing = look.wordSpacing
         return next
     }
 
@@ -184,6 +247,26 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
 
     public func save(to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    }
+
+    /// The settings kept for one book only, if it has its own.
+    public static func load(book: String, from defaults: UserDefaults = .standard) -> ReaderSettings? {
+        defaults.data(forKey: "\(key).book.\(book)").flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) }
+    }
+
+    /// Keeps settings for one book; nil lets it follow the others again.
+    public static func keep(_ settings: ReaderSettings?, book: String, in defaults: UserDefaults = .standard) {
+        let name = "\(key).book.\(book)"
+        if let settings, let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: name) } else { defaults.removeObject(forKey: name) }
+    }
+
+    /// How the pages of an EPUB are gone through.
+    public var movement: PageMovement {
+        get { scroll ? .scroll : turnsDown ? .down : .sideways }
+        set {
+            scroll = newValue == .scroll
+            if newValue != .scroll { turnsDown = newValue == .down }
+        }
     }
 }
 

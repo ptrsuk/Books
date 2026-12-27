@@ -1208,9 +1208,9 @@ async fn move_edition(
     if old_work_id != target {
         // Taken apart by hand: no scan and no suggestion puts them together
         // again.
-        type Kept = (String, bool, bool);
+        type Kept = (String, bool, bool, bool);
         let apart: Vec<Kept> = sqlx::query_as(
-            "SELECT id, kind = 'audio', id = ? FROM edition WHERE work_id = ? OR id = ?",
+            "SELECT id, kind = 'audio', id = ?, kind = 'pdf' FROM edition WHERE work_id = ? OR id = ?",
         )
         .bind(&id)
         .bind(&old_work_id)
@@ -1219,14 +1219,28 @@ async fn move_edition(
         .await?;
         let of = |audio: bool| -> Vec<String> {
             // One side is the edition that left, the other what it left behind.
-            let moved_is_audio = apart.iter().any(|(_, a, moved)| *moved && *a);
+            let moved_is_audio = apart.iter().any(|(_, a, moved, _)| *moved && *a);
             apart
                 .iter()
-                .filter(|(_, a, moved)| *a == audio && *moved == (audio == moved_is_audio))
+                .filter(|(_, a, moved, _)| *a == audio && *moved == (audio == moved_is_audio))
                 .map(|(id, ..)| id.clone())
                 .collect()
         };
         crate::pairs::refuse(&mut *tx, &of(false), &of(true), now).await?;
+        // The same for an EPUB and a PDF: the PDF takes the audiobook's place.
+        let page = |pdf: bool| -> Vec<String> {
+            let moved_is_pdf = apart.iter().any(|(_, _, moved, p)| *moved && *p);
+            apart
+                .iter()
+                .filter(|(_, audio, moved, p)| {
+                    !audio && *p == pdf && *moved == (pdf == moved_is_pdf)
+                })
+                .map(|(id, ..)| id.clone())
+                .collect()
+        };
+        if apart.iter().any(|(_, audio, moved, _)| *moved && !audio) {
+            crate::pairs::refuse(&mut *tx, &page(false), &page(true), now).await?;
+        }
         crate::pairs::forget_refusals(&mut *tx, &target).await?;
         let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM edition WHERE work_id = ?")
             .bind(&old_work_id)

@@ -536,6 +536,45 @@ mod pdf {
         }
         Ok(true)
     }
+
+    /// The words of every page, in order. `None` when PDFium is not installed.
+    pub fn text(path: &Path, lib_path: Option<&Path>) -> anyhow::Result<Option<Vec<String>>> {
+        let Some(lock) = pdfium(lib_path) else {
+            return Ok(None);
+        };
+        const AT_ONCE: usize = 50;
+        let mut out = Vec::new();
+        loop {
+            // Let go of now and then: a long book must not hold up covers and scans.
+            let pdfium = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let doc = pdfium
+                .load_pdf_from_file(path, None)
+                .map_err(|e| anyhow::anyhow!("reading PDF {}: {e}", path.display()))?;
+            let before = out.len();
+            for page in doc.pages().iter().skip(before).take(AT_ONCE) {
+                out.push(page.text().map(|t| t.all()).unwrap_or_default());
+            }
+            if out.len() - before < AT_ONCE {
+                return Ok(Some(out));
+            }
+        }
+    }
+}
+
+/// The words of every page of a PDF, in order; pages that are pictures have none.
+pub fn pdf_text(path: &Path, pdfium_lib_path: Option<&Path>) -> anyhow::Result<Vec<String>> {
+    #[cfg(feature = "pdf")]
+    if let Some(pages) = pdf::text(path, pdfium_lib_path)? {
+        return Ok(pages);
+    }
+    let _ = pdfium_lib_path;
+    // Less exact about the spaces between words, and only for a machine without PDFium.
+    let doc = lopdf::Document::load(path)?;
+    let numbers: Vec<u32> = doc.get_pages().keys().copied().collect();
+    Ok(numbers
+        .into_iter()
+        .map(|n| doc.extract_text(&[n]).unwrap_or_default())
+        .collect())
 }
 
 /// Title, author and page count without PDFium, for machines that do not

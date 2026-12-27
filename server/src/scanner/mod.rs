@@ -800,11 +800,45 @@ struct PairWork {
     fixed: bool,
     subtitle: String,
     authors: Vec<String>,
-    has_ebook: bool,
+    has_epub: bool,
+    has_pdf: bool,
     has_audio: bool,
 }
 
+/// Two forms of one book that a scan joins.
+#[derive(Clone, Copy, PartialEq)]
+enum Forms {
+    /// An EPUB and a PDF.
+    Books,
+    /// A book and its audiobook.
+    BookAndAudio,
+}
+
 impl PairWork {
+    fn has_ebook(&self) -> bool {
+        self.has_epub || self.has_pdf
+    }
+
+    /// Whether this one takes the other in: it has the first form and lacks the second.
+    fn keeps(&self, forms: Forms) -> bool {
+        match forms {
+            Forms::Books => self.has_epub && !self.has_pdf,
+            Forms::BookAndAudio => self.has_ebook() && !self.has_audio,
+        }
+    }
+
+    fn joins(&self, forms: Forms) -> bool {
+        match forms {
+            Forms::Books => self.has_pdf && !self.has_epub,
+            Forms::BookAndAudio => self.has_audio && !self.has_ebook(),
+        }
+    }
+
+    /// Whether this one bears on a question about two such forms at all.
+    fn matters(&self, forms: Forms) -> bool {
+        forms == Forms::BookAndAudio || self.has_ebook()
+    }
+
     fn same_author(&self, other: &PairWork) -> bool {
         self.authors
             .iter()
@@ -831,14 +865,21 @@ impl PairWork {
 /// - neither has been corrected or filed by hand;
 /// - nobody has said that the two are different books.
 ///
-/// The audiobook moves into the ebook's work. Returns how many were joined.
+/// The audiobook moves into the ebook's work. An EPUB and a PDF of the same
+/// book are joined by the same rules, before that. Returns how many were
+/// joined.
 pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
-    type Row = (String, bool, String, String, i64, i64, i64, String);
+    let books = pair_forms(state, Forms::Books).await?;
+    Ok(books + pair_forms(state, Forms::BookAndAudio).await?)
+}
+
+async fn pair_forms(state: &AppState, forms: Forms) -> sqlx::Result<usize> {
+    type Row = (String, bool, String, String, i64, i64, i64, i64, String);
     let refused = crate::pairs::refused(&state.db).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT w.id, w.locked, w.title, w.authors,
-                SUM(e.kind IN ('epub', 'pdf')), SUM(e.kind = 'audio'), SUM(e.work_locked),
-                json_group_array(e.id)
+                SUM(e.kind = 'epub'), SUM(e.kind = 'pdf'), SUM(e.kind = 'audio'),
+                SUM(e.work_locked), json_group_array(e.id)
          FROM work w JOIN edition e ON e.work_id = w.id
          WHERE e.missing_since IS NULL
          GROUP BY w.id",
@@ -846,7 +887,7 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
     .fetch_all(&state.db)
     .await?;
     let mut by_title: HashMap<String, Vec<PairWork>> = HashMap::new();
-    for (id, locked, title, authors, ebooks, audio, filed, editions) in rows {
+    for (id, locked, title, authors, epubs, pdfs, audio, filed, editions) in rows {
         let (main, subtitle) = naming::title_parts(&title);
         // Very short titles ("It", "Us") collide too easily.
         if main.chars().count() < 3 {
@@ -858,7 +899,8 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
             fixed: locked || filed > 0,
             subtitle,
             authors: serde_json::from_str(&authors).unwrap_or_default(),
-            has_ebook: ebooks > 0,
+            has_epub: epubs > 0,
+            has_pdf: pdfs > 0,
             has_audio: audio > 0,
         });
     }
@@ -868,15 +910,14 @@ pub async fn pair_across_library(state: &AppState) -> sqlx::Result<usize> {
         if works.len() < 2 {
             continue;
         }
-        for ebook in works.iter().filter(|w| w.has_ebook && !w.has_audio) {
+        for ebook in works.iter().filter(|w| w.keeps(forms)) {
             // Everything else under this title by the same author.
             let kin: Vec<&PairWork> = works
                 .iter()
-                .filter(|w| w.id != ebook.id && w.same_author(ebook))
+                .filter(|w| w.id != ebook.id && w.matters(forms) && w.same_author(ebook))
                 .collect();
             let [audio] = kin[..] else { continue };
-            if audio.has_audio
-                && !audio.has_ebook
+            if audio.joins(forms)
                 && !audio.fixed
                 && !ebook.fixed
                 && ebook.subtitles_agree(audio)

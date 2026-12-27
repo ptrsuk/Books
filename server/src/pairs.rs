@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
@@ -394,7 +394,10 @@ pub(crate) async fn forget_refusals(
 #[derive(Serialize)]
 struct Suggestion {
     ebook: WorkOut,
+    /// The other form: an audiobook, or a PDF of the same book.
     audiobook: WorkOut,
+    /// `audio` or `pdf`.
+    form: &'static str,
     /// 0 to 1.
     confidence: f64,
     /// A sentence for a person.
@@ -406,11 +409,19 @@ struct Suggestions {
     suggestions: Vec<Suggestion>,
 }
 
+#[derive(Deserialize)]
+struct SuggestionsQuery {
+    /// `all` to be told of EPUBs and PDFs as well. Apps from before this was
+    /// asked would call the PDF an audiobook.
+    forms: Option<String>,
+}
+
 /// Ebooks and audiobooks in separate works that are probably one book
 /// (administrators), the surest first.
 async fn suggestions(
     State(state): State<AppState>,
     _admin: AdminUser,
+    Query(asked): Query<SuggestionsQuery>,
 ) -> ApiResult<Json<Suggestions>> {
     type Row = (
         String,
@@ -420,11 +431,13 @@ async fn suggestions(
         Option<f64>,
         i64,
         i64,
+        i64,
         String,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT w.id, w.title, w.authors, w.series, w.series_index,
-                SUM(e.kind IN ('epub', 'pdf')), SUM(e.kind = 'audio'), json_group_array(e.id)
+                SUM(e.kind = 'epub'), SUM(e.kind = 'pdf'), SUM(e.kind = 'audio'),
+                json_group_array(e.id)
          FROM work w JOIN edition e ON e.work_id = w.id
          WHERE e.missing_since IS NULL
          GROUP BY w.id ORDER BY w.sort_title, w.id",
@@ -432,7 +445,8 @@ async fn suggestions(
     .fetch_all(&state.db)
     .await?;
     let (mut ebooks, mut audiobooks) = (Vec::new(), Vec::new());
-    for (id, title, authors, series, series_index, books, audio, editions) in rows {
+    let (mut epubs, mut pdfs) = (Vec::new(), Vec::new());
+    for (id, title, authors, series, series_index, epub, pdf, audio, editions) in rows {
         let side = Side {
             id,
             title,
@@ -441,18 +455,33 @@ async fn suggestions(
             series_index,
             editions: serde_json::from_str(&editions).unwrap_or_default(),
         };
-        match (books > 0, audio > 0) {
+        match (epub > 0, pdf > 0) {
+            (true, false) => epubs.push(side.clone()),
+            (false, true) => pdfs.push(side.clone()),
+            _ => {}
+        }
+        match (epub + pdf > 0, audio > 0) {
             (true, false) => ebooks.push(side),
             (false, true) => audiobooks.push(side),
             _ => {}
         }
     }
     let refused = refused(&state.db).await?;
-    let found = suggest(&ebooks, &audiobooks, &refused);
+    let named = |a: &[Side], b: &[Side], form: &'static str| -> Vec<_> {
+        suggest(a, b, &refused)
+            .into_iter()
+            .map(|(i, j, sure, why)| (a[i].id.clone(), b[j].id.clone(), form, sure, why))
+            .collect()
+    };
+    let mut found = named(&ebooks, &audiobooks, "audio");
+    if asked.forms.as_deref() == Some("all") {
+        found.extend(named(&epubs, &pdfs, "pdf"));
+        found.sort_by(|x, y| y.3.total_cmp(&x.3));
+    }
     let mut out = Vec::with_capacity(found.len());
     let ids: Vec<String> = found
         .iter()
-        .flat_map(|(i, j, ..)| [ebooks[*i].id.clone(), audiobooks[*j].id.clone()])
+        .flat_map(|(a, b, ..)| [a.clone(), b.clone()])
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -461,16 +490,15 @@ async fn suggestions(
         .into_iter()
         .map(|w| (w.id.clone(), w))
         .collect();
-    for (i, j, confidence, reason) in found {
+    for (ebook, other, form, confidence, reason) in found {
         // Gone in between: a scan may be running.
-        let (Some(ebook), Some(audiobook)) =
-            (works.get(&ebooks[i].id), works.get(&audiobooks[j].id))
-        else {
+        let (Some(ebook), Some(audiobook)) = (works.get(&ebook), works.get(&other)) else {
             continue;
         };
         out.push(Suggestion {
             ebook: ebook.clone(),
             audiobook: audiobook.clone(),
+            form,
             confidence: (confidence * 100.0).round() / 100.0,
             reason,
         });
@@ -504,7 +532,11 @@ async fn refuse_pair(
         }
     };
     let ebooks = editions(body.ebook_work_id, false).await?;
-    let audiobooks = editions(body.audiobook_work_id, true).await?;
+    let mut audiobooks = editions(body.audiobook_work_id.clone(), true).await?;
+    if audiobooks.is_empty() {
+        // An EPUB and a PDF of it: the PDF takes the audiobook's place.
+        audiobooks = editions(body.audiobook_work_id, false).await?;
+    }
     if ebooks.is_empty() || audiobooks.is_empty() {
         return Err(ApiError::bad_request(
             "ebook_work_id must be a book and audiobook_work_id an audiobook",

@@ -9,7 +9,7 @@ this file will say so.
 
 ### Look and reading (web and app)
 
-- Sixteen page colours and one of your own, with a page for the day and one
+- Fifteen page colours and one of your own, with a page for the day and one
   for the night, and paper, linen or parchment to read on.
 - After a jump, "Back to page 47" goes back to where you were reading.
 - The contents can stay open beside the page, with the page each chapter

@@ -45,6 +45,14 @@ export const ListIcon = (p: P) => (
     <path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" strokeWidth="2.6" />
   </Icon>
 );
+export const GridIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="4.5" y="4.5" width="6" height="6" rx="1.5" />
+    <rect x="13.5" y="4.5" width="6" height="6" rx="1.5" />
+    <rect x="4.5" y="13.5" width="6" height="6" rx="1.5" />
+    <rect x="13.5" y="13.5" width="6" height="6" rx="1.5" />
+  </Icon>
+);
 export const BesideIcon = (p: P) => (
   <Icon {...p}>
     <rect x="3.5" y="5" width="17" height="14" rx="2.5" />

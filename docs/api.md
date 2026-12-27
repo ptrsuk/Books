@@ -292,6 +292,43 @@ Search the whole library by title, author, series, narrator and description.
 `GET /api/works?q=` remains, as a plain "contains" filter on title, author
 and series for lists that are filtered in place.
 
+### `GET /api/search/inside?q={words}&work_id={id}&limit={n}&each={n}`
+
+What the books themselves say. All the words must be on the same page or so;
+the last one may be half typed (from three letters). Words in `"quotes"` must
+stand together. Capitals and accents make no difference.
+
+```json
+{
+  "results": [
+    {
+      "work": { "id": "0193...", "title": "Moby-Dick", "...": "..." },
+      "edition_id": "0193...", "kind": "epub", "count": 12,
+      "places": [
+        {
+          "href": "OEBPS/ch042.xhtml", "offset": 10412, "fraction": 0.31,
+          "chapter": "The Whiteness of the Whale",
+          "text": "…it was the whiteness of the whale that above all things…",
+          "marks": [[12, 9], [29, 5]]
+        }
+      ]
+    }
+  ],
+  "more": false,
+  "waiting": 0
+}
+```
+
+- `limit` is how many books (default 20, at most 100) and `each` how many
+  places in each (default 3, at most 200). `count` is all the places in the
+  book. `work_id` looks in one work only.
+- `href` is a chapter's file, or `page=12` in a PDF; `offset` counts UTF-16
+  units into its text, as in `textOffset`. `marks` are start and length in
+  `text`, counted the same way.
+- The server reads the books for this in the background, into a file of its
+  own (`search.db`) that is not in the backups and can be deleted: it is made
+  again. `waiting` is how many books it has yet to read.
+
 ### `GET /api/series`, `GET /api/authors`
 
 The series and authors that have books on disk, alphabetically:
@@ -771,6 +808,7 @@ The reading stats (see [Reading stats](#reading-stats)) are sums over these:
   "kind": "read",
   "started_at": 1765791000000,
   "duration_ms": 1500000,
+  "chars": 24000, "chars_ms": 1100000,
   "day": "2026-12-15",
   "updated_at": 1765792500000,
   "deleted": false
@@ -781,6 +819,8 @@ The reading stats (see [Reading stats](#reading-stats)) are sums over these:
   `listen` (audio).
 - `duration_ms` is time by the clock on the wall, with pauses left out: an
   hour of listening at double speed is an hour. At most 24 hours.
+- `chars` and `chars_ms` are optional: how much text was on the pages that were
+  read at a steady pace, and how long they took, for words a minute.
 - `day` is the date **on the reader's device** when the session began, so
   that an evening's reading counts for that evening wherever the server
   is. It must be within a day of the date in UTC; left out, the UTC date is
@@ -964,7 +1004,7 @@ figures once it has synced. All times are milliseconds.
 ```json
 {
   "from": "2026-11-16", "to": "2026-12-15",
-  "total": { "read_ms": 3900000, "listen_ms": 3300000, "sessions": 5, "days": 3 },
+  "total": { "read_ms": 3900000, "listen_ms": 3300000, "sessions": 5, "days": 3, "words_a_minute": 238 },
   "days": [
     { "day": "2026-12-13", "read_ms": 1800000, "listen_ms": 0 },
     { "day": "2026-12-14", "read_ms": 1200000, "listen_ms": 2700000 },
@@ -986,6 +1026,8 @@ figures once it has synced. All times are milliseconds.
 - `books` are the works read or listened to in the range, the most time
   first; the ebook and the audiobook of one work are one book. A book that
   has left the library appears once with `work_id` and `title` `null`.
+- `words_a_minute` is how fast the person reads, from the pages that were
+  timed: `null` until there are two minutes of them.
 - `streak` is over all time, not the range: days in a row with any reading
   or listening. `current` is still alive when today has nothing yet but
   yesterday had.
@@ -1007,7 +1049,7 @@ All the time spent on one book:
 {
   "work_id": "0193...",
   "read_ms": 3900000, "listen_ms": 2700000, "sessions": 4,
-  "first_at": 1765618200000, "last_at": 1765791000000,
+  "first_at": 1765618200000, "last_at": 1765791000000, "words_a_minute": 238,
   "days": [ { "day": "2026-12-13", "read_ms": 1800000, "listen_ms": 0 } ],
   "editions": [
     { "edition_id": "0193...", "kind": "audio", "read_ms": 0, "listen_ms": 2700000 },
@@ -1137,6 +1179,23 @@ While the app is open, the server says when to pull. Authenticate with the
 
 The socket is only a nudge. Always pull on launch, on returning to the
 foreground and after reconnecting, in case a message was missed.
+
+## Fonts
+
+Fonts a person brings, for reading in. Each person has their own.
+
+### `GET /api/fonts`, `POST /api/fonts?name={file name}`
+
+`GET` answers `{"fonts": [{ "id": "0193...", "family": "Lora", "weight": 400,
+"italic": false, "weights": "200 900", "format": "ttf", "size": 81234 }]}`
+(`weights` for a variable font, or else `null`). `POST` takes the file as the body
+(TTF, OTF, WOFF or WOFF2; at most 20 MB, and 60 files a person) and answers the font.
+Its family, weight and slope are read from the file where it says them, or
+else from its name.
+
+### `GET /api/fonts/{id}`, `DELETE /api/fonts/{id}`
+
+The file itself, and taking it away.
 
 ## People, story and questions
 

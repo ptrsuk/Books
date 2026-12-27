@@ -8,7 +8,9 @@ import type {
   Collection,
   Device,
   Edition,
+  InsideResults,
   LoginResult,
+  OwnFont,
   ProgressRow,
   PullResponse,
   PushResponse,
@@ -320,6 +322,25 @@ export class Api {
   aiNotes = (editionId: string) => this.request<BookNotes>("GET", `/editions/${editionId}/ai/notes`, undefined, { timeoutMs: 60_000 });
   askBook = (editionId: string, ask: AiAsk, signal?: AbortSignal) =>
     this.request<AiAnswer>("POST", `/editions/${editionId}/ai/ask`, ask, { signal, timeoutMs: 300_000 });
+  /** The words inside every book; with a work, all the places in that one. */
+  searchInside = (words: string, workId: string | null, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ q: words, ...(workId ? { work_id: workId, each: "200" } : {}) });
+    return this.request<InsideResults>("GET", `/search/inside?${query}`, undefined, { signal });
+  };
+  fonts = () => this.request<{ fonts: OwnFont[] }>("GET", "/fonts");
+  addFont = async (file: File): Promise<OwnFont> => {
+    const url = this.url(`/fonts?name=${encodeURIComponent(file.name)}`);
+    const response = await fetch(url, { method: "POST", headers: { ...this.authHeaders, "Content-Type": "application/octet-stream" }, body: file }).catch(() => {
+      throw new NetworkError(url);
+    });
+    const answer = await response.json().catch(() => null);
+    if (!response.ok) {
+      const tooLarge = response.status === 413 ? "The file is too large: 20 MB is the most." : `The server answered ${response.status}.`;
+      throw new ApiError(response.status, answer?.error?.code ?? "http_error", answer?.error?.message ?? tooLarge);
+    }
+    return answer as OwnFont;
+  };
+  removeFont = (id: string) => this.request<void>("DELETE", `/fonts/${id}`);
   users = () => this.request<UserRow[]>("GET", "/users");
   addUser = (username: string, password: string, isAdmin: boolean) =>
     this.request<unknown>("POST", "/users", { username, password, is_admin: isAdmin });

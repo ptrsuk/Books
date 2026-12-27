@@ -27,6 +27,9 @@ highlights and notes in step between devices.
 - **Who's this? What just happened?** Optional, with an AI service of your
   choosing, online or at home: who is who, the story so far and questions
   about the book, only up to the page you are on. See [the guide](docs/ai.md).
+- **Search in every book at once**, down to the page that says it.
+- **Your way of reading**: page colours, paper, fonts of your own, a ruler
+  that dims the rest, pages that turn by themselves, or one word at a time.
 - **Time left**: in the chapter and the book, from how fast you read.
 - **Yours**: no accounts with anyone else, no telemetry, nothing sent
   anywhere unless you set that AI service up. Your files stay where they are and are never changed.

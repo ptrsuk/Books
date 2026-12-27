@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatTime } from "./index";
-import { byWeek, fillDays, goalLine, scaleTop } from "./Stats";
+import { byWeek, depthOf, fillDays, goalLine, scaleTop, weeksOf } from "./Stats";
 
 describe("reading stats", () => {
   it("fills the quiet days in, oldest first, ending today", () => {
@@ -44,5 +44,24 @@ describe("reading goals", () => {
     expect(goalLine(goals)).toEqual({ day: "7 of 20 minutes today. 3 days in a row.", year: "9 of 12 books this year" });
     expect(goalLine({ ...goals, today_ms: 20 * 60_000, days_met: 1, books_this_year: 12 })).toEqual({ day: "Done for today.", year: "Reached: 12 books this year" });
     expect(goalLine({ ...goals, minutes_a_day: null, books_a_year: null }).day).toBe("No goal");
+  });
+});
+
+describe("the year's calendar", () => {
+  it("puts each day in its week, the first week begun part way", () => {
+    // 2026-12-16 was a Wednesday.
+    const days = fillDays([], "2026-12-27", 12);
+    const weeks = weeksOf(days);
+    expect(weeks.map((week) => week.map((day) => day?.day.slice(8) ?? null))).toEqual([
+      [null, null, "16", "17", "18", "19", "20"],
+      ["21", "22", "23", "24", "25", "26", "27"],
+    ]);
+    // Where weeks begin on Sunday.
+    expect(weeksOf(days, 0).map((week) => week.filter(Boolean).length)).toEqual([4, 7, 1]);
+    expect(weeksOf([])).toEqual([]);
+  });
+  it("is deeper the longer the day's reading and listening", () => {
+    const day = (minutes: number) => ({ day: "2026-12-27", read_ms: minutes * 30_000, listen_ms: minutes * 30_000 });
+    expect([0, 5, 20, 45, 90].map((minutes) => depthOf(day(minutes)))).toEqual([0, 1, 2, 3, 4]);
   });
 });

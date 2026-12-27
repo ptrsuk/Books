@@ -21,10 +21,11 @@ type Loaded =
       edition: Edition;
       book: OpenBook;
       start: ProgressRow | undefined;
-      /** Set when `start` came from the audiobook. */
+      /** Set when `start` came from the audiobook, or a search. */
       startAt: Handover | undefined;
+      left: ProgressRow | undefined;
     }
-  | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; startAt: Handover | undefined; data: ArrayBuffer | undefined };
+  | { kind: "pdf"; work: Work; edition: Edition; start: ProgressRow | undefined; startAt: Handover | undefined; left: ProgressRow | undefined; data: ArrayBuffer | undefined };
 
 /** Opens an EPUB or PDF edition at the place the user left it. */
 export default function Reader({ editionId }: { editionId: string }) {
@@ -57,7 +58,7 @@ export default function Reader({ editionId }: { editionId: string }) {
           const start = from ? handedOver(editionId, from) : startFor(editionId);
           if (abort.signal.aborted) return;
           lookFor(editionId);
-          setLoaded({ kind: "pdf", work, edition, start, startAt: from ?? undefined, data: file });
+          setLoaded({ kind: "pdf", work, edition, start, startAt: from ?? undefined, left: from?.found && getSync().get(editionId), data: file });
           return;
         }
         const bytes = file
@@ -69,7 +70,7 @@ export default function Reader({ editionId }: { editionId: string }) {
         const from = takeHandover(editionId);
         const start = from ? handedOver(editionId, from) : startFor(editionId);
         lookFor(editionId);
-        setLoaded({ kind: "epub", work, edition, book, start, startAt: from ?? undefined });
+        setLoaded({ kind: "epub", work, edition, book, start, startAt: from ?? undefined, left: from?.found && getSync().get(editionId) });
       } catch (problem) {
         if (abort.signal.aborted) return;
         setError(
@@ -121,9 +122,10 @@ export default function Reader({ editionId }: { editionId: string }) {
           book={loaded.book}
           start={loaded.start}
           startAt={loaded.startAt}
+          cameFrom={loaded.left}
         />
       ) : (
-        <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} startAt={loaded.startAt} data={loaded.data} />
+        <PdfReader work={loaded.work} edition={loaded.edition} start={loaded.start} startAt={loaded.startAt} cameFrom={loaded.left} data={loaded.data} />
       )}
     </>
   );

@@ -56,6 +56,11 @@ export function useReadingSession(editionId: string) {
   }, [editionId]);
 }
 
+/** A page was read, and not only leafed past. */
+export function pageRead(chars: number, ms: number) {
+  reading.page(chars, ms);
+}
+
 let playing: { editionId: string; timer: number } | null = null;
 
 /** The player started or stopped playing an audiobook. */

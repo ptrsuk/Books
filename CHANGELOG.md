@@ -7,6 +7,19 @@ this file will say so.
 
 ## Unreleased
 
+### More ways to read and to find (web and app)
+
+- Search finds words inside all your books at once, and opens the page.
+- A reading ruler that dims the rest of the page; hands-free reading, which
+  turns the pages or scrolls at your pace; and speed reading, one word at a
+  time.
+- Read in fonts of your own: add them in the display settings, and they are on all your
+  devices.
+- The library can be a list, and be sorted by series, by how far along you
+  are and by your rating.
+- The reading stats show a calendar of the last year and how many words you
+  read a minute.
+
 ### People, story and questions (web and app)
 
 - With an AI service of your choosing (Google Gemini, OpenRouter, Anthropic,

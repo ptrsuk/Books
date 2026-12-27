@@ -15,6 +15,10 @@ and answer questions about it, without giving away what comes later. It is
 - **Ask**: a question about the pages you have read, answered with links to
   the pages it goes by.
 
+In the web reader and the app alike, all of it is behind the button with the
+two people, beside the contents. In the app a selected name has **Who's
+this?** in the menu over it.
+
 It works for EPUBs, for PDFs with text in them, and for audiobooks that are
 [lined up](alignment.md) with their book.
 

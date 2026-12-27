@@ -967,9 +967,10 @@
   color: var(--text);
   font-weight: 700;
 }
+/* On a narrow phone, choices that do not fit go on a second line. */
 .drawer .segmented {
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  border-radius: 20px;
 }
 
 /* The note editor's colour row. */
@@ -1118,14 +1119,16 @@
   max-width: 96px;
   text-overflow: ellipsis;
 }
-.aloud-bar .chevron {
+.aloud-bar .chevron,
+.speed-reader .chevron {
   width: 10px;
   height: 10px;
   border: solid currentColor;
   border-width: 2.5px 2.5px 0 0;
   transform: translateX(-2px) rotate(45deg);
 }
-.aloud-bar .chevron.back {
+.aloud-bar .chevron.back,
+.speed-reader .chevron.back {
   transform: translateX(2px) rotate(-135deg);
 }
 .voice-play {
@@ -1319,4 +1322,152 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* --------------------------------------------------------- reading aids */
+
+/* A clear band over the page, the rest dimmed. Only its handle can be touched. */
+.ruler {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ruler-shade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  transition: height 0.12s ease, top 0.12s ease;
+}
+.ruler-grip {
+  position: absolute;
+  right: 0;
+  width: 44px;
+  height: 56px;
+  margin-top: -28px;
+  display: grid;
+  place-items: center end;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.ruler-grip i {
+  width: 6px;
+  height: 40px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 80%, transparent);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ruler-shade {
+    transition: none;
+  }
+}
+
+.hands-free {
+  overflow: hidden;
+}
+.hands-free .voice-time {
+  white-space: nowrap;
+}
+.hands-free small,
+.speed-set small {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.hands-free-through {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--accent);
+}
+
+/* One word at a time, over everything, in the page's own colours. */
+.speed-reader {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+  gap: 18px;
+  padding: calc(14px + var(--safe-top)) max(20px, var(--safe-right, 0px)) calc(24px + var(--safe-bottom)) max(20px, var(--safe-left, 0px));
+  background: var(--page);
+  color: var(--ink);
+  outline: none;
+  animation: fade 0.2s ease;
+}
+.speed-reader header,
+.speed-reader footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.speed-reader header {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.speed-reader footer {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.speed-word {
+  display: grid;
+  align-items: center;
+  color: inherit;
+  font-size: clamp(30px, 8vw, 64px);
+  font-family: var(--serif, Georgia, serif);
+}
+.speed-word .spinner,
+.speed-end {
+  justify-self: center;
+}
+/* The same letter always in the same place, between two marks. */
+.speed-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) auto minmax(0, 3fr);
+  padding: 0.45em 0;
+  border: solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-width: 1px 0;
+  text-align: left;
+  white-space: pre;
+}
+.speed-line span:first-child {
+  text-align: right;
+  direction: ltr;
+  display: flex;
+  justify-content: flex-end;
+}
+.speed-line b {
+  font-weight: inherit;
+  color: var(--accent);
+}
+.speed-around {
+  margin: 0 auto;
+  min-height: 6em;
+  max-width: 560px;
+  text-align: center;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  opacity: 0.85;
+}
+.speed-around b {
+  color: var(--accent);
+}
+.speed-set {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.speed-play {
+  width: 56px;
+  height: 56px;
+  background: var(--accent);
+  color: var(--accent-text);
 }

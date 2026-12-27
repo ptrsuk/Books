@@ -1,6 +1,7 @@
 import type { IEpubPreferences } from "@readium/navigator";
 import { TextAlignment } from "@readium/navigator";
 import { persistentStore, Store, useStore } from "../store";
+import { ownFamily, ownStack } from "./ownFonts";
 import type { Texture } from "./texture";
 import type { Warmth } from "./warmth";
 
@@ -78,6 +79,12 @@ export const FONTS: FontChoice[] = [
   { key: "rounded", label: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Varela Round", system-ui, sans-serif' },
   { key: "mono", label: "Mono", stack: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace' },
 ];
+
+/** The stack for a setting's font: one of these, or one the reader brought. */
+export function fontStack(key: string): string | null {
+  const own = ownFamily(key);
+  return own ? ownStack(own) : (FONTS.find((font) => font.key === key)?.stack ?? null);
+}
 
 export interface ReaderPrefs {
   theme: ThemeName;
@@ -322,13 +329,12 @@ export function resolveTheme(prefs: Pick<ReaderPrefs, "theme" | "autoLight" | "a
 
 /** Our settings as the preferences Readium's EPUB navigator understands. */
 export function toReadium(prefs: ReaderPrefs, theme: Theme): IEpubPreferences {
-  const font = FONTS.find((choice) => choice.key === prefs.font);
   return {
     backgroundColor: theme.background,
     textColor: theme.text,
     linkColor: theme.link,
     visitedColor: theme.link,
-    fontFamily: font?.stack ?? null,
+    fontFamily: fontStack(prefs.font),
     fontSize: prefs.fontSize,
     fontWeight: prefs.fontWeight,
     lineHeight: prefs.lineHeight,

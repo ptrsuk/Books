@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { installFonts } from "../reader/fonts";
 import { PageTexture } from "../reader/PageLook";
-import { FONTS, resolveTheme, useReaderPrefs } from "../reader/prefs";
+import { fontStack, resolveTheme, useReaderPrefs } from "../reader/prefs";
 import { SettingsPanel } from "../reader/SettingsPanel";
 import { useDark } from "../reader/useSystemDark";
 
@@ -40,7 +40,7 @@ function SamplePage() {
       <div
         style={{
           padding: `0 ${Math.max(14, prefs.margins)}px`,
-          fontFamily: FONTS.find((font) => font.key === prefs.font)?.stack ?? 'Georgia, "Noto Serif", serif',
+          fontFamily: fontStack(prefs.font) ?? 'Georgia, "Noto Serif", serif',
           fontSize: `${17 * prefs.fontSize}px`,
           fontWeight: prefs.fontWeight ?? undefined,
           lineHeight: prefs.lineHeight ?? 1.5,

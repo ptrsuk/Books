@@ -1,7 +1,13 @@
 import { useDialogFocus } from "../ui/dialog";
-import type { CSSProperties, ReactNode } from "react";
-import { MinusIcon, PlusIcon } from "../ui/icons";
-import { installFonts } from "./fonts";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ApiError } from "../api/client";
+import type { OwnFont } from "../api/types";
+import { getApi } from "../session";
+import { useStore } from "../store";
+import { MinusIcon, PlusIcon, TrashIcon } from "../ui/icons";
+import { aids } from "./aids/prefs";
+import { installFonts, installFontsInFrame } from "./fonts";
+import { familiesOf, ownFonts, ownFontsStore, ownKey, ownStack, refreshFonts } from "./ownFonts";
 import {
   applyPreset,
   contrast,
@@ -12,6 +18,7 @@ import {
   ownTheme,
   PAGE_LINES,
   PRESETS,
+  readerPrefs,
   saveCustomPreset,
   THEMES,
   updatePrefs,
@@ -30,18 +37,28 @@ interface Props {
   /** A book set in vertical lines: each chapter is one sideways strip, so pages and columns do not apply. */
   sideways?: boolean;
   onClose: () => void;
+  /** In an open book: turning pages by itself, and the words one at a time. */
+  onHandsFree?: () => void;
+  onSpeedRead?: () => void;
 }
 
 // The font buttons are drawn in their own fonts.
 installFonts();
 
 /** Display settings. Changes apply to the page behind as they are made. */
-export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
+export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, onSpeedRead }: Props) {
   const prefs = useReaderPrefs();
   const box = useDialogFocus<HTMLElement>();
   const mine = useCustomPreset();
   const ownLook = useOwnLook();
   const presets = mine ? [...PRESETS, mine] : PRESETS;
+  useStore(ownFontsStore);
+  const mineFonts = ownFonts();
+  useEffect(() => void refreshFonts(), []);
+  const families = familiesOf(mineFonts).join("|");
+  useEffect(() => {
+    for (const family of families.split("|")) if (family) void installFontsInFrame(document, ownStack(family));
+  }, [families]);
   const matched = presets.some((preset) => matchesPreset(prefs, preset));
 
   // Turning pages and scrolling each keep a size of their own.
@@ -111,6 +128,8 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
             </div>
           </Group>
         )}
+
+        <Aids onHandsFree={onHandsFree} onSpeedRead={onSpeedRead} />
 
         <Group label="Warm pages">
           <div className="segmented">
@@ -208,7 +227,18 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
                     {font.label}
                   </button>
                 ))}
+                {familiesOf(mineFonts).map((family) => (
+                  <button
+                    key={ownKey(family)}
+                    aria-pressed={prefs.font === ownKey(family)}
+                    style={{ fontFamily: ownStack(family) }}
+                    onClick={() => updatePrefs({ font: ownKey(family) })}
+                  >
+                    {family}
+                  </button>
+                ))}
               </div>
+              <OwnFonts fonts={mineFonts} />
             </Group>
 
             <Group label="Text size">
@@ -344,6 +374,120 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
       <span>{label}</span>
       <input type="color" value={value} onChange={(event) => onChange(event.target.value)} />
     </label>
+  );
+}
+
+/** The ruler, and the ways to read with no hands or one word at a time. */
+function Aids({ onHandsFree, onSpeedRead }: { onHandsFree?: () => void; onSpeedRead?: () => void }) {
+  const { ruler, rulerHeight, rulerDim } = useStore(aids);
+  const range = (label: string, value: number, least: number, most: number, step: number, change: (value: number) => void) => (
+    <label className="choice">
+      <span>{label}</span>
+      <input
+        type="range"
+        aria-label={label}
+        min={least}
+        max={most}
+        step={step}
+        value={value}
+        style={{ "--fill": `${((value - least) / (most - least)) * 100}%` } as CSSProperties}
+        onChange={(event) => change(Number(event.target.value))}
+      />
+    </label>
+  );
+  return (
+    <Group label="Reading aids">
+      <Toggle label="Reading ruler" checked={ruler} onChange={(ruler) => aids.set((all) => ({ ...all, ruler }))} />
+      {ruler && (
+        <>
+          {range("Height", rulerHeight, 40, 260, 4, (rulerHeight) => aids.set((all) => ({ ...all, rulerHeight })))}
+          {range("Dim the rest", rulerDim, 0.1, 0.9, 0.05, (rulerDim) => aids.set((all) => ({ ...all, rulerDim })))}
+          <p className="panel-hint">Drag its handle, or press the up and down keys.</p>
+        </>
+      )}
+      {(onHandsFree || onSpeedRead) && (
+        <div className="presets">
+          {onHandsFree && <button onClick={onHandsFree}>Hands-free</button>}
+          {onSpeedRead && <button onClick={onSpeedRead}>Speed reading</button>}
+        </div>
+      )}
+      {(onHandsFree || onSpeedRead) && <p className="panel-hint">Hands-free turns the pages by itself. Speed reading shows one word at a time.</p>}
+    </Group>
+  );
+}
+
+/** Adding a font of one's own, and taking one away. */
+function OwnFonts({ fonts }: { fonts: OwnFont[] }) {
+  const [busy, setBusy] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const add = async (files: File[]) => {
+    setBusy(true);
+    setProblem(null);
+    let last: OwnFont | null = null;
+    for (const file of files) {
+      try {
+        last = await getApi().addFont(file);
+      } catch (error) {
+        setProblem(`${file.name}: ${error instanceof ApiError && error.status === 404 ? "The server is an older version that cannot keep fonts." : error instanceof Error ? error.message : "It could not be added."}`);
+      }
+    }
+    await refreshFonts();
+    // What was just added is what is wanted.
+    if (last) updatePrefs({ font: ownKey(last.family) });
+    setBusy(false);
+  };
+  const remove = async (family: string) => {
+    setProblem(null);
+    try {
+      for (const font of fonts.filter((each) => each.family === family)) await getApi().removeFont(font.id);
+      if (readerPrefs.get().font === ownKey(family)) updatePrefs({ font: "original" });
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "It could not be removed.");
+    }
+    await refreshFonts();
+  };
+  return (
+    <>
+      <div className="presets">
+        <button disabled={busy} onClick={() => field.current?.click()}>
+          {busy ? "Adding…" : "Add a font…"}
+        </button>
+        {fonts.length > 0 && (
+          <button aria-expanded={managing} onClick={() => setManaging((open) => !open)}>
+            Your fonts
+          </button>
+        )}
+      </div>
+      <input
+        ref={field}
+        type="file"
+        multiple
+        hidden
+        aria-label="Font files"
+        accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          if (files.length > 0) void add(files);
+        }}
+      />
+      {managing &&
+        familiesOf(fonts).map((family) => (
+          <div className="choice" key={family}>
+            <span>{family}</span>
+            <button className="icon-button" aria-label={`Remove ${family}`} onClick={() => void remove(family)}>
+              <TrashIcon width={18} height={18} />
+            </button>
+          </div>
+        ))}
+      {problem && (
+        <p className="panel-hint" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
   );
 }
 

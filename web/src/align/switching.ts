@@ -195,19 +195,62 @@ function placeOf(row: ProgressRow): ReadingPlace {
   };
 }
 
+/** The answer if it comes in time; opening a book does not wait for a slow server. */
+const soon = <T>(answer: Promise<T>, ms: number): Promise<T | null> =>
+  Promise.race([answer.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
+
+/** The other file of the same book, its PDF or its EPUB, when that was read since this one was. */
+export function readSince(work: Work, edition: Edition, rowOf: (id: string) => ProgressRow | undefined): { edition: Edition; row: ProgressRow } | null {
+  if (edition.kind === "audio") return null;
+  let last: { edition: Edition; row: ProgressRow } | null = null;
+  for (const other of work.editions) {
+    const row = other.kind !== "audio" && other.id !== edition.id ? rowOf(other.id) : undefined;
+    if (row && row.updated_at > (last?.row.updated_at ?? 0)) last = { edition: other, row };
+  }
+  if (!last || last.row.finished || last.row.percent <= 0.001) return null;
+  return last.row.updated_at > (rowOf(edition.id)?.updated_at ?? 0) + LATER_MS ? last : null;
+}
+
+/** The place in one file of a book of a place in another; as far through the book when the server cannot say. */
+async function samePlace(edition: Edition, left: { edition: Edition; row: ProgressRow }): Promise<{ place: Handover; exact: boolean }> {
+  const { textOffset } = (left.row.locator as { locations?: { textOffset?: unknown } }).locations ?? {};
+  const place = { ...placeOf(left.row), offset: typeof textOffset === "number" ? textOffset : undefined };
+  const found = await soon(getApi().samePlace(edition.id, left.edition.id, place), 8000);
+  return found ? { place: found, exact: found.exact } : { place: { percent: left.row.percent }, exact: false };
+}
+
 /**
- * Opens an edition from the library. When its other form was used more
- * recently, it opens where that one was left: the two are one book.
+ * Opens an edition from the library. When another form of it was used more
+ * recently, it opens where that one was left: they are one book.
  */
 export async function carryOn(work: Work, edition: Edition): Promise<void> {
   const audio = edition.kind === "audio";
   const open = () => navigate({ name: audio ? "listen" : "read", editionId: edition.id });
+  const rowOf = (id: string) => getSync().get(id);
+  const say = (title: string, exact: boolean) => showToast({ title, detail: exact ? undefined : "The place is a close guess." }, { key: "about-here", seconds: 5 });
+
+  const last = readSince(work, edition, rowOf);
+  const heard = Math.max(0, ...work.editions.filter((each) => each.kind === "audio" && !edition.differs_from?.includes(each.id)).map((each) => rowOf(each.id)?.updated_at ?? 0));
+  if (last && last.row.updated_at >= heard) {
+    const found = await samePlace(edition, last);
+    openBookAt(edition.id, found.place);
+    say(`Carrying on from the page you were reading in the ${last.edition.kind === "pdf" ? "PDF" : "book"}`, found.exact);
+    return open();
+  }
   const twins = work.editions.some((each) => (each.kind === "audio") !== audio) || (edition.aligned_with?.length ?? 0) > 0;
   if (!twins) return open();
-  const pair = await Promise.race([
-    pairFor(work, edition).catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
-  ]);
+  const pair = await soon(pairFor(work, edition), 1500);
+  // The audiobook goes with one file of the book; the other, if that was read last, is a step further.
+  const book = audio && pair && !pair.differs && edition.id === pair.audioId ? work.editions.find((each) => each.id === pair.bookId) : undefined;
+  const since = book && readSince(work, book, rowOf);
+  if (pair && book && since && since.row.updated_at > (rowOf(edition.id)?.updated_at ?? 0) + LATER_MS) {
+    const { place, exact } = await samePlace(book, since);
+    const ms = audioPlace(pair, { href: place.href ?? "", progression: place.progression ?? 0, percent: place.percent ?? 0 });
+    if (ms === null) return open();
+    void loadAudiobook(edition.id, false, true).then(() => seek(ms));
+    say("Carrying on from the page you were reading", exact && pair.exact !== null);
+    return open();
+  }
   const mine = getSync().get(edition.id);
   const other = pair && getSync().get(audio ? pair.bookId : pair.audioId);
   if (!pair || pair.differs || !other || other.finished || other.percent <= 0 || other.updated_at < (mine?.updated_at ?? 0) + LATER_MS) return open();
@@ -221,12 +264,6 @@ export async function carryOn(work: Work, edition: Edition): Promise<void> {
     if (!place || edition.id !== pair.bookId) return open();
     openBookAt(edition.id, place);
   }
-  showToast(
-    {
-      title: audio ? "Carrying on from the page you were reading" : "Carrying on from where you were listening",
-      detail: pair.exact ? undefined : "The place is a close guess.",
-    },
-    { key: "about-here", seconds: 5 },
-  );
+  say(audio ? "Carrying on from the page you were reading" : "Carrying on from where you were listening", pair.exact !== null);
   open();
 }

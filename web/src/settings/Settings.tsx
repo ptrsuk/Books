@@ -1,5 +1,6 @@
 import { LibraryCard, UsersCard } from "./Admin";
 import { AlignCard } from "./Align";
+import { ReadingCard } from "./Reading";
 import { ConnectCard } from "./Connect";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
@@ -55,6 +56,8 @@ export function Settings() {
               </div>
             </div>
           </section>
+
+          <ReadingCard />
 
           <section className="card">
             <h3>Account</h3>

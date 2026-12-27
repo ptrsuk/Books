@@ -72,9 +72,9 @@ test("a book in one file with no contents gets chapters, each on a page of its o
   await showBars(page);
   await page.getByRole("button", { name: "Contents" }).click();
   const list = page.getByRole("dialog").getByRole("listitem");
-  await expect(list.filter({ hasText: /^Chapter \d$/ })).toHaveCount(7);
+  await expect(list.filter({ hasText: /^Chapter \d+$/ })).toHaveCount(7);
   await page.getByRole("dialog").getByRole("button", { name: "Chapter 4", exact: true }).click();
-  await expect(page.locator(".reader-foot span").first()).toHaveText("Chapter 4");
+  await expect(page.locator(".page-line")).toHaveText("Chapter 4");
   // It is at the top of its page (or column), not wherever the chapter before ran out.
   await expect.poll(async () => (await headingsShown(page)).find((each) => each.text === "Chapter 4")?.top ?? 999).toBeLessThan(150);
 
@@ -119,7 +119,8 @@ test("a PDF with no contents gets them from its headings, not from the header on
   await page.getByRole("button", { name: "Contents" }).click();
   await page.getByRole("button", { name: "Contents", exact: true }).last().click();
   const entries = page.getByRole("dialog").getByRole("listitem");
-  await expect(entries).toHaveText(["Chapter 1: Of Mills 0", "Chapter 2: Of Mills 3", "Chapter 3: Of Mills 6"]);
+  // Each with the page it is on after it: 1, 4 and 7.
+  await expect(entries).toHaveText(["Chapter 1: Of Mills 01", "Chapter 2: Of Mills 34", "Chapter 3: Of Mills 67"]);
   await entries.nth(1).getByRole("button").click();
   await expect(page.getByLabel("Go to page")).toHaveValue("4");
 });

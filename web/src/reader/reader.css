@@ -44,13 +44,98 @@
   place-items: center;
   background: var(--page);
 }
+/* The page's paper: over the text, under the bars. */
+.page-texture {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  pointer-events: none;
+}
+/* The small print above the text, in the room kept free there. */
+.page-line {
+  position: absolute;
+  top: calc(9px + var(--safe-top));
+  left: 50%;
+  translate: -50%;
+  max-width: min(420px, calc(100% - 120px));
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--small-print);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* The contents beside the page: the whole of the reader moves over for them. */
+.reader[data-beside="true"] {
+  left: 320px;
+}
+.reader[data-beside="true"] > .warm-page {
+  left: -320px;
+}
+.drawer.beside {
+  top: 0;
+  left: 0;
+  right: auto;
+  bottom: 0;
+  width: 320px;
+  border-radius: 0;
+  padding: calc(16px + var(--safe-top)) 18px 18px;
+  background: color-mix(in srgb, var(--ink) 5%, var(--page));
+  color: var(--ink);
+  border-right: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  animation: none;
+}
+.drawer .pin {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+.drawer:has(> .pin) > .segmented,
+.drawer:has(> .pin) > h2 {
+  margin-right: 46px;
+}
+/* "Back to page 47", after a jump. */
+.way-back {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: calc(40px + var(--safe-bottom));
+  translate: -50%;
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--glass-strong);
+  white-space: nowrap;
+  transition: bottom 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation: rise 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.way-back[data-raised="true"] {
+  bottom: calc(88px + var(--safe-bottom));
+}
+.way-back button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px 0 14px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.way-back .stay {
+  padding: 0 16px 0 8px;
+  color: var(--text-2);
+}
 .reader-foot {
   display: flex;
   justify-content: space-between;
   gap: 16px;
   padding: 4px max(22px, env(safe-area-inset-left)) calc(10px + var(--safe-bottom));
   font-size: 12px;
-  color: color-mix(in srgb, var(--ink) 72%, transparent);
+  color: var(--small-print);
   font-variant-numeric: tabular-nums;
   min-height: 30px;
 }
@@ -164,6 +249,10 @@
   padding: 22px 20px;
   overflow: auto;
   display: grid;
+  /* No wider than the drawer, whatever is in it: phones 320 points wide. */
+  grid-template-columns: minmax(0, 1fr);
+  /* And no row squashed by a long list under it. */
+  grid-auto-rows: max-content;
   gap: 18px;
   align-content: start;
   background: var(--glass-strong);
@@ -191,6 +280,22 @@
   padding: 11px 14px;
   border-radius: 12px;
   line-height: 1.3;
+}
+.drawer ol button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.drawer ol button small {
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.drawer.beside ol button small {
+  color: var(--small-print);
 }
 .drawer ol button:hover {
   background: var(--fill);
@@ -400,6 +505,8 @@
 
 .setting {
   display: grid;
+  /* A row of buttons scrolls rather than widening everything beside it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
 }
 .setting h3 {
@@ -447,6 +554,54 @@
 .swatch[aria-pressed="true"] {
   outline: 3px solid var(--accent);
   outline-offset: 1px;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 15px;
+}
+.choice select {
+  max-width: 62%;
+  min-height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--fill);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 15px;
+}
+.choice option {
+  color: #111;
+  background: #fff;
+}
+.choice input[type="color"] {
+  width: 56px;
+  height: 36px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: none;
+}
+/* A few lines of a book, in Settings. */
+.sample-page {
+  position: relative;
+  overflow: hidden;
+  height: 190px;
+  margin: 4px 0 2px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: var(--ink);
+}
+.sample-page h4 {
+  margin: 18px 0 8px;
+  font-size: 1.25em;
+}
+.sample-page p {
+  margin: 0;
 }
 .fonts {
   display: grid;
@@ -812,11 +967,10 @@
   color: var(--text);
   font-weight: 700;
 }
+/* On a narrow phone, choices that do not fit go on a second line. */
 .drawer .segmented {
-  overflow-x: auto;
-  scrollbar-width: none;
-  /* A grid row may squash anything that scrolls; this one keeps its height. */
-  min-height: max-content;
+  flex-wrap: wrap;
+  border-radius: 20px;
 }
 
 /* The note editor's colour row. */

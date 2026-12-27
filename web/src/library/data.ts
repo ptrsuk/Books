@@ -127,6 +127,15 @@ export function latestProgress(work: Work, progress: Record<string, ProgressRow>
   return latest;
 }
 
+/**
+ * How far along a book is, whichever of its files it was read in: the EPUB and
+ * the PDF of a book are one book. An audiobook has a place of its own.
+ */
+export function sharedProgress(work: Work, edition: Edition, progress: Record<string, ProgressRow>): ProgressRow | undefined {
+  if (edition.kind === "audio") return progress[edition.id];
+  return latestProgress({ ...work, editions: work.editions.filter((each) => each.kind !== "audio") }, progress);
+}
+
 export const kindLabel: Record<EditionKind, string> = { epub: "Book", pdf: "PDF", audio: "Audiobook" };
 
 export function formatDuration(ms: number): string {

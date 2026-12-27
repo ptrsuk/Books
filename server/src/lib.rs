@@ -6,6 +6,7 @@ pub mod align;
 pub mod aligner;
 pub mod auth;
 pub mod backup;
+pub mod booktext;
 pub mod comics;
 pub mod config;
 pub mod covers;
@@ -138,6 +139,8 @@ pub struct Inner {
     pub aligner: aligner::BuiltIn,
     /// Optional metadata lookups at Open Library.
     pub lookup: enrich::LookupState,
+    /// The words of the books read last, see `booktext`.
+    pub texts: booktext::Shelf,
 }
 
 #[derive(Clone)]
@@ -166,6 +169,7 @@ impl AppState {
             kosync_names: kosync::NameIndex::default(),
             aligner_seen_at: Default::default(),
             aligner: Default::default(),
+            texts: Default::default(),
         }))
     }
 }
@@ -281,6 +285,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/ready", get(ready))
         .merge(auth::routes())
         .merge(backup::routes())
+        .merge(booktext::routes())
         .merge(library::routes())
         .merge(align::routes())
         .merge(scans::routes())

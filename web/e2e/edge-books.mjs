@@ -9,12 +9,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { zipSync, strToU8 } from "fflate";
 
-const page = (title, body, { head = "", lang = "en", dir = "" } = {}) => `<?xml version="1.0" encoding="utf-8"?>
+export const page = (title, body, { head = "", lang = "en", dir = "" } = {}) => `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" lang="${lang}" xml:lang="${lang}"${dir ? ` dir="${dir}"` : ""}><head><title>${title}</title>${head}</head>
 <body>${body}</body></html>`;
 
 /** Packs chapters ({ name, title, html }) and extra files into an EPUB. */
-function epub({ id, title, author, lang = "en", chapters, extra = {}, metadata = "", spine = "", manifest = "" }) {
+export function epub({ id, title, author, lang = "en", chapters, extra = {}, metadata = "", spine = "", manifest = "" }) {
   const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">

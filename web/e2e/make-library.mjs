@@ -11,7 +11,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { zipSync, strToU8 } from "fflate";
 import { chromium } from "@playwright/test";
-import { writeEdgeBooks } from "./edge-books.mjs";
+import { epub, page as chapterPage, writeEdgeBooks } from "./edge-books.mjs";
 
 const root = resolve(process.argv[2] ?? "e2e/.tmp/library");
 rmSync(root, { recursive: true, force: true });
@@ -98,6 +98,27 @@ for (let section = 1; section <= 14; section += 1) {
 }
 await page.setContent(html);
 await page.pdf({ path: join(folder("Test Press", "Field Notes"), "Field Notes.pdf"), format: "A4", outline: true, tagged: true });
+// One book as an EPUB and as a PDF, side by side as people keep them, for look.e2e.ts: no two sentences are alike.
+const things = ["lamp", "rope", "kettle", "map", "bell", "coat", "ladder", "basket", "compass", "blanket", "whistle", "bucket", "saw"];
+const people = ["Martha", "the postman", "old Tobias", "her cousin", "the baker", "a stranger", "Lucy"];
+const paths = ["North", "Hollow", "Ridge", "Orchard"].map((name, chapter) => ({
+  name,
+  paragraphs: Array.from({ length: 24 }, (_, at) =>
+    Array.from({ length: 4 }, (_, line) => {
+      const seed = chapter * 96 + at * 4 + line;
+      return `${people[seed % 7].replace(/^./, (letter) => letter.toUpperCase())} left the ${things[seed % 13]} beside the ${things[(seed * 5 + 3) % 13]} and counted ${seed + 11} steps to the ${name.toLowerCase()} gate.`;
+    }).join(" "),
+  ),
+}));
+const twin = folder("Ivy Fields", "Two Paths");
+const told = ({ name, paragraphs }) => `<h1>${name}</h1>${paragraphs.map((text) => `<p>${text}</p>`).join("")}`;
+writeFileSync(
+  join(twin, "Two Paths.epub"),
+  epub({ id: "0a1", title: "Two Paths", author: "Ivy Fields", chapters: paths.map((each, index) => ({ name: `p${index + 1}.xhtml`, title: each.name, html: chapterPage(each.name, told(each)) })) }),
+);
+await page.setContent(`<title>Two Paths</title><style>body{font:13pt Georgia,serif;margin:2cm} h1{page-break-before:always} h1:first-of-type{page-break-before:avoid}</style>${paths.map(told).join("")}`);
+await page.pdf({ path: join(twin, "Two Paths.pdf"), format: "A5", outline: true, tagged: true });
+
 // A scanned book: pictures of three pages, and not a word in the file.
 const printed = await browser.newPage({ viewport: { width: 620, height: 877 } });
 const sheets = [];

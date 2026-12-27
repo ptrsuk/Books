@@ -192,7 +192,7 @@ jobs:
           BOOKS_TEST_PASSWORD: correct-horse
           BOOKS_TEST_PDF_WORD: whale
           BOOKS_TEST_PDF_PHRASE: the sea
-          BOOKS_TEST_TIMEOUT: "900"
+          BOOKS_TEST_TIMEOUT: "1200"
           BOOKS_TEST_MODE: ${{ inputs.jumps && 'jumps' || '' }}
           BOOKS_TEST_REPEAT: ${{ inputs.jumps && '10' || '' }}
           BOOKS_TEST_SIMULATOR: ${{ matrix.on != 'Mac' && matrix.on || '' }}

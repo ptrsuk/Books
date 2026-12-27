@@ -57,6 +57,11 @@ public enum Shelf: String, CaseIterable, Sendable {
         return said
     }
 
+    /// The place in a book that counts, out of those in its several files: the last one used.
+    public static func newest(_ editions: [Edition], _ progress: [String: ProgressRow]) -> (edition: Edition, row: ProgressRow)? {
+        editions.compactMap { edition in progress[edition.id].map { (edition, $0) } }.max { $0.1.updatedAt < $1.1.updatedAt }
+    }
+
     public var title: String {
         switch self {
         case .want: return "Want to read"

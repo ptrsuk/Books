@@ -35,7 +35,8 @@ async function open(page: Page, title: string, chapter: string, words: string | 
   await expect.poll(() => moved(page), `${title} opens at the start of ${chapter}`).toBe(0);
 }
 
-const foot = (page: Page) => page.locator(".reader-foot");
+/** The chapter, at the head of the page. */
+const head = (page: Page) => page.locator(".page-line").first();
 const wide = (page: Page) => page.viewportSize()!.width >= 1000;
 
 test("a fixed-layout book shows each page whole, two at a time on a wide screen", async ({ page }) => {
@@ -56,7 +57,7 @@ test("a fixed-layout book shows each page whole, two at a time on a wide screen"
   await expect.poll(() => whole("bottom corner 2")).toBe(true);
   // Facing pages on a wide screen; one page at a time on a phone.
   await expect.poll(() => whole("bottom corner 3")).toBe(wide(page));
-  await expect(foot(page)).toContainText("Plate 2");
+  await expect(head(page)).toContainText("Plate 2");
   await page.keyboard.press("ArrowLeft");
   await expect.poll(() => whole("bottom corner 1")).toBe(true);
 
@@ -83,7 +84,7 @@ test("a right-to-left book turns leftwards: arrows, taps and the bar follow the 
   await expect.poll(() => moved(page)).toBe(0);
   // At the very start there is nowhere further back to go.
   await page.keyboard.press("ArrowRight");
-  await expect(foot(page)).toContainText("الفصل الأول");
+  await expect(head(page)).toContainText("الفصل الأول");
   expect(await moved(page)).toBe(0);
 
   // A tap on the left edge goes on, one on the right edge goes back.
@@ -103,7 +104,7 @@ test("a right-to-left book turns leftwards: arrows, taps and the bar follow the 
 
   // Space and Page Down always go on, whichever way the book runs.
   await page.keyboard.press("PageDown");
-  await expect.poll(async () => (await moved(page)) > once || !(await foot(page).innerText()).includes("الفصل الأول")).toBe(true);
+  await expect.poll(async () => (await moved(page)) > once || !(await head(page).innerText()).includes("الفصل الأول")).toBe(true);
 });
 
 test("a book in vertical lines moves a screen at a time through a chapter", async ({ page }) => {
@@ -118,11 +119,11 @@ test("a book in vertical lines moves a screen at a time through a chapter", asyn
   await expect.poll(() => moved(page)).toBeGreaterThan(strip.view * 0.5);
   const once = await moved(page);
   expect(once).toBeLessThan(strip.view);
-  await expect(foot(page)).toContainText("第一章");
+  await expect(head(page)).toContainText("第一章");
 
   // On through the chapter to its end, and only then into the next one.
   let turns = 1;
-  while ((await foot(page).innerText()).includes("第一章")) {
+  while ((await head(page).innerText()).includes("第一章")) {
     // Each turn moves more than half a screen, so the chapter ends within twice its length in screens.
     expect(turns, "the first chapter should end within twice its length in screens").toBeLessThan(Math.ceil((2 * strip.length) / strip.view) + 3);
     const before = await moved(page);
@@ -132,18 +133,18 @@ test("a book in vertical lines moves a screen at a time through a chapter", asyn
       .poll(
         // Further along this chapter, or the footer naming the next one. (The next chapter's
         // frame is on show at its start a moment before the footer says so: that is not a move on.)
-        async () => (await moved(page)) > before || !(await foot(page).innerText()).includes("第一章"),
+        async () => (await moved(page)) > before || !(await head(page).innerText()).includes("第一章"),
         `turn ${turns} moves on from ${before} of ${strip.length - strip.view}`,
       )
       .toBe(true);
   }
   expect(turns).toBeGreaterThan(Math.floor(strip.length / strip.view));
-  await expect(foot(page)).toContainText("第二章");
+  await expect(head(page)).toContainText("第二章");
   await expectInBook(page, "第二章");
 
   // Back lands at the end of the chapter before, not its beginning.
   await page.keyboard.press("ArrowRight");
-  await expect(foot(page)).toContainText("第一章");
+  await expect(head(page)).toContainText("第一章");
   await expect.poll(() => moved(page)).toBeGreaterThan(once);
 
   // A mouse wheel turns downwards; here that carries the page sideways.
@@ -176,7 +177,7 @@ test("a chapter as long as a novel opens, turns and can be searched to its last 
     await expect.poll(() => moved(page), { intervals: [50] }).toBeGreaterThan(before);
     expect(Date.now() - pressed, "turning a page").toBeLessThan(3_000);
   }
-  await expect(foot(page)).toContainText("Everything");
+  await expect(head(page)).toContainText("Everything");
 
   await page.keyboard.press("/");
   await page.getByRole("searchbox").fill("very last line");
@@ -214,7 +215,7 @@ test("a chapter as long as a novel opens, turns and can be searched to its last 
 
   // The last page of the chapter really is the last: the next turn leaves it.
   await page.keyboard.press("ArrowRight");
-  await expect(foot(page)).toContainText("After");
+  await expect(head(page)).toContainText("After");
   await expectInBook(page, "A short page after the long one.");
 });
 
@@ -262,11 +263,11 @@ test("a book whose styles would cut its text off is shown in full all the same",
   // Forty paragraphs and the closing line.
   expect([...seen].sort((a, b) => a - b)).toEqual(Array.from({ length: 41 }, (_, index) => index));
   await expectInBook(page, "The last words of part 1.");
-  await expect(foot(page)).toContainText("Part 1");
+  await expect(head(page)).toContainText("Part 1");
 
   // The book spells out black ink; on a dark page the words must still show.
   await page.keyboard.press("d");
-  await page.getByRole("dialog", { name: "Display settings" }).getByRole("button", { name: "Dark", exact: true }).click();
+  await page.getByRole("dialog", { name: "Display settings" }).getByRole("button", { name: "Slate", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect
     .poll(() =>

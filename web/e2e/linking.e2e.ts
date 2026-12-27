@@ -21,7 +21,7 @@ async function pretend(page: Page, pairs: [string, string][]) {
     works = ((await answer.json()) as { works: Work[] }).works;
     await route.fulfill({ response: answer });
   });
-  await page.route(/\/api\/pairs\/suggestions$/, (route) => {
+  await page.route(/\/api\/pairs\/suggestions(\?.*)?$/, (route) => {
     const find = (title: string) => works.find((work) => work.title === title)!;
     return route.fulfill({
       json: {

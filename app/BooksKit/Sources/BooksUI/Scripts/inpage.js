@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 150c6b4da6fb5bf4
+// Sources: 46bfb0a061cb5eec
 (function() {
 
 // src/reader/epub/sentence.ts

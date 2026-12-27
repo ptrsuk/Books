@@ -45,6 +45,13 @@ export const ListIcon = (p: P) => (
     <path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" strokeWidth="2.6" />
   </Icon>
 );
+export const BesideIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <path d="M9.5 5v14" />
+    <path d="M6 8.8h1M6 12h1" />
+  </Icon>
+);
 export const TextIcon = (p: P) => (
   <Icon {...p}>
     <path d="m3 18 4.5-11h1L13 18M4.6 14.5h6.8" />

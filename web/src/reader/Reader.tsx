@@ -12,6 +12,7 @@ import { getSync } from "../sync";
 import { openEpub, type OpenBook } from "./epub/book";
 import { EpubReader } from "./epub/EpubReader";
 import { PdfReader } from "./pdf/PdfReader";
+import { lookFor } from "./prefs";
 
 type Loaded =
   | {
@@ -54,7 +55,9 @@ export default function Reader({ editionId }: { editionId: string }) {
           await pulled;
           const from = takeHandover(editionId);
           const start = from ? handedOver(editionId, from) : startFor(editionId);
-          if (!abort.signal.aborted) setLoaded({ kind: "pdf", work, edition, start, startAt: from ?? undefined, data: file });
+          if (abort.signal.aborted) return;
+          lookFor(editionId);
+          setLoaded({ kind: "pdf", work, edition, start, startAt: from ?? undefined, data: file });
           return;
         }
         const bytes = file
@@ -65,6 +68,7 @@ export default function Reader({ editionId }: { editionId: string }) {
         if (abort.signal.aborted) return book.close();
         const from = takeHandover(editionId);
         const start = from ? handedOver(editionId, from) : startFor(editionId);
+        lookFor(editionId);
         setLoaded({ kind: "epub", work, edition, book, start, startAt: from ?? undefined });
       } catch (problem) {
         if (abort.signal.aborted) return;
@@ -80,6 +84,7 @@ export default function Reader({ editionId }: { editionId: string }) {
     return () => {
       abort.abort();
       book?.close();
+      lookFor(null);
     };
   }, [editionId]);
 

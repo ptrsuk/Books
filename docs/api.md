@@ -347,10 +347,13 @@ suggested as a pair.
 ### Books and audiobooks that belong together (administrators)
 
 A scan joins an ebook and an audiobook by itself when title and author
-agree. The likely ones it leaves alone are offered here.
+agree, and the EPUB and the PDF of a book likewise. The likely ones it
+leaves alone are offered here.
 
 - `GET /api/pairs/suggestions`: `{"suggestions": [{"ebook", "audiobook",
-  "confidence", "reason"}]}`, the surest first. `ebook` and `audiobook` are
+  "form", "confidence", "reason"}]}`, the surest first. With `?forms=all`
+  it also has EPUBs and PDFs that look like one book: `form` is then `"pdf"`
+  and `audiobook` is the PDF's work; otherwise `form` is `"audio"`. `ebook` and `audiobook` are
   works as in `GET /api/works`, `confidence` runs from 0 to 1, and `reason`
   is a short sentence without its full stop. To accept one, merge the
   audiobook's work into the ebook's (`POST /api/works/{ebook}/merge`).
@@ -440,6 +443,28 @@ The layout made by this repository's tool is `books-align-1`, described in
 - `PUT` on the same path (administrators), body `{"format", "map"}` with
   `map` any JSON up to 64 MB: store or replace. `204`.
 - `DELETE` on the same path (administrators). `204`.
+
+### The same place in another file of the book
+
+`GET /api/editions/{id}/place?from={edition}&...`: where a place in the
+edition `from` is in the edition `{id}` of the same title, such as the page
+of the PDF that has the words the EPUB was left at. The server finds the
+words themselves, so it works whatever the two are cut into.
+
+- `href` with `offset` (characters into the chapter, counted as in alignment
+  maps) or `progression` (0 to 1 through it). For a PDF `href` is
+  `page={n}`, counted from 1.
+- `percent`: how far through the book, 0 to 1, for when that is all there is
+  or `href` is not in the book.
+
+```json
+{ "href": "OEBPS/p3.xhtml", "offset": 1204, "progression": 0.31, "percent": 0.57, "exact": true }
+```
+
+`exact` is false when the words were not found and the place is only as far
+through the book. `404` when the two are not of one title, or the words of
+`{id}` cannot be read. Apps ask this when a book is opened in one form after
+it was last read in the other, and show one progress for both.
 
 ### Jumping between reading and listening
 

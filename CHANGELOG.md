@@ -7,7 +7,20 @@ this file will say so.
 
 ## Unreleased
 
-Nothing yet. Changes made after 0.1.0 go here.
+### Look and reading (web and app)
+
+- Fifteen page colours and one of your own, with a page for the day and one
+  for the night, and paper, linen or parchment to read on.
+- After a jump, "Back to page 47" goes back to where you were reading.
+- The contents can stay open beside the page, with the page each chapter
+  starts on.
+- You choose what the small print above and below the page says.
+- One book can have a look of its own, and the look of all books can be
+  changed in Settings as well as in a book.
+- In the app, pages can curl over like paper, or fade.
+- The EPUB and the PDF of a book are one book: one Read button, one place,
+  one progress. Opening the other goes to the same words. Likely matches are
+  suggested to administrators.
 
 ## 0.1.0 (2026-12-26)
 

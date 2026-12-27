@@ -154,6 +154,51 @@ pub fn request_from(
     request
 }
 
+/// Write an EPUB with chapters of these paragraphs, one to a line.
+pub fn write_epub_of(dest: &Path, title: &str, author: &str, chapters: &[String]) {
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(fs::File::create(dest).unwrap());
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut add = |name: &str, data: String| {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(data.as_bytes()).unwrap();
+    };
+    add("mimetype", "application/epub+zip".into());
+    add(
+        "META-INF/container.xml",
+        r#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.into(),
+    );
+    let (mut items, mut refs, mut nav) = (String::new(), String::new(), String::new());
+    for (n, chapter) in chapters.iter().enumerate() {
+        items +=
+            &format!(r#"<item id="c{n}" href="c{n}.xhtml" media-type="application/xhtml+xml"/>"#);
+        refs += &format!(r#"<itemref idref="c{n}"/>"#);
+        nav += &format!(r#"<li><a href="c{n}.xhtml">Chapter {}</a></li>"#, n + 1);
+        let body: String = chapter.lines().map(|l| format!("<p>{l}</p>")).collect();
+        add(
+            &format!("c{n}.xhtml"),
+            format!(
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h1>Chapter {}</h1>{body}</body></html>"#,
+                n + 1
+            ),
+        );
+    }
+    add(
+        "nav.xhtml",
+        format!(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>{nav}</ol></nav></body></html>"#
+        ),
+    );
+    add(
+        "content.opf",
+        format!(
+            r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{title}</dc:title><dc:creator>{author}</dc:creator><dc:language>en</dc:language><dc:identifier id="id">{title}</dc:identifier></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>{items}</manifest><spine>{refs}</spine></package>"#
+        ),
+    );
+    zip.finish().unwrap();
+}
+
 pub fn copy_fixture(name: &str, dest: &Path) {
     fs::create_dir_all(dest.parent().unwrap()).unwrap();
     fs::copy(Path::new(FIXTURES).join(name), dest).unwrap();

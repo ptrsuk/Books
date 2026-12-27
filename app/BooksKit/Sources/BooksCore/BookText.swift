@@ -70,6 +70,8 @@ public struct ChapterText: Sendable {
     }
 
     public private(set) var length = 0
+    /// How many characters come before each place in the file that a link can lead to.
+    public private(set) var marks: [String: Int] = [:]
     private(set) var lines: [Line] = []
 
     fileprivate static let skipped: Set<String> = ["script", "style", "head", "title", "rt", "rp"]
@@ -86,6 +88,7 @@ public struct ChapterText: Sendable {
         var scanner = Scanner(bytes: [UInt8](html))
         scanner.run()
         length = scanner.length
+        marks = scanner.marks
         lines = scanner.lines
     }
 
@@ -104,6 +107,9 @@ public struct ChapterText: Sendable {
         var at = 0
         var length = 0
         var lines: [Line] = []
+        var marks: [String: Int] = [:]
+        /// Marks passed since the last character.
+        private var unplaced: [String] = []
         /// All of the text, when it is wanted.
         var spoken: [UInt8]?
         private var gap = false
@@ -133,6 +139,21 @@ public struct ChapterText: Sendable {
                 }
             }
             flush()
+            for mark in unplaced { marks[mark] = length }
+        }
+
+        /// The names a tag gives to its place.
+        private mutating func note(_ inside: ArraySlice<UInt8>, tag: String) {
+            var index = inside.startIndex
+            while index < inside.endIndex {
+                defer { index += 1 }
+                guard Self.isSpace(inside[index]) else { continue }
+                let rest = inside[(index + 1)...]
+                guard rest.starts(with: "id=".utf8) || (tag == "a" && rest.starts(with: "name=".utf8)),
+                      let quote = rest.firstIndex(where: { $0 == 34 || $0 == 39 }) else { continue }
+                let name = String(decoding: inside[(quote + 1)...].prefix { $0 != inside[quote] }, as: UTF8.self)
+                if marks[name] == nil, !unplaced.contains(name) { unplaced.append(name) }
+            }
         }
 
         private mutating func flush() {
@@ -162,6 +183,10 @@ public struct ChapterText: Sendable {
                 spoken?.append(contentsOf: isNumber ? [32] : Array(character))
             }
             if line.letters == 0 { line.offset = length }
+            if !unplaced.isEmpty {
+                for mark in unplaced { marks[mark] = length }
+                unplaced.removeAll()
+            }
             length += units
             line.letters += 1
             if strong > 0 { line.strongLetters += 1 }
@@ -244,6 +269,7 @@ public struct ChapterText: Sendable {
                 if !closing, !closed { skipping = name }
                 return
             }
+            if !closing { note(inside, tag: name) }
             let step = closing ? -1 : closed ? 0 : 1
             if name == "b" || name == "strong" { strong = max(0, strong + step) }
             if name == "sup" { raised = max(0, raised + step) }

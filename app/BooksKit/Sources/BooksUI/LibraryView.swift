@@ -338,11 +338,11 @@ struct WorkCell: View {
         return parts.joined(separator: ", ")
     }
 
-    /// How far the furthest-on edition is, if it is started and not finished.
+    /// How far the edition used last is, if it is started and not finished.
     private var started: Double? {
         let rows = work.editions.compactMap { model.snapshot.progress[$0.id] }
         guard !rows.contains(where: \.finished) else { return nil }
-        return rows.map(\.percent).max().flatMap { $0 > 0.001 ? $0 : nil }
+        return rows.max { $0.updatedAt < $1.updatedAt }.flatMap { $0.percent > 0.001 ? $0.percent : nil }
     }
 
     private var finished: Bool {

@@ -12,7 +12,7 @@ import { getSync, useAllProgress } from "../sync";
 import { BookIcon, CheckIcon, CloseIcon, DownloadIcon, HeadphonesIcon } from "../ui/icons";
 import { showToast } from "../ui/toasts";
 import { Cover } from "./Cover";
-import { formatDuration, formatSize, kindLabel } from "./data";
+import { formatDuration, formatSize, kindLabel, sharedProgress } from "./data";
 import { WorkPairing } from "./Pairs";
 import { WorkShelves } from "./Shelves";
 import { WorkStanding } from "./Standing";
@@ -86,6 +86,11 @@ export function WorkSheet({ work }: { work: Work }) {
 
   const order = { epub: 0, pdf: 1, audio: 2 } as const;
   const editions = [...work.editions].sort((a, b) => order[a.kind] - order[b.kind]);
+  // The EPUB is the one to read, as its text fits any screen. Its PDF is the same book at the same place.
+  const book = editions.find((edition) => edition.kind !== "audio");
+  const others = editions.filter((edition) => edition.kind !== "audio" && edition !== book);
+  const [showOthers, setShowOthers] = useState(false);
+  const listed = [...editions.filter((edition) => !others.includes(edition)), ...(showOthers ? others : [])];
 
   return (
     <div className="scrim" onClick={(event) => event.target === event.currentTarget && close()}>
@@ -126,8 +131,8 @@ export function WorkSheet({ work }: { work: Work }) {
             <h2>{work.title}</h2>
             {work.authors.length > 0 && <p className="byline">{work.authors.join(", ")}</p>}
             <div className="editions">
-              {editions.map((edition) => {
-                const row = progress[edition.id];
+              {listed.map((edition) => {
+                const row = sharedProgress(work, edition, progress);
                 const started = row && row.percent > 0 && !row.finished;
                 const audio = edition.kind === "audio";
                 return (
@@ -148,7 +153,7 @@ export function WorkSheet({ work }: { work: Work }) {
                     {row && !row.finished && row.percent > 0.02 && (
                       <button
                         className="button small"
-                        onClick={() => getSync().setProgress(edition.id, row.locator, row.percent, true)}
+                        onClick={() => getSync().setProgress(row.edition_id, row.locator, row.percent, true)}
                       >
                         Mark finished
                       </button>
@@ -199,6 +204,14 @@ export function WorkSheet({ work }: { work: Work }) {
                   </div>
                 );
               })}
+              {others.length > 0 && (
+                <button className="other-versions" aria-expanded={showOthers} onClick={() => setShowOthers((shown) => !shown)}>
+                  <span>
+                    <b>{showOthers ? "Hide other versions" : "Other versions"}</b>
+                    <small>{[...new Set(others.map((edition) => edition.kind.toUpperCase()))].join(", ")}, at the same place in the book</small>
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

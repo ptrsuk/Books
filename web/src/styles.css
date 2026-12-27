@@ -868,6 +868,18 @@ a {
   border-radius: 18px;
   background: var(--fill);
 }
+.other-versions {
+  text-align: left;
+  padding: 6px 16px;
+  min-height: 44px;
+}
+.other-versions span {
+  display: grid;
+  gap: 2px;
+}
+.other-versions small {
+  color: var(--text-2);
+}
 .edition .what {
   flex: 1;
   min-width: 0;

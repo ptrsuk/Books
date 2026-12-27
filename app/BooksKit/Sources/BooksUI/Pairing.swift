@@ -17,7 +17,7 @@ extension AppModel {
     func link(ebook: Work, audiobook: Work) async -> String? {
         if let problem = await combine(audiobook, into: ebook) { return problem }
         suggestions.removeAll { $0.ebook.id == ebook.id || $0.audiobook.id == audiobook.id }
-        say("Linked. \(ebook.title) now has its audiobook.")
+        say(audiobook.editions.contains { $0.kind == .audio } ? "Linked. \(ebook.title) now has its audiobook." : "Linked. The two are one book now, at one place.")
         return nil
     }
 
@@ -80,12 +80,12 @@ struct PairPrompt: View {
             HStack(alignment: .center, spacing: 16) {
                 HStack(alignment: .bottom, spacing: -14) {
                     CoverView(work: first.ebook, tiny: true).frame(width: 58, height: 86)
-                    CoverView(work: first.audiobook, tiny: true).frame(width: 58, height: 58)
+                    CoverView(work: first.audiobook, tiny: true).frame(width: 58, height: first.isAudio ? 58 : 86)
                 }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Are these the same book?").font(.headline)
-                    Text("\(first.ebook.title), and the audiobook \(first.audiobook.title)")
+                    Text("\(first.ebook.title), and the \(first.isAudio ? "audiobook" : "PDF") \(first.audiobook.title)")
                         .font(.subheadline)
                     Text(first.reason + (model.suggestions.count > 1 ? ". \(model.suggestions.count - 1) more to look at." : "."))
                         .font(.caption).foregroundStyle(.secondary)
@@ -138,7 +138,10 @@ struct PairingCard: View {
     var body: some View {
         Group {
             // With nothing to link it to, there is nothing to say.
+            VStack(spacing: 12) {
+            ForEach(model.suggestions.filter { !$0.isAudio && ($0.ebook.id == work.id || $0.audiobook.id == work.id) }) { sameBook($0) }
             if hasBook, hasAudio { linked } else if !likely.isEmpty || model.hasPartner(for: work) { unlinked }
+            }
         }
         .sheet(isPresented: $choosing) {
             LinkSheet(work: work, link: join).environment(model)
@@ -146,7 +149,41 @@ struct PairingCard: View {
     }
 
     private var likely: [PairSuggestion] {
-        model.suggestions.filter { (hasBook ? $0.ebook : $0.audiobook).id == work.id }
+        model.suggestions.filter { $0.isAudio && (hasBook ? $0.ebook : $0.audiobook).id == work.id }
+    }
+
+    /// An EPUB and a PDF that look like one book.
+    private func sameBook(_ pair: PairSuggestion) -> some View {
+        let isEPUB = pair.ebook.id == work.id
+        let other = isEPUB ? pair.audiobook : pair.ebook
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                CoverView(work: other, tiny: true).frame(width: 44, height: 60)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isEPUB ? "Is this the same book as a PDF?" : "Is this the same book as an ebook?").font(.headline)
+                    Text(other.title).font(.subheadline).lineLimit(2)
+                    Text(pair.reason).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                Button("Same book") {
+                    working = true
+                    Task {
+                        let problem = await model.link(ebook: pair.ebook, audiobook: pair.audiobook)
+                        working = false
+                        if let problem { model.alertMessage = problem } else { onLinked(!isEPUB) }
+                    }
+                }
+                .buttonStyle(.glassProminent)
+                Button("No") { Task { await model.refuse(pair) } }.buttonStyle(.glass)
+            }
+            .lineLimit(1)
+        }
+        .disabled(working)
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
     @ViewBuilder private var unlinked: some View {

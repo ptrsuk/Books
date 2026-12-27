@@ -41,6 +41,11 @@ struct SettingsView: View {
                 .buttonStyle(.plain)
                 #if os(iOS)
                 NavigationLink {
+                    ReadingSettingsView()
+                } label: {
+                    Label("Reading", systemImage: "textformat.size")
+                }
+                NavigationLink {
                     AllNotesView()
                 } label: {
                     Label("Highlights and notes", systemImage: "highlighter")

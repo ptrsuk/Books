@@ -4,17 +4,25 @@ import { MinusIcon, PlusIcon } from "../ui/icons";
 import { installFonts } from "./fonts";
 import {
   applyPreset,
+  contrast,
   DEFAULT_PREFS,
   FONTS,
+  keepForThisBook,
   matchesPreset,
+  ownTheme,
+  PAGE_LINES,
   PRESETS,
   saveCustomPreset,
   THEMES,
   updatePrefs,
   useCustomPreset,
+  useOwnLook,
   useReaderPrefs,
+  type PageLine,
   type ReaderPrefs,
+  type ThemeName,
 } from "./prefs";
+import { TEXTURES } from "./texture";
 
 interface Props {
   /** "fixed" is an EPUB whose pages are drawn exactly as its maker laid them out. */
@@ -24,14 +32,15 @@ interface Props {
   onClose: () => void;
 }
 
-/** Display settings. Changes apply to the page behind as they are made. */
 // The font buttons are drawn in their own fonts.
 installFonts();
 
+/** Display settings. Changes apply to the page behind as they are made. */
 export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
   const prefs = useReaderPrefs();
   const box = useDialogFocus<HTMLElement>();
   const mine = useCustomPreset();
+  const ownLook = useOwnLook();
   const presets = mine ? [...PRESETS, mine] : PRESETS;
   const matched = presets.some((preset) => matchesPreset(prefs, preset));
 
@@ -44,6 +53,13 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
       <aside className="drawer settings-drawer glass" role="dialog" ref={box} aria-label="Display settings">
         <h2>Display</h2>
 
+        {ownLook !== null && (
+          <>
+            <Toggle label="Only for this book" checked={ownLook} onChange={keepForThisBook} />
+            {ownLook && <p className="panel-hint">Changes here are kept for this book. Your other books stay as they are.</p>}
+          </>
+        )}
+
         <Group label="Theme">
           <div className="swatches">
             <button
@@ -53,7 +69,7 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
             >
               <span>Auto</span>
             </button>
-            {THEMES.map((theme) => (
+            {[...THEMES, ownTheme(prefs)].map((theme) => (
               <button
                 key={theme.name}
                 className="swatch"
@@ -65,7 +81,36 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
               </button>
             ))}
           </div>
+          {prefs.theme === "auto" && (
+            <>
+              <Choice label="By day" value={prefs.autoLight} choices={pagesFor(false)} onChange={(autoLight) => updatePrefs({ autoLight })} />
+              <Choice label="By night" value={prefs.autoDark} choices={pagesFor(true)} onChange={(autoDark) => updatePrefs({ autoDark })} />
+            </>
+          )}
+          {prefs.theme === "custom" && (
+            <>
+              <ColorField label="Page colour" value={prefs.ownPage} onChange={(ownPage) => updatePrefs({ ownPage })} />
+              <ColorField label="Text colour" value={prefs.ownInk} onChange={(ownInk) => updatePrefs({ ownInk })} />
+              {contrast(prefs.ownPage, prefs.ownInk) < 4.5 && (
+                <p className="panel-hint" role="status">
+                  These two colours are close together, which is tiring to read.
+                </p>
+              )}
+            </>
+          )}
         </Group>
+
+        {kind === "epub" && (
+          <Group label="Paper">
+            <div className="segmented">
+              {TEXTURES.map(({ name, label }) => (
+                <button key={name} aria-pressed={prefs.texture === name} onClick={() => updatePrefs({ texture: name })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </Group>
+        )}
 
         <Group label="Warm pages">
           <div className="segmented">
@@ -215,6 +260,13 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
               </Group>
             )}
 
+            <Group label="Around the page">
+              <Choice label="Top" value={prefs.topLine} choices={PAGE_LINES} onChange={(topLine: PageLine) => updatePrefs({ topLine })} />
+              <Choice label="Bottom left" value={prefs.leftLine} choices={PAGE_LINES} onChange={(leftLine: PageLine) => updatePrefs({ leftLine })} />
+              <Choice label="Bottom right" value={prefs.rightLine} choices={PAGE_LINES} onChange={(rightLine: PageLine) => updatePrefs({ rightLine })} />
+              <p className="panel-hint">Shown in small print while the bars are away.</p>
+            </Group>
+
             <Group label="Alignment">
               <div className="segmented">
                 {(["original", "start", "justify"] as const).map((textAlign) => (
@@ -254,11 +306,44 @@ export function SettingsPanel({ kind, sideways = false, onClose }: Props) {
           </>
         )}
 
-        <button className="button" onClick={() => updatePrefs({ ...DEFAULT_PREFS, theme: prefs.theme })}>
+        <button className="button" onClick={() => updatePrefs({ ...DEFAULT_PREFS, ...pageOf(prefs) })}>
           Reset to the book's own style
         </button>
       </aside>
     </div>
+  );
+}
+
+/** The page's colours, which are the reader's own choice and no part of the book's style. */
+const pageOf = ({ theme, autoLight, autoDark, ownPage, ownInk, texture }: ReaderPrefs) => ({ theme, autoLight, autoDark, ownPage, ownInk, texture });
+
+/** What "Auto" can turn to: the pages that suit the hour, and the reader's own. */
+const pagesFor = (night: boolean): { name: ThemeName; label: string }[] => [
+  ...THEMES.filter((theme) => theme.dark === night),
+  { name: "custom", label: "Mine" },
+];
+
+function Choice<T extends string>({ label, value, choices, onChange }: { label: string; value: T; choices: { name: T; label: string }[]; onChange: (value: T) => void }) {
+  return (
+    <label className="choice">
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {choices.map((choice) => (
+          <option key={choice.name} value={choice.name}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="choice">
+      <span>{label}</span>
+      <input type="color" value={value} onChange={(event) => onChange(event.target.value)} />
+    </label>
   );
 }
 

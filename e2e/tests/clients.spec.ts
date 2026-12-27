@@ -28,7 +28,7 @@ test.afterAll(async () => {
 });
 
 /** The line under the page: the chapter being read. */
-const chapterShown = () => page.locator(".reader-foot span").first();
+const chapterShown = () => page.locator(".page-line").first();
 
 async function openFromLibrary(title: string, button: RegExp) {
   await page.locator("button.work", { hasText: title }).click();

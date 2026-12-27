@@ -957,9 +957,10 @@ public final class AppModel {
         for work in snapshot.works {
             // A book given up, or marked finished by hand, is not waiting to be continued.
             guard shelf(of: work) != .dropped, shelf(of: work) != .finished || snapshot.states[work.id]?.status != "finished" else { continue }
-            for edition in work.editions {
-                if let p = snapshot.progress[edition.id], !p.finished, p.percent > 0.001 {
-                    out.append(ContinueItem(work: work, edition: edition, progress: p))
+            // The files of a book share one place, and so do its audio versions.
+            for editions in [work.editions.filter { $0.kind != .audio }, work.editions.filter { $0.kind == .audio }] {
+                if let last = Shelf.newest(editions, snapshot.progress), !last.row.finished, last.row.percent > 0.001 {
+                    out.append(ContinueItem(work: work, edition: last.edition, progress: last.row))
                 }
             }
         }

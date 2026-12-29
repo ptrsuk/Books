@@ -24,6 +24,10 @@ on:
         description: Also try the one-command install (app/scripts/install.sh) with a pretend iPad
         type: boolean
         default: false
+      ipa:
+        description: Only make an unsigned .ipa, to be signed and installed from any computer
+        type: boolean
+        default: false
 
 concurrency:
   group: app-${{ github.ref }}
@@ -35,7 +39,7 @@ permissions:
 jobs:
   test:
     name: Swift tests
-    if: "!inputs.jumps"
+    if: "!inputs.jumps && !inputs.ipa"
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -71,7 +75,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.name }})
-    if: "!inputs.jumps"
+    if: "!inputs.jumps && !inputs.ipa"
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -111,9 +115,42 @@ jobs:
         working-directory: app
         run: grep -E "error:" build.log | sort -u | head -60 || tail -80 build.log
 
+  ipa:
+    name: Unsigned .ipa
+    if: inputs.ipa
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: app/build/SourcePackages
+          key: xcode-packages-${{ hashFiles('app/BooksKit/Package.resolved') }}
+      - name: Build for a device, without signing
+        working-directory: app
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -project Books.xcodeproj -scheme Books -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            build 2>&1 | tee build.log | grep -E "error:|^\*\*" || true
+          grep -q "BUILD SUCCEEDED" build.log
+          mkdir -p ipa/Payload
+          cp -R build/Build/Products/Release-iphoneos/Books.app ipa/Payload/
+          cd ipa && zip -qry Earmark.ipa Payload && ls -l Earmark.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Earmark.ipa
+          path: app/ipa/Earmark.ipa
+          retention-days: 30
+
   watch:
     name: Watch app
-    if: "!inputs.jumps"
+    if: "!inputs.jumps && !inputs.ipa"
     runs-on: macos-26
     timeout-minutes: 45
     steps:

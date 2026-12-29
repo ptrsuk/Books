@@ -4,7 +4,7 @@ import Foundation
 public struct ReaderSettings: Codable, Equatable, Sendable {
     public enum Theme: String, Codable, CaseIterable, Sendable {
         case auto
-        case light, paper, sepia, green, sky, cherry, solarized
+        case light, cream, paper, sepia, green, sky, cherry, solarized
         case gray, slate, gruvbox, nord, deepSea, midnight, plum, dark
         /// Colours of one's own, kept in `ownColors`.
         case custom
@@ -12,6 +12,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
             switch self {
             case .auto: return "Auto"
             case .light: return "White"
+            case .cream: return "Cream"
             case .paper: return "Paper"
             case .sepia: return "Sepia"
             case .green: return "Green"
@@ -34,6 +35,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
             switch self {
             case .auto, .custom: return nil
             case .light: return PageColors(page: "#FFFFFF", ink: "#121212")
+            case .cream: return PageColors(page: "#F3EAD6", ink: "#24312F")
             case .paper: return PageColors(page: "#F7F4EC", ink: "#22201C")
             case .sepia: return PageColors(page: "#FAF4E8", ink: "#3B2F20")
             case .green: return PageColors(page: "#CFE8D2", ink: "#22352A")
@@ -51,7 +53,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
             }
         }
         /// Those that Auto can turn to by day and by night.
-        public static let lights: [Theme] = [.light, .paper, .sepia, .green, .sky, .cherry, .solarized]
+        public static let lights: [Theme] = [.light, .cream, .paper, .sepia, .green, .sky, .cherry, .solarized]
         public static let darks: [Theme] = [.gray, .slate, .gruvbox, .nord, .deepSea, .midnight, .plum, .dark]
     }
 
@@ -77,22 +79,24 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     }
 
     /// nil keeps the book's own typeface.
-    public var fontFamily: String?
+    public var fontFamily: String? = "Literata"
+    /// Chapter names in Earmark's lettering and the colour of the cover, or as the book has them.
+    public var earmarkTitles: Bool = true
     /// 1.0 is the book's size.
-    public var fontSize: Double = 1.0
-    public var lineHeight: Double = 1.4
+    public var fontSize: Double = 1.1
+    public var lineHeight: Double = 1.55
     /// 1.0 is the standard page margin.
-    public var pageMargins: Double = 1.0
+    public var pageMargins: Double = 1.2
     public var theme: Theme = .auto
     /// What Auto shows while the device is in light mode, and in dark mode.
-    public var lightTheme: Theme = .light
+    public var lightTheme: Theme = .cream
     public var darkTheme: Theme = .dark
     public var ownColors = PageColors(page: "#F3ECDD", ink: "#2B2621")
     public var texture: PageTexture = .none
     public var justify: Bool = false
     public var scroll: Bool = false
     /// When on, the book's own spacing and alignment win over the two settings above.
-    public var publisherStyles: Bool = true
+    public var publisherStyles: Bool = false
     /// Columns of text on a wide screen.
     public var columns: Columns = .auto
     /// How one page gives way to the next.
@@ -160,7 +164,28 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         marksWords = try c.decodeIfPresent(Bool.self, forKey: .marksWords) ?? true
         trimsPDF = try c.decodeIfPresent(Bool.self, forKey: .trimsPDF) ?? true
         edgeBrightness = try c.decodeIfPresent(Bool.self, forKey: .edgeBrightness) ?? true
+        if let titles = try c.decodeIfPresent(Bool.self, forKey: .earmarkTitles) {
+            earmarkTitles = titles
+        } else {
+            // From before Earmark had a look of its own. Somebody who never chose
+            // one for the text gets it, and any other choice stands.
+            earmarkTitles = false
+            if matches(Self.booksOwn) { self = applying(Self.presets[0]) }
+            if lightTheme == .light { lightTheme = .cream }
+        }
     }
+
+    /// The look every book had before: whatever its publisher set.
+    private static let booksOwn: Preset = {
+        var s = ReaderSettings()
+        s.fontFamily = nil
+        s.earmarkTitles = false
+        s.fontSize = 1.0
+        s.lineHeight = 1.4
+        s.pageMargins = 1.0
+        s.publisherStyles = true
+        return Preset(name: "Book's own", symbol: "book.closed", settings: s)
+    }()
 
     private enum OldKeys: String, CodingKey { case animatePageTurns }
 
@@ -197,7 +222,8 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     }
 
     public static let presets: [Preset] = [
-        Preset(name: "Book's own", symbol: "book.closed", settings: ReaderSettings()),
+        Preset(name: "Earmark", symbol: "book", settings: ReaderSettings()),
+        booksOwn,
         Preset(name: "Comfortable", symbol: "sofa", settings: make("Literata", size: 1.1, line: 1.6, margins: 1.2)),
         Preset(name: "Compact", symbol: "rectangle.compress.vertical", settings: make("Georgia", size: 0.9, line: 1.3, margins: 0.7, justify: true)),
         Preset(name: "Large print", symbol: "textformat.size.larger", settings: make("Seravek", size: 1.5, line: 1.7, margins: 0.8)),
@@ -208,6 +234,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         var next = self
         let look = preset.settings
         next.fontFamily = look.fontFamily
+        next.earmarkTitles = look.earmarkTitles
         next.fontSize = look.fontSize
         next.fontWeight = look.fontWeight
         next.lineHeight = look.lineHeight

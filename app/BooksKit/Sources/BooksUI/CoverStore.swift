@@ -9,6 +9,7 @@ final class CoverStore {
     private let api: APIClient
     private let folder: URL
     private let memory = NSCache<NSString, PlatformImage>()
+    let palette: CoverPalette
     private var inFlight: [String: Task<Data?, Never>] = [:]
     /// Works whose cover changed this run, with a marker to fetch past kept copies.
     private var changed: [String: String] = [:]
@@ -17,6 +18,7 @@ final class CoverStore {
         self.api = api
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        palette = CoverPalette(file: folder.appendingPathComponent("cover-colours.json"))
         memory.countLimit = 300
     }
 
@@ -65,6 +67,7 @@ final class CoverStore {
     /// After a rescan a cover may have changed: forget the copies.
     func forgetAll() {
         memory.removeAllObjects()
+        palette.forget()
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -80,12 +83,14 @@ struct CoverView: View {
     /// In a list every cover has the same 2:3 shape; large, or where it stands
     /// alone, it keeps the shape it was drawn in.
     var framed = true
+    /// Large, and in that same shape all the same.
+    var even = false
     @State private var image: PlatformImage?
 
     var body: some View {
         ZStack {
             if let image {
-                if thumb && framed {
+                if even || (thumb && framed) {
                     evened(image)
                 } else {
                     Image(platformImage: image)
@@ -96,12 +101,14 @@ struct CoverView: View {
                 placeholder
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: thumb ? 8 : 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: thumb ? 5 : 8, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: thumb ? 4 : 12, y: thumb ? 2 : 6)
         .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
             image = model.covers?.cached(workID: work.id, thumb: thumb)
             if image == nil, work.coverEditionID != nil || work.coverVersion != nil {
-                image = await model.covers?.image(workID: work.id, thumb: thumb)
+                let found = await model.covers?.image(workID: work.id, thumb: thumb)
+                // Another book may have come in its place meanwhile.
+                if !Task.isCancelled { image = found }
             }
         }
         .accessibilityLabel(Text("Cover of \(work.title)"))
@@ -155,55 +162,5 @@ extension Work {
     /// A stable colour per title (hashValue changes on every launch).
     var hue: Double {
         Double(id.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 360) / 360
-    }
-}
-
-/// The book's cover, blurred right out, as a soft wash of its colours behind
-/// a screen. Glass controls on top pick the colours up.
-struct AmbientBackdrop: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var colorScheme
-    let work: Work
-    @State private var image: PlatformImage?
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                if let image {
-                    Image(platformImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped()
-                        .blur(radius: 70, opaque: true)
-                        .saturation(1.3)
-                } else {
-                    LinearGradient(colors: [Color(hue: work.hue, saturation: 0.5, brightness: colorScheme == .dark ? 0.45 : 0.85),
-                                            Color(hue: work.hue + 0.06, saturation: 0.35, brightness: colorScheme == .dark ? 0.18 : 0.95)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                // Fade into the page so text further down stays readable.
-                LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: backgroundColor.opacity(0.55), location: 0.45),
-                                       .init(color: backgroundColor, location: 0.9)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-        }
-        .ignoresSafeArea()
-        .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
-            image = model.covers?.cached(workID: work.id, thumb: true)
-            if image == nil, work.coverEditionID != nil {
-                image = await model.covers?.image(workID: work.id, thumb: true)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private var backgroundColor: Color {
-        #if os(iOS)
-        Color(uiColor: .systemBackground)
-        #else
-        Color(nsColor: .windowBackgroundColor)
-        #endif
     }
 }

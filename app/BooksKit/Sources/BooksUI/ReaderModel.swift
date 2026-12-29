@@ -226,8 +226,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             fontsRegistered = true
             CTFontManagerRegisterFontsForURL(regular as CFURL, .process, nil)
             CTFontManagerRegisterFontsForURL(italic as CFURL, .process, nil)
+            TitleFont.register()
         }
-        return [
+        return titleFont + [
             CSSFontFamilyDeclaration(
                 fontFamily: FontFamily(rawValue: "Literata"),
                 fontFaces: [
@@ -236,6 +237,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 ]
             ).eraseToAnyHTMLFontFamilyDeclaration(),
         ] + atkinson
+    }
+
+    /// For the names of chapters.
+    private static var titleFont: [AnyHTMLFontFamilyDeclaration] {
+        guard let url = TitleFont.url, let file = FileURL(url: url) else { return [] }
+        return [CSSFontFamilyDeclaration(
+            fontFamily: FontFamily(rawValue: TitleFont.family),
+            fontFaces: [CSSFontFace(file: file, style: .normal, weight: .standard(CSSStandardFontWeight(rawValue: 800) ?? .bold))]
+        ).eraseToAnyHTMLFontFamilyDeclaration()]
     }
 
     private static var atkinson: [AnyHTMLFontFamilyDeclaration] {
@@ -272,8 +282,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Opens the pages anew when a typeface was chosen that came after them.
     private func takeOwnFont() {
-        guard state == .ready, epub != nil, isReflowable, let family = settings.fontFamily, !knownFonts.contains(family), FontShelf.shared.families.contains(family),
-              let href = currentHref, let near = about(href, shownOffset ?? 0) else { return }
+        guard let family = settings.fontFamily, !knownFonts.contains(family), FontShelf.shared.families.contains(family) else { return }
+        renewPages()
+    }
+
+    /// Opens the pages anew, where the reader is: for what a page is told only as it is made.
+    private func renewPages() {
+        guard state == .ready, epub != nil, isReflowable, let href = currentHref, let near = about(href, shownOffset ?? 0) else { return }
         reopenPages(at: near)
         land(href: href, offset: shownOffset ?? 0)
     }
@@ -676,6 +691,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
         userContentController.addUserScript(WKUserScript(source: Self.framesWithoutScreen, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         guard isReflowable, let script = Self.script else { return }
+        if settings.earmarkTitles, let cover {
+            userContentController.addUserScript(WKUserScript(source: "window.earmarkTitles={light:'\(cover.heading)',dark:'\(cover.accent)'}",
+                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         // A chapter can be loaded anew without the place changing, and comes back without its marking.
         userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
@@ -720,6 +739,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.shown = found
                 self.shownHref = locator.href.string
                 self.shownFor = locator
+                if self.heldBack {
+                    self.takeHeldBack()
+                    if !self.heldBack { self.saveSoon() }
+                }
                 await self.paintMissed()
                 await self.paintNames()
                 answers += 1
@@ -1201,11 +1224,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return ReadingPace.left(ms: pace.time(for: left), in: "chapter")
     }
 
-    var timeLeftInBook: String? {
+    var timeLeftInBook: String? { msLeftInBook.flatMap { ReadingPace.left(ms: $0, in: "book") } }
+    private var msLeftInBook: Double? {
         guard let chars = charsLeftInFile, let href = currentHref, let pages,
               let index = pages.chapters.firstIndex(where: { ChapterFile.same($0.href, href) }) else { return nil }
         let after = pages.chapters[(index + 1)...].reduce(0) { $0 + $1.chars }
-        return ReadingPace.left(ms: pace.time(for: chars + after), in: "book")
+        return pace.time(for: chars + after)
     }
 
     // MARK: Who is who, and what happened
@@ -1526,7 +1550,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
             if settings.warmth != oldValue.warmth || settings.warmthStrength != oldValue.warmthStrength { host?.warm(settings) }
             applySettings()
-            if settings.fontFamily != oldValue.fontFamily { takeOwnFont() }
+            if settings.earmarkTitles != oldValue.earmarkTitles { renewPages() } else if settings.fontFamily != oldValue.fontFamily { takeOwnFont() }
         }
     }
     var systemIsDark = false {
@@ -1548,6 +1572,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     @ObservationIgnored private let editionID: String
+    /// The colours of the book's cover, for the names of its chapters. Set before it is opened.
+    @ObservationIgnored var cover: CoverColours?
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (JSON, Double, Bool) -> Void
     @ObservationIgnored private(set) var publication: Publication?
@@ -1969,6 +1995,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if isPDF {
             if let page = place.page { goToPDFPage(page - 1) }
         } else if let offset = place.offset {
+            // With two pages beside each other the words may come back on the right one: it is still the page gone back to.
+            if let page = place.page { asked = (page, place.locator.href.string, offset) }
             land(href: place.locator.href.string, offset: offset)
         } else {
             travel(to: place.locator) { await $0.go(to: place.locator) }
@@ -2092,6 +2120,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 guard self.touched < made else { return }
                 let isBack = before.map { $0.href.string == now.href.string && $0.locations.progression == now.locations.progression } ?? false
                 guard isBack || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
+                    if isFar, self.saysStart(now, short: want, of: place.href.string) {
+                        // The page is there, but Readium did not hear it move and tells of the chapter's first.
+                        undone += 1
+                        self.trace("there, but not told, \(undone)")
+                        _ = await self.answer(to: Self.tellPlace)
+                        continue
+                    }
                     held += 1
                     continue
                 }
@@ -2137,9 +2172,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// On a chapter's first page, when the place wanted is further on than that page goes.
     private func isStuckAtStart(_ now: Locator, short want: Double, of href: String) -> Bool {
-        guard ChapterFile.same(now.href.string, href), (now.locations.progression ?? 0) < 0.005, want > 0.02 else { return false }
+        guard saysStart(now, short: want, of: href) else { return false }
         guard let shown, shownHref == now.href.string, shown.total > 0 else { return true }
         return Double(shown.to) / Double(shown.total) < want - 0.02
+    }
+
+    /// Told to be at a chapter's start, when the place wanted is further on.
+    private func saysStart(_ now: Locator, short want: Double, of href: String) -> Bool {
+        ChapterFile.same(now.href.string, href) && (now.locations.progression ?? 0) < 0.005 && want > 0.02
     }
 
     /// A move is over, unless another has been asked for since: where the book stands now is the place.
@@ -2152,7 +2192,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// A chapter of one page is at its start wherever in it one goes: seen once its words are known.
     private func takeHeldBack() {
-        guard heldBack, let location, !isPassing(location) else { return }
+        guard heldBack, let location, !isPassing(location), !isBelied(location) else { return }
         heldBack = false
         latest = location
     }
@@ -2656,7 +2696,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// over the real place; the view is sent to the right place once more.
     private func isFalseStart(_ locator: Locator) -> Bool {
         guard let target = restoreTarget else { return false }
-        guard Date() < restoreDeadline, target.href.string == locator.href.string || isPDF,
+        // On a device that is held up the page can take far longer to come. Nobody who has not
+        // touched it has gone to the start of the chapter.
+        guard Date() < restoreDeadline || (!isPDF && touched == .distantPast), target.href.string == locator.href.string || isPDF,
               let wanted = target.locations.totalProgression, let got = locator.locations.totalProgression else {
             restoreTarget = nil
             return false
@@ -2675,9 +2717,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if !restoreRetried {
             restoreRetried = true
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                guard let self, let target = self.restoreTarget else { return }
-                _ = await self.navigator?.go(to: target)
+                for wait in [0.6, 4, 10, 20] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard let self, let target = self.restoreTarget, wait < 1 || self.touched == .distantPast, let navigator = self.navigator else { return }
+                    _ = await self.ask(navigator) { await $0.go(to: target) }
+                }
             }
         }
         return true
@@ -2692,7 +2736,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         guard let goal, !isPDF, touched < goal.since, Date().timeIntervalSince(goal.since) < 40 else { return false }
         guard ChapterFile.same(locator.href.string, goal.href) else { return true }
         return goal.progression > 0.02 && (locator.locations.progression ?? 0) < 0.005
-            && !(shown.map { shownHref == locator.href.string && $0.total > 0 && Double($0.to) / Double($0.total) >= goal.progression } ?? false)
+            && !(shown.map { shownHref == locator.href.string && $0.total > 0 && $0.from <= $0.to - $0.from && Double($0.to) / Double($0.total) >= goal.progression } ?? false)
+    }
+
+    /// Told to be at the start of a chapter, when the words last seen on the screen are from further on.
+    /// Either Readium did not hear where the page went, or it has just gone there: the words are looked
+    /// up at once, and until then it is not taken for the reader's place.
+    private func isBelied(_ locator: Locator) -> Bool {
+        guard !isPDF, (locator.locations.progression ?? 0) < 0.005, let shown, shownHref == locator.href.string else { return false }
+        return shown.from > 2 * (shown.to - shown.from)
     }
 
     /// The contents entry for the file being read, when exactly one points
@@ -2713,7 +2765,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if isFalseStart(locator) { return }
         // On the way to a place, the start of its chapter or another chapter may be
         // reported first. Saved, it would be where the book opens if closed just then.
-        let passing = isPassing(locator)
+        let passing = isPassing(locator) || isBelied(locator)
         heldBack = passing
         if !passing { latest = locator }
         // The PDF's pages exist only once it has loaded; draw its highlights then.
@@ -2750,6 +2802,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         pendingSave?.cancel()
         pendingSave = nil
         takeHeldBack()
+        if let ms = msLeftInBook { LeftInBook.keep(Int64(ms), of: editionID) }
         guard let latest, let text = try? latest.jsonString(), var json = JSON(text: text) else { return }
         self.latest = nil
         if let shown, shownFor == latest { json = withTextOffset(json, shown.from) }

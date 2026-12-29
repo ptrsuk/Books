@@ -34,12 +34,14 @@ html {
   --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.04), 0 10px 34px rgba(0, 0, 0, 0.1);
   --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 10px 24px -8px rgba(0, 0, 0, 0.28);
   --radius: 22px;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui,
+  --font: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui,
     Roboto, "Helvetica Neue", sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
+  --font-display: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
     "Segoe UI", system-ui, Roboto, sans-serif;
-  /* Book titles are set in the reading serif, as on a spine. */
-  --font-title: "Literata", "New York", "Iowan Old Style", Georgia, serif;
+  /* Names of books, chapters and screens: tall and bold. */
+  --font-title: "Earmark Title", "Arial Narrow", "Roboto Condensed", var(--font-display);
+  /* On the cover drawn for a book without one, the reading serif. */
+  --font-spine: "Literata", "New York", "Iowan Old Style", Georgia, serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -683,7 +685,7 @@ a {
   container-type: inline-size;
 }
 .cover .placeholder b {
-  font: 600 clamp(12px, 12.5cqw, 30px) / 1.18 var(--font-title);
+  font: 600 clamp(12px, 12.5cqw, 30px) / 1.18 var(--font-spine);
   display: -webkit-box;
   -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
@@ -1359,47 +1361,6 @@ a {
   padding: 7px 4px;
 }
 
-/* On a narrow phone the search box is only an icon wide beside the other
-   buttons: in use, it takes the whole bar. */
-@media (max-width: 420px) {
-  .topbar .search:focus-within,
-  .topbar .search:has(input:not(:placeholder-shown)) {
-    position: absolute;
-    inset: 8px;
-    max-width: none;
-    margin: 0;
-    z-index: 2;
-  }
-  .topbar .search:focus-within input,
-  .topbar .search:has(input:not(:placeholder-shown)) input {
-    height: 100%;
-    background: var(--surface);
-  }
-}
-
-/* Five things share the library's bar on a phone: keep them from overlapping. */
-@media (max-width: 420px) {
-  .topbar {
-    gap: 4px;
-  }
-  .topbar .search {
-    min-width: 44px;
-  }
-}
-@media (max-width: 350px) {
-  .topbar {
-    gap: 2px;
-    padding-left: 14px;
-    padding-right: 6px;
-  }
-  .topbar .icon-button {
-    width: 38px;
-  }
-  .topbar .search {
-    min-width: 40px;
-  }
-}
-
 /* Something the reader should know before relying on this. */
 .row.caution {
   background: color-mix(in srgb, #d99a1c 13%, transparent);
@@ -1440,9 +1401,6 @@ a {
   position: fixed;
   z-index: 25;
   display: flex;
-}
-.nav-mark {
-  display: none;
 }
 .nav button {
   display: grid;
@@ -1498,12 +1456,6 @@ a {
     gap: 6px;
     padding: 14px 8px;
     border-radius: 28px;
-  }
-  .nav-mark {
-    display: block;
-    width: 44px;
-    height: 44px;
-    margin: 0 auto 14px;
   }
   .nav button {
     height: 62px;

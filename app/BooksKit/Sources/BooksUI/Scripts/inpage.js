@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 396cb9ebaa37d764
+// Sources: e6a52b993d23f928
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -94,6 +94,18 @@
 		range.setEnd(letters.nodes[letters.node[last]], letters.at[last] + 1);
 		return range;
 	}
+	/**
+	* Where one character stands. Beside the hyphen of a broken word Safari gives a letter
+	* two boxes, one on each line and maybe on two pages: its own is the last.
+	*/
+	function letterBox(doc, offset) {
+		const range = offsetRange(doc, offset, offset + 1);
+		if (!range) return null;
+		const boxes = [...range.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
+		return boxes.length > 1 ? boxes[boxes.length - 1] : range.getBoundingClientRect();
+	}
+	/** How many pages ahead of the one on the screen a character is, judged as `screenSpan` judges it. */
+	const screensAway = (box, width) => Math.floor(middleX(box) / width);
 	/** The text between two offsets, with a space for every gap. */
 	function textBetween(doc, from, to) {
 		const { node, at, nodes } = lettersIn(doc);
@@ -129,7 +141,7 @@
 	function offsetWhere(frame, holds) {
 		const doc = frame.document;
 		const { node } = lettersIn(doc);
-		const boxAt = (index) => offsetRange(doc, index, index + 1).getBoundingClientRect();
+		const boxAt = (index) => letterBox(doc, index);
 		let low = 0;
 		let high = node.length;
 		while (low < high) {
@@ -514,6 +526,40 @@
 		for (let each = node.previousSibling; each; each = each.previousSibling) yield each;
 	}
 
+// src/reader/titles.ts
+	const TITLE_FONT = "Earmark Title";
+	const MARK = "data-books-titles";
+	const OUTSIDE = ":not(table *, aside *, figure *, li *, blockquote *)";
+	const ROOT = ":root:root:root ";
+	const BIG = `${ROOT}:is(h1,h2,[data-heading="1"])${OUTSIDE}`;
+	const SMALL = `${ROOT}:is(h3,[data-heading="2"])${OUTSIDE}`;
+	const RULES = `${BIG},${SMALL}{font-family:"${TITLE_FONT}","Arial Narrow",sans-serif!important;font-weight:800!important;font-style:normal!important;font-variant:normal!important;letter-spacing:-.012em!important;word-spacing:.06em!important;text-align:start!important;text-indent:0!important;color:var(--earmark-title)!important;hyphens:manual!important;-webkit-hyphens:manual!important;text-wrap:pretty}${BIG}{font-size:min(3rem,13vw)!important;line-height:1!important;margin-block-start:.15em!important;margin-block-end:1.1rem!important}${SMALL}{font-size:min(1.5rem,8vw)!important;line-height:1.1!important}:is(${BIG},${SMALL}) :not(sup,sub,img,svg,svg *){font-family:inherit!important;font-weight:inherit!important;font-style:inherit!important;font-variant:inherit!important;letter-spacing:inherit!important;color:inherit!important}${BIG}:has(+ :is(h1,h2,h3,[data-heading])){margin-block-end:.4rem!important}`;
+	/** Whether a colour, as the page says it, is a dark one. */
+	function isDark(colour) {
+		const parts = colour.startsWith("#") ? [
+			1,
+			3,
+			5
+		].map((at) => Number.parseInt(colour.slice(at, at + 2), 16)) : (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+		if (parts.length < 3 || parts.some(Number.isNaN)) return false;
+		return (parts[0] * 299 + parts[1] * 587 + parts[2] * 114) / 1e3 < 118;
+	}
+	const pageColour = (root) => root.style.getPropertyValue("--USER__backgroundColor").trim();
+	/** Sets a chapter's names in the app's lettering, or with null leaves them as the book has them. `page` is the page's colour, when the page may not know it yet. */
+	function styleTitles(doc, look, page) {
+		const root = doc.documentElement;
+		const there = doc.head?.querySelector(`[${MARK}]`);
+		if (!look) return there?.remove();
+		if (!doc.head) return;
+		const colour = isDark(page ?? pageColour(root)) ? look.dark : look.light;
+		if (root.style.getPropertyValue("--earmark-title") !== colour) root.style.setProperty("--earmark-title", colour);
+		if (there) return;
+		const style = doc.createElement("style");
+		style.setAttribute(MARK, "");
+		style.textContent = RULES;
+		doc.head.append(style);
+	}
+
 // src/reader/names.ts
 	const NAME = "earmark-names";
 	/** A place carried over from another edition of the book may be this far off. */
@@ -647,7 +693,7 @@
 		/** Shows the page with this character of the chapter on it. */
 		goTo(offset) {
 			if (vertical()) return false;
-			const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+			const box = letterBox(document, offset);
 			if (!box) return false;
 			const scroller = document.scrollingElement ?? root;
 			if (scrolls()) {
@@ -656,7 +702,7 @@
 					behavior: "instant"
 				});
 			} else {
-				const left = Math.floor((box.left + scrollX + 1) / innerWidth) * innerWidth;
+				const left = Math.floor(((box.left + box.right) / 2 + scrollX) / innerWidth) * innerWidth;
 				if (Math.abs(left - scrollX) > 1) scroller.scrollTo({
 					left,
 					behavior: "instant"
@@ -675,14 +721,14 @@
 		/** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
 		away(offset) {
 			if (vertical() || !document.body) return "";
-			const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+			const box = letterBox(document, offset);
 			if (!box) return "";
 			if (scrolls()) return JSON.stringify({
 				away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0,
 				at: Math.round(scrollY)
 			});
 			return JSON.stringify({
-				away: Math.floor((box.left + 1) / innerWidth),
+				away: screensAway(box, innerWidth),
 				at: Math.round(scrollX)
 			});
 		},
@@ -709,9 +755,18 @@
 		}
 	} });
 	tidyHeadings(document);
+	/** Said by the app before the page is loaded: the cover's colours for the names of chapters. */
+	const titles = window.earmarkTitles;
 	const settle = () => {
 		markHeadings(window);
 		if (vertical()) return;
+		if (titles) {
+			styleTitles(document, titles);
+			new MutationObserver(() => styleTitles(document, titles)).observe(root, {
+				attributes: true,
+				attributeFilter: ["style"]
+			});
+		}
 		closeEmptyEnds(window);
 		const fit = () => {
 			fitWide(window);

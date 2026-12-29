@@ -46,7 +46,7 @@ test("the keyboard works in the library and in a book", async ({ page }) => {
 });
 
 test("the app can be put on a home screen", async ({ page, request }) => {
-  await page.goto("./");
+  await page.goto("./#/library");
   const href = await page.locator('link[rel="manifest"]').getAttribute("href");
   const manifest = await (await request.get(new URL(href!, page.url()).href)).json();
   expect(manifest.display).toBe("standalone");

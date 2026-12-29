@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getApi } from "../session";
+import { useBookPart } from "../look";
 import { useDialogFocus } from "../ui/dialog";
 import { BackIcon, CloseIcon, PersonIcon } from "../ui/icons";
 import { messageOf } from "./data";
@@ -53,6 +54,7 @@ const TABS: { id: CompanionTab; label: string }[] = [
 export function Companion(props: Props) {
   const { onClose } = props;
   const box = useDialogFocus<HTMLElement>();
+  const look = useBookPart();
   return (
     <div
       className="scrim clear"
@@ -63,7 +65,7 @@ export function Companion(props: Props) {
         onClose();
       }}
     >
-      <aside className="drawer glass companion" role="dialog" ref={box} aria-label="About this book">
+      <aside className="drawer glass companion" {...look} role="dialog" ref={box} aria-label="About this book">
         <About {...props} />
       </aside>
     </div>
@@ -73,7 +75,7 @@ export function Companion(props: Props) {
 /** The same beside the page, going along with it as the pages turn. */
 export function CompanionBeside(props: Props) {
   return (
-    <aside className="drawer beside companion" aria-label="About this page">
+    <aside className="drawer beside companion" {...useBookPart()} aria-label="About this page">
       <About {...props} />
     </aside>
   );

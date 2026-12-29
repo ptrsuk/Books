@@ -1,8 +1,9 @@
-import { screenSpan, offsetRange, textLength, wordRange, wordsAt, type Flow } from "./epub/sentence";
+import { letterBox, offsetRange, screensAway, screenSpan, textLength, wordRange, wordsAt, type Flow } from "./epub/sentence";
 import { isNoteMark, noteText } from "./footnote";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
 import { closeEmptyEnds, cutTallBoxes, fitWide } from "./pagefit";
+import { styleTitles, type TitleLook } from "./titles";
 import { markNames, nameAt, type NameMark } from "./names";
 import { markPassage, type Wash } from "./wash";
 
@@ -40,13 +41,13 @@ const earmark = {
   /** Shows the page with this character of the chapter on it. */
   goTo(offset: number): boolean {
     if (vertical()) return false;
-    const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+    const box = letterBox(document, offset);
     if (!box) return false;
     const scroller = document.scrollingElement ?? root;
     if (scrolls()) {
       if (box.top < 0 || box.bottom > innerHeight) scroller.scrollTo({ top: box.top + scrollY - 40, behavior: "instant" });
     } else {
-      const left = Math.floor((box.left + scrollX + 1) / innerWidth) * innerWidth;
+      const left = Math.floor(((box.left + box.right) / 2 + scrollX) / innerWidth) * innerWidth;
       if (Math.abs(left - scrollX) > 1) scroller.scrollTo({ left, behavior: "instant" });
     }
     return true;
@@ -62,10 +63,10 @@ const earmark = {
   /** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
   away(offset: number): string {
     if (vertical() || !document.body) return "";
-    const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+    const box = letterBox(document, offset);
     if (!box) return "";
     if (scrolls()) return JSON.stringify({ away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0, at: Math.round(scrollY) });
-    return JSON.stringify({ away: Math.floor((box.left + 1) / innerWidth), at: Math.round(scrollX) });
+    return JSON.stringify({ away: screensAway(box, innerWidth), at: Math.round(scrollX) });
   },
   /** Underlines the names of people the reader has met; none takes the lines away. */
   names(marks: NameMark[]): void {
@@ -89,10 +90,17 @@ const earmark = {
 Object.assign(window, { earmark });
 
 tidyHeadings(document);
+/** Said by the app before the page is loaded: the cover's colours for the names of chapters. */
+const titles = (window as { earmarkTitles?: TitleLook }).earmarkTitles;
 // The sizes of the text are known only once the book's own style sheets are in.
 const settle = () => {
   markHeadings(window);
   if (vertical()) return;
+  if (titles) {
+    styleTitles(document, titles);
+    // The page may turn from light to dark while it is open.
+    new MutationObserver(() => styleTitles(document, titles)).observe(root, { attributes: true, attributeFilter: ["style"] });
+  }
   closeEmptyEnds(window);
   const fit = () => {
     fitWide(window);

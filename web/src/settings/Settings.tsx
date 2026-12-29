@@ -6,15 +6,13 @@ import { ConnectCard } from "./Connect";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/client";
 import type { Device } from "../api/types";
-import { setAppearance, useAppearance, type Appearance } from "../appearance";
+import { APPEARANCES, setAppearance, useAppearance } from "../appearance";
 import { forgetNotes } from "../ai/data";
-import { goBack } from "../router";
 import { formatSize } from "../library/data";
 import { closeOffline, getOffline, useKept } from "../offline";
 import { cautions, checkKept, HTTPS_GUIDE, room, surroundings, usePersisted, type Room } from "../offline/space";
 import { getApi, signOut, useSession } from "../session";
 import { install, useInstallState } from "./install";
-import { BackIcon } from "../ui/icons";
 import { showToast } from "../ui/toasts";
 
 const when = (ms: number) =>
@@ -37,10 +35,7 @@ export function Settings() {
 
   return (
     <>
-      <header className="topbar glass" style={{ paddingLeft: 8 }}>
-        <button className="icon-button" aria-label="Back to the library" onClick={goBack}>
-          <BackIcon />
-        </button>
+      <header className="topbar">
         <h1>Settings</h1>
       </header>
       <main className="page">
@@ -48,11 +43,14 @@ export function Settings() {
           <section className="card">
             <h3>Appearance</h3>
             <div className="row">
-              <div className="label">Theme</div>
+              <div className="label">
+                Theme
+                <small>&ldquo;From the book&rdquo; takes its colours from the cover of the book you are reading. The page itself has its own colour, under Reading.</small>
+              </div>
               <div className="segmented" role="group" aria-label="Theme">
-                {(["auto", "light", "dark"] as Appearance[]).map((value) => (
+                {APPEARANCES.map(({ value, label }) => (
                   <button key={value} aria-pressed={appearance === value} onClick={() => setAppearance(value)}>
-                    {value === "auto" ? "Automatic" : value === "light" ? "Light" : "Dark"}
+                    {label}
                   </button>
                 ))}
               </div>

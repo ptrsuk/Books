@@ -2,12 +2,14 @@ import { expect } from "@playwright/test";
 import { check } from "./axe";
 import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpers";
 
-for (const look of ["light", "dark"] as const) {
+// The colours of the book in hand, and the plain ones for whoever likes those better.
+for (const look of ["book", "light", "dark"] as const) {
   test.describe(`${look} look`, () => {
-    test.use({ colorScheme: look });
+    test.use({ colorScheme: look === "dark" ? "dark" : "light" });
+    test.beforeEach(({ page }) => page.addInitScript((look) => localStorage.setItem("books.appearance", JSON.stringify(look)), look === "book" ? "book" : "auto"));
 
     test("the library, a book's sheet, settings and stats pass the accessibility checks", async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/#/library");
       await expect(page.getByLabel("User name")).toBeVisible();
       await check(page, "sign-in");
       await signIn(page);
@@ -44,7 +46,7 @@ for (const look of ["light", "dark"] as const) {
       await expect(page.getByRole("dialog")).toBeVisible();
       await check(page, "contents");
       await page.keyboard.press("Escape");
-      await page.goto("/#/");
+      await page.goto("/#/library");
       await openTitle(page, "Field Notes", "Read");
       await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
       await check(page, "PDF reader");
@@ -54,7 +56,7 @@ for (const look of ["light", "dark"] as const) {
       await expect(page.getByRole("list", { name: "Pages" }).getByRole("button").first()).toBeVisible();
       await check(page, "PDF page thumbnails");
       await page.keyboard.press("Escape");
-      await page.goto("/#/");
+      await page.goto("/#/library");
       await openTitle(page, "Night Crossing", "Listen");
       await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
       await check(page, "player");
@@ -82,7 +84,7 @@ test("each page colour in the reader keeps its bars and panels readable", async 
 
 test("the keyboard alone opens a book, reaches the reader's bar and comes back", async ({ page, browserName }, info) => {
   test.skip(browserName === "webkit" || /phone|tablet/.test(info.project.name), "Tab stops at every control only on desktop Chromium and Firefox");
-  await page.goto("/");
+  await page.goto("/#/library");
   await page.getByLabel("User name").focus();
   await page.keyboard.type(`reader-${info.project.name}`);
   await page.keyboard.press("Tab");

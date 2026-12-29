@@ -16,7 +16,7 @@ const READING: Keys = [
   ["C", "Contents, highlights and bookmarks"],
   ["B", "Bookmark this page"],
   ["L", "Switch to the audiobook, at this page"],
-  ["P", "Read aloud from this page, or pause"],
+  ["P", "Listen from this page, or pause"],
   ["H", "Turn the pages, or scroll, by itself"],
   ["S", "Speed reading: one word at a time"],
   ["R", "Show or hide the reading ruler"],

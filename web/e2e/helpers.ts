@@ -53,12 +53,18 @@ export const test = base.extend<{ pageLog: void }>({
 /** The account this browser set-up reads as (made in global-setup.ts). */
 export const userFor = (project: string) => `reader-${project}`;
 
+/** From the first screen, which is about the book in hand, to all of them. */
+export async function toLibrary(page: Page) {
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Library" }).click();
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+}
+
 export async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("User name").fill(userFor(test.info().project.name));
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  await toLibrary(page);
 }
 
 /** The server's own administrator, whose library page also adds and links books. */
@@ -67,7 +73,7 @@ export async function signInAsAdministrator(page: Page) {
   await page.getByLabel("User name").fill("reader");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  await toLibrary(page);
 }
 
 /** Opens a title's sheet in the library. */
@@ -131,7 +137,12 @@ async function paragraphOnScreen(page: Page): Promise<{ x: number; y: number; wi
               const x = left! + line.left;
               const y = top! + line.top;
               if (x >= 0 && x + line.width <= width! && y > 90 && y + line.height < height! - 120 && line.width > 120) {
-                return { x: line.left, y: line.top + line.height / 2, width: line.width };
+                // On a line of its words, not between two: the browser cannot tell there which is meant.
+                const words = document.createRange();
+                words.selectNodeContents(paragraph);
+                const lines = [...words.getClientRects()].filter((each) => each.top >= line.top - 2 && each.bottom <= line.bottom + 2 && each.width > 100);
+                const middle = lines[Math.floor(lines.length / 2)] ?? line;
+                return { x: line.left, y: middle.top + middle.height / 2, width: line.width };
               }
             }
             return null;
@@ -149,8 +160,10 @@ async function paragraphOnScreen(page: Page): Promise<{ x: number; y: number; wi
 /** Drags across the start of a paragraph on screen, as a reader selecting a few words would. */
 export async function selectWords(page: Page) {
   const line = await paragraphOnScreen(page);
-  const from = line.x + 6;
-  const to = line.x + Math.min(line.width - 6, 180);
+  // Whole pixels: with a part of one, Chromium as a phone moves the start of the selection along with its end.
+  const from = Math.round(line.x + 6);
+  const to = Math.round(line.x + Math.min(line.width - 6, 180));
+  line.y = Math.round(line.y);
   await page.mouse.move(from, line.y);
   await page.mouse.down();
   await page.mouse.move((from + to) / 2, line.y, { steps: 6 });
@@ -283,4 +296,19 @@ export async function quietVoice(page: Page) {
     Object.defineProperty(window, "speechSynthesis", { value: synthesis, configurable: true });
     Object.defineProperty(window, "SpeechSynthesisUtterance", { value: Utterance, configurable: true });
   });
+}
+
+/** The font the first heading of the chapter on the screen is set in. */
+export async function chapterFont(page: Page): Promise<string> {
+  for (const frame of page.frames()) {
+    const found = await frame
+      .evaluate(() => {
+        const box = window.frameElement?.getBoundingClientRect();
+        const heading = document.querySelector("h1, h2");
+        return box && box.width > 0 && getComputedStyle(window.frameElement!).visibility !== "hidden" && heading ? getComputedStyle(heading).fontFamily : null;
+      })
+      .catch(() => null);
+    if (found) return found;
+  }
+  return "";
 }

@@ -248,7 +248,7 @@ enum SelfTest {
                 }
                 ReaderDebug.setMovement(.sideways)
                 await pause(1)
-                await testLook()
+                await testLook(model)
                 // A footnote opens over the page it is on.
                 let page = ReaderDebug.page
                 let pressed = await ReaderDebug.pressFootnote()
@@ -571,6 +571,10 @@ enum SelfTest {
         model.tab = .downloads
         await pause(1.5)
         shot("08-downloads")
+        model.tab = .home
+        await pause(1.5)
+        shot("08b-now")
+        check("the other books stand along the foot of Now", ReaderDebug.coversAtFoot(model) == min(10, model.snapshot.works.count - 1))
         model.tab = .settings
         await pause(4)
         shot("09-settings")
@@ -696,10 +700,11 @@ enum SelfTest {
             return check("the audiobook is unlinked", false)
         }
         check("the likely audiobook is offered first", model.debugLinkable(with: ebook).first?.id == audiobook.id)
-        model.tab = .home
+        model.libraryPath = []
+        model.tab = .library
         model.debugSuggest(ebook: ebook, audiobook: audiobook)
         await pause(1.5)
-        shot("18-home-question")
+        shot("18-library-question")
         model.tab = .library
         model.libraryPath = [ebook.id]
         await pause(1.5)
@@ -954,7 +959,7 @@ enum SelfTest {
     }
 
     /// The way back from a jump, the ways a page turns, what it is made of, and the contents beside it.
-    private static func testLook() async {
+    private static func testLook(_ model: AppModel) async {
         ReaderDebug.setControls(false)
         let entries = ReaderDebug.entryPages
         note("contents and their pages: \(entries.prefix(8).map { "\($0.title): \($0.page ?? -1)" })")
@@ -962,6 +967,7 @@ enum SelfTest {
         if let start = ReaderDebug.page, let index = entries.lastIndex(where: { ($0.page ?? start) < start - 2 || ($0.page ?? start) > start + 2 }) {
             // The checks before this one jumped about too, and the way back is to where the first jump began.
             ReaderDebug.forgetWayBack()
+            let words = ReaderDebug.shownRange
             ReaderDebug.goToContentsEntry(index)
             // With two pages beside each other the chapter may begin on the right one, and the place is the left one's.
             let aim = entries[index].page ?? 0
@@ -972,6 +978,7 @@ enum SelfTest {
             shot("20-way-back")
             ReaderDebug.goBack()
             check("the way back leads back", await wait("the page before the jump", seconds: 40) { ReaderDebug.page == start && ReaderDebug.wayBack == nil })
+            note("back on page \(ReaderDebug.page ?? 0), from \(start); the words were \(words.map { "\($0)" } ?? "?") and are \(ReaderDebug.shownRange.map { "\($0)" } ?? "?")")
         }
         await pause(2)
         let looks: [(String, (inout ReaderSettings) -> Void)] = [
@@ -1049,7 +1056,7 @@ enum SelfTest {
 
         var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.bounds.width > 100 }?.rootViewController
         while let next = top?.presentedViewController { top = next }
-        let page = LookDebug.settingsPage()
+        let page = LookDebug.settingsPage(model)
         top?.present(page, animated: false)
         await pause(1.5)
         shot("23-reading-settings")

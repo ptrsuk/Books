@@ -9,6 +9,7 @@ struct ModeSwitch: View {
     let isBusy: Bool
     let change: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.onAccent) private var onAccent
 
     var body: some View {
         HStack(spacing: 2) {
@@ -36,7 +37,7 @@ struct ModeSwitch: View {
             .lineLimit(1)
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .foregroundStyle(side == mode ? AnyShapeStyle(colorScheme == .dark ? Color.black : Color.white) : AnyShapeStyle(.primary))
+            .foregroundStyle(side == mode ? AnyShapeStyle(onAccent ?? (colorScheme == .dark ? .black : .white)) : AnyShapeStyle(.primary))
             .background { if side == mode { Capsule().fill(Color.accentColor) } }
             .contentShape(Capsule())
         }
@@ -58,7 +59,7 @@ struct NoticeBar: View {
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 18).padding(.vertical, 12)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+                .bookFloat(22)
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 480)
                 .transition(.opacity)

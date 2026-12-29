@@ -1,13 +1,17 @@
 // Reading fonts that ship with the app, so these choices look the same on
 // every device and work with no connection. All three are under the SIL Open
-// Font License 1.1 (see THIRD-PARTY-FONTS.md).
+// Font License 1.1 (see THIRD-PARTY-FONTS.md). The titles' font comes first.
 
+import { sheetLink } from "./sheet";
 import type { OwnFont } from "../api/types";
 import { fontBlob, ownFonts } from "./ownFonts";
+import earmarkTitle from "../fonts/earmark-title.woff2?url";
 import literata from "@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url";
 import literataItalic from "@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url";
 import literataExt from "@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url";
 import literataExtItalic from "@fontsource-variable/literata/files/literata-latin-ext-wght-italic.woff2?url";
+import figtree from "@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2?url";
+import figtreeExt from "@fontsource-variable/figtree/files/figtree-latin-ext-wght-normal.woff2?url";
 import atkinson from "@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2?url";
 import atkinsonItalic from "@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-italic.woff2?url";
 import atkinsonBold from "@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2?url";
@@ -35,6 +39,9 @@ interface Face {
 }
 
 const FACES: Face[] = [
+  { family: "Earmark Title", file: earmarkTitle, weight: "800", range: `${LATIN},${LATIN_EXT}` },
+  { family: "Figtree", file: figtree, weight: "300 900", range: LATIN },
+  { family: "Figtree", file: figtreeExt, weight: "300 900", range: LATIN_EXT },
   { family: "Literata", file: literata, weight: "200 900", range: LATIN },
   { family: "Literata", file: literataItalic, weight: "200 900", italic: true, range: LATIN },
   { family: "Literata", file: literataExt, weight: "200 900", range: LATIN_EXT },
@@ -117,26 +124,71 @@ function blobOf(file: string, get: () => Promise<Blob>): Promise<string> {
   return made;
 }
 
+/** The families, bundled or the reader's own, that some font stacks start with. */
+function familiesOf(stacks: (string | null | undefined)[]): { family: string; own: OwnFont[] }[] {
+  return stacks.flatMap((stack) => {
+    const own = ownFaces(firstOf(stack) ?? "");
+    const family = own[0]?.family ?? bundledFamily(stack);
+    return family ? [{ family, own }] : [];
+  });
+}
+
+/** As one word, for the mark on the styles that bring it. */
+const wordFor = (family: string) => family.replace(/\s+/g, "-").replace(/["\\]/g, "");
+const markFor = (families: { family: string }[]) => families.map((each) => wordFor(each.family)).join(" ");
+
+async function rulesFor(families: { family: string; own: OwnFont[] }[]): Promise<string> {
+  const faces = FACES.filter((face) => families.some((each) => each.own.length === 0 && each.family === face.family));
+  const own = families.flatMap((each) => each.own);
+  const addresses = await Promise.all(faces.map((face) => blobFor(face.file)));
+  const rules = await Promise.all(own.map(async (font) => ownRule(font, await blobOf(font.id, () => fontBlob(font)))));
+  return [...rules, ...faces.map((face, index) => rule(face, addresses[index]!))].join("\n");
+}
+
+/** The same families as an element for the head, for a chapter that has not been opened yet. Empty when there are none. */
+export async function fontStyle(...stacks: (string | null | undefined)[]): Promise<string> {
+  const families = familiesOf(stacks);
+  if (families.length === 0) return "";
+  return sheetLink(MARK, markFor(families), await rulesFor(families));
+}
+
 /**
- * Makes one family, bundled or the reader's own, available inside a book's page. Those pages only
+ * Makes families, bundled or the reader's own, available inside a book's page. Those pages only
  * allow fonts from blob and data addresses, so the files are fetched here
  * and handed over as blobs. Does nothing for a stack of system fonts.
  */
-export async function installFontsInFrame(doc: Document, stack: string | null | undefined): Promise<void> {
-  const own = ownFaces(firstOf(stack) ?? "");
-  const family = own[0]?.family ?? bundledFamily(stack);
-  if (!family || !doc.head || doc.head.querySelector(`style[${MARK}="${family}"]`)) return;
-  const faces = own.length > 0 ? [] : FACES.filter((face) => face.family === family);
+export async function installFontsInFrame(doc: Document, ...stacks: (string | null | undefined)[]): Promise<void> {
+  const families = familiesOf(stacks);
+  if (families.length === 0 || !doc.head) return;
+  const missing = () => families.filter((each) => !doc.head?.querySelector(`[${MARK}~="${wordFor(each.family)}"]`));
+  fetching.set(doc, (fetching.get(doc) ?? 0) + 1);
   try {
-    const addresses = await Promise.all(faces.map((face) => blobFor(face.file)));
-    const rules = await Promise.all(own.map(async (font) => ownRule(font, await blobOf(font.id, () => fontBlob(font)))));
-    if (!doc.head || doc.head.querySelector(`style[${MARK}="${family}"]`)) return;
-    const style = doc.createElement("style");
-    style.setAttribute(MARK, family);
-    style.textContent = [...rules, ...faces.map((face, index) => rule(face, addresses[index]!))].join("\n");
-    doc.head.append(style);
+    if (missing().length > 0) {
+      const wanted = missing();
+      const rules = await rulesFor(wanted);
+      if (doc.head && missing().length > 0) {
+        const style = doc.createElement("style");
+        style.setAttribute(MARK, markFor(wanted));
+        style.textContent = rules;
+        doc.head.append(style);
+      }
+    }
+    // A chapter waiting out of sight would only load them once it is shown, and
+    // its lines would move under the reader then.
+    const wanted = new Set(families.map((each) => each.family));
+    await Promise.all([...(doc.fonts ?? [])].filter((face) => wanted.has(face.family.replace(/^["']|["']$/g, ""))).map((face) => face.load()));
   } catch (error) {
     // The stack's next font is used instead.
     console.warn("A reading font could not be loaded:", error);
+  } finally {
+    fetching.set(doc, (fetching.get(doc) ?? 1) - 1);
   }
+}
+
+/** How many fonts are being fetched for a page. */
+const fetching = new WeakMap<Document, number>();
+
+/** Whether a font is still on its way to a page, whose lines will move when it comes. */
+export function fontsComing(doc: Document): boolean {
+  return (fetching.get(doc) ?? 0) > 0 || doc.fonts?.status === "loading";
 }

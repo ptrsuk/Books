@@ -73,11 +73,37 @@ private struct WakeUpBar: View {
                     }
                 }
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.quiet)
             .font(.subheadline)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+        .bookCard(20)
+    }
+}
+
+/// Where in the chapter this is, drawn as a row of bars. They are for the eye: not the sound itself.
+private struct SoundBars: View {
+    let part: Double
+    let move: (Double) -> Void
+    let done: () -> Void
+    private static let heights: [CGFloat] = (0..<47).map { 0.18 + 0.8 * abs(sin(CGFloat($0) * 1.7) * cos(CGFloat($0) * 0.53)) }
+
+    var body: some View {
+        GeometryReader { room in
+            HStack(spacing: 3) {
+                ForEach(Self.heights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill((Double(index) + 0.5) / Double(Self.heights.count) <= part ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.33)))
+                        .frame(height: 42 * Self.heights[index])
+                }
+            }
+            .frame(height: room.size.height)
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { move(min(1, max(0, $0.location.x / max(1, room.size.width)))) }
+                .onEnded { _ in done() })
+        }
+        .frame(height: 46)
     }
 }
 
@@ -104,19 +130,20 @@ struct PlayerView: View {
         NavigationStack {
             if let book = player.book {
                 VStack(spacing: 18) {
-                    CoverView(work: book.work, thumb: false)
-                        .frame(maxWidth: 320, maxHeight: 320)
-                        .padding(.top, 8)
+                    CoverView(work: book.work, thumb: false, even: true)
+                        .shadow(color: .black.opacity(0.45), radius: 22, y: 18)
+                        .frame(maxWidth: 320, maxHeight: 480)
+                        .padding(.top, 8).padding(.bottom, 10)
                         .frame(maxHeight: .infinity)
 
-                    VStack(spacing: 4) {
-                        Text(book.work.title)
-                            .font(.system(.title3, design: .serif).weight(.semibold))
-                            .multilineTextAlignment(.center)
+                    VStack(alignment: .leading, spacing: 6) {
+                        BigName(player.currentChapter?.title ?? book.work.title, size: 44)
                             .lineLimit(2)
-                        Text(player.currentChapter?.title ?? book.work.authorLine)
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                        Text(player.currentChapter?.title == nil ? book.work.authorLine : book.work.title)
+                            .font(.subheadline).opacity(0.85).lineLimit(1)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     scrubber(player)
                     transport(player)
@@ -154,7 +181,7 @@ struct PlayerView: View {
                                 }
                             } label: { Label("What did I miss?", systemImage: "text.line.first.and.arrowtriangle.forward") }
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.quiet)
                         .font(.subheadline)
                         .lineLimit(1)
                         .disabled(model.isSwitching)
@@ -172,7 +199,7 @@ struct PlayerView: View {
                             Label(player.chapters.isEmpty ? "Bookmarks" : "Chapters", systemImage: "list.bullet")
                         }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.quiet)
                     .labelStyle(.titleAndIcon)
                     .font(.subheadline)
                 }
@@ -180,7 +207,7 @@ struct PlayerView: View {
                 .padding(.bottom, 20)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
-                .background { AmbientBackdrop(work: book.work) }
+                .bookLook(book.work)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "chevron.down") }
@@ -220,7 +247,7 @@ struct PlayerView: View {
                         .accessibilityLabel("More")
                     }
                 }
-                .sheet(isPresented: $showChapters) { chapterList(player) }
+                .sheet(isPresented: $showChapters) { chapterList(player).bookSheet(book.work).environment(model) }
                 .companionSheet($about, companion: companion, here: { soFar(player) }, links: PlaceLinks { $0.audioMs?.clockText } go: { spot in
                     if let ms = spot.audioMs { player.seek(to: ms) }
                 })
@@ -242,6 +269,7 @@ struct PlayerView: View {
                 ContentUnavailableView("Nothing playing", systemImage: "headphones")
             }
         }
+        .bookSheet(player.book?.work)
         .overlay(alignment: .bottom) {
             NoticeBar().padding(.bottom, 80).animation(.easeInOut(duration: 0.2), value: model.notice)
         }
@@ -280,16 +308,15 @@ struct PlayerView: View {
         let range = player.chapterRange
         let length = Double(range.upperBound - range.lowerBound)
         let shown = scrubbing ?? Double(player.positionMs - range.lowerBound)
-        return VStack(spacing: 4) {
-            Slider(
-                value: Binding(get: { min(max(shown, 0), length) }, set: { scrubbing = $0 }),
-                in: 0...max(length, 1)
-            ) { editing in
-                if !editing, let target = scrubbing {
-                    player.seek(to: range.lowerBound + Int64(target))
-                    scrubbing = nil
-                }
+        return VStack(spacing: 5) {
+            SoundBars(part: length > 0 ? min(max(shown / length, 0), 1) : 0) { part in
+                scrubbing = part * length
+            } done: {
+                guard let target = scrubbing else { return }
+                player.seek(to: range.lowerBound + Int64(target))
+                scrubbing = nil
             }
+            .accessibilityElement()
             .accessibilityLabel("Position in chapter")
             .accessibilityValue("\(Int64(shown).clockText) of \(Int64(length).clockText), \((player.durationMs - player.positionMs).durationText) left in book")
             .accessibilityAdjustableAction { direction in
@@ -299,58 +326,47 @@ struct PlayerView: View {
                 @unknown default: break
                 }
             }
-            // At large text sizes the three figures do not fit on one line.
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Text(Int64(shown).clockText)
-                    Spacer()
-                    Text("\((player.durationMs - player.positionMs).durationText) left in book")
-                    Spacer()
-                    Text("-" + Int64(max(0, length - shown)).clockText)
-                }
-                VStack(spacing: 2) {
-                    HStack {
-                        Text(Int64(shown).clockText)
-                        Spacer()
-                        Text("-" + Int64(max(0, length - shown)).clockText)
-                    }
-                    Text("\((player.durationMs - player.positionMs).durationText) left in book")
-                }
+            HStack {
+                Text(Int64(shown).clockText)
+                Spacer()
+                Text(Int64(max(0, length - shown)).clockText + " left")
             }
-            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            .font(.subheadline).monospacedDigit().opacity(0.85).lineLimit(1).minimumScaleFactor(0.7)
             .accessibilityHidden(true)
         }
     }
 
     private func transport(_ player: AudioPlayer) -> some View {
         HStack(spacing: 0) {
-            Button { player.previousChapter() } label: { Image(systemName: "backward.end.fill") }
-                .font(.title2).accessibilityLabel("Previous chapter")
-            Spacer()
-            Button { player.skip(seconds: -AudioPlayer.skipBackSeconds) } label: { Image(systemName: "gobackward.15") }
-                .font(.largeTitle).accessibilityLabel("Back 15 seconds")
-            Spacer()
+            Button { player.previousChapter() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44).contentShape(.rect) }
+                .font(.body).opacity(0.72).accessibilityLabel("Previous chapter")
+            Spacer(minLength: 0)
+            Button { player.skip(seconds: -AudioPlayer.skipBackSeconds) } label: { Image(systemName: "gobackward.15").frame(width: 44, height: 44).contentShape(.rect) }
+                .font(.system(size: 27, weight: .medium)).accessibilityLabel("Back 15 seconds")
+            Spacer(minLength: 0).frame(maxWidth: 34)
             Button { player.togglePlay() } label: {
                 ZStack {
                     if player.isWaiting {
                         ProgressView().controlSize(.large)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.largeTitle)
+                            .font(.system(size: 28))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 84, height: 84)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .modifier(OnAccent())
+                .frame(width: 70, height: 70)
+                .background(Color.accentColor, in: .circle)
+                .contentShape(.circle)
             }
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             .keyboardShortcut(.space, modifiers: [])
-            Spacer()
-            Button { player.skip(seconds: AudioPlayer.skipForwardSeconds) } label: { Image(systemName: "goforward.30") }
-                .font(.largeTitle).accessibilityLabel("Forward 30 seconds")
-            Spacer()
-            Button { player.nextChapter() } label: { Image(systemName: "forward.end.fill") }
-                .font(.title2).accessibilityLabel("Next chapter")
+            Spacer(minLength: 0).frame(maxWidth: 34)
+            Button { player.skip(seconds: AudioPlayer.skipForwardSeconds) } label: { Image(systemName: "goforward.30").frame(width: 44, height: 44).contentShape(.rect) }
+                .font(.system(size: 27, weight: .medium)).accessibilityLabel("Forward 30 seconds")
+            Spacer(minLength: 0)
+            Button { player.nextChapter() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44).contentShape(.rect) }
+                .font(.body).opacity(0.72).accessibilityLabel("Next chapter")
         }
         .buttonStyle(.plain)
         .padding(.vertical, 4)

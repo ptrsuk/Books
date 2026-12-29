@@ -7,7 +7,7 @@ import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
 import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
-import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
+import { BookmarkIcon, CloseIcon, PlayIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, quoteOf, tint, type Color } from "../annotations";
 import { boxesOf, heardBetween, type Box, type Handover, type Sentence } from "../../align";
@@ -33,6 +33,7 @@ import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
 import { glideIn, glides, settleBack, swipeWay } from "../glide";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
+import { useBookPart } from "../../look";
 import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel";
 import { findAll, pattern, type Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
@@ -76,6 +77,7 @@ const numberOf = (href?: string) => Number(/page=(\d+)/.exec(href ?? "")?.[1]) |
 export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs, useDark());
+  const inBookColours = useBookPart();
   const scroller = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pdfjs, setPdfjs] = useState<typeof import("pdfjs-dist") | null>(null);
@@ -1004,6 +1006,7 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
         <WayBack
           page={back}
           raised={chrome}
+          colours={inBookColours}
           onBack={() => {
             forget();
             jump(back);
@@ -1063,7 +1066,15 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
       )}
 
       {total > 0 && (
-        <div className="reader-bar bottom glass" data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
+        <div className="reader-bar bottom glass" {...inBookColours} data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
+          {(speech || (pair && !pair.differs)) && (
+            <button className="aloud" aria-label="Listen from this page" title="Listen from this page (P)" onClick={readAloud}>
+              <i>
+                <PlayIcon />
+              </i>
+              <span>Listen from this page</span>
+            </button>
+          )}
           <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
             ‹
           </button>
@@ -1089,11 +1100,6 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
               <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
             </p>
           </div>
-          {(speech || (pair && !pair.differs)) && (
-            <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
-              <SpeakerIcon />
-            </button>
-          )}
           <button className="button small" onClick={() => turn(1)} aria-label="Next page">
             ›
           </button>

@@ -62,10 +62,9 @@ test.describe("with a made-up list", () => {
     await expect(page.locator(".work").first()).toBeVisible();
     if (page.viewportSize()!.width >= 760) {
       await page.setViewportSize({ width: 2400, height: 1200 });
-      const bar = (await page.locator(".topbar").boundingBox())!;
+      const mark = (await page.getByRole("navigation", { name: "Main" }).getByRole("button").first().boundingBox())!;
       const grid = (await page.locator(".grid").boundingBox())!;
-      expect(Math.abs(bar.x - grid.x)).toBeLessThan(2);
-      expect(Math.abs(bar.x + bar.width - grid.x - grid.width)).toBeLessThan(2);
+      expect(Math.abs(mark.x - grid.x)).toBeLessThan(2);
     }
     await openSheet(page, "The River Book");
     const sheet = page.locator(".sheet");
@@ -94,7 +93,7 @@ test.describe("with a made-up list", () => {
     await signIn(page);
     const titles = page.locator(".work");
     await expect(titles.first()).toBeVisible();
-    await expect(page.getByText("2000 titles")).toBeVisible();
+    await expect(page.locator(".toolbar .count")).toHaveText("2000 titles");
     expect(await titles.count()).toBeLessThan(400);
     const before = await titles.count();
     await titles.last().scrollIntoViewIfNeeded();

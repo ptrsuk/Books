@@ -250,7 +250,7 @@ test.describe("with an audiobook", () => {
       await page.setViewportSize(screen);
       await showBars(page);
     }
-    await page.getByRole("button", { name: "Read aloud from this page" }).click();
+    await page.getByRole("button", { name: "Listen from this page" }).click();
     await expect(page.locator('.pdf-page[data-page="3"] .pdf-wash[data-kind="voice"]')).toBeInViewport({ timeout: 15_000 });
     // The voice goes on to the next page, and the book with it.
     await expect(page.locator('.pdf-page[data-page="4"] .pdf-wash[data-kind="voice"]')).toBeInViewport({ timeout: 15_000 });

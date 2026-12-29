@@ -12,9 +12,19 @@ public struct BooksCommands: Commands {
 
     public var body: some Commands {
         CommandGroup(after: .sidebar) {
-            Button("Library") { model.tab = .library }.keyboardShortcut("1", modifiers: .command)
-            Button("Downloads") { model.tab = .downloads }.keyboardShortcut("2", modifiers: .command)
-            Button("Settings") { model.tab = .settings }.keyboardShortcut("3", modifiers: .command)
+            Button("Now") { model.tab = .home }.keyboardShortcut("1", modifiers: .command)
+            Button("Library") { model.tab = .library }.keyboardShortcut("2", modifiers: .command)
+            #if os(iOS)
+            Button("Notes") { model.tab = .notes }.keyboardShortcut("3", modifiers: .command)
+            Button("Stats") { model.tab = .stats }.keyboardShortcut("4", modifiers: .command)
+            #endif
+            Button("Downloads") { model.tab = .downloads }.keyboardShortcut("5", modifiers: .command)
+            Button("Settings") { model.tab = .settings }.keyboardShortcut("6", modifiers: .command)
+            Button("Search") {
+                model.tab = .library
+                model.window.searching = true
+            }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
             Button("Refresh Library") { Task { await model.refreshNow() } }.keyboardShortcut("r", modifiers: .command)
         }

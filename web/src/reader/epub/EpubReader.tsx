@@ -18,7 +18,7 @@ import { audioPlace, bookPlace, switchToListening, usePair, type ReadingPlace } 
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { formatClock } from "../../library/data";
 import { navigate } from "../../router";
-import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
+import { BookmarkIcon, CloseIcon, PlayIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import {
   changeAnnotation,
@@ -42,8 +42,9 @@ import { canSpeak, Speaker } from "../aloud/speaker";
 import { QuoteCard } from "../../notes/QuoteCard";
 import type { Quote } from "../../notes/cardPicture";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
+import { keepLeft } from "../left";
 import { markPassage } from "../wash";
-import { installFontsInFrame } from "../fonts";
+import { fontsComing, fontStyle, installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
 import { tidyHeadings } from "../pagebreaks";
 import { pageRead, readingActivity } from "../../stats";
@@ -52,6 +53,9 @@ import { HandsFree } from "../aids/HandsFree";
 import { aids } from "../aids/prefs";
 import { Ruler, rulerKey } from "../aids/Ruler";
 import { SpeedReader } from "../aids/SpeedReader";
+import { useBookColours } from "../../library/bookColours";
+import { useBookPart } from "../../look";
+import { styleTitles, titleStyle, TITLE_FONT, type TitleLook } from "../titles";
 import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { glideIn, swipesDown } from "../glide";
 import { useStore } from "../../store";
@@ -69,7 +73,7 @@ import { fractionFor, progressionFor } from "./place";
 import { pagesAway } from "./reveal";
 import { closeEmptyEnds, cutTallBoxes, fitWide } from "../pagefit";
 import { searchBook, type Hit } from "./search";
-import { offsetRange, screenSpan, screenStart, wordRange, wordsAt, type Flow } from "./sentence";
+import { letterBox, offsetRange, screensAway, screenSpan, screenStart, wordRange, wordsAt, type Flow } from "./sentence";
 
 interface Props {
   work: Work;
@@ -115,19 +119,6 @@ const SETTLES_MS = 2500;
 
 /** Characters: a small page, for a place whose page is not on the screen yet. */
 const ABOUT_A_PAGE = 800;
-
-/** Text with a part that is left out where there is little room. */
-function Roomy({ text, extra }: { text: string; extra: string }) {
-  const at = text.indexOf(extra);
-  if (at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <span className="roomy">{extra}</span>
-      {text.slice(at + extra.length)}
-    </>
-  );
-}
 
 /** The words the book opens at, when they are known to the letter. */
 function firstWords(start: Props["start"], startAt: Props["startAt"]): { href: string; offset: number } | null {
@@ -399,6 +390,14 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   const pendingTap = useRef(0);
 
   const readium = useMemo(() => toReadium(prefs, theme), [prefs, theme]);
+  const cover = useBookColours(work);
+  const inBookColours = useBookPart();
+  const titles = useMemo<TitleLook | null>(
+    () => (prefs.titles === "earmark" && cover && !fixedLayout && !direction.vertical ? { light: cover.heading, dark: cover.accent } : null),
+    [prefs.titles, cover, fixedLayout, direction.vertical],
+  );
+  const titlesRef = useRef(titles);
+  titlesRef.current = titles;
   const readiumRef = useRef(readium);
   readiumRef.current = readium;
 
@@ -613,10 +612,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       // The same page can be announced twice; it is to answer a key or a swipe once.
       if (met.has(frame.document)) return;
       met.add(frame.document);
-      void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
+      void installFontsInFrame(frame.document, readiumRef.current.fontFamily, fixedLayout || direction.vertical ? null : TITLE_FONT);
       tidyHeadings(frame.document);
       if (!fixedLayout) {
         markHeadings(frame);
+        styleTitles(frame.document, titlesRef.current, readiumRef.current.backgroundColor);
         // Now, and again once Readium has set its columns and the fonts have arrived.
         closeEmptyEnds(frame);
         const fit = () => {
@@ -724,6 +724,12 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       },
     };
 
+    if (!fixedLayout && !direction.vertical) {
+      book.dress(async () => {
+        const titled = titlesRef.current;
+        return (await fontStyle(readiumRef.current.fontFamily, titled && TITLE_FONT)) + (titled ? titleStyle() : "");
+      });
+    }
     const stopSteadying = steadyFrames(element);
     const nav = new EpubNavigator(
       element,
@@ -800,11 +806,13 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   useEffect(() => {
     if (!ready) return;
     for (const frame of frames.current) {
-      if (!frame.closed) void installFontsInFrame(frame.document, readium.fontFamily);
+      if (frame.closed) continue;
+      void installFontsInFrame(frame.document, readium.fontFamily);
+      if (!fixedLayout) styleTitles(frame.document, titles, readium.backgroundColor);
     }
     void navigator.current?.submitPreferences(new EpubPreferences(readium)).catch(() => {});
     lookSoon();
-  }, [readium, ready, lookSoon]);
+  }, [readium, titles, fixedLayout, ready, lookSoon]);
 
   // Page numbers, counted from the length of every chapter once the book is open.
   const [pages, setPages] = useState<PageMap | null>(null);
@@ -867,7 +875,9 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
             {
               id: "search-hit",
               locator: at,
-              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#5fd0c0" : "#0f766e", enforceContrast: false },
+              // Painted on the words themselves. A box laid over them is put too far along by
+              // Firefox and Safari when the text is larger, and adds empty pages to the chapter.
+              style: { type: DecorationStyleType.HighlightUnderline, tint: theme.dark ? "#5fd0c0" : "#0f766e", enforceContrast: false },
             },
           ]
         : [],
@@ -1112,8 +1122,10 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
       const there = !busy && splitFragment(nav.currentLocator?.href ?? "")[0] === splitFragment(target.href)[0];
       // Twice in a row: the chapter's frame is on show a moment before it has been scrolled to its place.
-      if (!there || steady < 1) {
-        settling.current = window.setTimeout(() => look(tries - 1, there ? steady + 1 : 0), 150);
+      // And not before its fonts are in, for a while at most: the words move when they come.
+      const shifting = there && tries > 20 && fontsComing(frameOnScreen()?.document ?? document);
+      if (!there || shifting || steady < 1) {
+        settling.current = window.setTimeout(() => look(tries - 1, there && !shifting ? steady + 1 : 0), 150);
         return;
       }
       const frame = frameOnScreen();
@@ -1138,10 +1150,10 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   };
   /** How far a character of the chapter on show is from the page on screen. */
   const distanceTo = (offset: number) => (frame: Window, chapter: { view: number; paged: boolean }) => {
-    const box = offsetRange(frame.document, offset, offset + 1)?.getBoundingClientRect();
+    const box = letterBox(frame.document, offset);
     if (!box) return null;
     if (!chapter.paged) return box.top >= 0 && box.bottom <= chapter.view ? 0 : box.top - 40;
-    const across = Math.floor((box.left + 1) / chapter.view) * chapter.view;
+    const across = screensAway(box, chapter.view) * chapter.view;
     return direction.rightToLeft ? -across : across;
   };
   /** Shows the page that has this character of a chapter's text on it. */
@@ -1265,7 +1277,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   }, [pages, book]);
   const toChapterEnd = shown && !fixedLayout ? Math.max(0, book.size(shown.href) - shown.from) : null;
   const chapterTime = toChapterEnd === null || sharing ? "" : timeLeft(timeFor(pace, toChapterEnd), "chapter");
-  const bookTime = toChapterEnd === null || !ahead ? "" : timeLeft(timeFor(pace, toChapterEnd + (ahead.get(shown!.href) ?? 0)), "book");
+  const bookLeft = toChapterEnd === null || !ahead ? null : timeFor(pace, toChapterEnd + (ahead.get(shown!.href) ?? 0));
+  const bookTime = bookLeft === null ? "" : timeLeft(bookLeft, "book");
+  useEffect(() => {
+    if (bookLeft !== null) keepLeft(edition.id, bookLeft);
+  }, [edition.id, bookLeft]);
 
   /** The small print around the page. */
   const lines: LineTexts = {
@@ -1475,7 +1491,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         {ready && <Corner folded={bookmark !== undefined} onToggle={() => toggleBookmark()} />}
         {ready && (
           <Ruler
-            page={shown ? (scrolls ? shown.href : `${shown.href}:${shown.from}`) : String(position)}
+            page={fixedLayout ? String(position) : scrolls ? (shown?.href ?? null) : shown}
             onPast={(way) => (scrolls ? scrollOn(way * Math.max(80, (frameOnScreen()?.innerHeight ?? 0) - 1.5 * aids.get().rulerHeight)) || turn(way) : turn(way))}
           />
         )}
@@ -1490,7 +1506,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         <Line line={prefs.leftLine} texts={lines} />
         <Line line={prefs.rightLine} texts={lines} />
       </footer>
-      {back && panel === null && !marking.current && !footnote && !noted && <WayBack page={back.page} raised={chrome} onBack={goBackThere} onStay={forget} />}
+      {back && panel === null && !marking.current && !footnote && !noted && <WayBack page={back.page} raised={chrome} colours={inBookColours} onBack={goBackThere} onStay={forget} />}
       {missed && missedText.length > 0 && pair && (
         <div className="voice-bar missed-bar glass" role="region" aria-label="What you missed">
           <span>The last {Math.max(1, Math.round((missed.endMs - missed.startMs) / 60_000))} min of listening</span>
@@ -1561,11 +1577,20 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
 
       <div
         className="reader-bar bottom glass"
+        {...inBookColours}
         data-visible={chrome && !marking.current}
         inert={!chrome || marking.current}
         // In a right-to-left book the bar runs the same way as the pages: next is on the left.
         dir={direction.rightToLeft ? "rtl" : undefined}
       >
+        {(speaker || (pair && !pair.differs)) && (
+          <button className="aloud" aria-label="Listen from this page" title="Listen from this page (P)" onClick={readAloud}>
+            <i>
+              <PlayIcon />
+            </i>
+            <span>Listen from this page</span>
+          </button>
+        )}
         <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
           {direction.rightToLeft ? "›" : "‹"}
         </button>
@@ -1586,20 +1611,12 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
           />
           <p>
             <span dir="ltr">{pageLabel || `${percent}%`}</span>
-            <span dir="ltr">{scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : leftLabel ? <Roomy text={leftLabel} extra="pages " /> : `${percent}%`}</span>
+            {/* One thing and no more: how long is left. */}
+            <span dir="ltr" className="time-left">
+              {scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : chapterTime || leftLabel || bookTime || (pageLabel ? `${percent}%` : "")}
+            </span>
           </p>
-          {!scrub && (bookTime || chapterTime) && (
-            <p className="time-left">
-              <span dir="ltr">{bookTime && <Roomy text={bookTime} extra=" in book" />}</span>
-              <span dir="ltr">{chapterTime}</span>
-            </p>
-          )}
         </div>
-        {(speaker || (pair && !pair.differs)) && (
-          <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
-            <SpeakerIcon />
-          </button>
-        )}
         <button className="button small" onClick={() => turn(1)} aria-label="Next page">
           {direction.rightToLeft ? "‹" : "›"}
         </button>

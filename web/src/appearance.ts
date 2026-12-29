@@ -1,13 +1,24 @@
 import { persistentStore, useStore } from "./store";
 
-export type Appearance = "auto" | "light" | "dark";
+/** "book" takes its colours from the cover of the book in hand (look.ts). */
+export type Appearance = "book" | "auto" | "light" | "dark";
 
-const appearance = persistentStore<Appearance>("books.appearance", "auto");
+export const APPEARANCES: { value: Appearance; label: string }[] = [
+  { value: "book", label: "From the book" },
+  { value: "auto", label: "Automatic" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+const appearance = persistentStore<Appearance>("books.appearance", "book");
 
 function apply() {
   const value = appearance.get();
-  if (value === "auto") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = value;
+  const { dataset } = document.documentElement;
+  if (value === "auto") delete dataset.theme;
+  else dataset.theme = value === "book" ? "dark" : value;
+  if (value === "book") dataset.look = "book";
+  else delete dataset.look;
 }
 apply();
 appearance.subscribe(apply);

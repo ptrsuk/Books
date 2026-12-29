@@ -37,9 +37,9 @@ export function useWayBack<T>(same: (place: T) => boolean) {
 }
 
 /** "Back to page 47", after a jump. */
-export function WayBack({ page, raised, onBack, onStay }: { page: number | null; raised: boolean; onBack: () => void; onStay: () => void }) {
+export function WayBack({ page, raised, colours, onBack, onStay }: { page: number | null; raised: boolean; colours: object; onBack: () => void; onStay: () => void }) {
   return (
-    <div className="way-back glass" data-raised={raised} role="group" aria-label="After the jump">
+    <div className="way-back glass" {...colours} data-raised={raised} role="group" aria-label="After the jump">
       <button onClick={onBack}>
         <BackIcon width={18} height={18} />
         {page === null ? "Back to where you were" : `Back to page ${page}`}

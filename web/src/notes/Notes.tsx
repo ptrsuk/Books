@@ -10,12 +10,11 @@ import { useLibrary } from "../library/data";
 import { listenFrom } from "../player/playback";
 import { COLORS, deleteAnnotation, quoteOf, tint } from "../reader/annotations";
 import { NoteEditor } from "../reader/Chrome";
-import { goBack, navigate } from "../router";
+import { navigate } from "../router";
 import { getSync } from "../sync";
 import type { Quote } from "./cardPicture";
 import { QuoteCard } from "./QuoteCard";
 import {
-  BackIcon,
   BookmarkIcon,
   NoteIcon,
   QuoteCardIcon,
@@ -105,14 +104,7 @@ export function Notes() {
   let room = limit;
   return (
     <>
-      <header className="topbar glass" style={{ paddingLeft: 8 }}>
-        <button
-          className="icon-button"
-          aria-label="Back to the library"
-          onClick={goBack}
-        >
-          <BackIcon />
-        </button>
+      <header className="topbar">
         <h1>Highlights and notes</h1>
       </header>
       <main className="page">

@@ -62,9 +62,11 @@ export function ShelfBar({ selected, onSelect }: BarProps) {
   return (
     <div className="shelves">
       <div className="shelf-row" role="group" aria-label="Collections">
-        <button className="chip" aria-pressed={selected === null} onClick={() => onSelect(null)}>
-          Everything
-        </button>
+        {collections.length > 0 && (
+          <button className="chip" aria-pressed={selected === null} onClick={() => onSelect(null)}>
+            Everything
+          </button>
+        )}
         {collections.map((collection) => (
           <button
             key={collection.id}

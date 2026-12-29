@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DayTime, Goals, ReadingStats } from "../api/types";
-import { goBack, navigate } from "../router";
+import { navigate } from "../router";
 import { getApi } from "../session";
 import { getSync } from "../sync";
-import { BackIcon } from "../ui/icons";
 import { showToast } from "../ui/toasts";
 import { localDay } from "./clock";
 import { formatTime } from "./index";
@@ -110,10 +109,7 @@ export function Stats() {
 
   return (
     <>
-      <header className="topbar glass" style={{ paddingLeft: 8 }}>
-        <button className="icon-button" aria-label="Back to the library" onClick={goBack}>
-          <BackIcon />
-        </button>
+      <header className="topbar">
         <h1>Reading stats</h1>
       </header>
       <main className="page">

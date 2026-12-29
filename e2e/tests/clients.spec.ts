@@ -36,12 +36,12 @@ async function openFromLibrary(title: string, button: RegExp) {
 }
 
 async function backToLibrary() {
-  await page.goto(`${baseUrl()}/#/`);
+  await page.goto(`${baseUrl()}/#/library`);
   await expect(page.locator("button.work", { hasText: BOOK_TITLE })).toBeVisible();
 }
 
 test("first run: the browser creates the administrator and shows the library", async () => {
-  await page.goto(baseUrl());
+  await page.goto(`${baseUrl()}/#/library`);
   await page.getByLabel("User name").fill(ADMIN.username);
   await page.getByLabel("Password").fill(ADMIN.password);
   await page.getByRole("button", { name: "Create account" }).click();
@@ -250,18 +250,19 @@ test("an audiobook opens where the phone stopped listening", async () => {
   await backToLibrary();
   await openFromLibrary("The Test Audiobook", /^(Listen|Resume)$/);
   // Ninety seconds in three chapters: 0:45 is half way through the second.
-  await expect(page.locator(".chapter-name")).toHaveText("The Middle");
+  await expect(page.locator(".player-titles h1")).toHaveText("The Middle");
   await expect(page.getByLabel("Position in this chapter")).toHaveValue("15000");
   await expect(page.locator(".times .whole")).toContainText("50%");
 });
 
 test("the library shows what is in progress", async () => {
   await backToLibrary();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Now" }).click();
   const shelf = page.getByRole("region", { name: "Continue" });
-  // The one used last is the big card, the other two are beneath it, and none is there twice.
+  // The one used last is the big one, the other two come first at the foot, and none is there twice.
   await expect(shelf.locator(".hero")).toContainText("The Test Audiobook");
-  await expect(shelf.locator(".shelf-book")).toHaveCount(2);
-  for (const title of [BOOK_TITLE, "Six Pages", "The Test Audiobook"]) {
-    await expect(shelf.getByRole("button", { name: title })).toHaveCount(1);
-  }
+  const others = await shelf.locator(".rail button").evaluateAll((all) => all.map((each) => each.getAttribute("aria-label") ?? ""));
+  expect(others.slice(0, 2).sort()).toEqual([BOOK_TITLE, "Six Pages"].sort());
+  expect(others).not.toContain("The Test Audiobook");
+  expect(new Set(others).size).toBe(others.length);
 });

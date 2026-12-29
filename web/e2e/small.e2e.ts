@@ -47,7 +47,7 @@ test("the library, a book's sheet, highlights, settings and stats fit a 320-poin
   // The search box is an icon's width until used, then takes the bar.
   const search = page.getByPlaceholder("Search");
   await search.click();
-  expect((await search.boundingBox())!.width).toBeGreaterThan(220);
+  await expect.poll(async () => (await search.boundingBox())!.width).toBeGreaterThan(220);
   await search.fill("river");
   await expect(page.locator(".work", { hasText: "The River Book" }).first()).toBeVisible();
   await fits(page, "library while searching", ".topbar");
@@ -84,13 +84,13 @@ test("the readers' bars and the player's buttons fit a 320-point phone", async (
   await fits(page, "display settings", ".settings-drawer");
   await page.keyboard.press("Escape");
 
-  await page.goto("/#/");
+  await page.goto("/#/library");
   await openTitle(page, "Field Notes", "Read");
   await expect(page.locator(".pdf-page canvas:visible").first()).toBeVisible({ timeout: 30_000 });
   await fits(page, "PDF reader", ".reader-bar");
   for (const name of ["Contents", "Display settings"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
 
-  await page.goto("/#/");
+  await page.goto("/#/library");
   await openTitle(page, "Night Crossing", "Listen");
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   await fits(page, "player", ".player-panel");

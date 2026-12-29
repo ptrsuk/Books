@@ -7,6 +7,26 @@ this file will say so.
 
 ## Unreleased
 
+### A new look (web and app)
+
+- The app opens on Now: the book you are in over its own cover, softly out of
+  focus, with Read, Listen and how long is left, and your other books along the
+  foot. The colours of the app come from the cover. Prefer it plain? The web has
+  Automatic, Light and Dark under Settings, and the app has a switch there.
+- Now, Library, Notes and Stats are plain words along the top (along the foot
+  of a phone), with search, adding books and settings beside them. Downloads
+  are under Settings in the app.
+- The library is covers alone, with how far along you are under each. The list
+  view has the names.
+- Books open on a cream page in Literata, with tall, bold chapter names in a
+  colour from the cover. Everything about the page can still be changed, and
+  "Book's own" shows a book the way its publisher made it. Settings you have
+  already changed are kept.
+- A bar in the library leads back to your book, to read or to listen.
+- The audiobook player shows the chapter's name large, over a row of bars to
+  drag along. The bar under a page says how long is left in the chapter, and
+  has one round button to listen from there.
+
 ### More kinds of book
 
 - Kindle books (MOBI, AZW, AZW3, PRC), FictionBook (FB2) and plain text files

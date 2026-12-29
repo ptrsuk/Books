@@ -22,7 +22,8 @@ struct WorkDetailView: View {
                         .padding(.top, 8)
                     VStack(spacing: 4) {
                         Text(work.title)
-                            .font(.system(.title2, design: .serif).weight(.semibold))
+                            .font(.big(40, relativeTo: .title))
+                            .kerning(-0.4)
                             .multilineTextAlignment(.center)
                         if !work.authors.isEmpty {
                             Text(work.authorLine).font(.headline).foregroundStyle(.secondary)
@@ -47,7 +48,7 @@ struct WorkDetailView: View {
                         ReadAhead(editionID: book.id) { _ = try? await model.fetchNotes(book.id) }
                             .id(book.id)
                             .padding()
-                            .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+                            .bookCard(22)
                     }
                     if model.canEditLibrary { PairingCard(work: work, onLinked: { gone in if gone { dismiss() } }) }
                     if let description = work.description, !description.isEmpty {
@@ -67,8 +68,8 @@ struct WorkDetailView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
-            .background { AmbientBackdrop(work: work) }
             .inlineTitle()
+            .bookLook(work)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -132,8 +133,8 @@ struct WorkDetailView: View {
             } message: { edition in
                 Text("\(work.title) (\(separateLabel(edition))) is moved to the server's removed folder, not deleted. Moving the file back brings the book back with its reading place and notes.")
             }
-            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).environment(model) }
-            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).environment(model) }
+            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).bookSheet(work).environment(model) }
+            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).bookSheet(work).environment(model) }
             .alert("New collection", isPresented: $namingShelf) {
                 TextField("Name", text: $newShelfName)
                 Button("Create") { model.createCollection(named: newShelfName, containing: work.id) }
@@ -239,7 +240,7 @@ struct EditionCard: View {
                 }
                 HStack(spacing: 12) {
                     openButton(progress: progress, download: download)
-                    DownloadButton(edition: edition, download: download)
+                    DownloadButton(edition: edition, download: download).layoutPriority(1)
                 }
             } else {
                 let why = edition.locked == true
@@ -259,7 +260,7 @@ struct EditionCard: View {
             }
         }
         .padding()
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .bookCard(22)
     }
 
     @ViewBuilder
@@ -273,7 +274,7 @@ struct EditionCard: View {
             } label: {
                 Label(started ? "Continue" : "Listen", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.accent)
             .controlSize(.large)
         default:
             Button {
@@ -288,7 +289,7 @@ struct EditionCard: View {
                         .lineLimit(1).frame(maxWidth: .infinity)
                 }
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.accent)
             .controlSize(.large)
             .disabled(model.isOpening(edition))
             .accessibilityLabel(model.isOpening(edition) ? "Getting the book" : (started ? "Continue reading" : "Read"))
@@ -362,7 +363,7 @@ struct DownloadButton: View {
                 }
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.quiet)
         .controlSize(.large)
     }
 }
@@ -392,7 +393,7 @@ struct ShelfAndRating: View {
                 Label(shelf?.title ?? "Not started", systemImage: Self.icon(shelf))
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .glassEffect(.regular, in: .capsule)
+                    .background(.primary.opacity(0.14), in: .capsule)
             }
             .accessibilityLabel("Shelf: \(shelf?.title ?? "Not started")")
             HStack(spacing: 4) {

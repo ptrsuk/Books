@@ -5,6 +5,7 @@ import { Store, useStore } from "./store";
 // it does not have.
 
 export type Route =
+  | { name: "home" }
   | { name: "library" }
   | { name: "work"; workId: string }
   | { name: "read"; editionId: string }
@@ -19,11 +20,12 @@ export function parseRoute(hash: string): Route {
   if (first === "work" && second) return { name: "work", workId: second };
   if (first === "read" && second) return { name: "read", editionId: second };
   if (first === "listen" && second) return { name: "listen", editionId: second };
+  if (first === "library") return { name: "library" };
   if (first === "settings") return { name: "settings" };
   if (first === "stats") return { name: "stats" };
   if (first === "notes") return { name: "notes" };
   if (first === "help" && second) return { name: "help", guide: second };
-  return { name: "library" };
+  return { name: "home" };
 }
 
 export function routeHash(route: Route): string {
@@ -34,6 +36,8 @@ export function routeHash(route: Route): string {
       return `#/read/${route.editionId}`;
     case "listen":
       return `#/listen/${route.editionId}`;
+    case "library":
+      return "#/library";
     case "settings":
       return "#/settings";
     case "stats":
@@ -50,10 +54,20 @@ export function routeHash(route: Route): string {
 const route = new Store<Route>(parseRoute(window.location.hash));
 /** The screen shown before this one, while it is still one step back in history. */
 let previous: Route | null = null;
+/** Which of the two screens with books on them was shown last: a book's own page opens over it. */
+let shelf: "home" | "library" = "library";
+const noted = (to: Route) => {
+  if (to.name === "home" || to.name === "library") shelf = to.name;
+  return to;
+};
+noted(route.get());
+export const placeOf = (to: Route) => (to.name === "home" || to.name === "library" ? to.name : shelf);
+/** Puts a book's page away. */
+export const closeWork = () => navigate({ name: shelf }, { replace: true });
 
 window.addEventListener("hashchange", () => {
   previous = route.get();
-  route.set(parseRoute(window.location.hash));
+  route.set(noted(parseRoute(window.location.hash)));
 });
 
 export const useRoute = () => useStore(route);
@@ -62,7 +76,7 @@ export function navigate(to: Route, options: { replace?: boolean } = {}) {
   const hash = routeHash(to);
   if (options.replace) {
     window.history.replaceState(null, "", hash);
-    route.set(parseRoute(hash));
+    route.set(noted(parseRoute(hash)));
   } else {
     window.location.hash = hash;
   }
@@ -74,7 +88,7 @@ export function navigate(to: Route, options: { replace?: boolean } = {}) {
  * button keeps working as expected; otherwise goes to the library.
  */
 export function goBack() {
-  if (previous && (previous.name === "library" || previous.name === "work")) {
+  if (previous && (previous.name === "home" || previous.name === "library" || previous.name === "work")) {
     previous = null;
     window.history.back();
   } else {

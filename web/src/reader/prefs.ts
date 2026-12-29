@@ -8,7 +8,7 @@ import type { Warmth } from "./warmth";
 // How the page looks. `null` always means "as the publisher set it".
 
 export type PageName =
-  | "light" | "paper" | "sepia" | "green" | "sky" | "cherry" | "solarized"
+  | "light" | "cream" | "paper" | "sepia" | "green" | "sky" | "cherry" | "solarized"
   | "gray" | "dark" | "gruvbox" | "nord" | "deepSea" | "midnight" | "plum" | "black";
 export type ThemeName = "auto" | "custom" | PageName;
 
@@ -24,6 +24,7 @@ export interface Theme {
 // The app has the same pages (Theme in BooksCore/ReaderSettings.swift).
 export const THEMES: (Theme & { name: PageName })[] = [
   { name: "light", label: "White", background: "#ffffff", text: "#121212", link: "#0b62c4", dark: false },
+  { name: "cream", label: "Cream", background: "#f3ead6", text: "#24312f", link: "#0b57a8", dark: false },
   { name: "paper", label: "Paper", background: "#f7f4ec", text: "#22201c", link: "#0b62c4", dark: false },
   { name: "sepia", label: "Sepia", background: "#faf4e8", text: "#3b2f20", link: "#8a4b12", dark: false },
   { name: "green", label: "Green", background: "#cfe8d2", text: "#22352a", link: "#0a5a8a", dark: false },
@@ -100,6 +101,8 @@ export interface ReaderPrefs {
   leftLine: PageLine;
   rightLine: PageLine;
   font: string;
+  /** Chapter names in Earmark's lettering, or as the book has them. */
+  titles: "earmark" | "book";
   /** Text size as a multiple of the book's own. */
   fontSize: number;
   fontWeight: number | null;
@@ -141,7 +144,7 @@ export interface ReaderPrefs {
 
 export const DEFAULT_PREFS: ReaderPrefs = {
   theme: "auto",
-  autoLight: "paper",
+  autoLight: "cream",
   autoDark: "dark",
   ownPage: "#efe3cc",
   ownInk: "#33291c",
@@ -149,18 +152,19 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   topLine: "chapter",
   leftLine: "pagesLeft",
   rightLine: "page",
-  font: "original",
-  fontSize: 1,
+  font: "literata",
+  titles: "earmark",
+  fontSize: 1.1,
   fontWeight: null,
-  lineHeight: null,
+  lineHeight: 1.55,
   lineLength: 65,
-  margins: 24,
+  margins: 28,
   paragraphSpacing: null,
   paragraphIndent: null,
   letterSpacing: null,
   wordSpacing: null,
-  textAlign: "original",
-  hyphens: null,
+  textAlign: "start",
+  hyphens: true,
   columns: "auto",
   scroll: false,
   turnsDown: false,
@@ -176,8 +180,35 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   warmthStrength: 0.6,
 };
 
+/** The look books had before there was one of Earmark's own: whatever the publisher set. */
+const PUBLISHERS = {
+  font: "original",
+  titles: "book",
+  fontSize: 1,
+  fontWeight: null,
+  lineHeight: null,
+  lineLength: 65,
+  margins: 24,
+  paragraphSpacing: null,
+  paragraphIndent: null,
+  letterSpacing: null,
+  wordSpacing: null,
+  textAlign: "original",
+  hyphens: null,
+} as const satisfies Partial<ReaderPrefs>;
+
+/** Settings saved before then: somebody who never chose a look for the text gets the new one, and any other choice stands. */
+export function upgraded(saved: Partial<ReaderPrefs>): Partial<ReaderPrefs> {
+  if (saved.titles) return saved;
+  const next = { ...saved };
+  const untouched = Object.entries(PUBLISHERS).every(([key, value]) => key === "titles" || (saved[key as keyof ReaderPrefs] ?? value) === value);
+  if (untouched) for (const key of Object.keys(PUBLISHERS)) delete next[key as keyof ReaderPrefs];
+  if (saved.autoLight === "paper") delete next.autoLight;
+  return next;
+}
+
 /** What every book looks like, and the books that were given a look of their own. */
-const usual = persistentStore<ReaderPrefs>("books.reader", DEFAULT_PREFS);
+const usual = persistentStore<ReaderPrefs>("books.reader", DEFAULT_PREFS, (saved) => upgraded(saved as Partial<ReaderPrefs>));
 const ownLooks = persistentStore<Record<string, ReaderPrefs>>("books.reader.own", {});
 const openBook = new Store<string | null>(null);
 
@@ -196,7 +227,7 @@ export function lookFor(editionId: string | null) {
   // First the settings, then whose they are, would write one book's look over another's.
   openBook.set(editionId);
   const own = editionId ? ownLooks.get()[editionId] : undefined;
-  readerPrefs.set(own ? { ...DEFAULT_PREFS, ...own } : usual.get());
+  readerPrefs.set(own ? { ...DEFAULT_PREFS, ...own, titles: own.titles ?? "book" } : usual.get());
 }
 
 /** Whether the open book has a look of its own; null with no book open. */
@@ -224,6 +255,7 @@ export const updatePrefs = (change: Partial<ReaderPrefs>) =>
  */
 const TYPOGRAPHY = [
   "font",
+  "titles",
   "fontSize",
   "fontWeight",
   "lineHeight",
@@ -248,18 +280,20 @@ export function typographyOf(prefs: ReaderPrefs): Typography {
 }
 
 const made = (change: Partial<Typography>): Typography => ({
-  ...typographyOf(DEFAULT_PREFS),
+  ...PUBLISHERS,
+  titles: "earmark",
   // A preset is the reader's style, not the publisher's: left-aligned and hyphenated unless it says otherwise.
   textAlign: "start",
   hyphens: true,
   ...change,
 });
 
-// The same four the iPhone and iPad app offers, with the same figures
+// The same five the iPhone and iPad app offers, with the same figures
 // (app/BooksKit/Sources/BooksCore/ReaderSettings.swift). Its margins are a
 // multiple of the standard one, which is 24 pixels here.
 export const PRESETS: Preset[] = [
-  { name: "Book's own", typography: typographyOf(DEFAULT_PREFS) },
+  { name: "Earmark", typography: typographyOf(DEFAULT_PREFS) },
+  { name: "Book's own", typography: { ...PUBLISHERS } },
   { name: "Comfortable", typography: made({ font: "literata", fontSize: 1.1, lineHeight: 1.6, margins: 28 }) },
   { name: "Compact", typography: made({ font: "georgia", fontSize: 0.9, lineHeight: 1.3, margins: 16, textAlign: "justify" }) },
   { name: "Large print", typography: made({ font: "seravek", fontSize: 1.5, lineHeight: 1.7, margins: 20 }) },

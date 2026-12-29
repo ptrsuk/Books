@@ -16,7 +16,7 @@ struct DownloadsView: View {
     }
 
     var body: some View {
-        List {
+        BookList {
             if rows.isEmpty {
                 ContentUnavailableView("No downloads", systemImage: "arrow.down.circle",
                                        description: Text("Download a book or audiobook from its page to read or listen offline."))
@@ -45,7 +45,8 @@ struct DownloadsView: View {
                 }
             }
         }
-        .navigationTitle("Downloads")
+        .screenTop(.downloads, "Downloads")
+        .bookLook(model.bookInHand, faint: true)
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
                 SeriesView(name: name).environment(model)

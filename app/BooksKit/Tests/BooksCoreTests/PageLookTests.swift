@@ -14,7 +14,7 @@ import Testing
 
 @Test func autoFollowsTheDeviceToTheThemesChosenForIt() {
     var settings = ReaderSettings()
-    #expect(settings.colors(systemDark: false).page == "#FFFFFF")
+    #expect(settings.colors(systemDark: false).page == "#F3EAD6")
     #expect(settings.colors(systemDark: true).page == "#000000")
     settings.lightTheme = .cherry
     settings.darkTheme = .nord

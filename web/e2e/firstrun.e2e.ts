@@ -3,7 +3,7 @@ import { check } from "./axe";
 import { signIn, test } from "./helpers";
 
 async function signInAs(page: Page, name: string) {
-  await page.goto("/");
+  await page.goto("/#/library");
   await page.getByLabel("User name").fill(name);
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();

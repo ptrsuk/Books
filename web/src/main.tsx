@@ -6,8 +6,9 @@ import { installFonts } from "./reader/fonts";
 import "./styles.css";
 import "./reader/reader.css";
 import "./player/player.css";
+import "./spotlight.css";
 
-// Book titles use the bundled reading serif; the file is fetched when first shown.
+// Titles use a bundled font; the file is fetched when first shown.
 installFonts();
 
 createRoot(document.getElementById("root")!).render(

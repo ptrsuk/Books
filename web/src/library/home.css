@@ -1,95 +1,270 @@
 /* The top of the library: what is being read, and what has just arrived.
    Laid out like the iPhone app's Home. */
 .home-continue {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100svh - 92 * var(--u) - var(--safe-top));
+  padding-bottom: calc(30 * var(--u) + var(--safe-bottom));
+}
+.shell:has(.mini-player) .home-continue {
+  padding-bottom: calc(100px + var(--foot) + var(--safe-bottom));
 }
 .hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
   display: grid;
-  grid-template-columns: clamp(108px, 30vw, 168px) minmax(0, 1fr);
-  gap: clamp(16px, 3vw, 30px);
-  align-items: center;
-  padding: clamp(14px, 2.4vw, 24px);
-  margin-bottom: 28px;
-  border-radius: 30px;
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-shadow);
-  background: var(--surface);
-}
-/* The card takes its colour from the cover, softly enough for the words to stay clear. */
-.hero-tint {
-  position: absolute;
-  inset: -60px;
-  z-index: -1;
-  background-size: cover;
-  background-position: center;
-  filter: blur(50px) saturate(150%);
-  opacity: 0.22;
+  grid-template-columns: calc(248 * var(--u)) minmax(0, 1fr);
+  gap: calc(44 * var(--u));
+  align-items: start;
+  padding-bottom: calc(30 * var(--u));
 }
 .hero-cover {
-  border-radius: 12px;
+  border-radius: 6px;
   transition: transform 0.18s ease;
 }
 .hero-cover:hover {
   transform: translateY(-3px);
 }
 .hero .cover {
-  border-radius: 12px;
+  border-radius: 6px;
+  box-shadow: 0 calc(26 * var(--u)) calc(50 * var(--u)) color-mix(in srgb, var(--shade) 80%, transparent);
 }
 .hero .meta {
   display: grid;
-  gap: 5px;
+  justify-items: start;
   min-width: 0;
-}
-.hero .kind {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--accent);
+  /* Over the shadow of the cover. */
+  position: relative;
+  z-index: 1;
+  padding-top: calc(12 * var(--u));
 }
 .hero .title {
-  font: 600 clamp(21px, 3.4vw, 32px) / 1.2 var(--font-title);
+  max-width: calc(580 * var(--u));
+  font: 800 calc(84 * var(--u)) / 0.9 var(--font-title);
+  letter-spacing: -0.018em;
+  word-spacing: 0.09em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* Room for the tails of the last line, and none of it to be seen. */
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
+.hero .title[data-long="rather"] {
+  font-size: calc(64 * var(--u));
+}
+.hero .title[data-long="very"] {
+  font-size: calc(46 * var(--u));
 }
 .hero .author {
-  color: var(--text-2);
+  max-width: 100%;
+  margin-top: calc(16 * var(--u));
+  font-size: calc(20 * var(--u));
+  opacity: 0.88;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hero .how-far {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 340px;
-  margin-top: 8px;
-}
 .hero .go {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  gap: calc(12 * var(--u));
+  margin-top: calc(28 * var(--u));
 }
 .hero .go .button {
-  padding: 0 18px;
+  min-height: calc(52 * var(--u));
+  padding: 0 calc(26 * var(--u));
+  gap: calc(10 * var(--u));
+  font-size: calc(18 * var(--u));
 }
 .hero .go svg {
-  width: 19px;
-  height: 19px;
+  width: 1.25em;
+  height: 1.25em;
+}
+.hero .how-far {
+  display: grid;
+  gap: calc(11 * var(--u));
+  width: min(calc(440 * var(--u)), 100%);
+  margin-top: calc(28 * var(--u));
 }
 .hero .meter {
-  flex: 1;
+  height: calc(4 * var(--u));
   margin: 0;
 }
-.hero .percent,
-.shelf-book .percent {
-  font-size: 13px;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
+.hero .where {
+  font-size: calc(16 * var(--u));
+  opacity: 0.88;
+}
+
+/* What else there is, along the foot of the screen. */
+.rail {
+  display: flex;
+  gap: calc((100% - 730 * var(--u)) / 9);
+  margin-top: auto;
+}
+.rail button {
+  flex: 0 0 calc(73 * var(--u));
+  transition: transform 0.18s ease;
+}
+.rail button:hover {
+  transform: translateY(-4px);
+}
+.rail .cover {
+  border-radius: 4px;
+}
+.home-continue .offline-note {
+  margin: 0 0 calc(24 * var(--u));
+}
+@media (min-width: 760px) and (max-aspect-ratio: 1/1) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: calc(26 * var(--u));
+  }
+  .hero-cover {
+    width: calc(290 * var(--u));
+  }
+  .hero .meta {
+    justify-items: center;
+    text-align: center;
+    width: 100%;
+  }
+  .hero .title {
+    max-width: 100%;
+  }
+  .rail {
+    gap: calc(12 * var(--u));
+  }
+  .rail button {
+    flex: 0 1 calc(73 * var(--u));
+  }
+}
+@media (max-width: 759px) {
+  .home-continue,
+  .shell:has(.mini-player) .home-continue {
+    min-height: 0;
+    padding-bottom: 0;
+  }
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 26px;
+    padding-bottom: 34px;
+  }
+  .hero-cover {
+    width: min(54vw, 236px);
+  }
+  .hero .meta {
+    justify-items: center;
+    text-align: center;
+    width: 100%;
+    padding: 0;
+  }
+  .hero .title {
+    font-size: clamp(40px, 12.4vw, 60px);
+  }
+  .hero .title[data-long="rather"] {
+    font-size: clamp(34px, 10vw, 50px);
+  }
+  .hero .title[data-long="very"] {
+    font-size: clamp(26px, 7.4vw, 38px);
+  }
+  .hero .author {
+    margin-top: 12px;
+    font-size: 17px;
+  }
+  .hero .go {
+    justify-content: center;
+    margin-top: 22px;
+  }
+  .hero .go .button {
+    min-height: 50px;
+    padding: 0 24px;
+    font-size: 17px;
+  }
+  .hero .how-far {
+    margin-top: 24px;
+    width: min(340px, 100%);
+    gap: 10px;
+  }
+  .hero .where {
+    font-size: 15px;
+  }
+  .rail {
+    gap: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 calc(-1 * clamp(16px, 4vw, 44px));
+    padding: 6px clamp(16px, 4vw, 44px) 20px;
+  }
+  .rail button {
+    flex-basis: 76px;
+  }
+}
+
+/* The way back to the book in hand. */
+.back-to-book {
+  position: fixed;
+  z-index: 24;
+  left: 16px;
+  right: 16px;
+  bottom: calc(16px + max(var(--foot), var(--safe-bottom)));
+  height: 70px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 12px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35);
+  animation: rise 0.25s ease;
+}
+.back-to-book button {
+  flex: none;
+  width: 50px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+.back-to-book button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-right: 12px;
+  text-align: left;
+}
+.back-to-book .cover {
+  width: 34px;
+  flex: none;
+  border-radius: 3px;
+  box-shadow: none;
+}
+.back-to-book .words {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.back-to-book b,
+.back-to-book small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.back-to-book b {
+  font-weight: 700;
+}
+.back-to-book small {
+  font-size: inherit;
+}
+.back-to-book svg {
+  width: 28px;
+  height: 28px;
+  flex: none;
 }
 
 /* A row of covers that scrolls sideways. */
@@ -122,9 +297,6 @@
 .shelf-book:hover .cover {
   transform: translateY(-3px);
 }
-.shelf-book .meter {
-  margin: 2px 0 0;
-}
 .shelf-book .title {
   font-weight: 620;
   font-size: 14px;
@@ -141,31 +313,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Whether it is the book or the audiobook that carries on, in the cover's corner. */
-.shelf-book .kind-badge {
-  position: absolute;
-  right: 8px;
-  /* The cover is 2:3 of the column's width; the badge sits inside its foot. */
-  top: calc(150cqw - 40px);
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(255, 255, 255, 0.72);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: #1c1c1e;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-.shelf-book {
-  container-type: inline-size;
-}
-.shelf-book .kind-badge svg {
-  width: 16px;
-  height: 16px;
-}
-
 /* Titles under covers, and on a book's own page, in the serif too. */
 .work-head h2 {
   font-family: var(--font-title);

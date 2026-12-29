@@ -26,7 +26,7 @@ struct AllNotesView: View {
                 ContentUnavailableView("Nothing marked yet", systemImage: "highlighter",
                                        description: Text("Highlights, notes and bookmarks from every book are gathered here."))
             } else {
-                List {
+                BookList {
                     ForEach(books) { book in
                         Section {
                             ForEach(book.marks) { mark in
@@ -54,13 +54,10 @@ struct AllNotesView: View {
                 }
             }
         }
-        .navigationTitle("Highlights and notes")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        .screenTop(.notes, "Highlights and notes") {
             if !books.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: Self.markdown(books)) { Label("Export", systemImage: "square.and.arrow.up") }
-                }
+                ShareLink(item: Self.markdown(books)) { Image(systemName: "square.and.arrow.up").frame(minWidth: 42, minHeight: 44).contentShape(.rect) }
+                    .accessibilityLabel("Export")
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -71,11 +68,12 @@ struct AllNotesView: View {
                 }
                 .font(.callout)
                 .padding(.horizontal, 18).padding(.vertical, 12)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .bookFloat()
                 .padding(.bottom, 8)
             }
         }
-        .sheet(item: $card) { QuoteCardSheet(quote: $0) }
+        .bookLook(model.bookInHand, faint: true)
+        .sheet(item: $card) { QuoteCardSheet(quote: $0).environment(model) }
         .onAppear(perform: load)
         .onChange(of: model.snapshot.lastSyncAt) { _, _ in load() }
     }

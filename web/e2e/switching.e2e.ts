@@ -97,8 +97,8 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   for (const turns of [0, 3]) {
     for (let turn = 0; turn < turns; turn += 1) await turnOn(page);
-    // Not still the book's first page, which it opened on.
-    await expect.poll(() => pageLabel(page)).toMatch(/^Page (?!1 )\d+ of \d+$/);
+    // Not still the book's first pages, which it opened on: chapter 3 is well into it.
+    await expect.poll(() => pageLabel(page)).toMatch(/^Page \d\d+ of \d+$/);
     const before = await pageLabel(page);
     await showBars(page);
     await page.getByRole("button", { name: "Listen from here" }).click();
@@ -148,7 +148,7 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
   await goToChapter(page, /Chapter 3/);
   await expect.poll(() => pageLabel(page)).toMatch(/^Page/);
   await showBars(page);
-  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await page.getByRole("button", { name: "Listen from this page" }).click();
   await expect(page.getByRole("region", { name: "Audiobook" })).toBeVisible();
   const sentences = new Set(
     points.map(([resource, from], index) => {
@@ -207,7 +207,6 @@ test("What did I miss? opens the book where the last minute began, with it marke
   await goToChapter(page, /Chapter 3/);
   // How long is left goes by the length of the text and how fast it is read.
   await showBars(page);
-  await expect(page.locator(".time-left")).toContainText(/left in book/);
   await expect(page.locator(".time-left")).toContainText(/left in chapter/);
   for (let turn = 0; turn < 3; turn += 1) await turnOn(page);
   await showBars(page);
@@ -267,7 +266,7 @@ test("a book and audiobook nobody has lined up still switch, and say the place i
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".toast", { hasText: "About here" })).toBeVisible();
   // Half way through the book is about half way through three minutes.
-  await expect(page.locator(".chapter-name")).not.toBeEmpty();
+  await expect(page.locator(".player-titles h1")).not.toBeEmpty();
   await expect(page.locator(".times .whole")).toContainText(/^(4[5-9]|5\d)%/);
   await page.getByRole("button", { name: "Pause" }).click();
   await page.getByRole("button", { name: "Read from here" }).click();
@@ -292,7 +291,7 @@ test("a different version of the book says so, and each keeps its own place", as
   await showBars(page);
   await expect(page.getByRole("button", { name: "Listen from here" })).toBeVisible();
   // The audiobook says other words than the book, so it is the device that reads this one out.
-  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await page.getByRole("button", { name: "Listen from this page" }).click();
   await expect(page.getByRole("region", { name: "Reading aloud" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Audiobook" })).toHaveCount(0);
   await page.getByRole("button", { name: "Stop reading aloud" }).click();

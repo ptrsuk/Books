@@ -4,8 +4,9 @@ import { SignIn } from "./auth/SignIn";
 import { Library } from "./library/Library";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { stopPlayer } from "./player/playback";
-import { useRoute } from "./router";
+import { placeOf, useRoute } from "./router";
 import { Nav } from "./ui/Nav";
+import { Backdrop } from "./ui/Backdrop";
 import { useSession } from "./session";
 import { getSync, stopSync } from "./sync";
 import { Screen } from "./ui/Screen";
@@ -51,7 +52,7 @@ export function App() {
   const browsing = route.name !== "read" && route.name !== "listen";
   return (
     <div className="shell" data-nav={browsing}>
-      <div className="backdrop" />
+      <Backdrop route={route} />
       {browsing && <Nav route={route} />}
       {route.name === "read" ? (
         <Screen key={route.name}>
@@ -79,7 +80,7 @@ export function App() {
         </Screen>
       ) : (
         <Screen key="library">
-          <Library openWorkId={route.name === "work" ? route.workId : null} />
+          <Library place={placeOf(route)} openWorkId={route.name === "work" ? route.workId : null} />
         </Screen>
       )}
       <Screen kind="quiet">{browsing && <MiniPlayer />}</Screen>

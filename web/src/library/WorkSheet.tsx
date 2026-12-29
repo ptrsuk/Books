@@ -7,7 +7,7 @@ import type { Edition, Work, WorkStats } from "../api/types";
 import { getOffline, OfflineStore, useDownloading, useKept } from "../offline";
 import { cautions, surroundings } from "../offline/space";
 import { carryOn } from "../align/switching";
-import { navigate } from "../router";
+import { closeWork } from "../router";
 import { getApi, getSession } from "../session";
 import { formatTime } from "../stats";
 import { getSync, useAllProgress } from "../sync";
@@ -73,7 +73,7 @@ export function WorkSheet({ work }: { work: Work }) {
   const kept = useKept();
   const downloading = useDownloading();
   const sheet = useDialogFocus<HTMLDivElement>();
-  const close = () => navigate({ name: "library" }, { replace: true });
+  const close = () => closeWork();
   const admin = getSession()?.user.is_admin ?? false;
   const ai = useAi();
   const [editing, setEditing] = useState(false);

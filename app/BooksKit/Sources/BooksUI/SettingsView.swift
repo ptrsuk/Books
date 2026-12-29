@@ -3,10 +3,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
     @State private var confirmSignOut = false
     @State private var confirmRemoveDownloads = false
     @State private var deviceToRemove: Device?
-    @State private var showStats = false
+    @AppStorage(LookSetting.key) private var fromTheBook = true
 
     private static func icon(_ platform: String?) -> String {
         switch platform?.lowercased() ?? "" {
@@ -19,7 +20,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Form {
+        BookForm {
             if let session = model.session {
                 Section("Account") {
                     LabeledContent("Signed in as", value: session.user.shownName)
@@ -27,29 +28,21 @@ struct SettingsView: View {
                 }
             }
             Section {
-                Button {
-                    showStats = true
-                } label: {
-                    HStack {
-                        Label("Reading stats", systemImage: "chart.bar")
-                        Spacer()
-                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
                 #if os(iOS)
                 NavigationLink {
                     ReadingSettingsView()
                 } label: {
                     Label("Reading", systemImage: "textformat.size")
                 }
-                NavigationLink {
-                    AllNotesView()
-                } label: {
-                    Label("Highlights and notes", systemImage: "highlighter")
+                Button { window.tab = .downloads } label: {
+                    HStack {
+                        Label("Downloads", systemImage: "arrow.down.circle")
+                        Spacer()
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
                 #endif
                 if model.canEditLibrary {
                     NavigationLink {
@@ -58,6 +51,12 @@ struct SettingsView: View {
                         Label("AI", systemImage: "sparkles")
                     }
                 }
+            }
+            Section {
+                Toggle("Colours from the book", isOn: $fromTheBook)
+            } footer: {
+                Text(fromTheBook ? "The app takes its colours from the cover of the book you are in."
+                    : "The app is plain, and light or dark like your device.")
             }
             Section {
                 LabeledContent("Last synced") {
@@ -136,12 +135,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Settings")
-        .navigationDestination(isPresented: $showStats) { StatsView() }
+        .screenTop(.settings, "Settings")
+        .bookLook(model.bookInHand, faint: true)
         .task { await model.loadDevices() }
-        #if DEBUG
-        .onChange(of: model.debugShowStats, initial: true) { _, wanted in showStats = wanted }
-        #endif
         .confirmationDialog("Sign out \(deviceToRemove?.name ?? "this device")?",
                             isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),
                             titleVisibility: .visible) {

@@ -97,7 +97,7 @@ test("an audiobook kept in pieces plays and seeks with the server out of reach",
   await context.unroute("**/api/**");
 
   // Leave nothing behind for the next test.
-  await page.goto("/#/");
+  await page.goto("/#/library");
   await openSheet(page, "Night Crossing");
   await kept.click();
   await expect(sheet.getByRole("button", { name: /Download to this device/ })).toBeVisible();
@@ -144,7 +144,7 @@ test("when the kept pieces cannot be played, the audiobook plays from the server
   await page.getByRole("button", { name: "Pause", exact: true }).click();
 
   // And the book no longer claims to be on this device.
-  await page.goto("/#/");
+  await page.goto("/#/library");
   await openSheet(page, "Night Crossing");
   await expect(sheet.getByRole("button", { name: /Download to this device/ })).toBeVisible();
   await page.evaluate(() => localStorage.removeItem("books.offline.pieceBytes"));

@@ -128,6 +128,20 @@ export function offsetRange(doc: Document, from: number, to: number): Range | nu
   return range;
 }
 
+/**
+ * Where one character stands. Beside the hyphen of a broken word Safari gives a letter
+ * two boxes, one on each line and maybe on two pages: its own is the last.
+ */
+export function letterBox(doc: Document, offset: number): DOMRect | null {
+  const range = offsetRange(doc, offset, offset + 1);
+  if (!range) return null;
+  const boxes = [...range.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
+  return boxes.length > 1 ? boxes[boxes.length - 1]! : range.getBoundingClientRect();
+}
+
+/** How many pages ahead of the one on the screen a character is, judged as `screenSpan` judges it. */
+export const screensAway = (box: DOMRect, width: number) => Math.floor(middleX(box) / width);
+
 /** The text between two offsets, with a space for every gap. */
 export function textBetween(doc: Document, from: number, to: number): string {
   const { node, at, nodes } = lettersIn(doc);
@@ -173,7 +187,7 @@ const middleY = (box: DOMRect) => (box.top + box.bottom) / 2;
 function offsetWhere(frame: Window, holds: (box: DOMRect) => boolean): number {
   const doc = frame.document;
   const { node } = lettersIn(doc);
-  const boxAt = (index: number) => offsetRange(doc, index, index + 1)!.getBoundingClientRect();
+  const boxAt = (index: number) => letterBox(doc, index)!;
   let low = 0;
   let high = node.length;
   while (low < high) {

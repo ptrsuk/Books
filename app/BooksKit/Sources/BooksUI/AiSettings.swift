@@ -11,7 +11,7 @@ struct AiSettingsView: View {
     @State private var turningOff = false
 
     var body: some View {
-        Form {
+        BookForm {
             if let about {
                 Section {
                     if let set = about.settings {
@@ -53,6 +53,7 @@ struct AiSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("AI")
         .inlineTitle()
+        .bookLook(model.bookInHand, faint: true)
         .task { await load() }
         .task(id: about?.settings != nil) {
             guard about?.settings != nil, let api = model.api else { return }
@@ -67,6 +68,7 @@ struct AiSettingsView: View {
                 about = found
                 model.learnAi(found)
             }
+            .bookSheet(model.bookInHand)
             .environment(model)
         }
         .confirmationDialog("Turn this off and forget the key?", isPresented: $turningOff, titleVisibility: .visible) {

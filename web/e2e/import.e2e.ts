@@ -1,7 +1,7 @@
 import { check, keepsFocus } from "./axe";
 import { expect } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
-import { signIn, test, signInAsAdministrator } from "./helpers";
+import { signIn, test, signInAsAdministrator, toLibrary } from "./helpers";
 
 /** A one-chapter EPUB with a title of its own. */
 function smallBook(title: string, id: string): Buffer {
@@ -172,13 +172,15 @@ test("books of a series are gathered, and the next one is offered once one is fi
     await expect(sheet).toHaveCount(0);
   }
 
-  // Finishing the first brings the next one to Home.
+  // Finishing the first brings the next one to the first screen.
   await page.locator(".work", { hasText: "The River Book" }).first().click();
   await sheet.getByLabel("Reading list").selectOption({ label: "Finished" });
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Now", exact: true }).click();
   const next = page.getByRole("region", { name: "Next in series" });
   await expect(next.getByRole("button").first()).toContainText(/Corrected Book/);
   await expect(next.getByRole("button").first()).toContainText("Waterways · Book 2");
+  await toLibrary(page);
 
   // The Series view has a card for it; opening the card lists its books in order.
   await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Series" }).click();

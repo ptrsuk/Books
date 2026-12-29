@@ -47,7 +47,7 @@ public final class AppModel {
     /// False while the app is in the background: offers wait until it is looked at.
     @ObservationIgnored private var inSight = true
 
-    public enum TabID: Hashable { case home, library, downloads, settings }
+    public enum TabID: Hashable, CaseIterable { case home, library, notes, stats, downloads, settings }
 
     /// What one window is showing. Each window has its own; the model's
     /// `reading`, `tab` and so on speak for the window last used.
@@ -59,6 +59,8 @@ public final class AppModel {
         public var homePath: [String] = []
         /// The work pages open on top of the library list.
         public var libraryPath: [String] = []
+        /// The search field of the library is open.
+        public var searching = false
         @ObservationIgnored fileprivate var claimed = false
         /// Whether the reader or the player still covers the window, also
         /// while it is on its way out: nothing else can be shown until then.

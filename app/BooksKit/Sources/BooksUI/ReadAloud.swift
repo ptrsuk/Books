@@ -280,8 +280,7 @@ struct ReadAloudBar: View {
         .font(.title3)
         .buttonStyle(.plain)
         .padding(.horizontal, 20).padding(.vertical, 12)
-        .background(Color(.systemBackground).opacity(0.7), in: .capsule)
-        .glassEffect(.regular, in: .capsule)
+        .bookFloat()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Reading aloud")
         .onChange(of: aloud.saying, initial: true) { _, _ in tell() }

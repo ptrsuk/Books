@@ -186,6 +186,8 @@ extension EnvironmentValues {
     @Entry var onAccent: Color?
     /// Whether the device itself is dark, whatever the colours of the screen.
     @Entry var deviceIsDark = false
+    /// How much of a screen is under what stands at the foot of the app.
+    @Entry var footRoom: CGFloat = 0
 }
 
 /// For words and signs on the accent colour.
@@ -234,6 +236,7 @@ struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .fontWeight(.semibold)
+            .lineLimit(1).minimumScaleFactor(0.75)
             .padding(.horizontal, size == .large ? 18 : 14)
             .padding(.vertical, size == .large ? 12 : 8)
             .frame(minHeight: 34)
@@ -276,11 +279,14 @@ private struct BookLook: ViewModifier {
     enum Behind { case cover, faint, plain }
     @Environment(AppModel.self) private var model
     @AppStorage(LookSetting.key) private var fromTheBook = true
+    @Environment(\.footRoom) private var footRoom
     let work: Work?
     let behind: Behind
 
     func body(content: Content) -> some View {
         let colours = model.colours(of: work)
+        // A stack of screens does not heed what stands at the foot of the app: each screen ends above it itself.
+        let content = content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: behind == .plain ? 0 : footRoom) }
         if fromTheBook {
             content
                 .scrollContentBackground(.hidden)
@@ -363,7 +369,24 @@ private struct BookSheet: ViewModifier {
     }
 }
 
+/// What stands over a page for a while: the voice, a message, a way back. As dark as the bar at the foot.
+private struct BookFloat: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @AppStorage(LookSetting.key) private var fromTheBook = true
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        let work = model.reading?.work ?? model.bookInHand
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(fromTheBook ? Color(hex: model.colours(of: work).ground).opacity(0.93) : .clear, in: shape)
+            .background(.background.opacity(fromTheBook ? 0 : 0.7), in: shape)
+            .glassEffect(.regular, in: shape)
+            .bookTone(work)
+    }
+}
+
 extension View {
+    func bookFloat(_ radius: CGFloat = 26) -> some View { modifier(BookFloat(radius: radius)) }
     func bookCard(_ radius: CGFloat = 20) -> some View { modifier(BookCard(radius: radius)) }
     func bookTone(_ work: Work?) -> some View { modifier(BookTone(work: work)) }
     func bookSheet(_ work: Work?) -> some View { modifier(BookSheet(work: work)) }
@@ -462,7 +485,11 @@ private struct BookBackdrop: View {
         .task(id: work.map(CoverPalette.key)) {
             guard let work, let covers = model.covers else { return image = nil }
             image = covers.cached(workID: work.id, thumb: true)
-            if image == nil, work.coverEditionID != nil || work.coverVersion != nil { image = await covers.image(workID: work.id, thumb: true) }
+            if image == nil, work.coverEditionID != nil || work.coverVersion != nil {
+                let found = await covers.image(workID: work.id, thumb: true)
+                guard !Task.isCancelled else { return }
+                image = found
+            }
             if let image { dim = min(1, 0.5 / max(0.05, CoverPalette.light(of: image))) }
         }
         .accessibilityHidden(true)

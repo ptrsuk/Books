@@ -82,6 +82,7 @@ struct MainView: View {
             }
             .sheet(isPresented: $window.showPlayer, onDismiss: { model.playerClosed(in: window) }) {
                 PlayerView().environment(model).environment(window)
+                    .presentationSizing(.page)
                     .onAppear { window.playerIsUp = true }
             }
             #if os(iOS)

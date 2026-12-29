@@ -28,7 +28,7 @@ test("moves between chapters", async ({ page }) => {
   await signIn(page);
   await openTitle(page, "Night Crossing", "Listen");
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
-  const chapter = page.locator(".chapter-name");
+  const chapter = page.locator(".player-titles h1");
   await expect(chapter).not.toHaveText("");
   const first = (await chapter.textContent()) ?? "";
   // An earlier run may have left this book in its last chapter.
@@ -66,7 +66,7 @@ test("playing runs on from one file of an audiobook into the next", async ({ pag
   await signIn(page);
   await openTitle(page, "A Long Walk", "Listen");
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
-  const chapter = page.locator(".chapter-name");
+  const chapter = page.locator(".player-titles h1");
   // To the start of the first file, wherever an earlier test left the book.
   await expect(async () => {
     await page.getByRole("button", { name: "Previous chapter" }).click();
@@ -94,7 +94,7 @@ test("a sleep timer keeps to its chapter, and one that ran out in a pause stops 
   await signIn(page);
   await openTitle(page, "A Long Walk", "Listen");
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
-  const chapter = page.locator(".chapter-name");
+  const chapter = page.locator(".player-titles h1");
   await expect(async () => {
     await page.getByRole("button", { name: "Previous chapter" }).click();
     await expect(chapter).toHaveText("Part 1", { timeout: 1000 });

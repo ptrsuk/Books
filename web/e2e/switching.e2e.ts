@@ -97,8 +97,8 @@ test("Listen goes to the words on the page, and Read comes back to the same page
   const seconds = async () => (await clock.textContent())!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
   for (const turns of [0, 3]) {
     for (let turn = 0; turn < turns; turn += 1) await turnOn(page);
-    // Not still the book's first page, which it opened on.
-    await expect.poll(() => pageLabel(page)).toMatch(/^Page (?!1 )\d+ of \d+$/);
+    // Not still the book's first pages, which it opened on: chapter 3 is well into it.
+    await expect.poll(() => pageLabel(page)).toMatch(/^Page \d\d+ of \d+$/);
     const before = await pageLabel(page);
     await showBars(page);
     await page.getByRole("button", { name: "Listen from here" }).click();
@@ -266,7 +266,7 @@ test("a book and audiobook nobody has lined up still switch, and say the place i
   await expect(page.locator(".player-panel")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".toast", { hasText: "About here" })).toBeVisible();
   // Half way through the book is about half way through three minutes.
-  await expect(page.locator(".chapter-name")).not.toBeEmpty();
+  await expect(page.locator(".player-titles h1")).not.toBeEmpty();
   await expect(page.locator(".times .whole")).toContainText(/^(4[5-9]|5\d)%/);
   await page.getByRole("button", { name: "Pause" }).click();
   await page.getByRole("button", { name: "Read from here" }).click();

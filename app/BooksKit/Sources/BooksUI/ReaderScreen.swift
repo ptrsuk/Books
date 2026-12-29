@@ -598,8 +598,7 @@ private struct VoiceBar: View {
                 .font(.title3)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 20).padding(.vertical, 12)
-                .background(Color(.systemBackground).opacity(0.7), in: .capsule)
-                .glassEffect(.regular, in: .capsule)
+                .bookFloat()
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Audiobook")
             }
@@ -639,14 +638,13 @@ private struct MissedBar: View {
         HStack(spacing: 12) {
             Text(missed.minutes == 1 ? "The last minute is marked" : "The last \(missed.minutes) minutes are marked")
                 .font(.subheadline).lineLimit(2).minimumScaleFactor(0.85)
-            Button("Keep listening", action: goOn).buttonStyle(.glassProminent).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+            Button("Keep listening", action: goOn).buttonStyle(.accent).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
             Button(action: dismiss) { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Put the marking away")
         }
         .padding(.leading, 20).padding(.trailing, 16).padding(.vertical, 8)
-        .background(Color(.systemBackground).opacity(0.7), in: .capsule)
-        .glassEffect(.regular, in: .capsule)
+        .bookFloat()
         .padding(.horizontal, 12)
     }
 }
@@ -961,7 +959,7 @@ private struct UndoRemovedBar: View {
             }
             .font(.callout)
             .padding(.horizontal, 18).padding(.vertical, 12)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .bookFloat()
             .transition(.opacity)
             .accessibilityElement(children: .contain)
             .onAppear { AccessibilityNotification.Announcement("Removed. Undo is available.").post() }

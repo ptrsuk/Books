@@ -22,7 +22,7 @@ extension View {
     @ViewBuilder func screenTop(_ tab: AppModel.TabID, _ title: String, @ViewBuilder more: () -> some View = { EmptyView() }) -> some View {
         #if os(iOS)
         let more = more()
-        navigationTitle(title)
+        modifier(InLineWithTitle(rows: tab != .home && tab != .library)).navigationTitle(title)
             .toolbarVisibility(.hidden, for: .navigationBar)
             .safeAreaBar(edge: .top, spacing: 0) { ScreenTop(tab: tab, title: tab == .home ? nil : title, more: more) }
         #else
@@ -33,6 +33,16 @@ extension View {
 }
 
 #if os(iOS)
+/// Rows of a list begin where the screen's name does.
+private struct InLineWithTitle: ViewModifier {
+    @Environment(\.wideScreen) private var wide
+    @Environment(\.unit) private var unit
+    let rows: Bool
+    func body(content: Content) -> some View {
+        content.contentMargins(.horizontal, rows && wide ? 44 * unit : nil, for: .scrollContent)
+    }
+}
+
 private struct ScreenTop<More: View>: View {
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
@@ -150,6 +160,7 @@ struct Shell: View {
     @State private var visited: Set<AppModel.TabID> = []
     @State private var wide = UIDevice.current.userInterfaceIdiom != .phone
     @State private var typing = false
+    @State private var footRoom: CGFloat = 0
     @State private var unit: CGFloat = 1
 
     var body: some View {
@@ -165,7 +176,10 @@ struct Shell: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if !typing { foot } }
+        .environment(\.footRoom, typing ? 0 : footRoom)
+        .overlay(alignment: .bottom) {
+            if !typing { foot.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footRoom = $0 } }
+        }
         .environment(\.wideScreen, wide)
         .environment(\.unit, unit)
         .onGeometryChange(for: CGSize.self) { room in

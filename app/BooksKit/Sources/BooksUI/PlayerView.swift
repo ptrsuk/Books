@@ -132,7 +132,7 @@ struct PlayerView: View {
                 VStack(spacing: 18) {
                     CoverView(work: book.work, thumb: false, even: true)
                         .shadow(color: .black.opacity(0.45), radius: 22, y: 18)
-                        .frame(maxWidth: 270, maxHeight: 405)
+                        .frame(maxWidth: 320, maxHeight: 480)
                         .padding(.top, 8).padding(.bottom, 10)
                         .frame(maxHeight: .infinity)
 

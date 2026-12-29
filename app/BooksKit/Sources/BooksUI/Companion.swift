@@ -702,8 +702,7 @@ struct RecapBar: View {
                 .accessibilityLabel("No reminder")
         }
         .padding(.leading, 20).padding(.trailing, 16).padding(.vertical, 10)
-        .background(.background.opacity(0.7), in: .rect(cornerRadius: 26, style: .continuous))
-        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .bookFloat(26)
         .frame(maxWidth: 480)
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)

@@ -240,7 +240,7 @@ struct EditionCard: View {
                 }
                 HStack(spacing: 12) {
                     openButton(progress: progress, download: download)
-                    DownloadButton(edition: edition, download: download)
+                    DownloadButton(edition: edition, download: download).layoutPriority(1)
                 }
             } else {
                 let why = edition.locked == true

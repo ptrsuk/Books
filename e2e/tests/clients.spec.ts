@@ -250,7 +250,7 @@ test("an audiobook opens where the phone stopped listening", async () => {
   await backToLibrary();
   await openFromLibrary("The Test Audiobook", /^(Listen|Resume)$/);
   // Ninety seconds in three chapters: 0:45 is half way through the second.
-  await expect(page.locator(".chapter-name")).toHaveText("The Middle");
+  await expect(page.locator(".player-titles h1")).toHaveText("The Middle");
   await expect(page.getByLabel("Position in this chapter")).toHaveValue("15000");
   await expect(page.locator(".times .whole")).toContainText("50%");
 });

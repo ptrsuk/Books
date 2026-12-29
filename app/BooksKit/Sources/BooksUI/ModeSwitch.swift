@@ -59,7 +59,7 @@ struct NoticeBar: View {
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 18).padding(.vertical, 12)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+                .bookFloat(22)
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 480)
                 .transition(.opacity)

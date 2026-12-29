@@ -344,8 +344,7 @@ struct HandsFreeBar: View {
                 .accessibilityHidden(true)
             }
         }
-        .background(Color(.systemBackground).opacity(0.7), in: .capsule)
-        .glassEffect(.regular, in: .capsule)
+        .bookFloat()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Hands-free reading")
         .opacity(hidden ? 0 : 1)

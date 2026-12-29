@@ -106,7 +106,9 @@ struct CoverView: View {
         .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
             image = model.covers?.cached(workID: work.id, thumb: thumb)
             if image == nil, work.coverEditionID != nil || work.coverVersion != nil {
-                image = await model.covers?.image(workID: work.id, thumb: thumb)
+                let found = await model.covers?.image(workID: work.id, thumb: thumb)
+                // Another book may have come in its place meanwhile.
+                if !Task.isCancelled { image = found }
             }
         }
         .accessibilityLabel(Text("Cover of \(work.title)"))

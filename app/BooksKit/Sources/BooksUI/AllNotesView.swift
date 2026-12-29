@@ -60,7 +60,6 @@ struct AllNotesView: View {
                     .accessibilityLabel("Export")
             }
         }
-        .bookLook(model.bookInHand, faint: true)
         .safeAreaInset(edge: .bottom) {
             if let removed {
                 HStack(spacing: 14) {
@@ -69,10 +68,11 @@ struct AllNotesView: View {
                 }
                 .font(.callout)
                 .padding(.horizontal, 18).padding(.vertical, 12)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .bookFloat()
                 .padding(.bottom, 8)
             }
         }
+        .bookLook(model.bookInHand, faint: true)
         .sheet(item: $card) { QuoteCardSheet(quote: $0) }
         .onAppear(perform: load)
         .onChange(of: model.snapshot.lastSyncAt) { _, _ in load() }

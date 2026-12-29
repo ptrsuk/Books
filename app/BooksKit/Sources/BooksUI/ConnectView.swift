@@ -1,5 +1,6 @@
 import BooksCore
 import SwiftUI
+import UIKit
 
 /// First launch: the server's address, then a sign-in (or, on a brand new
 /// server, creating its administrator).
@@ -15,6 +16,9 @@ struct ConnectView: View {
     @State private var error: String?
     @FocusState private var focus: Field?
 
+    /// The app's icon, as web/scripts/make-icons.mjs draws it.
+    private static let icon = Bundle.module.url(forResource: "icon", withExtension: "png", subdirectory: "Pictures").flatMap { UIImage(contentsOfFile: $0.path) }
+
     private enum Field { case address, username, password }
 
     var body: some View {
@@ -22,13 +26,10 @@ struct ConnectView: View {
             Form {
                 Section {
                     VStack(spacing: 10) {
-                        Image(systemName: "books.vertical.fill")
-                            .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                            .foregroundStyle(.tint)
-                            .padding(18)
-                            .glassEffect(.regular, in: .circle)
-                            .accessibilityHidden(true)
-                        Text(server == nil ? "Welcome to Earmark" : "Nearly there")
+                        if let icon = Self.icon {
+                            Image(uiImage: icon).resizable().frame(width: 96, height: 96).accessibilityHidden(true)
+                        }
+                        Text(server == nil ? "Welcome to Burrow" : "Nearly there")
                             .font(.title2.weight(.semibold))
                         Text(server == nil
                              ? "Your own library of books and audiobooks, kept on your server and in step on every device."
@@ -54,7 +55,7 @@ struct ConnectView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Earmark")
+            .navigationTitle("Burrow")
             .disabled(busy)
             .overlay { if busy { ProgressView() } }
         }
@@ -76,7 +77,7 @@ struct ConnectView: View {
         } header: {
             Text("Your server")
         } footer: {
-            Text("The address of your Earmark server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
+            Text("The address of your Burrow server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
         }
         .onAppear { focus = .address }
     }

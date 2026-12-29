@@ -1,12 +1,12 @@
 //! An optional adapter that speaks KOReader's progress sync protocol, so
-//! e-readers running KOReader keep their place with an Earmark account. Off
+//! e-readers running KOReader keep their place with a Burrow account. Off
 //! unless `KOSYNC_ENABLED=true`, and mounted under `/kosync`: in KOReader,
 //! the custom sync server is `<address of this server>/kosync`.
 //!
 //! What a KOReader device sends is kept word for word, so two KOReader
 //! devices sync exactly as they would with KOReader's own server. Where the
 //! book is one this library holds, the place is also carried over to the
-//! position the Earmark apps sync, in both directions.
+//! position the Burrow apps sync, in both directions.
 //!
 //! KOReader names a book by an MD5 of samples of its file, and a place in
 //! an EPUB by a path into its markup; see `epubnav` for the latter.
@@ -36,7 +36,7 @@ use crate::{
     AppState,
 };
 
-/// The device name KOReader shows for a place that came from an Earmark app.
+/// The device name KOReader shows for a place that came from a Burrow app.
 const BOOKS_DEVICE: &str = "Books";
 const BOOKS_DEVICE_ID: &str = "books-server";
 /// The `platform` of the device row that stands for a user's KOReader devices.
@@ -366,7 +366,7 @@ fn split_pointer(progress: &str) -> Option<(usize, &str)> {
     }
 }
 
-/// A KOReader place in an EPUB as the locator the Earmark apps sync, with
+/// A KOReader place in an EPUB as the locator the Burrow apps sync, with
 /// the fraction of the whole book it stands for.
 fn epub_locator(path: &Path, progress: &str, percentage: f64) -> Option<(Value, f64)> {
     let spine = epubnav::spine(path).ok()?;
@@ -412,7 +412,7 @@ fn epub_locator(path: &Path, progress: &str, percentage: f64) -> Option<(Value, 
     Some((locator, total_progression))
 }
 
-/// An Earmark locator in an EPUB as a KOReader place.
+/// A Burrow locator in an EPUB as a KOReader place.
 fn epub_pointer(path: &Path, locator: &Value) -> Option<String> {
     let spine = epubnav::spine(path).ok()?;
     let href = epubnav::plain_href(locator.get("href")?.as_str()?);
@@ -446,7 +446,7 @@ fn pdf_page(locator: &Value) -> Option<u64> {
 // ----------------------------------------------------------------- handlers
 
 async fn register() -> KoError {
-    // Accounts are made in Earmark, by an administrator.
+    // Accounts are made in Burrow, by an administrator.
     KoError::RegistrationDisabled
 }
 
@@ -526,7 +526,7 @@ async fn put_progress(
     ))
 }
 
-/// Store a KOReader place as the position the Earmark apps sync.
+/// Store a KOReader place as the position the Burrow apps sync.
 async fn carry_over(
     state: &AppState,
     user: &PasswordUser,
@@ -590,7 +590,7 @@ async fn carry_over(
     Ok(())
 }
 
-/// The place an Earmark app left, if it is newer than anything KOReader sent.
+/// The place a Burrow app left, if it is newer than anything KOReader sent.
 async fn from_books(
     state: &AppState,
     user_id: &str,
@@ -655,7 +655,7 @@ async fn get_progress(
     if let Some(book) = book_for(&state, &document).await? {
         match from_books(&state, &user.user_id, &book, newer_than).await {
             Ok(found) => answer = found,
-            Err(e) => tracing::warn!("could not hand an Earmark place to KOReader: {e:#}"),
+            Err(e) => tracing::warn!("could not hand a Burrow place to KOReader: {e:#}"),
         }
     }
     let mut answer = answer.or_else(|| {

@@ -23,7 +23,7 @@ match the version written in the code.
 
    ```sh
    git switch main && git pull
-   git tag -a vX.Y.Z -m "Earmark X.Y.Z"
+   git tag -a vX.Y.Z -m "Burrow X.Y.Z"
    git push origin vX.Y.Z
    ```
 

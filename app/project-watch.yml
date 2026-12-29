@@ -31,7 +31,7 @@ targets:
     info:
       path: BooksWatch/Info.plist
       properties:
-        CFBundleDisplayName: Earmark
+        CFBundleDisplayName: Burrow
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true

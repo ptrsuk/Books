@@ -92,7 +92,7 @@ pub struct OidcConfig {
     pub scopes: String,
     /// What the sign-in button says. `OIDC_NAME`, default `Single sign-on`.
     pub name: String,
-    /// The claim holding the Earmark user name. `OIDC_USERNAME_CLAIM`,
+    /// The claim holding the Burrow user name. `OIDC_USERNAME_CLAIM`,
     /// default `preferred_username`.
     pub username_claim: String,
     /// Create accounts for people the provider lets in. `OIDC_AUTO_CREATE`,

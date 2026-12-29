@@ -1,6 +1,6 @@
-# Earmark web reader
+# Burrow web reader
 
-The browser client for the Earmark server: library, EPUB reader, PDF viewer and
+The browser client for the Burrow server: library, EPUB reader, PDF viewer and
 audiobook player, with reading and listening position synced to the server.
 TypeScript and React, built with Vite. EPUBs are rendered by the
 [Readium TS Toolkit](https://github.com/readium/ts-toolkit), the same engine
@@ -14,7 +14,7 @@ it and serves it at the server's own address; nothing else needs to run.
 
 ```sh
 npm ci
-npm run dev        # http://localhost:5173, API calls forwarded to an Earmark server
+npm run dev        # http://localhost:5173, API calls forwarded to a Burrow server
 ```
 
 The dev server forwards `/api` to `http://localhost:8080`. Point it at another
@@ -46,7 +46,7 @@ To try a build the way it is deployed, run the server with
 ## How it works
 
 - **Signing in.** The app first asks the address it was loaded from whether an
-  Earmark server lives there, and only asks for an address if not. Sign-in
+  Burrow server lives there, and only asks for an address if not. Sign-in
   returns a device token, kept in the browser's local storage and sent as a
   bearer token. On a fresh server the same screen creates the administrator.
 - **EPUB.** The file is downloaded once and unpacked in the page. The package

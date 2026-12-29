@@ -26,7 +26,7 @@ beforeEach(() => {
 
 describe("presets", () => {
   it("are the five the iPhone and iPad app has, with its figures", () => {
-    expect(PRESETS.map((preset) => preset.name)).toEqual(["Earmark", "Book's own", "Comfortable", "Compact", "Large print"]);
+    expect(PRESETS.map((preset) => preset.name)).toEqual(["Burrow", "Book's own", "Comfortable", "Compact", "Large print"]);
     expect(named("Comfortable").typography).toMatchObject({ font: "literata", fontSize: 1.1, lineHeight: 1.6, textAlign: "start" });
     expect(named("Compact").typography).toMatchObject({ font: "georgia", fontSize: 0.9, lineHeight: 1.3, textAlign: "justify" });
     expect(named("Large print").typography).toMatchObject({ font: "seravek", fontSize: 1.5, lineHeight: 1.7 });
@@ -51,8 +51,8 @@ describe("presets", () => {
     expect(PRESETS.some((preset) => matchesPreset(readerPrefs.get(), preset))).toBe(false);
   });
 
-  it("start from Earmark's style", () => {
-    expect(matchesPreset(DEFAULT_PREFS, named("Earmark"))).toBe(true);
+  it("start from Burrow's style", () => {
+    expect(matchesPreset(DEFAULT_PREFS, named("Burrow"))).toBe(true);
     expect(named("Book's own").typography).toMatchObject({ font: "original", titles: "book", fontSize: 1, lineHeight: null, textAlign: "original" });
     expect(typographyOf(DEFAULT_PREFS)).not.toHaveProperty("theme");
   });
@@ -88,7 +88,7 @@ describe("themes", () => {
   });
 });
 
-describe("settings from before Earmark had a look of its own", () => {
+describe("settings from before Burrow had a look of its own", () => {
   const before = { theme: "auto", autoLight: "paper", font: "original", fontSize: 1, lineHeight: null, margins: 24, textAlign: "original", hyphens: null } as const;
 
   it("get it where nothing was chosen", () => {

@@ -7,6 +7,19 @@ this file will say so.
 
 ## Unreleased
 
+### A new name
+
+- Earmark is now called Burrow, with a new icon: a rabbit behind an open book,
+  lit by its pages. Your books, places and settings stay as they are, and so do
+  the Docker image and container, still called `books-server`.
+
+### Swipes and taps
+
+- A tap on the page only shows or hides the menu, wherever it lands. Pages turn
+  with a swipe, or with the arrow keys.
+- Swipe sideways to go between Now, Library, Notes and Stats. In the app a
+  note is now removed by holding a finger on it.
+
 ### A new look (web and app)
 
 - The app opens on Now: the book you are in over its own cover, softly out of

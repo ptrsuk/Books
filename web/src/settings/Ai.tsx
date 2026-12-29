@@ -238,7 +238,7 @@ function SetUp({ set, onDone }: { set: AiAbout["settings"]; onDone: (found?: AiA
         <label className="field">
           <span>Address</span>
           <input className="input" value={address} placeholder={choice.address} autoCapitalize="none" spellCheck={false} onChange={(event) => setAddress(event.target.value)} />
-          <small>As the Earmark server reaches it, so not “localhost” when that runs in Docker.</small>
+          <small>As the Burrow server reaches it, so not “localhost” when that runs in Docker.</small>
         </label>
       )}
       {!choice.home && (
@@ -297,7 +297,7 @@ function SetUp({ set, onDone }: { set: AiAbout["settings"]; onDone: (found?: AiA
           <input className="input" inputMode="decimal" value={limit} placeholder="No limit" onChange={(event) => setLimit(event.target.value)} />
           <small>
             {provider === "openrouter" || priced
-              ? "Counted by Earmark from the price of the model. A novel costs a few cents to prepare with the models suggested here."
+              ? "Counted by Burrow from the price of the model. A novel costs a few cents to prepare with the models suggested here."
               : "A limit needs the two prices above, to count with."}
           </small>
         </label>

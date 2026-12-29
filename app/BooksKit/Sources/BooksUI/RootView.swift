@@ -58,7 +58,7 @@ public struct RootView: View {
             ImportsSheet().environment(model)
         }
         // One message, shown by the window it concerns.
-        .alert("Earmark", isPresented: Binding(get: { model.alertMessage != nil && (window == nil || model.window === window) },
+        .alert("Burrow", isPresented: Binding(get: { model.alertMessage != nil && (window == nil || model.window === window) },
                                              set: { if !$0 { model.alertMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

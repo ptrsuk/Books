@@ -1,6 +1,6 @@
-# Earmark app (iPhone, iPad, Mac)
+# Burrow app (iPhone, iPad, Mac)
 
-A SwiftUI app for the Earmark server: browse the library, download books and
+A SwiftUI app for the Burrow server: browse the library, download books and
 audiobooks, read and listen offline, and keep your place in sync between
 devices.
 
@@ -95,7 +95,7 @@ curl -fsSL https://raw.githubusercontent.com/ptrsuk/Books/main/app/scripts/insta
 ```
 
 If it does not appear on the watch, open the Watch app on the iPhone and
-install Earmark under "Available Apps".
+install Burrow under "Available Apps".
 
 ## CarPlay
 

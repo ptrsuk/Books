@@ -1,4 +1,4 @@
-# Earmark server
+# Burrow server
 
 Rust (axum + SQLite through sqlx). One binary, no other services.
 

@@ -1,6 +1,6 @@
 # People, story and questions (AI)
 
-Earmark can tell you who somebody in a book is, remind you of what happened,
+Burrow can tell you who somebody in a book is, remind you of what happened,
 and answer questions about it, without giving away what comes later. It is
 **off until you set it up**, and nothing leaves your server until then.
 
@@ -65,16 +65,16 @@ a few cents and twenty to prepare, and a question a small part of a cent.
 Install [Ollama](https://ollama.com) on a computer with a graphics card, get
 a model (`ollama pull gemma3:12b` needs about 10 GB of video memory), and let
 other computers reach it by starting it with `OLLAMA_HOST=0.0.0.0`. The
-address in Earmark is that computer's, such as `192.168.1.20:11434`. It must
+address in Burrow is that computer's, such as `192.168.1.20:11434`. It must
 be on while a book is prepared or a question asked; afterwards the notes are
 on the server. A novel takes half an hour or so. A NAS without a graphics
-card can run Earmark, but is too slow for the model itself.
+card can run Burrow, but is too slow for the model itself.
 
 ## What it may cost
 
 - **A limit for each month**, in dollars, is set in Settings. When it is
   reached, questions are refused and books wait until the next month. It is
-  counted by Earmark from the price of the model, so set a limit at the
+  counted by Burrow from the price of the model, so set a limit at the
   service as well if it has one.
 - What was spent this month is shown in Settings, and what a book cost beside
   the book.
@@ -97,7 +97,7 @@ rid of a key, turn the service off here and remove the key at the service.
 
 The model is only given the text up to the page you are on, and told to go by
 that alone. For a famous book it may know the ending from elsewhere, so
-Earmark also takes out sentences with a name that first comes up later in the
+Burrow also takes out sentences with a name that first comes up later in the
 book. That is a net with holes: it knows names, not hints. The lists of
 people and places are cut off at your page by the apps themselves.
 

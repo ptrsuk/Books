@@ -255,7 +255,7 @@ function InstallCard() {
       <h3>Install</h3>
       <div className="row">
         <div className="label">
-          Use Earmark like an app
+          Use Burrow like an app
           <small>
             {how[state.kind]}
             {!window.isSecureContext && (
@@ -299,7 +299,7 @@ function Downloads() {
           <small>
             Download a book or audiobook from its page in the library to open it without a connection. Your place and
             highlights sync when you are back online.
-            {space && space.allowed > 0 && ` The browser allows Earmark about ${formatSize(Math.max(0, space.allowed - space.used))} more on this device.`}
+            {space && space.allowed > 0 && ` The browser allows Burrow about ${formatSize(Math.max(0, space.allowed - space.used))} more on this device.`}
             {persisted === true && " It has agreed to keep downloads until you remove them."}
           </small>
         </div>

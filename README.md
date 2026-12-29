@@ -1,6 +1,6 @@
 <img src="web/public/icon.svg" alt="" width="72">
 
-# Earmark
+# Burrow
 
 A self-hosted reader for ebooks and audiobooks. One small server owns your
 library; the apps download books, work fully offline and keep your place,
@@ -80,9 +80,9 @@ ten-step [first evening](docs/tonight.md) checklist.
 
 ## Status
 
-Earmark was called Books until December 2026. The repository, the Docker image
-and the app's identifiers keep the old name, so nothing already installed
-breaks.
+Burrow was called Books, and for a week Earmark, until December 2026. The
+repository, the Docker image and the app's identifiers keep the old name, so
+nothing already installed breaks.
 
 In active development and not yet released. The server and the web reader
 are usable day to day; the Apple app is being built. Expect changes.
@@ -90,7 +90,7 @@ are usable day to day; the Apple app is being built. Expect changes.
 ## Licence
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share
-Earmark for any purpose that is not commercial: personal use, study, hobby
+Burrow for any purpose that is not commercial: personal use, study, hobby
 projects, and use by charities, schools and public bodies are all allowed.
 Selling it, or running it as part of a for-profit product or service, is
 not. The source is open to read, but this is a source-available licence

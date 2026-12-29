@@ -2,7 +2,7 @@ import SwiftUI
 import WatchConnectivity
 import WatchKit
 
-/// Earmark on the wrist: a remote for the audiobook on the phone.
+/// Burrow on the wrist: a remote for the audiobook on the phone.
 @main
 struct WatchApp: App {
     @State private var phone = Phone()

@@ -1,4 +1,4 @@
-// Chapter names in Earmark's own lettering, in a colour from the book's cover.
+// Chapter names in Burrow's own lettering, in a colour from the book's cover.
 // Only the names of chapters and parts: the text, and the small headings within
 // it, keep the look chosen for the page. In the app the same rules come in with
 // inpage.ts.

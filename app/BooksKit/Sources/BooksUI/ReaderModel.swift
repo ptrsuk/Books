@@ -1861,30 +1861,23 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return made
     }
 
-    private func pageTapped(at x: CGFloat, of width: CGFloat?) {
-        if movement != .scroll, !isDrawing, let width {
-            let edge = isPDF ? max(64, width * 0.24) : max(80, width * 0.3)
-            let side = x < edge ? -1 : x > width - edge ? 1 : 0
-            if side != 0 { return turnPage(isRightToLeft ? -side : side) }
-        }
+    private func pageTapped() {
         userTouchedControls = true
         showControls.toggle()
     }
 
     /// Puts pages on the screen, with everything that answers to a finger or a key.
     private func show(_ navigator: any UIViewController & VisualNavigator) {
-        // A tap in the middle of the page shows or hides the controls.
-        // At the sides it turns the page, unless the book is one long strip.
-        navigator.addObserver(.tap { [weak self, weak navigator] event in
+        // A tap anywhere on the page shows or hides the controls; pages turn with a swipe.
+        navigator.addObserver(.tap { [weak self] _ in
             guard let self else { return false }
-            let width = navigator?.view.bounds.width
             guard self.namesUnderlined else {
-                self.pageTapped(at: event.location.x, of: width)
+                self.pageTapped()
                 return true
             }
             // A tap on an underlined name tells who that is, wherever on the page it stands.
             Task {
-                if await !self.askAboutTapped() { self.pageTapped(at: event.location.x, of: width) }
+                if await !self.askAboutTapped() { self.pageTapped() }
             }
             return true
         })
@@ -3055,7 +3048,7 @@ public enum ReaderDebug {
     public static var fontSize: Double { current?.settings.fontSize ?? 0 }
     /// The first words on the page, as the script in the page reports them; nil when it is not running.
     public static var firstWords: String? { current?.firstWords }
-    /// Turns a page as a tap at the side would.
+    /// Turns a page as a key would.
     public static func turn(_ way: Int) { current?.turnPage(way) }
     public static var isTurning: Bool { current?.turner?.isTurning ?? false }
     public static func setMovement(_ movement: PageMovement) { current?.movement = movement }

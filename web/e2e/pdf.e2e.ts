@@ -165,7 +165,7 @@ test("the contents drawer shows every page as a small picture to jump to", async
   await expect(page.getByRole("button", { name: "Page 11", exact: true })).toHaveAttribute("aria-current", "true");
 });
 
-test("pages turn one at a time, by key, button and tap, and keep their place", async ({ page }) => {
+test("pages turn one at a time, by key and button, and keep their place", async ({ page }) => {
   await display(page, "Pages side by side", "One");
   await goToPage(page, 3);
   const shown = () =>
@@ -176,9 +176,7 @@ test("pages turn one at a time, by key, button and tap, and keep their place", a
   await showBars(page);
   await page.getByRole("button", { name: "Next page" }).click();
   await expect.poll(shown).toEqual(["5"]);
-  // A tap at the left edge goes back.
-  const size = page.viewportSize()!;
-  await page.mouse.click(size.width * 0.08, size.height / 2);
+  await page.keyboard.press("ArrowLeft");
   await expect.poll(shown).toEqual(["4"]);
   await expect(page.locator(".reader-foot")).toContainText("Page 4 of 14");
 

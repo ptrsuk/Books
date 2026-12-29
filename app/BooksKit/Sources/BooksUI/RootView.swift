@@ -11,6 +11,7 @@ public struct RootView: View {
 
     public init(opening: String? = nil) {
         self.opening = opening
+        TitleFont.setNavigationTitles()
     }
 
     public var body: some View {
@@ -69,10 +70,13 @@ public struct RootView: View {
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         @Bindable var window = window
         tabs
+            .bookTone(model.bookInHand)
+            .environment(\.deviceIsDark, colorScheme == .dark)
             .overlay(alignment: .bottom) {
                 NoticeBar().padding(.bottom, 130).animation(.easeInOut(duration: 0.2), value: model.notice)
             }

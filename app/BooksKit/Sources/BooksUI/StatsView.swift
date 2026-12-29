@@ -13,7 +13,7 @@ struct StatsView: View {
     private static let span = 30
 
     var body: some View {
-        Form {
+        BookForm {
             if let stats {
                 Section {
                     LabeledContent("Today", value: Self.time(today(stats)))
@@ -65,6 +65,7 @@ struct StatsView: View {
         .formStyle(.grouped)
         .navigationTitle("Reading stats")
         .inlineTitle()
+        .bookLook(model.bookInHand, faint: true)
         .task { await load() }
         .refreshable { await load() }
     }

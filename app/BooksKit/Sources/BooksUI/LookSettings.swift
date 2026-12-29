@@ -28,19 +28,20 @@ struct ReaderSettingsView: View {
 /// The same in the app's settings, with a few lines of a book to try it on.
 struct ReadingSettingsView: View {
     @State private var settings = ReaderSettings.load()
-    @Environment(\.colorScheme) private var scheme
+    @Environment(AppModel.self) private var model
+    @Environment(\.deviceIsDark) private var deviceIsDark
 
     var body: some View {
         VStack(spacing: 0) {
-            SamplePage(settings: settings, systemDark: scheme == .dark)
+            SamplePage(settings: settings, systemDark: deviceIsDark)
                 .frame(height: 190)
                 .clipShape(.rect(cornerRadius: 18, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.separator, lineWidth: 0.5) }
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 .frame(maxWidth: 720)
-            Form { LookSections(settings: $settings) }
+            BookForm { LookSections(settings: $settings) }
         }
-        .background(Color(.systemGroupedBackground))
+        .bookLook(model.bookInHand, faint: true)
         .navigationTitle("Reading")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: settings) { _, now in
@@ -66,7 +67,11 @@ private struct SamplePage: View {
         let size = 18 * settings.fontSize
         let own = !settings.publisherStyles
         VStack(alignment: .leading, spacing: 10) {
-            Text("Chapter One").font(font(size * 1.25)).fontWeight(.semibold)
+            if settings.earmarkTitles {
+                Text("Chapter One").font(.earmarkTitle(size * 1.9)).foregroundStyle(Color(uiColor: UIColor(hex: look.isDark ? "#e5c56c" : "#184762")))
+            } else {
+                Text("Chapter One").font(font(size * 1.25)).fontWeight(.semibold)
+            }
             Text(Self.text)
                 .font(font(size)).fontWeight(settings.fontWeight > 1.35 ? .bold : settings.fontWeight > 1.1 ? .semibold : settings.fontWeight < 0.85 ? .light : .regular)
                 .kerning(own ? settings.letterSpacing * size : 0)
@@ -164,6 +169,7 @@ struct LookSections: View {
                 }
             }
             OwnFontRows(family: $settings.fontFamily)
+            Toggle("Big chapter names", isOn: $settings.earmarkTitles)
         }
         page
         Section {
@@ -215,7 +221,7 @@ struct LookSections: View {
                 custom = ReaderSettings.loadCustom()
             }
             .disabled(presets.contains { settings.matches($0) })
-            Button("Reset to defaults") { settings = ReaderSettings() }
+            Button("Reset to Earmark's style") { settings = ReaderSettings() }
         }
     }
 

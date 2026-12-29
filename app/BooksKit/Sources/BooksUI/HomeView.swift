@@ -6,6 +6,10 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+    /// Room for the cover and the words side by side.
+    private var isWide: Bool { width >= 600 && !typeSize.isAccessibilitySize }
 
     var body: some View {
         // One entry a book: whichever of its ebook and audiobook was used last.
@@ -19,8 +23,11 @@ struct HomeView: View {
                 if let first = continuing.first {
                     hero(first)
                 }
-                ExpiryNotice()
-                PairPrompt()
+                Group {
+                    ExpiryNotice()
+                    PairPrompt()
+                }
+                .padding(.horizontal, margin - 16)
                 if continuing.count > 1 {
                     shelf("Continue") {
                         ForEach(continuing.dropFirst(), id: \.edition.id) { item in
@@ -67,7 +74,10 @@ struct HomeView: View {
             }
             .padding(.vertical)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .navigationTitle("Home")
+        // The name of the book is the title here.
+        .inlineTitle()
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
                 SeriesView(name: name).environment(model)
@@ -76,6 +86,7 @@ struct HomeView: View {
             }
         }
         .refreshable { await model.refreshNow() }
+        .bookLook(model.bookInHand)
     }
 
     private func resume(_ work: Work, _ edition: Edition) {
@@ -86,14 +97,15 @@ struct HomeView: View {
     /// A titled row that scrolls sideways.
     private func shelf(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title3.weight(.semibold)).padding(.horizontal)
+            Text(title).font(.big(25, relativeTo: .title3)).padding(.horizontal, margin)
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) { content() }
-                    .padding(.horizontal)
+                    .padding(.horizontal, margin)
             }
         }
     }
+    private var margin: CGFloat { isWide ? 36 : 16 }
 
     private func covers(_ works: [Work]) -> some View {
         ForEach(works) { work in
@@ -109,7 +121,7 @@ struct HomeView: View {
         let other = model.counterpart(of: item.edition)?.edition
         let book = item.isAudio ? other : item.edition
         let audio = item.isAudio ? item.edition : other
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             if let book { carryOnButton("Read", "book.fill", item.work, book, first: !item.isAudio) }
             if let audio { carryOnButton("Listen", "headphones", item.work, audio, first: item.isAudio) }
         }
@@ -118,44 +130,59 @@ struct HomeView: View {
     @ViewBuilder
     private func carryOnButton(_ title: String, _ icon: String, _ work: Work, _ edition: Edition, first: Bool) -> some View {
         let button = Button { resume(work, edition) } label: {
-            Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize().padding(.horizontal, 4)
+            Label(title, systemImage: icon).font(.headline).lineLimit(1).fixedSize()
         }
-        if first { button.buttonStyle(.glassProminent) } else { button.buttonStyle(.glass) }
+        if first { button.buttonStyle(.bigAccent) } else { button.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large) }
     }
 
-    /// The book the user was in last, large, with the ways to carry on.
+    /// The book the user was in last, over the whole screen, with the ways to carry on.
     private func hero(_ item: AppModel.ContinueItem) -> some View {
-        HStack(spacing: 16) {
-            NavigationLink(value: item.work.id) {
-                CoverView(work: item.work).frame(height: 148)
+        let work = item.work
+        let cover = NavigationLink(value: work.id) {
+            CoverView(work: work, thumb: false, even: true)
+                .frame(maxWidth: isWide ? min(310, width * 0.29) : min(230, width * 0.56))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(work.title), details")
+        // The longer the name, the smaller: it fills its place and never spills out of it.
+        let long = work.title.count
+        let size: CGFloat = isWide ? (long > 60 ? 46 : long > 26 ? 62 : 80) * min(1, max(0.72, width / 1100)) : (long > 60 ? 30 : long > 26 ? 36 : 46)
+        let words = VStack(alignment: isWide ? .leading : .center, spacing: 0) {
+            Text(work.title)
+                .font(.big(size, relativeTo: .largeTitle))
+                .kerning(-size * 0.012)
+                .lineSpacing(-size * 0.06)
+                .lineLimit(4)
+                .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(work.authorLine).font(isWide ? .title3 : .body).foregroundStyle(.secondary).lineLimit(1).padding(.top, 8)
+            heroButtons(item).padding(.top, isWide ? 26 : 20)
+            VStack(alignment: isWide ? .leading : .center, spacing: 9) {
+                ProgressView(value: item.progress.percent).tint(.accentColor)
+                Text(["\(Int((item.progress.percent * 100).rounded()))%", LeftInBook.words(item)].compactMap { $0 }.joined(separator: ", "))
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(item.work.title), details")
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.isAudio ? "Keep listening" : "Keep reading")
-                    .font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(.secondary)
-                Text(item.work.title).font(.system(.title3, design: .serif).weight(.semibold)).lineLimit(2)
-                Text(item.work.authorLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                Spacer(minLength: 4)
-                HStack(spacing: 12) {
-                    ProgressView(value: item.progress.percent).tint(.accentColor).frame(minWidth: 30, maxWidth: 160)
-                    Text("\(Int((item.progress.percent * 100).rounded()))%")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .frame(maxWidth: 360)
+            .padding(.top, isWide ? 28 : 22)
+        }
+        .multilineTextAlignment(isWide ? .leading : .center)
+        return Group {
+            if isWide {
+                HStack(spacing: min(56, width * 0.045)) {
+                    cover
+                    words.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                heroButtons(item)
+                .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 22) {
+                    cover
+                    words
+                }
+                .frame(maxWidth: .infinity)
             }
-            Spacer(minLength: 0)
         }
-        .padding(16)
-        .frame(maxWidth: 600, alignment: .leading)
-        .background {
-            LinearGradient(colors: [Color(hue: item.work.hue, saturation: 0.45, brightness: 0.6).opacity(0.55),
-                                    Color(hue: item.work.hue + 0.08, saturation: 0.35, brightness: 0.4).opacity(0.25)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        }
-        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
-        .padding(.horizontal)
+        .padding(.horizontal, margin)
         .accessibilityElement(children: .contain)
     }
 }

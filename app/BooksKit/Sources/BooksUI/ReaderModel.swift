@@ -226,8 +226,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             fontsRegistered = true
             CTFontManagerRegisterFontsForURL(regular as CFURL, .process, nil)
             CTFontManagerRegisterFontsForURL(italic as CFURL, .process, nil)
+            TitleFont.register()
         }
-        return [
+        return titleFont + [
             CSSFontFamilyDeclaration(
                 fontFamily: FontFamily(rawValue: "Literata"),
                 fontFaces: [
@@ -236,6 +237,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 ]
             ).eraseToAnyHTMLFontFamilyDeclaration(),
         ] + atkinson
+    }
+
+    /// For the names of chapters.
+    private static var titleFont: [AnyHTMLFontFamilyDeclaration] {
+        guard let url = TitleFont.url, let file = FileURL(url: url) else { return [] }
+        return [CSSFontFamilyDeclaration(
+            fontFamily: FontFamily(rawValue: TitleFont.family),
+            fontFaces: [CSSFontFace(file: file, style: .normal, weight: .standard(CSSStandardFontWeight(rawValue: 800) ?? .bold))]
+        ).eraseToAnyHTMLFontFamilyDeclaration()]
     }
 
     private static var atkinson: [AnyHTMLFontFamilyDeclaration] {
@@ -272,8 +282,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// Opens the pages anew when a typeface was chosen that came after them.
     private func takeOwnFont() {
-        guard state == .ready, epub != nil, isReflowable, let family = settings.fontFamily, !knownFonts.contains(family), FontShelf.shared.families.contains(family),
-              let href = currentHref, let near = about(href, shownOffset ?? 0) else { return }
+        guard let family = settings.fontFamily, !knownFonts.contains(family), FontShelf.shared.families.contains(family) else { return }
+        renewPages()
+    }
+
+    /// Opens the pages anew, where the reader is: for what a page is told only as it is made.
+    private func renewPages() {
+        guard state == .ready, epub != nil, isReflowable, let href = currentHref, let near = about(href, shownOffset ?? 0) else { return }
         reopenPages(at: near)
         land(href: href, offset: shownOffset ?? 0)
     }
@@ -676,6 +691,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {
         userContentController.addUserScript(WKUserScript(source: Self.framesWithoutScreen, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         guard isReflowable, let script = Self.script else { return }
+        if settings.earmarkTitles, let cover {
+            userContentController.addUserScript(WKUserScript(source: "window.earmarkTitles={light:'\(cover.heading)',dark:'\(cover.accent)'}",
+                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         // A chapter can be loaded anew without the place changing, and comes back without its marking.
         userContentController.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.earmarkLoaded.postMessage('')",
@@ -1201,11 +1220,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         return ReadingPace.left(ms: pace.time(for: left), in: "chapter")
     }
 
-    var timeLeftInBook: String? {
+    var timeLeftInBook: String? { msLeftInBook.flatMap { ReadingPace.left(ms: $0, in: "book") } }
+    private var msLeftInBook: Double? {
         guard let chars = charsLeftInFile, let href = currentHref, let pages,
               let index = pages.chapters.firstIndex(where: { ChapterFile.same($0.href, href) }) else { return nil }
         let after = pages.chapters[(index + 1)...].reduce(0) { $0 + $1.chars }
-        return ReadingPace.left(ms: pace.time(for: chars + after), in: "book")
+        return pace.time(for: chars + after)
     }
 
     // MARK: Who is who, and what happened
@@ -1526,7 +1546,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
             if settings.warmth != oldValue.warmth || settings.warmthStrength != oldValue.warmthStrength { host?.warm(settings) }
             applySettings()
-            if settings.fontFamily != oldValue.fontFamily { takeOwnFont() }
+            if settings.earmarkTitles != oldValue.earmarkTitles { renewPages() } else if settings.fontFamily != oldValue.fontFamily { takeOwnFont() }
         }
     }
     var systemIsDark = false {
@@ -1548,6 +1568,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     @ObservationIgnored private let editionID: String
+    /// The colours of the book's cover, for the names of its chapters. Set before it is opened.
+    @ObservationIgnored var cover: CoverColours?
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (JSON, Double, Bool) -> Void
     @ObservationIgnored private(set) var publication: Publication?
@@ -2750,6 +2772,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         pendingSave?.cancel()
         pendingSave = nil
         takeHeldBack()
+        if let ms = msLeftInBook { LeftInBook.keep(Int64(ms), of: editionID) }
         guard let latest, let text = try? latest.jsonString(), var json = JSON(text: text) else { return }
         self.latest = nil
         if let shown, shownFor == latest { json = withTextOffset(json, shown.from) }

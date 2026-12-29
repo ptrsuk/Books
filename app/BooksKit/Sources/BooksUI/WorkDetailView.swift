@@ -22,7 +22,8 @@ struct WorkDetailView: View {
                         .padding(.top, 8)
                     VStack(spacing: 4) {
                         Text(work.title)
-                            .font(.system(.title2, design: .serif).weight(.semibold))
+                            .font(.big(40, relativeTo: .title))
+                            .kerning(-0.4)
                             .multilineTextAlignment(.center)
                         if !work.authors.isEmpty {
                             Text(work.authorLine).font(.headline).foregroundStyle(.secondary)
@@ -67,8 +68,8 @@ struct WorkDetailView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
-            .background { AmbientBackdrop(work: work) }
             .inlineTitle()
+            .bookLook(work)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -132,8 +133,8 @@ struct WorkDetailView: View {
             } message: { edition in
                 Text("\(work.title) (\(separateLabel(edition))) is moved to the server's removed folder, not deleted. Moving the file back brings the book back with its reading place and notes.")
             }
-            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).environment(model) }
-            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).environment(model) }
+            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).environment(model).bookSheet(work) }
+            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).environment(model).bookSheet(work) }
             .alert("New collection", isPresented: $namingShelf) {
                 TextField("Name", text: $newShelfName)
                 Button("Create") { model.createCollection(named: newShelfName, containing: work.id) }
@@ -273,7 +274,7 @@ struct EditionCard: View {
             } label: {
                 Label(started ? "Continue" : "Listen", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.accent)
             .controlSize(.large)
         default:
             Button {
@@ -288,7 +289,7 @@ struct EditionCard: View {
                         .lineLimit(1).frame(maxWidth: .infinity)
                 }
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.accent)
             .controlSize(.large)
             .disabled(model.isOpening(edition))
             .accessibilityLabel(model.isOpening(edition) ? "Getting the book" : (started ? "Continue reading" : "Read"))

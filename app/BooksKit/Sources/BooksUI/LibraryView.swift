@@ -92,6 +92,15 @@ struct LibraryView: View {
         // is pulled down is easy never to find.
         .searchable(text: $search, placement: Self.searchPlacement, prompt: "Title, author, series or narrator")
         .refreshable { await model.refreshNow() }
+        .safeAreaInset(edge: .bottom) {
+            if model.player.book == nil, search.isEmpty, let item = model.continuing.first {
+                BackToBook(item: item) {
+                    model.focus(window)
+                    model.carryOn(item.work, item.edition)
+                }
+            }
+        }
+        .bookLook(model.bookInHand, faint: true)
         #if DEBUG
         .onChange(of: model.debugSearch) { _, words in
             search = words ?? ""
@@ -152,15 +161,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var titles: some View {
-        Picker("Show", selection: $filter) {
-            ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal)
-
-        if !model.snapshot.collections.isEmpty {
-            shelfRow
-        }
+        shelfRow
 
         if shown.isEmpty {
             emptyState
@@ -201,10 +202,19 @@ struct LibraryView: View {
         model.snapshot.collections.first { $0.id == collectionID }
     }
 
-    /// The user's shelves as a row of chips; tapping one narrows the grid to it.
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).modifier(ChipLook(selected: selected)) }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// What to show, and the user's own shelves: one row of chips, each narrowing the grid.
     private var shelfRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                ForEach(Filter.allCases) { each in
+                    chip(each.rawValue, selected: filter == each) { filter = each }
+                }
                 ForEach(model.snapshot.collections) { shelf in
                     let selected = shelf.id == collectionID
                     Button {
@@ -213,12 +223,9 @@ struct LibraryView: View {
                         HStack(spacing: 6) {
                             Image(systemName: selected ? "folder.fill" : "folder")
                             Text(shelf.name)
-                            Text("\(shelf.workIDs.count)").foregroundStyle(.secondary).monospacedDigit()
+                            Text("\(shelf.workIDs.count)").opacity(0.75).monospacedDigit()
                         }
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(selected ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14), in: Capsule())
+                        .modifier(ChipLook(selected: selected))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Collection \(shelf.name), \(shelf.workIDs.count) books")
@@ -345,6 +352,57 @@ struct LibraryView: View {
                                                         : filter == .downloaded ? "Books you download appear here and work offline." : "No titles of this kind."))
                 .padding(.top, 60)
         }
+    }
+}
+
+/// A chip in a row of them: filled with the accent colour when it is on.
+struct ChipLook: ViewModifier {
+    let selected: Bool
+    @Environment(\.onAccent) private var onAccent
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(selected ? onAccent ?? (colorScheme == .dark ? .black : .white) : .primary)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 9)
+            .background(selected ? Color.accentColor : Color.primary.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+/// The way back to the book in hand from anywhere in the library.
+private struct BackToBook: View {
+    let item: AppModel.ContinueItem
+    let action: () -> Void
+    @Environment(\.onAccent) private var onAccent
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let left = LeftInBook.words(item) ?? "\(Int((item.progress.percent * 100).rounded()))%"
+        Button(action: action) {
+            HStack(spacing: 14) {
+                CoverView(work: item.work, tiny: true).frame(width: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.work.title).font(.subheadline.weight(.bold)).lineLimit(1)
+                    Text(left.prefix(1).uppercased() + left.dropFirst()).font(.footnote).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: item.isAudio ? "headphones" : "book.fill").font(.title3)
+            }
+            .foregroundStyle(onAccent ?? (colorScheme == .dark ? .black : .white))
+            .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 8)
+            .background(Color.accentColor, in: .rect(cornerRadius: 20, style: .continuous))
+            .contentShape(.rect(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 14).padding(.bottom, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(item.isAudio ? "Listen to" : "Read") \(item.work.title), \(left)")
     }
 }
 
@@ -483,5 +541,6 @@ struct SeriesView: View {
         }
         .navigationTitle(name)
         .inlineTitle()
+        .bookLook(model.bookInHand, faint: true)
     }
 }

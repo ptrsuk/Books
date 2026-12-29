@@ -26,7 +26,7 @@ struct AllNotesView: View {
                 ContentUnavailableView("Nothing marked yet", systemImage: "highlighter",
                                        description: Text("Highlights, notes and bookmarks from every book are gathered here."))
             } else {
-                List {
+                BookList {
                     ForEach(books) { book in
                         Section {
                             ForEach(book.marks) { mark in
@@ -55,6 +55,7 @@ struct AllNotesView: View {
             }
         }
         .navigationTitle("Highlights and notes")
+        .bookLook(model.bookInHand, faint: true)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !books.isEmpty {

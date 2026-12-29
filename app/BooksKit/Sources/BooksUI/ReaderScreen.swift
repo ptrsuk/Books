@@ -17,6 +17,7 @@ struct ReaderScreen: View {
     @Environment(AppModel.WindowState.self) private var window
     @Environment(\.colorScheme) private var colorScheme
     let reading: AppModel.Reading
+    @AppStorage(LookSetting.key) private var fromTheBook = true
 
     @State private var reader: ReaderModel?
     @State private var showContents = false
@@ -55,7 +56,7 @@ struct ReaderScreen: View {
             let about = room && aboutShown
             HStack(spacing: 0) {
                 if beside, let reader, reader.state == .ready {
-                    ContentsList(reader: reader, edition: reading.edition) { contentsBeside = false }
+                    ContentsList(reader: reader, edition: reading.edition, work: reading.work) { contentsBeside = false }
                         .environment(model)
                         .frame(width: Self.besideWidth)
                     Divider().ignoresSafeArea()
@@ -119,7 +120,7 @@ struct ReaderScreen: View {
     private func page(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
         withCompanion(bookPage(safeTop: safeTop, openContents: openContents))
         .sheet(isPresented: $showContents) {
-            if let reader { ContentsList(reader: reader, edition: reading.edition, close: nil).environment(model) }
+            if let reader { ContentsList(reader: reader, edition: reading.edition, work: reading.work, close: nil).environment(model).bookSheet(reading.work) }
         }
         .sheet(isPresented: $showSearch) {
             if let reader { SearchList(reader: reader) }
@@ -272,6 +273,7 @@ struct ReaderScreen: View {
             })
             created.systemIsDark = colorScheme == .dark
             created.pageRead = { [weak model] chars, ms in model?.pageRead(chars: chars, ms: ms) }
+            await colours(for: created)
             companion = Companion(edition: reading.edition, work: reading.work, model: model)
             created.map = pair?.map
             reader = created
@@ -344,6 +346,20 @@ struct ReaderScreen: View {
         if model.isReadingAlong { model.player.pause() }
         let edition = reading.edition.id
         reader?.startSpeedReading { [weak model] in model?.noteActivity(editionID: edition, kind: "read") }
+    }
+
+    /// The names of the chapters take a colour from the cover, which has mostly been
+    /// looked at before. If it still has to be fetched, the book does not wait long for it.
+    private func colours(for reader: ReaderModel) async {
+        let work = reading.work
+        let looking = Task { await model.learnColours(of: work) }
+        let limit = Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            looking.cancel()
+        }
+        await looking.value
+        limit.cancel()
+        reader.cover = model.colours(of: work)
     }
 
     private func close() {
@@ -422,7 +438,14 @@ struct ReaderScreen: View {
             }
             if model.counterpart(of: reading.edition) != nil {
                 HStack(spacing: 10) {
-                    ModeSwitch(mode: .read, isBusy: model.isSwitching) { listen(reader) }
+                    Button { listen(reader) } label: {
+                        Label { Text("Listen from this page") } icon: {
+                            if model.isSwitching { ProgressView().controlSize(.small) } else { Image(systemName: "headphones") }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.accent)
+                    .disabled(model.isSwitching)
                     if pair?.isExact == true {
                         Button { readAlong(reader) } label: {
                             Image(systemName: model.isReadingAlong ? "speaker.wave.2.fill" : "speaker.wave.2").frame(width: 24, height: 24)
@@ -439,11 +462,13 @@ struct ReaderScreen: View {
         .padding(.vertical, 14)
         .frame(maxWidth: 560)
         // A page of text shows through plain glass and tangles with the small print here.
-        .background(Color(.systemBackground).opacity(0.85), in: .rect(cornerRadius: 28, style: .continuous))
+        .background(barColour, in: .rect(cornerRadius: 28, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+        .bookTone(reading.work)
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
+    private var barColour: Color { fromTheBook ? Color(hex: model.colours(of: reading.work).ground).opacity(0.93) : Color(.systemBackground).opacity(0.85) }
 
     /// By the device's own voice, where there is no audiobook that tells the same book.
     private func canBeReadOut(_ reader: ReaderModel) -> Bool {
@@ -666,6 +691,7 @@ private struct ContentsList: View {
 
     let reader: ReaderModel
     let edition: Edition
+    let work: Work
     /// Set where it stands beside the page: puts it away. It stays when a place is gone to.
     let close: (() -> Void)?
     @Environment(AppModel.self) private var model
@@ -676,7 +702,8 @@ private struct ContentsList: View {
     @State private var naming: AnnotationRow?
     @State private var newName = ""
 
-    init(reader: ReaderModel, edition: Edition, close: (() -> Void)?) {
+    init(reader: ReaderModel, edition: Edition, work: Work, close: (() -> Void)?) {
+        self.work = work
         self.close = close
         self.reader = reader
         self.edition = edition
@@ -693,6 +720,7 @@ private struct ContentsList: View {
                 case .highlights: highlights
                 }
             }
+            .bookPanel(work)
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) { UndoRemovedBar(reader: reader).padding(.bottom, 8) }
             .safeAreaInset(edge: .top) {
@@ -704,7 +732,7 @@ private struct ContentsList: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
-                .background(.bar)
+                .background { if close == nil { Rectangle().fill(.bar) } }
             }
             .toolbar {
                 if let close {
@@ -753,7 +781,7 @@ private struct ContentsList: View {
         } else {
             let current = reader.currentEntry?.id
             ScrollViewReader { list in
-                List(reader.contents) { entry in
+                BookList { ForEach(reader.contents) { entry in
                     let isHere = entry.id == current
                     Button {
                         reader.go(to: entry)
@@ -775,7 +803,7 @@ private struct ContentsList: View {
                     .buttonStyle(.plain)
                     .id(entry.id)
                     .accessibilityAddTraits(isHere ? .isSelected : [])
-                }
+                } }
                 .onAppear { if let current { list.scrollTo(current, anchor: .center) } }
                 .onChange(of: current) { _, now in
                     if close != nil, let now { withAnimation { list.scrollTo(now, anchor: .center) } }
@@ -790,7 +818,7 @@ private struct ContentsList: View {
                 ContentUnavailableView("No bookmarks", systemImage: "bookmark",
                                        description: Text("Tap the bookmark button on a page to keep its place."))
             } else {
-                List {
+                BookList {
                     ForEach(reader.bookmarks) { row in
                         Button {
                             reader.go(to: row)
@@ -842,7 +870,7 @@ private struct ContentsList: View {
             ContentUnavailableView("No highlights", systemImage: "highlighter",
                                    description: Text("Select some text, then choose Highlight or Add note."))
         } else {
-            List {
+            BookList {
                 ForEach(reader.highlights) { row in
                     Button {
                         reader.go(to: row)

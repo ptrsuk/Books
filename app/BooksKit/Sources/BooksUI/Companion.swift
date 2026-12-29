@@ -95,6 +95,7 @@ final class Companion {
     }
 
     let editionID: String
+    let work: Work
     private let model: AppModel
     private(set) var notes: BookNotes?
     private(set) var turns: [Turn] = []
@@ -103,6 +104,7 @@ final class Companion {
 
     init(edition: Edition, work: Work, model: AppModel) {
         editionID = edition.id
+        self.work = work
         self.model = model
         away = model.takeDaysAway(work)
     }
@@ -205,6 +207,7 @@ struct CompanionSheet: View {
                 case .ask: QuestionList(companion: companion, here: here, links: going)
                 }
             }
+            .bookPanel(companion.work)
             .navigationTitle(close == nil ? "About this book" : "About this page")
             .inlineTitle()
             .safeAreaInset(edge: .top) {
@@ -215,7 +218,7 @@ struct CompanionSheet: View {
                 .frame(maxWidth: 480)
                 .padding(.horizontal).padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
-                .background(.bar)
+                .background { if close == nil { Rectangle().fill(.bar) } }
             }
             .toolbar {
                 if let close {
@@ -226,13 +229,15 @@ struct CompanionSheet: View {
             }
             .navigationDestination(for: Int.self) { id in
                 if let person = people.first(where: { $0.id == id }) {
-                    Form { PersonDetails(person: person, links: going) { path.append($0) } }
+                    BookForm { PersonDetails(person: person, links: going) { path.append($0) } }
                         .formStyle(.grouped)
+                        .bookPanel(companion.work)
                         .navigationTitle(person.name)
                         .inlineTitle()
                 }
             }
         }
+        .modifier(Quieter(on: close != nil))
         .task(id: companion.notes?.state.isWorking) { await companion.follow() }
     }
 }
@@ -270,7 +275,7 @@ private struct PeopleList: View {
     let here: ReadSoFar
 
     var body: some View {
-        List {
+        BookList {
             if people.isEmpty {
                 Section {
                     NotYet(companion: companion, text: companion.notes?.done == 0
@@ -280,27 +285,27 @@ private struct PeopleList: View {
             }
             if !people.isEmpty, let notes = companion.notes, !notes.audio {
                 let now = notes.onPage(people, at: here)
-                Section("On this page") {
+                Section {
                     if now.isEmpty { Text("Nobody you have met is named here.").foregroundStyle(.secondary) }
                     ForEach(now) { person in
                         NavigationLink(value: person.id) { NameRow(person: person) }
                     }
-                }
+                } header: { PanelTitle("On this page") }
                 let lately = notes.lately(at: here)
                 if !lately.told.isEmpty {
-                    Section(lately.inChapter ? "This chapter so far" : "Just before") {
+                    Section {
                         ForEach(Array(lately.told.enumerated()), id: \.offset) { Text($0.element).textSelection(.enabled) }
-                    }
+                    } header: { PanelTitle(lately.inChapter ? "This chapter so far" : "Just before") }
                 }
             }
             ForEach(BookName.Kind.allCases, id: \.self) { kind in
                 let some = people.filter { $0.kind == kind }
                 if !some.isEmpty {
-                    Section(kind == .person ? "Everyone so far" : kind == .place ? "Places" : "Other") {
+                    Section {
                         ForEach(some) { person in
                             NavigationLink(value: person.id) { NameRow(person: person) }
                         }
-                    }
+                    } header: { PanelTitle(kind == .person ? "Everyone so far" : kind == .place ? "Places" : "Other") }
                 }
             }
             Section {
@@ -313,6 +318,27 @@ private struct PeopleList: View {
                 }
             } footer: { WrittenBy() }
         }
+    }
+}
+
+/// The name of a part of the panel.
+private struct PanelTitle: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View {
+        Text(title).font(.big(23, relativeTo: .title3)).foregroundStyle(.primary).textCase(nil).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Beside the page the panel keeps its voice down: two sizes under the text
+/// size of the device, unless that is one of the very large ones.
+private struct Quieter: ViewModifier {
+    let on: Bool
+    @Environment(\.dynamicTypeSize) private var size
+    func body(content: Content) -> some View {
+        let all = DynamicTypeSize.allCases
+        let at = all.firstIndex(of: size) ?? 0
+        content.dynamicTypeSize(on && !size.isAccessibilitySize ? all[max(0, at - 2)] : size)
     }
 }
 
@@ -380,7 +406,7 @@ private struct StoryList: View {
 
     var body: some View {
         let story = companion.notes?.story(at: here.end) ?? []
-        List {
+        BookList {
             if companion.canAsk {
                 Section {
                     choice(.recent, "What just happened?", "clock.arrow.circlepath")
@@ -392,7 +418,7 @@ private struct StoryList: View {
             if story.isEmpty {
                 Section { NotYet(companion: companion, text: "A summary is added here for every few pages you read.") }
             } else {
-                Section("As you read") {
+                Section {
                     ForEach(Array(story.enumerated()), id: \.offset) { _, part in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(part.text).textSelection(.enabled)
@@ -401,7 +427,7 @@ private struct StoryList: View {
                                 .font(.footnote.weight(.semibold))
                         }
                     }
-                }
+                } header: { PanelTitle("As you read") }
             }
             Section {} footer: { WrittenBy() }
         }
@@ -518,7 +544,7 @@ private struct QuestionList: View {
     var body: some View {
         if companion.canAsk {
             ScrollViewReader { proxy in
-                List {
+                BookList {
                     if companion.turns.isEmpty {
                         Section {
                             ForEach(Self.suggestions, id: \.self) { each in
@@ -556,8 +582,7 @@ private struct QuestionList: View {
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
                     Button(action: send) { Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 24, height: 24) }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
+                        .buttonStyle(.accent)
                         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || companion.turns.last?.isWaiting == true)
                         .accessibilityLabel("Ask")
                 }
@@ -595,12 +620,15 @@ extension View {
     func companionSheet(_ shown: Binding<CompanionView?>, companion: Companion?, here: @escaping () -> ReadSoFar?, links: PlaceLinks) -> some View {
         sheet(item: shown) { view in
             if let companion, let now = here() {
+                Group {
                 switch view {
                 case .who(let name, let person):
                     WhoSheet(name: name, whose: person, companion: companion, here: now, links: links) { shown.wrappedValue = .book(person: $0) }
                 case .book(let tab, let person, let ask):
                     CompanionSheet(companion: companion, here: now, links: links, tab: tab, person: person, ask: ask)
                 }
+                }
+                .bookSheet(companion.work)
             }
         }
     }
@@ -631,7 +659,7 @@ struct WhoSheet: View {
             links.go(spot)
         }
         NavigationStack {
-            Form {
+            BookForm {
                 if let person {
                     PersonDetails(person: person, links: going, brief: true) { more($0) }
                 } else if people.count > 1 {
@@ -653,6 +681,7 @@ struct WhoSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .bookPanel(companion.work)
             .navigationTitle(person?.name ?? name)
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
@@ -674,7 +703,7 @@ struct RecapBar: View {
                 Text("Previously on \(title)…").font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text("You were last here \(days) days ago.").font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
             }
-            Button("Remind me", action: remind).buttonStyle(.glassProminent).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+            Button("Remind me", action: remind).buttonStyle(.accent).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
             Button(action: dismiss) { Image(systemName: "xmark").font(.subheadline.weight(.semibold)) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("No reminder")
@@ -706,7 +735,7 @@ struct ReadAhead: View {
                 switch found.book?.state {
                 case nil:
                     words("People and story", offer(found))
-                    Button("Prepare", action: prepare).buttonStyle(.glassProminent).disabled(busy)
+                    Button("Prepare", action: prepare).buttonStyle(.accent).disabled(busy)
                 case .queued, .running:
                     if let book = found.book {
                         words("Reading ahead", progressLine(book))
@@ -715,7 +744,7 @@ struct ReadAhead: View {
                     }
                 case .failed:
                     words("Reading ahead stopped", found.book?.problem ?? "Something went wrong.")
-                    Button("Try again", action: prepare).buttonStyle(.glassProminent).disabled(busy)
+                    Button("Try again", action: prepare).buttonStyle(.accent).disabled(busy)
                 case .done:
                     words("People and story", "Ready. In the book, use the people button, tap a name with a dotted line, or select a name and choose “Who's this?”.")
                     if model.canEditLibrary { Button("Remove") { confirming = true }.buttonStyle(.glass) }

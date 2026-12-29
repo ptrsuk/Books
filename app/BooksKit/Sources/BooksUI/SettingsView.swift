@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var confirmRemoveDownloads = false
     @State private var deviceToRemove: Device?
     @State private var showStats = false
+    @AppStorage(LookSetting.key) private var fromTheBook = true
 
     private static func icon(_ platform: String?) -> String {
         switch platform?.lowercased() ?? "" {
@@ -19,7 +20,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Form {
+        BookForm {
             if let session = model.session {
                 Section("Account") {
                     LabeledContent("Signed in as", value: session.user.shownName)
@@ -58,6 +59,12 @@ struct SettingsView: View {
                         Label("AI", systemImage: "sparkles")
                     }
                 }
+            }
+            Section {
+                Toggle("Colours from the book", isOn: $fromTheBook)
+            } footer: {
+                Text(fromTheBook ? "The app takes its colours from the cover of the book you are in."
+                    : "The app is plain, and light or dark like your device.")
             }
             Section {
                 LabeledContent("Last synced") {
@@ -137,6 +144,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .bookLook(model.bookInHand, faint: true)
         .navigationDestination(isPresented: $showStats) { StatsView() }
         .task { await model.loadDevices() }
         #if DEBUG

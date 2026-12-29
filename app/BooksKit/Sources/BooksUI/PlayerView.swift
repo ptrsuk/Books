@@ -110,11 +110,13 @@ struct PlayerView: View {
                         .frame(maxHeight: .infinity)
 
                     VStack(spacing: 4) {
-                        Text(book.work.title)
-                            .font(.system(.title3, design: .serif).weight(.semibold))
+                        Text(player.currentChapter?.title ?? book.work.title)
+                            .font(.big(38, relativeTo: .title))
+                            .kerning(-0.4)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
-                        Text(player.currentChapter?.title ?? book.work.authorLine)
+                            .minimumScaleFactor(0.6)
+                        Text(player.currentChapter?.title == nil ? book.work.authorLine : book.work.title)
                             .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
 
@@ -180,7 +182,7 @@ struct PlayerView: View {
                 .padding(.bottom, 20)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
-                .background { AmbientBackdrop(work: book.work) }
+                .bookLook(book.work)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "chevron.down") }
@@ -220,7 +222,7 @@ struct PlayerView: View {
                         .accessibilityLabel("More")
                     }
                 }
-                .sheet(isPresented: $showChapters) { chapterList(player) }
+                .sheet(isPresented: $showChapters) { chapterList(player).bookSheet(book.work) }
                 .companionSheet($about, companion: companion, here: { soFar(player) }, links: PlaceLinks { $0.audioMs?.clockText } go: { spot in
                     if let ms = spot.audioMs { player.seek(to: ms) }
                 })
@@ -242,6 +244,7 @@ struct PlayerView: View {
                 ContentUnavailableView("Nothing playing", systemImage: "headphones")
             }
         }
+        .bookSheet(player.book?.work)
         .overlay(alignment: .bottom) {
             NoticeBar().padding(.bottom, 80).animation(.easeInOut(duration: 0.2), value: model.notice)
         }
@@ -340,8 +343,10 @@ struct PlayerView: View {
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
+                .modifier(OnAccent())
                 .frame(width: 84, height: 84)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .background(Color.accentColor, in: .circle)
+                .contentShape(.circle)
             }
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             .keyboardShortcut(.space, modifiers: [])

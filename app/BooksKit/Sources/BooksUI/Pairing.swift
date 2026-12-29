@@ -93,7 +93,7 @@ struct PairPrompt: View {
                         Button("Yes") {
                             act { if let problem = await model.link(ebook: first.ebook, audiobook: first.audiobook) { model.alertMessage = problem } }
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.accent)
                         Button("No") { act { await model.refuse(first) } }.buttonStyle(.glass)
                         Button("Later") { withAnimation { later = true } }.buttonStyle(.glass)
                     }
@@ -144,7 +144,7 @@ struct PairingCard: View {
             }
         }
         .sheet(isPresented: $choosing) {
-            LinkSheet(work: work, link: join).environment(model)
+            LinkSheet(work: work, link: join).environment(model).bookSheet(work)
         }
     }
 
@@ -175,7 +175,7 @@ struct PairingCard: View {
                         if let problem { model.alertMessage = problem } else { onLinked(!isEPUB) }
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.accent)
                 Button("No") { Task { await model.refuse(pair) } }.buttonStyle(.glass)
             }
             .lineLimit(1)
@@ -201,7 +201,7 @@ struct PairingCard: View {
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 8) {
-                    Button("Link") { join(other) }.buttonStyle(.glassProminent)
+                    Button("Link") { join(other) }.buttonStyle(.accent)
                     Button("No") { Task { await model.refuse(first) } }.buttonStyle(.glass)
                     Button("Choose another") { choosing = true }.buttonStyle(.glass)
                 }

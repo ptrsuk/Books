@@ -90,7 +90,7 @@ test.describe("with the server's answer changed", () => {
     await expect(page.locator(".work").first()).toBeVisible();
     await page.getByRole("button", { name: "Settings" }).click();
     const library = page.getByRole("region", { name: "Library" });
-    await expect(library).toContainText("Cannot be used: the file is damaged");
+    await expect(library).toContainText("The file cannot be read. It may be damaged.");
     await expect(library).toContainText("River/river.epub");
     await expect(library).not.toContainText("No problems");
     await library.getByRole("button", { name: "Open", exact: true }).click();

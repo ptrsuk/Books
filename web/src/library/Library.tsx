@@ -481,7 +481,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             </h2>
             <p>
               {library.works.length === 0
-                ? "Add EPUB, PDF or audiobook files to the server's library folder and they will appear here."
+                ? "Add ebook, PDF, comic or audiobook files to the server's library folder and they will appear here."
                 : shelf && shelf.work_ids.length === 0
                   ? "Open a title and add it to this collection from its page."
                   : "Try a different search or filter."}

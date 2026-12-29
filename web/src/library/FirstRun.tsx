@@ -55,7 +55,7 @@ export function EmptyLibrary({ admin, onAdd }: { admin: boolean; onAdd: () => vo
       <p>There are two ways to fill it, and you can use both.</p>
       <ol>
         <li>
-          <b>Add books from here.</b> Choose EPUB, PDF or audiobook files (or a whole folder) from this device and they are
+          <b>Add books from here.</b> Choose ebook, PDF, comic or audiobook files (or a whole folder) from this device and they are
           copied to the server.
         </li>
         <li>

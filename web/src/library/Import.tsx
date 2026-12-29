@@ -150,7 +150,7 @@ export function ImportSheet({ first, onClose }: { first: Picked<File>[]; onClose
             void droppedFiles(event.dataTransfer).then(add, () => {});
           }}
         >
-          <p>Drop EPUB, PDF or audiobook files here, or a whole folder.</p>
+          <p>Drop ebooks (EPUB, Kindle, FB2, TXT), PDFs, comics or audiobooks here, or a whole folder.</p>
           <div className="import-pick">
             <label className="button">
               Choose files

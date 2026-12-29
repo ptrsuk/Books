@@ -35,11 +35,11 @@ test("an administrator adds a book from this device and it joins the library", a
   const sheet = page.getByRole("dialog", { name: "Add books" });
   await sheet.getByLabel("Choose files").setInputFiles([
     { name: `${title}.epub`, mimeType: "application/epub+zip", buffer: smallBook(title, `00000000-0000-4000-8000-${info.project.name.length.toString().padStart(12, "0")}`) },
-    { name: "holiday.txt", mimeType: "text/plain", buffer: Buffer.from("not a book") },
+    { name: "holiday.docx", mimeType: "text/plain", buffer: Buffer.from("not a book") },
   ]);
   await expect(sheet.getByRole("list", { name: "Files to add" })).toContainText(`${title}/${title}.epub`);
   await expect(sheet).toContainText("Left out");
-  await expect(sheet).toContainText("holiday.txt");
+  await expect(sheet).toContainText("holiday.docx");
   await check(page, "add books");
   await keepsFocus(page, sheet, "the Add books panel");
   await sheet.getByRole("button", { name: "Add 1 file" }).click();

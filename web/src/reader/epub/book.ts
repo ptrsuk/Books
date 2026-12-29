@@ -3,6 +3,7 @@ import { Link, Locator, Manifest, Publication, Resource, type Fetcher } from "@r
 import { unzipSync } from "fflate";
 import { computePositions, EpubError, readPackage, type Archive, type PackageInfo } from "./package";
 import { hrefToPath, typeFromPath } from "./paths";
+import { isPicture, picturePage } from "./picturepage";
 import { headingsIn } from "../headings";
 import { offsetOf, offsetsOf, textLength, textOf } from "./sentence";
 import { rewriteCss, rewriteHtml } from "./rewrite";
@@ -84,6 +85,16 @@ class BookFetcher implements Fetcher {
     return bytes;
   }
 
+  /** The page made for a picture that is itself a page of the book. */
+  private picture(path: string): Uint8Array | undefined {
+    const bytes = this.archive.read(path);
+    if (!bytes) return undefined;
+    const type = this.typeOf(path);
+    const drawing = /svg/i.test(type);
+    const page = picturePage(bytes, type, drawing ? undefined : this.urlFor(path));
+    return new TextEncoder().encode(drawing ? rewriteHtml(page, path, "application/xhtml+xml", this.urlFor) : page);
+  }
+
   /** A blob URL for a file of the book, made on first use. */
   private urlFor = (path: string): string | undefined => {
     if (this.urls.has(path)) return this.urls.get(path);
@@ -101,7 +112,8 @@ class BookFetcher implements Fetcher {
     const path = hrefToPath(link.href);
     const known = this.manifest.linkWithHref(link.href.split("#")[0]!) ?? link;
     const typed = known.type ? known : new Link({ href: known.href, type: this.typeOf(path) });
-    return new BookResource(typed, () => this.content(path));
+    const pages = isPicture(this.typeOf(path)) && this.manifest.readingOrder.items.some((page) => hrefToPath(page.href) === path);
+    return new BookResource(typed, () => (pages ? this.picture(path) : this.content(path)));
   }
 
   close() {
@@ -157,11 +169,20 @@ export function openEpub(bytes: Uint8Array): OpenBook {
   };
   flatten(info.manifest.toc, 0);
 
+  /** A chapter as the book holds it; for a picture that is a page, only a drawing has words. */
+  const chapter = (href: string): Uint8Array | undefined => {
+    const path = hrefToPath(href);
+    const type = info.types.get(path) ?? "";
+    const bytes = archive.read(path);
+    if (!bytes || !isPicture(type)) return bytes;
+    return new TextEncoder().encode(picturePage(/svg/i.test(type) ? bytes : new Uint8Array(), type, undefined));
+  };
+
   const texts = new Map<string, string>();
   const text = (href: string): string => {
     let found = texts.get(href);
     if (found === undefined) {
-      const bytes = archive.read(hrefToPath(href));
+      const bytes = chapter(href);
       found = bytes ? chapterText(new TextDecoder().decode(bytes)) : "";
       texts.set(href, found);
     }
@@ -169,12 +190,12 @@ export function openEpub(bytes: Uint8Array): OpenBook {
   };
 
   const note = (href: string, id: string): string => {
-    const bytes = archive.read(hrefToPath(href));
+    const bytes = chapter(href);
     return bytes ? noteText(parseChapter(new TextDecoder().decode(bytes)), id) : "";
   };
 
   const spoken = (href: string): string => {
-    const bytes = archive.read(hrefToPath(href));
+    const bytes = chapter(href);
     const body = bytes && parseChapter(new TextDecoder().decode(bytes)).body;
     return body ? textOf(body) : "";
   };
@@ -183,7 +204,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
   const size = (href: string): number => {
     let found = sizes.get(href);
     if (found === undefined) {
-      const bytes = archive.read(hrefToPath(href));
+      const bytes = chapter(href);
       const body = bytes && parseChapter(new TextDecoder().decode(bytes)).body;
       found = body ? textLength(body) : 0;
       sizes.set(href, found);
@@ -196,7 +217,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     let found = ids.get(href);
     if (!found) {
       // Every entry of the contents that points into this file at once, as reading a file is the slow part.
-      const bytes = archive.read(hrefToPath(href));
+      const bytes = chapter(href);
       const body = bytes ? parseChapter(new TextDecoder().decode(bytes)).body : null;
       const wanted = new Set(toc.flatMap((entry) => (entry.href.startsWith(`${href}#`) ? [entry.href.slice(href.length + 1)] : [])));
       found = body ? offsetsOf(body, wanted) : new Map();
@@ -210,7 +231,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     const found = headingToc(
       publication.readingOrder.items.map((link) => link.href.split("#")[0]!),
       (href) => {
-        const bytes = archive.read(hrefToPath(href));
+        const bytes = chapter(href);
         const body = bytes ? parseChapter(new TextDecoder().decode(bytes)).body : null;
         if (body) sizes.set(href, textLength(body));
         return body;

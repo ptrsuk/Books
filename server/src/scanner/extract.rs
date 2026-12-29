@@ -59,7 +59,7 @@ pub struct Extracted {
     pub duration_ms: Option<i64>,
     /// Pages of a PDF.
     pub pages: Option<i64>,
-    /// Size of the PDF that a comic is handed out as.
+    /// Size of the PDF or EPUB that a file of another kind is handed out as.
     pub made_size: Option<i64>,
     pub mime: Option<String>,
     pub cover: Option<Cover>,

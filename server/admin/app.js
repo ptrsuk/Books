@@ -253,7 +253,7 @@ async function loadLibrary() {
     for (const edition of work.editions) {
       const badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = edition.kind + (edition.problem ? ": " + problemWords(edition.problem) : "");
+      badge.textContent = edition.kind + (edition.problem ? ": " + problemWords(edition.problem, edition.locked) : "");
       if (edition.problem) badge.classList.add("bad");
       title.append(badge);
     }
@@ -269,7 +269,8 @@ async function loadLibrary() {
   }
 }
 
-function problemWords(problem) {
+function problemWords(problem, locked) {
+  if (locked) return "copy-protected (DRM), so it cannot be opened";
   return { unreadable: "cannot be opened", damaged: "some parts cannot be played" }[problem] || problem;
 }
 
@@ -281,7 +282,7 @@ async function loadProblems() {
   for (const problem of problems) {
     const row = body.insertRow();
     cell(row, problem.title);
-    cell(row, problem.kind + ": " + problemWords(problem.problem));
+    cell(row, problem.kind + ": " + problemWords(problem.problem, problem.locked));
     cell(row, problem.path).className = "path";
   }
 }

@@ -154,28 +154,34 @@ export type Flow = "right" | "left" | "down";
 
 /** The offsets of the first character on the screen and of the first one after it. Null for a page with no text. */
 export function screenSpan(frame: Window, flow: Flow): { from: number; to: number } | null {
-  const doc = frame.document;
-  const { node } = lettersIn(doc);
-  if (node.length === 0) return null;
-  const boxAt = (index: number) => offsetRange(doc, index, index + 1)!.getBoundingClientRect();
-  // Offsets rise along the way the text runs, so both ends can be found by halving.
-  const first = (holds: (box: DOMRect) => boolean) => {
-    let low = 0;
-    let high = node.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (holds(boxAt(middle))) high = middle;
-      else low = middle + 1;
-    }
-    return low;
-  };
-  const middleX = (box: DOMRect) => (box.left + box.right) / 2;
-  const middleY = (box: DOMRect) => (box.top + box.bottom) / 2;
-  const from = first((box) => (flow === "down" ? middleY(box) >= 0 : flow === "right" ? middleX(box) >= 0 : middleX(box) <= frame.innerWidth));
-  const to = first((box) =>
+  const from = screenStart(frame, flow);
+  const to = offsetWhere(frame, (box) =>
     flow === "down" ? middleY(box) > frame.innerHeight : flow === "right" ? middleX(box) > frame.innerWidth : middleX(box) < 0,
   );
   return to > from ? { from, to } : null;
+}
+
+/** The offset of the first character on the screen or, on a page with no text, after it. */
+export function screenStart(frame: Window, flow: Flow): number {
+  return offsetWhere(frame, (box) => (flow === "down" ? middleY(box) >= 0 : flow === "right" ? middleX(box) >= 0 : middleX(box) <= frame.innerWidth));
+}
+
+const middleX = (box: DOMRect) => (box.left + box.right) / 2;
+const middleY = (box: DOMRect) => (box.top + box.bottom) / 2;
+
+/** Offsets rise along the way the text runs, so the first one whose place `holds` can be found by halving. */
+function offsetWhere(frame: Window, holds: (box: DOMRect) => boolean): number {
+  const doc = frame.document;
+  const { node } = lettersIn(doc);
+  const boxAt = (index: number) => offsetRange(doc, index, index + 1)!.getBoundingClientRect();
+  let low = 0;
+  let high = node.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (holds(boxAt(middle))) high = middle;
+    else low = middle + 1;
+  }
+  return low;
 }
 
 /** The first words from an offset on, cut at a space. */

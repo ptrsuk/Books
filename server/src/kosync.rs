@@ -236,6 +236,15 @@ async fn book_for(state: &AppState, document: &str) -> sqlx::Result<Option<Book>
     book_by_name(state, document).await
 }
 
+/// The EPUB of a book, which for one in another format is made from it.
+async fn epub_of(state: &AppState, book: &Book) -> anyhow::Result<PathBuf> {
+    let (hash,): (String,) = sqlx::query_as("SELECT file_hash FROM edition WHERE id = ?")
+        .bind(&book.edition_id)
+        .fetch_one(&state.db)
+        .await?;
+    crate::convert::file_of(state, book.path.clone(), hash).await
+}
+
 /// The names a copy of a book is likely to have on a KOReader device: the
 /// file's own name in the library, the name this server's OPDS catalogue
 /// gives a download, and the "Author - Title" name KOReader makes up when
@@ -529,7 +538,7 @@ async fn carry_over(
     let fraction = percentage.clamp(0.0, 1.0);
     let made = match book.kind.as_str() {
         "epub" => {
-            let path = book.path.clone();
+            let path = epub_of(state, book).await?;
             let progress = progress.to_string();
             tokio::task::spawn_blocking(move || epub_locator(&path, &progress, fraction)).await?
         }
@@ -607,7 +616,7 @@ async fn from_books(
     let locator: Value = serde_json::from_str(&locator)?;
     let progress = match book.kind.as_str() {
         "epub" => {
-            let path = book.path.clone();
+            let path = epub_of(state, book).await?;
             tokio::task::spawn_blocking(move || epub_pointer(&path, &locator)).await?
         }
         "pdf" => pdf_page(&locator).map(|page| page.to_string()),

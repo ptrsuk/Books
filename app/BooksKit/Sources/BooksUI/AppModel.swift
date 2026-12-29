@@ -778,7 +778,7 @@ public final class AppModel {
 
     public func startDownload(_ edition: Edition) {
         guard edition.isUsable else {
-            alertMessage = Self.unusable
+            alertMessage = Self.unusable(edition)
             return
         }
         Task {
@@ -814,13 +814,17 @@ public final class AppModel {
 
     // MARK: Reading
 
-    static let unusable = "The server can't read this file. It may be damaged; replace it on the server and it will appear here again."
+    static func unusable(_ edition: Edition) -> String {
+        edition.locked == true
+            ? "This book is copy-protected (DRM) by the shop that sold it, so only that shop's own app can open it."
+            : "The server can't read this file. It may be damaged; replace it on the server and it will appear here again."
+    }
 
     public func openBook(_ work: Work, _ edition: Edition) {
         guard let file = downloads?.localFile(editionID: edition.id) else {
             // A book is read from its own copy on this device, so fetch it
             // first and open it the moment it has arrived.
-            guard edition.isUsable else { alertMessage = Self.unusable; return }
+            guard edition.isUsable else { alertMessage = Self.unusable(edition); return }
             opening = (work, edition)
             if download(edition)?.isActive != true { startDownload(edition) }
             return
@@ -897,7 +901,7 @@ public final class AppModel {
             return
         }
         guard edition.isUsable else {
-            alertMessage = Self.unusable
+            alertMessage = Self.unusable(edition)
             return
         }
         noteDaysAway(work)

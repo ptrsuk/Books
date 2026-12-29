@@ -33,7 +33,7 @@ public struct UploadAnswer: Codable, Equatable, Sendable {
 /// Naming and sorting files a person wants to add to the library.
 public enum BookImport {
     /// File endings the server takes as books or audiobooks.
-    public static let bookExtensions: Set<String> = ["epub", "pdf", "cbz"]
+    public static let bookExtensions: Set<String> = ["epub", "pdf", "cbz", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "txt"]
     public static let audioExtensions: Set<String> = ["m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav"]
 
     public static func isImportable(_ name: String) -> Bool {
@@ -135,6 +135,8 @@ public struct Edition: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var chapters: [Chapter]?
     /// Set by the server when the file cannot be used ("unreadable", "damaged").
     public var problem: String?
+    /// True when the reason is that the file is copy-protected (DRM).
+    public var locked: Bool?
     /// Page count of a PDF.
     public var pages: Int?
     /// Editions this one is lined up with for switching between reading and
@@ -148,7 +150,7 @@ public struct Edition: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var isUsable: Bool { problem != "unreadable" }
 
     enum CodingKeys: String, CodingKey {
-        case id, mime, size, narrators, publisher, published, tracks, chapters, problem, pages
+        case id, mime, size, narrators, publisher, published, tracks, chapters, problem, locked, pages
         case alignedWith = "aligned_with"
         case differsFrom = "differs_from"
         case workID = "work_id"

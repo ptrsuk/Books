@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 49f5d064e310abcd
+// Sources: 396cb9ebaa37d764
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -112,28 +112,32 @@
 	}
 	/** The offsets of the first character on the screen and of the first one after it. Null for a page with no text. */
 	function screenSpan(frame, flow) {
-		const doc = frame.document;
-		const { node } = lettersIn(doc);
-		if (node.length === 0) return null;
-		const boxAt = (index) => offsetRange(doc, index, index + 1).getBoundingClientRect();
-		const first = (holds) => {
-			let low = 0;
-			let high = node.length;
-			while (low < high) {
-				const middle = low + high >> 1;
-				if (holds(boxAt(middle))) high = middle;
-				else low = middle + 1;
-			}
-			return low;
-		};
-		const middleX = (box) => (box.left + box.right) / 2;
-		const middleY = (box) => (box.top + box.bottom) / 2;
-		const from = first((box) => flow === "down" ? middleY(box) >= 0 : flow === "right" ? middleX(box) >= 0 : middleX(box) <= frame.innerWidth);
-		const to = first((box) => flow === "down" ? middleY(box) > frame.innerHeight : flow === "right" ? middleX(box) > frame.innerWidth : middleX(box) < 0);
+		const from = screenStart(frame, flow);
+		const to = offsetWhere(frame, (box) => flow === "down" ? middleY(box) > frame.innerHeight : flow === "right" ? middleX(box) > frame.innerWidth : middleX(box) < 0);
 		return to > from ? {
 			from,
 			to
 		} : null;
+	}
+	/** The offset of the first character on the screen or, on a page with no text, after it. */
+	function screenStart(frame, flow) {
+		return offsetWhere(frame, (box) => flow === "down" ? middleY(box) >= 0 : flow === "right" ? middleX(box) >= 0 : middleX(box) <= frame.innerWidth);
+	}
+	const middleX = (box) => (box.left + box.right) / 2;
+	const middleY = (box) => (box.top + box.bottom) / 2;
+	/** Offsets rise along the way the text runs, so the first one whose place `holds` can be found by halving. */
+	function offsetWhere(frame, holds) {
+		const doc = frame.document;
+		const { node } = lettersIn(doc);
+		const boxAt = (index) => offsetRange(doc, index, index + 1).getBoundingClientRect();
+		let low = 0;
+		let high = node.length;
+		while (low < high) {
+			const middle = low + high >> 1;
+			if (holds(boxAt(middle))) high = middle;
+			else low = middle + 1;
+		}
+		return low;
 	}
 	/** The first words from an offset on, cut at a space. */
 	function wordsAt(doc, from, length = 90) {
@@ -315,6 +319,199 @@
 		style.setAttribute("data-books-headings", "");
 		style.textContent = `h1,h2,h3,h4,h5,h6,hgroup p{-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:6 3 3;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3}${HEADINGS}{break-after:avoid;break-inside:avoid;-webkit-column-break-after:avoid;-webkit-column-break-inside:avoid}:is(${HEADINGS})::after{content:"";display:block;block-size:5rem;margin-block-end:-5rem;visibility:hidden}:is(${HEADINGS}):has(+ :is(${HEADINGS}))::after{block-size:9rem;margin-block-end:-9rem}p,li,blockquote{orphans:2;widows:2}figure,img,svg,tr{break-inside:avoid;-webkit-column-break-inside:avoid}[data-new-page]{break-before:column;-webkit-column-break-before:always}@supports not ((break-before:column) or (-webkit-column-break-before:always)){[data-new-page]{break-inside:auto}[data-new-page]::before{content:"";display:block;block-size:80vh;margin-block-end:-80vh;break-inside:avoid;visibility:hidden}}`;
 		doc.head.append(style);
+	}
+
+// src/reader/pagefit.ts
+/** Kinds of box that a browser never cuts between two pages, and what each can be instead. */
+	const CUTTABLE = {
+		"inline-block": "block",
+		"inline-table": "table",
+		"inline-flex": "block",
+		"inline-grid": "block"
+	};
+	const WHOLE = "img,svg,svg *,video,audio,iframe,canvas,object,embed,math,math *,br,hr";
+	const SOMETHING = "img,svg,image,video,audio,iframe,canvas,object,embed,math,table,hr,input";
+	/**
+	* A box that may not be cut and is taller than the page loses everything past
+	* the page's foot. Some books put all of their text into one such box: those
+	* are turned into ones that run on from page to page.
+	*/
+	function cutTallBoxes(frame) {
+		const doc = frame.document;
+		if (!doc.body) return;
+		const columns = frame.getComputedStyle(doc.documentElement);
+		const paged = parseFloat(columns.columnWidth) > 0 || parseInt(columns.columnCount) > 0;
+		let changed = 0;
+		for (const element of doc.body.querySelectorAll("*")) {
+			if (element.getBoundingClientRect().height <= frame.innerHeight + 1 || element.matches(WHOLE)) continue;
+			const style = frame.getComputedStyle(element);
+			if (paged && element.localName === "table" && /table/.test(style.display)) {
+				force(element, { display: "table" });
+				if (element.getBoundingClientRect().height > frame.innerHeight + 1) rowsApart(element);
+				changed += 1;
+				continue;
+			}
+			if (paged && style.display === "table-cell") {
+				const row = element.parentElement;
+				for (const part of [row, ...row.children]) force(part, {
+					display: "block",
+					width: "auto"
+				});
+				changed += 1;
+				continue;
+			}
+			const instead = CUTTABLE[style.display];
+			if (instead) element.style.setProperty("display", instead, "important");
+			const clipped = paged && /auto|scroll|hidden|clip/.test(style.overflowY);
+			if (clipped) element.style.setProperty("overflow", "visible", "important");
+			if ((instead || clipped) && (changed += 1) > 50) return;
+		}
+	}
+	/** How wide a box is. One that runs on over several pages lies in a piece on each: its whole box is as wide as all of them. */
+	const widthOf = (element) => Math.max(0, ...[...element.getClientRects()].map((piece) => piece.width));
+	const force = (element, rules) => {
+		for (const [name, value] of Object.entries(rules)) element.style.setProperty(name, value, "important");
+	};
+	/** Makes each row of a table a table of its own, with the columns as wide as they were, so that a page can end between two. */
+	function rowsApart(table) {
+		if (framesText(table)) return asBlocks(table);
+		const rows = [...table.rows].map((row) => {
+			const wide = row.getBoundingClientRect().width || 1;
+			return {
+				row,
+				cells: [...row.cells].map((cell) => ({
+					cell,
+					part: cell.getBoundingClientRect().width / wide * 100
+				}))
+			};
+		});
+		for (const part of [
+			table,
+			...table.tBodies,
+			table.tHead,
+			table.tFoot
+		]) if (part) force(part, { display: "block" });
+		for (const { row, cells } of rows) {
+			force(row, {
+				display: "table",
+				"table-layout": "fixed",
+				width: "100%"
+			});
+			for (const { cell, part } of cells) force(cell, { width: `${part.toFixed(2)}%` });
+		}
+	}
+	/** A table that only frames the text, with everything in one column or more tables inside, is no table. */
+	const framesText = (table) => table.querySelector("table") !== null || [...table.rows].every((row) => row.cells.length < 2);
+	/** A table's cells one under the other, as ordinary text. */
+	function asBlocks(table) {
+		const rows = [...table.rows];
+		for (const part of [
+			table,
+			...table.tBodies,
+			...rows,
+			...rows.flatMap((row) => [...row.cells])
+		]) force(part, {
+			display: "block",
+			width: "auto"
+		});
+	}
+	/**
+	* Safari lets a table given a width in pixels stay wider than its column, whatever
+	* the style sheet says, and any browser lets one whose cells are. Once a chapter is
+	* laid out, a table or a formula that runs past the column is made to fit it, one
+	* step at a time, so that no text is cut off.
+	*/
+	function fitWide(frame) {
+		const doc = frame.document;
+		const root = doc.documentElement;
+		if (!root || frame.getComputedStyle(root).writingMode.startsWith("vertical")) return;
+		const edges = doc.body ? frame.getComputedStyle(doc.body) : null;
+		const margins = edges ? [
+			edges.paddingLeft,
+			edges.paddingRight,
+			edges.marginLeft,
+			edges.marginRight
+		].reduce((sum, each) => sum + (parseFloat(each) || 0), 0) : 0;
+		const column = (parseFloat(frame.getComputedStyle(root).columnWidth) || frame.innerWidth) - margins;
+		if (!(column > 0)) return;
+		const fits = (element) => widthOf(element) <= column + 1;
+		for (const table of doc.querySelectorAll("table")) {
+			if (fits(table)) continue;
+			const cells = [...table.rows].flatMap((row) => [...row.cells]);
+			if (framesText(table)) {
+				asBlocks(table);
+				continue;
+			}
+			force(table, {
+				width: "100%",
+				"min-width": "0"
+			});
+			for (const cell of cells) force(cell, {
+				width: "auto",
+				"min-width": "0"
+			});
+			if (fits(table) || shrink(table, column, 75)) continue;
+			force(table, {
+				display: "block",
+				"overflow-x": "auto"
+			});
+			if (table.getBoundingClientRect().height <= frame.innerHeight) continue;
+			force(table, {
+				display: "table",
+				"overflow-x": "visible",
+				"overflow-wrap": "anywhere"
+			});
+			if (!fits(table)) shrink(table, column, 55);
+		}
+		for (const formula of doc.querySelectorAll("math")) if (!fits(formula)) shrink(formula, column, 55);
+	}
+	/** Sets something in letters small enough for the column, down to `least` per cent. False when it still does not fit. */
+	function shrink(element, column, least) {
+		let size = 100;
+		for (let round = 0; round < 3 && size > least; round += 1) {
+			size = Math.max(least, Math.floor(size * column / widthOf(element)));
+			force(element, { "font-size": `${size}%` });
+			if (widthOf(element) <= column + 1) return true;
+		}
+		if (least >= 75) element.style.removeProperty("font-size");
+		return false;
+	}
+	/** No words, and nothing to look at. */
+	const isBlank = (node) => node.nodeType === 3 ? !node.data.trim() : node.nodeType !== 1 || !node.textContent?.trim() && !node.matches(SOMETHING) && !node.querySelector(SOMETHING);
+	/** Takes away the room of the empty lines that end at `node`, but not the elements: a link may lead to one. */
+	function closeUp(node) {
+		for (; node && isBlank(node); node = node.previousSibling) {
+			if (node.nodeType !== 1) continue;
+			const element = node;
+			if (element.localName === "br") element.style.setProperty("display", "none", "important");
+			else element.style.cssText += ";block-size:0!important;min-block-size:0!important;margin-block:0!important;padding-block:0!important;border:0!important;overflow:hidden!important";
+		}
+	}
+	/**
+	* Empty lines at the end of a chapter are only there to keep it apart from the
+	* next one. Where the next one begins on a page of its own they are not
+	* needed, and can come out as a page with nothing on it.
+	*/
+	function closeEmptyEnds(frame) {
+		const body = frame.document.body;
+		if (!body || !body.textContent?.trim()) return;
+		let last = body;
+		while (last?.lastChild && !isBlank(last)) {
+			closeUp(last.lastChild);
+			last = [...last.childNodes].reverse().find((each) => !isBlank(each)) ?? null;
+		}
+		for (const heading of body.querySelectorAll("h1,h2,h3,[data-new-page]")) {
+			if (!/page|column|always|left|right|recto|verso/.test(frame.getComputedStyle(heading).breakBefore) && !("newPage" in heading.dataset)) continue;
+			let start = heading;
+			while (start !== body && [...before(start)].every(isBlank)) {
+				closeUp(start.previousSibling);
+				start = start.parentNode;
+			}
+			if (start !== body) closeUp(start.previousSibling);
+		}
+	}
+	function* before(node) {
+		for (let each = node.previousSibling; each; each = each.previousSibling) yield each;
 	}
 
 // src/reader/names.ts
@@ -512,7 +709,19 @@
 		}
 	} });
 	tidyHeadings(document);
-	if (document.readyState === "complete") markHeadings(window);
-	else addEventListener("load", () => markHeadings(window));
+	const settle = () => {
+		markHeadings(window);
+		if (vertical()) return;
+		closeEmptyEnds(window);
+		const fit = () => {
+			fitWide(window);
+			cutTallBoxes(window);
+		};
+		fit();
+		setTimeout(fit, 400);
+		addEventListener("resize", fit);
+	};
+	if (document.readyState === "complete") settle();
+	else addEventListener("load", settle);
 
 })();

@@ -553,7 +553,7 @@ fn made(folder: &Path, source: &Path, hash: &str) -> anyhow::Result<PathBuf> {
 }
 
 /// Removes the PDFs made longest ago once they take too much room.
-fn make_room(folder: &Path, keep: &Path, most: u64) {
+pub(crate) fn make_room(folder: &Path, keep: &Path, most: u64) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
@@ -577,11 +577,12 @@ fn make_room(folder: &Path, keep: &Path, most: u64) {
     }
 }
 
-/// The file to hand out for an edition: its own, or the PDF of a comic.
+/// The file to hand out for an edition: its own, the PDF of a comic, or the
+/// EPUB of a book in another format.
 pub async fn file_of(state: &AppState, path: String, hash: String) -> anyhow::Result<PathBuf> {
     let source = PathBuf::from(path);
     if !is_comic(&source) || !source.is_file() {
-        return Ok(source);
+        return crate::convert::file_of(state, source, hash).await;
     }
     let folder = state.config.comics_dir();
     tokio::task::spawn_blocking(move || made(&folder, &source, &hash)).await?

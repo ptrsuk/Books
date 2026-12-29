@@ -50,6 +50,9 @@ export function someOf(names: string[]): string {
   return names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} others`;
 }
 
+/** The server could not read the file at all. A damaged audiobook can still be tried. */
+const unusable = (edition: Edition) => edition.problem === "unreadable";
+
 function describe(edition: Edition): string {
   const parts: string[] = [];
   if (edition.kind === "audio") {
@@ -90,7 +93,8 @@ export function WorkSheet({ work }: { work: Work }) {
   const order = { epub: 0, pdf: 1, audio: 2 } as const;
   const editions = [...work.editions].sort((a, b) => order[a.kind] - order[b.kind]);
   // The EPUB is the one to read, as its text fits any screen. Its PDF is the same book at the same place.
-  const book = editions.find((edition) => edition.kind !== "audio");
+  const book =
+    editions.find((edition) => edition.kind !== "audio" && !unusable(edition)) ?? editions.find((edition) => edition.kind !== "audio");
   const others = editions.filter((edition) => edition.kind !== "audio" && edition !== book);
   const [showOthers, setShowOthers] = useState(false);
   const listed = [...editions.filter((edition) => !others.includes(edition)), ...(showOthers ? others : [])];
@@ -147,6 +151,15 @@ export function WorkSheet({ work }: { work: Work }) {
                         {row?.finished ? " · Finished" : started ? ` · ${Math.round(row.percent * 100)}%` : ""}
                       </b>
                       <small title={edition.narrators.length > 3 ? `Read by ${edition.narrators.join(", ")}` : undefined}>{describe(edition)}</small>
+                      {edition.problem && (
+                        <small className="edition-problem">
+                          {edition.locked
+                            ? "Copy-protected (DRM), so it can only be opened in the app of the shop that sold it."
+                            : unusable(edition)
+                              ? "The server can't read this file. It may be damaged."
+                              : "Part of this file is damaged. Some of it may not play."}
+                        </small>
+                      )}
                       {started && (
                         <span className="meter">
                           <i style={{ width: `${row.percent * 100}%` }} />
@@ -162,6 +175,7 @@ export function WorkSheet({ work }: { work: Work }) {
                       </button>
                     )}
                     {OfflineStore.supported &&
+                      !unusable(edition) &&
                       (edition.id in downloading ? (
                         <button
                           className="button small keep"
@@ -205,9 +219,11 @@ export function WorkSheet({ work }: { work: Work }) {
                           <DownloadIcon />
                         </button>
                       ))}
-                    <button className="button small primary" onClick={() => void carryOn(work, edition)}>
-                      {audio ? (started ? "Resume" : "Listen") : started ? "Continue" : "Read"}
-                    </button>
+                    {!unusable(edition) && (
+                      <button className="button small primary" onClick={() => void carryOn(work, edition)}>
+                        {audio ? (started ? "Resume" : "Listen") : started ? "Continue" : "Read"}
+                      </button>
+                    )}
                   </div>
                 );
               })}

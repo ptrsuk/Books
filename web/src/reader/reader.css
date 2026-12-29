@@ -25,6 +25,10 @@
   margin: 0 auto;
   transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
+/* Vertical lines run on past both sides, where the edge would slice through one: they fade out instead. */
+.reader-stage[data-strip="true"] .reader-container {
+  mask-image: linear-gradient(to right, transparent, #000 30px, #000 calc(100% - 30px), transparent);
+}
 /* The page moves down so its first line is not under the top bar. */
 .reader[data-chrome="true"] .reader-container {
   transform: translateY(38px);

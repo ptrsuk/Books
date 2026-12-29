@@ -18,6 +18,13 @@ export function summary(counts: Record<string, number> | null): string {
     .join(", ");
 }
 
+/** What is wrong with a book that cannot be used, as a sentence. */
+export function problemWords(problem: Pick<LibraryProblem, "problem" | "locked">): string {
+  if (problem.locked) return "Copy-protected (DRM) by the shop that sold it, so it cannot be opened here.";
+  if (problem.problem === "damaged") return "Some of its parts cannot be played.";
+  return "The file cannot be read. It may be damaged.";
+}
+
 /** The library's scan, for everyone to see and for administrators to start. */
 export function LibraryCard() {
   const admin = useSession()!.user.is_admin;
@@ -84,7 +91,7 @@ export function LibraryCard() {
             <div className="label">
               {problem.title} <span className="tag">{kindLabel[problem.kind] ?? problem.kind}</span>
               <small>
-                Cannot be used: {problem.problem}. <span className="path">{problem.path}</span>
+                {problemWords(problem)} <span className="path">{problem.path}</span>
               </small>
             </div>
             <button className="button small" onClick={() => navigate({ name: "work", workId: problem.work_id })}>

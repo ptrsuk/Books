@@ -10,6 +10,7 @@ pub mod backup;
 pub mod booktext;
 pub mod comics;
 pub mod config;
+pub mod convert;
 pub mod covers;
 pub mod db;
 pub mod enrich;

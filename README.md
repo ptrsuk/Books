@@ -80,9 +80,9 @@ ten-step [first evening](docs/tonight.md) checklist.
 
 ## Status
 
-Burrow was called Books, and for a week Earmark, until December 2026. The repository, the Docker image
-and the app's identifiers keep the old name, so nothing already installed
-breaks.
+Burrow was called Books, and for a week Earmark, until December 2026. The
+repository, the Docker image and the app's identifiers keep the old name, so
+nothing already installed breaks.
 
 In active development and not yet released. The server and the web reader
 are usable day to day; the Apple app is being built. Expect changes.

@@ -1,5 +1,10 @@
 # Handoff
 
+> **29 December 2026: the project is now called Burrow** (before: Earmark, and
+> Books before that). The repository, the Docker image and container
+> `books-server`, the app's identifiers and names inside the code keep their old
+> names. Below, "Earmark" means Burrow.
+
 Written 19 Dec 2026 so work can carry on from a fresh start with no access
 to the earlier conversation. Everything below was checked against the files
 and GitHub on that date unless it is marked **(unsure)**. State is as of

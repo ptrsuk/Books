@@ -190,7 +190,7 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
         .timeout(Duration::from_secs(600))
         // A key must not travel on to wherever a redirect points.
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("earmark-server")
+        .user_agent("burrow-server")
         .build()
 }
 

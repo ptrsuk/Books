@@ -6,14 +6,9 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
 const svg = readFileSync(new URL("../public/icon.svg", import.meta.url), "utf8");
-// The same drawing on a square that fills the picture, with the page drawn
-// smaller: phones cut their own shape out of it (a "maskable" icon, and Apple's).
-const defs = svg.slice(svg.indexOf("<defs>"), svg.indexOf("</defs>") + "</defs>".length);
-const art = svg.slice(svg.indexOf('<g id="art">'), svg.lastIndexOf("</svg>"));
-const full = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${defs}
-  <rect width="64" height="64" fill="url(#g)"/>
-  <g transform="translate(32 32) scale(0.86) translate(-32 -32)">${art}</g>
-</svg>`;
+// The same drawing on a square that fills the picture: phones cut their own
+// shape out of it (a "maskable" icon, and Apple's).
+const full = svg.replace(' clip-path="url(#corners)"', "");
 
 const icons = [
   { file: "icon-192.png", size: 192, source: svg },
@@ -22,6 +17,7 @@ const icons = [
   { file: "apple-touch-icon.png", size: 180, source: full },
   // The iPhone, iPad and Mac app's icon: Apple cuts the corners itself and wants no see-through parts.
   { file: "../../../app/Books/Assets.xcassets/AppIcon.appiconset/icon-1024.png", size: 1024, source: full },
+  { file: "../../../app/BooksWatch/Assets.xcassets/AppIcon.appiconset/icon-1024.png", size: 1024, source: full },
 ];
 
 const browser = await chromium.launch();

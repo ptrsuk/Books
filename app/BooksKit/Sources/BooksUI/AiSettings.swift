@@ -193,7 +193,7 @@ private struct AiSetUpSheet: View {
                             .textInputAutocapitalization(.never).keyboardType(.URL)
                             #endif
                     } header: { Text("Address") } footer: {
-                        Text("As the Earmark server reaches it, so not “localhost” when that runs in Docker.")
+                        Text("As the Burrow server reaches it, so not “localhost” when that runs in Docker.")
                     }
                 }
                 if !provider.isHome {
@@ -226,7 +226,7 @@ private struct AiSetUpSheet: View {
                         amount("Most in a month, in $", $limit, empty: "No limit")
                     } header: { Text("Spending") } footer: {
                         Text(provider == .openrouter || hasPrices
-                             ? "Counted by Earmark from the price of the model. A novel costs a few cents to prepare with the models suggested here."
+                             ? "Counted by Burrow from the price of the model. A novel costs a few cents to prepare with the models suggested here."
                              : "A limit needs the two prices above, to count with.")
                     }
                 }

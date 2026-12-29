@@ -1,4 +1,4 @@
-//! Earmark server: a self-hosted ebook and audiobook library with offline-first sync.
+//! Burrow server: a self-hosted ebook and audiobook library with offline-first sync.
 
 pub mod abs;
 pub mod admin;

@@ -146,8 +146,8 @@ test("a ready-made style sets the text, and the reader's own can be saved", asyn
   await showBars(page);
   await page.getByRole("button", { name: "Display settings" }).click();
   const styles = page.getByRole("region", { name: "Style" });
-  // The names of chapters come in Earmark's lettering, and can be put back.
-  await expect(styles.getByRole("button", { name: "Earmark" })).toHaveAttribute("aria-pressed", "true");
+  // The names of chapters come in Burrow's lettering, and can be put back.
+  await expect(styles.getByRole("button", { name: "Burrow" })).toHaveAttribute("aria-pressed", "true");
   const lettering = () => chapterFont(page);
   await expect.poll(lettering).toContain("Earmark Title");
   await styles.getByRole("button", { name: "Book's own" }).click();

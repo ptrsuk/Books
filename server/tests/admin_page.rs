@@ -10,7 +10,7 @@ async fn page_and_assets_are_served_without_signing_in() {
         (
             "/admin/",
             "text/html",
-            "<title>Earmark server admin</title>",
+            "<title>Burrow server admin</title>",
         ),
         ("/admin/app.js", "text/javascript", "use strict"),
         ("/admin/app.css", "text/css", "color-scheme"),

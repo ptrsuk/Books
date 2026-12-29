@@ -80,7 +80,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
 
     /// nil keeps the book's own typeface.
     public var fontFamily: String? = "Literata"
-    /// Chapter names in Earmark's lettering and the colour of the cover, or as the book has them.
+    /// Chapter names in Burrow's lettering and the colour of the cover, or as the book has them.
     public var earmarkTitles: Bool = true
     /// 1.0 is the book's size.
     public var fontSize: Double = 1.1
@@ -167,7 +167,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
         if let titles = try c.decodeIfPresent(Bool.self, forKey: .earmarkTitles) {
             earmarkTitles = titles
         } else {
-            // From before Earmark had a look of its own. Somebody who never chose
+            // From before Burrow had a look of its own. Somebody who never chose
             // one for the text gets it, and any other choice stands.
             earmarkTitles = false
             if matches(Self.booksOwn) { self = applying(Self.presets[0]) }
@@ -222,7 +222,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     }
 
     public static let presets: [Preset] = [
-        Preset(name: "Earmark", symbol: "book", settings: ReaderSettings()),
+        Preset(name: "Burrow", symbol: "book", settings: ReaderSettings()),
         booksOwn,
         Preset(name: "Comfortable", symbol: "sofa", settings: make("Literata", size: 1.1, line: 1.6, margins: 1.2)),
         Preset(name: "Compact", symbol: "rectangle.compress.vertical", settings: make("Georgia", size: 0.9, line: 1.3, margins: 0.7, justify: true)),

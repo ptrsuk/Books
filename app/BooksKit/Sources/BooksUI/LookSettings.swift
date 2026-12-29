@@ -221,7 +221,7 @@ struct LookSections: View {
                 custom = ReaderSettings.loadCustom()
             }
             .disabled(presets.contains { settings.matches($0) })
-            Button("Reset to Earmark's style") { settings = ReaderSettings() }
+            Button("Reset to Burrow's style") { settings = ReaderSettings() }
         }
     }
 

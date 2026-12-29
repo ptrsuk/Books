@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the newest Earmark on the iPads and iPhones plugged into this Mac:
+# Puts the newest Burrow on the iPads and iPhones plugged into this Mac:
 # fetches the code, builds and signs the app, installs it and opens it.
 #
 #   curl -fsSL https://raw.githubusercontent.com/ptrsuk/Books/main/app/scripts/install.sh | bash
@@ -99,12 +99,12 @@ install_on() {
     return 1
   }
   if xcrun devicectl device process launch --device "$udid" "$id" >"$log" 2>&1 </dev/null; then
-    say "$name: done, Earmark is open"
+    say "$name: done, Burrow is open"
   elif grep -qiE "explicitly trusted|invalid code signature" "$log"; then
     say "$name: installed, one thing left"
-    echo "On it: Settings > General > VPN & Device Management > your Apple ID > Trust. Then open Earmark."
+    echo "On it: Settings > General > VPN & Device Management > your Apple ID > Trust. Then open Burrow."
   else
-    say "$name: installed. Unlock it and open Earmark"
+    say "$name: installed. Unlock it and open Burrow"
   fi
 }
 
@@ -125,7 +125,7 @@ main() {
     say "Getting XcodeGen"; brew install xcodegen </dev/null || exit 1
   fi
 
-  say "Getting the newest Earmark"
+  say "Getting the newest Burrow"
   if [ -d "$CODE/.git" ]; then
     git -C "$CODE" fetch -q --depth 1 "$REPO" "$BRANCH" && git -C "$CODE" checkout -qf --detach FETCH_HEAD
   else

@@ -36,7 +36,7 @@ targets:
     info:
       path: Books/Info.plist
       properties:
-        CFBundleDisplayName: Earmark
+        CFBundleDisplayName: Burrow
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -62,7 +62,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
             CFBundleURLSchemes: [books]
-        # "Open in Earmark" and the share sheet, for book and audiobook files:
+        # "Open in Burrow" and the share sheet, for book and audiobook files:
         # the app sends the file to the server's library.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Book or audiobook
@@ -86,7 +86,7 @@ targets:
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [fb2, fbz]
-        NSLocalNetworkUsageDescription: Earmark connects to your own server on your network.
+        NSLocalNetworkUsageDescription: Burrow connects to your own server on your network.
         # The server is self-hosted and often plain HTTP on a home network or
         # a private Tailscale address, so the app cannot require HTTPS.
         NSAppTransportSecurity:

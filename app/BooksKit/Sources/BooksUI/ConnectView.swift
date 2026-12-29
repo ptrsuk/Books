@@ -28,7 +28,7 @@ struct ConnectView: View {
                             .padding(18)
                             .glassEffect(.regular, in: .circle)
                             .accessibilityHidden(true)
-                        Text(server == nil ? "Welcome to Earmark" : "Nearly there")
+                        Text(server == nil ? "Welcome to Burrow" : "Nearly there")
                             .font(.title2.weight(.semibold))
                         Text(server == nil
                              ? "Your own library of books and audiobooks, kept on your server and in step on every device."
@@ -54,7 +54,7 @@ struct ConnectView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Earmark")
+            .navigationTitle("Burrow")
             .disabled(busy)
             .overlay { if busy { ProgressView() } }
         }
@@ -76,7 +76,7 @@ struct ConnectView: View {
         } header: {
             Text("Your server")
         } footer: {
-            Text("The address of your Earmark server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
+            Text("The address of your Burrow server, as you would type it in a browser. On your home network that is usually the computer's name or number and a port, such as 192.168.1.10:8080.")
         }
         .onAppear { focus = .address }
     }

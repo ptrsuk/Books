@@ -101,7 +101,7 @@ export interface ReaderPrefs {
   leftLine: PageLine;
   rightLine: PageLine;
   font: string;
-  /** Chapter names in Earmark's lettering, or as the book has them. */
+  /** Chapter names in Burrow's lettering, or as the book has them. */
   titles: "earmark" | "book";
   /** Text size as a multiple of the book's own. */
   fontSize: number;
@@ -180,7 +180,7 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   warmthStrength: 0.6,
 };
 
-/** The look books had before there was one of Earmark's own: whatever the publisher set. */
+/** The look books had before there was one of Burrow's own: whatever the publisher set. */
 const PUBLISHERS = {
   font: "original",
   titles: "book",
@@ -292,7 +292,7 @@ const made = (change: Partial<Typography>): Typography => ({
 // (app/BooksKit/Sources/BooksCore/ReaderSettings.swift). Its margins are a
 // multiple of the standard one, which is 24 pixels here.
 export const PRESETS: Preset[] = [
-  { name: "Earmark", typography: typographyOf(DEFAULT_PREFS) },
+  { name: "Burrow", typography: typographyOf(DEFAULT_PREFS) },
   { name: "Book's own", typography: { ...PUBLISHERS } },
   { name: "Comfortable", typography: made({ font: "literata", fontSize: 1.1, lineHeight: 1.6, margins: 28 }) },
   { name: "Compact", typography: made({ font: "georgia", fontSize: 0.9, lineHeight: 1.3, margins: 16, textAlign: "justify" }) },

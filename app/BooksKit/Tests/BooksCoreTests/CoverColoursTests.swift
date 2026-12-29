@@ -37,7 +37,7 @@ private func cover(_ parts: (Int, String)...) -> [UInt8] {
     }
 }
 
-@Test func settingsFromBeforeEarmarkHadALookOfItsOwn() throws {
+@Test func settingsFromBeforeBurrowHadALookOfItsOwn() throws {
     func read(_ text: String) throws -> ReaderSettings { try JSONDecoder().decode(ReaderSettings.self, from: Data(text.utf8)) }
     let untouched = #""fontSize":1,"lineHeight":1.4,"pageMargins":1,"justify":false,"publisherStyles":true,"lightTheme":"light""#
     // Nothing was chosen: the new look.

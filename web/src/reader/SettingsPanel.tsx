@@ -246,7 +246,7 @@ export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, on
             <Group label="Chapter names">
               <div className="segmented">
                 <button aria-pressed={prefs.titles === "earmark"} onClick={() => updatePrefs({ titles: "earmark" })}>
-                  Earmark
+                  Burrow
                 </button>
                 <button aria-pressed={prefs.titles === "book"} onClick={() => updatePrefs({ titles: "book" })}>
                   Original
@@ -350,7 +350,7 @@ export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, on
         )}
 
         <button className="button" onClick={() => updatePrefs({ ...DEFAULT_PREFS, ...pageOf(prefs) })}>
-          Reset to Earmark's style
+          Reset to Burrow's style
         </button>
       </aside>
     </div>

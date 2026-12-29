@@ -21,7 +21,7 @@ struct ExpirySection: View {
             } header: {
                 Text("This copy")
             } footer: {
-                Text(refused ? "Notifications are turned off for Earmark in this device's Settings."
+                Text(refused ? "Notifications are turned off for Burrow in this device's Settings."
                     : "Apps installed with a free Apple account stop opening after seven days. Installing it again keeps your books and places.")
             }
         }
@@ -34,7 +34,7 @@ struct ExpiryNotice: View {
         if let date = AppExpiry.date, AppExpiry.isNear(date) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Earmark stops opening \(date, format: .relative(presentation: .named))").font(.subheadline.weight(.semibold))
+                    Text("Burrow stops opening \(date, format: .relative(presentation: .named))").font(.subheadline.weight(.semibold))
                     Text("Plug this device into your Mac and install it again. Your books and places stay.").font(.footnote).foregroundStyle(.secondary)
                 }
             } icon: {
@@ -60,7 +60,7 @@ enum ExpiryReminder {
         guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return false }
         guard let date = AppExpiry.date, let when = AppExpiry.reminder(for: date) else { return true }
         let content = UNMutableNotificationContent()
-        content.title = "Earmark stops opening tomorrow"
+        content.title = "Burrow stops opening tomorrow"
         content.body = "Plug this device into your Mac and install it again. Your books and places stay."
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: when)
         try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))

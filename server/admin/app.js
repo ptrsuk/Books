@@ -1,4 +1,4 @@
-// Earmark server: the built-in admin page.
+// Burrow server: the built-in admin page.
 // Plain JavaScript, no dependencies. All text is inserted with textContent.
 "use strict";
 

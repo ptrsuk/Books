@@ -15,9 +15,9 @@ struct WatchScreen: View {
                     }
                 } else if phone.state != nil {
                     ContentUnavailableView("Sign in on your iPhone", systemImage: "iphone",
-                                           description: Text("Open Earmark there and connect to your server."))
+                                           description: Text("Open Burrow there and connect to your server."))
                 } else {
-                    ContentUnavailableView("Open Earmark on your iPhone", systemImage: "headphones",
+                    ContentUnavailableView("Open Burrow on your iPhone", systemImage: "headphones",
                                            description: Text("Your audiobooks appear here."))
                 }
             }

@@ -131,7 +131,7 @@ struct SettingsView: View {
             Section {
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             } footer: {
-                Text("Earmark \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+                Text("Burrow \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
             }
         }
         .formStyle(.grouped)

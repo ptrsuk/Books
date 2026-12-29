@@ -129,6 +129,7 @@ export async function installFontsInFrame(doc: Document, stack: string | null | 
   const family = own[0]?.family ?? bundledFamily(stack);
   if (!family || !doc.head || doc.head.querySelector(`style[${MARK}="${family}"]`)) return;
   const faces = own.length > 0 ? [] : FACES.filter((face) => face.family === family);
+  fetching.set(doc, (fetching.get(doc) ?? 0) + 1);
   try {
     const addresses = await Promise.all(faces.map((face) => blobFor(face.file)));
     const rules = await Promise.all(own.map(async (font) => ownRule(font, await blobOf(font.id, () => fontBlob(font)))));
@@ -140,5 +141,15 @@ export async function installFontsInFrame(doc: Document, stack: string | null | 
   } catch (error) {
     // The stack's next font is used instead.
     console.warn("A reading font could not be loaded:", error);
+  } finally {
+    fetching.set(doc, (fetching.get(doc) ?? 1) - 1);
   }
+}
+
+/** How many fonts are being fetched for a page. */
+const fetching = new WeakMap<Document, number>();
+
+/** Whether a font is still on its way to a page, whose lines will move when it comes. */
+export function fontsComing(doc: Document): boolean {
+  return (fetching.get(doc) ?? 0) > 0 || doc.fonts?.status === "loading";
 }

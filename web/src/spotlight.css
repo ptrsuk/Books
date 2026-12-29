@@ -301,6 +301,12 @@
   background: color-mix(in srgb, var(--bg) 96%, transparent);
   border-radius: 22px;
 }
+.shell .way-back[data-look="book"] {
+  background: color-mix(in srgb, var(--bg) 96%, transparent);
+}
+.shell .way-back[data-look="book"] button:first-child svg {
+  color: var(--accent);
+}
 .shell .reader-bar[data-look="book"] .aloud {
   width: 46px;
   height: 46px;

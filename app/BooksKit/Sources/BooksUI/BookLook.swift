@@ -30,15 +30,6 @@ enum TitleFont {
         if let url { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
     }()
     nonisolated static func register() { _ = registered }
-
-    /// The large names over the screens are set in it too.
-    static func setNavigationTitles() {
-        register()
-        #if os(iOS)
-        guard let font = UIFont(name: name, size: 44) else { return }
-        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: font, maximumPointSize: 60)]
-        #endif
-    }
 }
 
 extension Color {
@@ -194,11 +185,42 @@ private struct BookLook: ViewModifier {
                 .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
                 #endif
                 .task(id: work.map(CoverPalette.key)) { if let work { await model.learnColours(of: work) } }
+                #if os(iOS)
+                .background { TabsTone(dark: true) }
+                #endif
         } else {
             content
+                #if os(iOS)
+                .background { TabsTone(dark: false) }
+                #endif
         }
     }
 }
+
+#if os(iOS)
+/// Tells the tabs a screen is in that they are dark, for the parts the system
+/// draws. What opens over them, like a book, still goes by the device.
+private struct TabsTone: UIViewControllerRepresentable {
+    let dark: Bool
+
+    final class Teller: UIViewController {
+        var dark = false { didSet { tell() } }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            tell()
+        }
+        private func tell() { tabBarController?.overrideUserInterfaceStyle = dark ? .dark : .unspecified }
+    }
+
+    func makeUIViewController(context: Context) -> Teller {
+        let teller = Teller()
+        teller.view.isUserInteractionEnabled = false
+        teller.view.backgroundColor = .clear
+        return teller
+    }
+    func updateUIViewController(_ teller: Teller, context: Context) { teller.dark = dark }
+}
+#endif
 
 /// The accent and the light words alone, for what stands on something else.
 private struct BookTone: ViewModifier {
@@ -232,12 +254,52 @@ private struct BookSheet: ViewModifier {
 }
 
 extension View {
+    /// The large name over a screen, in the lettering of the books.
+    @ViewBuilder func bigTitle(_ title: String) -> some View {
+        #if os(iOS)
+        navigationTitle(title).toolbar {
+            ToolbarItem(placement: .largeTitle) {
+                Text(title).font(.big(46, relativeTo: .largeTitle)).kerning(-0.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        #else
+        navigationTitle(title)
+        #endif
+    }
     func bookTone(_ work: Work?) -> some View { modifier(BookTone(work: work)) }
     func bookSheet(_ work: Work?) -> some View { modifier(BookSheet(work: work)) }
     /// In the colours of this book, on its cover.
     func bookLook(_ work: Work?, faint: Bool = false) -> some View { modifier(BookLook(work: work, behind: faint ? .faint : .cover)) }
     /// In the colours of this book, on one even colour: a panel or a bar.
     func bookPanel(_ work: Work?) -> some View { modifier(BookLook(work: work, behind: .plain)) }
+}
+
+/// The parts of a panel, as chips over it.
+struct PanelTabs<Tab: Hashable & RawRepresentable>: View where Tab.RawValue == String {
+    @Environment(AppModel.self) private var model
+    @AppStorage(LookSetting.key) private var fromTheBook = true
+    let tabs: [Tab]
+    @Binding var chosen: Tab
+    let work: Work
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(tabs, id: \.self) { tab in
+                    Button { chosen = tab } label: { Text(tab.rawValue).modifier(ChipLook(selected: tab == chosen, small: true)) }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == chosen ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .padding(.vertical, 8)
+        .background { if fromTheBook { Color(hex: model.colours(of: work).ground) } else { Rectangle().fill(.bar) } }
+    }
 }
 
 /// A form whose rows let some of the book behind it through.

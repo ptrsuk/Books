@@ -45,7 +45,7 @@ struct DownloadsView: View {
                 }
             }
         }
-        .navigationTitle("Downloads")
+        .bigTitle("Downloads")
         .bookLook(model.bookInHand, faint: true)
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {

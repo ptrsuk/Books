@@ -377,20 +377,25 @@ struct PageLinesView: View {
 /// For the app's self-test: the settings page by itself, to take a picture of.
 @MainActor
 public enum LookDebug {
-    public static func settingsPage() -> UIViewController { UIHostingController(rootView: NavigationStack { ReadingSettingsView() }) }
+    public static func settingsPage(_ model: AppModel) -> UIViewController { UIHostingController(rootView: NavigationStack { ReadingSettingsView() }.environment(model)) }
 }
 #endif
 
 /// "Back to page 47", after a jump.
 struct WayBackButton: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(LookSetting.key) private var fromTheBook = true
     let reader: ReaderModel
+    let work: Work
 
     var body: some View {
         if let back = reader.wayBack {
             HStack(spacing: 0) {
                 Button { reader.goBack() } label: {
-                    Label(back.page.map { "Back to page \($0)" } ?? "Back to where you were", systemImage: "arrow.uturn.backward")
-                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Label { Text(back.page.map { "Back to page \($0)" } ?? "Back to where you were").font(.big(20, relativeTo: .headline)) } icon: {
+                        Image(systemName: "arrow.uturn.backward").font(.subheadline.weight(.bold)).foregroundStyle(.tint)
+                    }
+                        .lineLimit(1)
                         .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 12)
                         .contentShape(.rect)
                 }
@@ -402,8 +407,9 @@ struct WayBackButton: View {
                 .accessibilityLabel("Stay here")
             }
             .buttonStyle(.plain)
-            .background(Color(.systemBackground).opacity(0.7), in: .capsule)
+            .background(fromTheBook ? Color(hex: model.colours(of: work).ground).opacity(0.93) : Color(.systemBackground).opacity(0.7), in: .capsule)
             .glassEffect(.regular.interactive(), in: .capsule)
+            .bookTone(work)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }

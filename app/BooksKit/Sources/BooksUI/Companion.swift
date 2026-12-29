@@ -211,14 +211,7 @@ struct CompanionSheet: View {
             .navigationTitle(close == nil ? "About this book" : "About this page")
             .inlineTitle()
             .safeAreaInset(edge: .top) {
-                Picker("Show", selection: $tab) {
-                    ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 480)
-                .padding(.horizontal).padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background { if close == nil { Rectangle().fill(.bar) } }
+                PanelTabs(tabs: Tab.allCases, chosen: $tab, work: companion.work)
             }
             .toolbar {
                 if let close {

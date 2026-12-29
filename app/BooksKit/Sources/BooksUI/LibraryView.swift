@@ -80,7 +80,7 @@ struct LibraryView: View {
             }
             .padding(.vertical)
         }
-        .navigationTitle("Library")
+        .bigTitle("Library")
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
                 SeriesView(name: name).environment(model)
@@ -358,6 +358,7 @@ struct LibraryView: View {
 /// A chip in a row of them: filled with the accent colour when it is on.
 struct ChipLook: ViewModifier {
     let selected: Bool
+    var small = false
     @Environment(\.onAccent) private var onAccent
     @Environment(\.colorScheme) private var colorScheme
 
@@ -365,8 +366,8 @@ struct ChipLook: ViewModifier {
         content
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(selected ? onAccent ?? (colorScheme == .dark ? .black : .white) : .primary)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 9)
+            .padding(.horizontal, small ? 13 : 15)
+            .padding(.vertical, small ? 7 : 9)
             .background(selected ? Color.accentColor : Color.primary.opacity(0.12), in: Capsule())
             .contentShape(Capsule())
     }

@@ -11,7 +11,6 @@ public struct RootView: View {
 
     public init(opening: String? = nil) {
         self.opening = opening
-        TitleFont.setNavigationTitles()
     }
 
     public var body: some View {

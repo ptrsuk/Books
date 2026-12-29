@@ -143,7 +143,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Settings")
+        .bigTitle("Settings")
         .bookLook(model.bookInHand, faint: true)
         .navigationDestination(isPresented: $showStats) { StatsView() }
         .task { await model.loadDevices() }

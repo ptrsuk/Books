@@ -144,7 +144,7 @@ struct PairingCard: View {
             }
         }
         .sheet(isPresented: $choosing) {
-            LinkSheet(work: work, link: join).environment(model).bookSheet(work)
+            LinkSheet(work: work, link: join).bookSheet(work).environment(model)
         }
     }
 

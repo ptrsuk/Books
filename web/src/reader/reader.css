@@ -115,6 +115,15 @@
   border-right: 0;
   border-left: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
 }
+/* The bars say the same, and stand over these. */
+.page-line,
+.reader-foot {
+  transition: opacity 0.2s;
+}
+.page-line[aria-hidden="true"],
+.reader-foot[aria-hidden="true"] {
+  opacity: 0;
+}
 /* "Back to page 47", after a jump. */
 .way-back {
   position: absolute;
@@ -139,9 +148,11 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 8px 0 14px;
-  font-size: 14px;
-  font-weight: 650;
+  padding: 0 8px 0 16px;
+  font-family: var(--font-title);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
 }
 .way-back .stay {
   padding: 0 16px 0 8px;
@@ -839,9 +850,6 @@
 }
 
 @media (max-width: 430px) {
-  .reader-progress .roomy {
-    display: none;
-  }
 }
 
 /* Small phones: the PDF bar's five controls and page box must all fit. */

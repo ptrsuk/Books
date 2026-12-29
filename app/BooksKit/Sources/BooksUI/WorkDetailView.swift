@@ -133,8 +133,8 @@ struct WorkDetailView: View {
             } message: { edition in
                 Text("\(work.title) (\(separateLabel(edition))) is moved to the server's removed folder, not deleted. Moving the file back brings the book back with its reading place and notes.")
             }
-            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).environment(model).bookSheet(work) }
-            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).environment(model).bookSheet(work) }
+            .sheet(isPresented: $editing) { EditDetailsSheet(work: work).bookSheet(work).environment(model) }
+            .sheet(isPresented: $combining) { CombineSheet(work: work, onCombined: { dismiss() }).bookSheet(work).environment(model) }
             .alert("New collection", isPresented: $namingShelf) {
                 TextField("Name", text: $newShelfName)
                 Button("Create") { model.createCollection(named: newShelfName, containing: work.id) }

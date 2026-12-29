@@ -44,7 +44,7 @@ import type { Quote } from "../../notes/cardPicture";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
 import { keepLeft } from "../left";
 import { markPassage } from "../wash";
-import { installFontsInFrame } from "../fonts";
+import { fontsComing, installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
 import { tidyHeadings } from "../pagebreaks";
 import { pageRead, readingActivity } from "../../stats";
@@ -119,19 +119,6 @@ const SETTLES_MS = 2500;
 
 /** Characters: a small page, for a place whose page is not on the screen yet. */
 const ABOUT_A_PAGE = 800;
-
-/** Text with a part that is left out where there is little room. */
-function Roomy({ text, extra }: { text: string; extra: string }) {
-  const at = text.indexOf(extra);
-  if (at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <span className="roomy">{extra}</span>
-      {text.slice(at + extra.length)}
-    </>
-  );
-}
 
 /** The words the book opens at, when they are known to the letter. */
 function firstWords(start: Props["start"], startAt: Props["startAt"]): { href: string; offset: number } | null {
@@ -1128,8 +1115,10 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       const busy = (nav as unknown as { _isNavigating?: boolean })._isNavigating === true;
       const there = !busy && splitFragment(nav.currentLocator?.href ?? "")[0] === splitFragment(target.href)[0];
       // Twice in a row: the chapter's frame is on show a moment before it has been scrolled to its place.
-      if (!there || steady < 1) {
-        settling.current = window.setTimeout(() => look(tries - 1, there ? steady + 1 : 0), 150);
+      // And not before its fonts are in, for a while at most: the words move when they come.
+      const shifting = there && tries > 20 && fontsComing(frameOnScreen()?.document ?? document);
+      if (!there || shifting || steady < 1) {
+        settling.current = window.setTimeout(() => look(tries - 1, there && !shifting ? steady + 1 : 0), 150);
         return;
       }
       const frame = frameOnScreen();
@@ -1510,7 +1499,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         <Line line={prefs.leftLine} texts={lines} />
         <Line line={prefs.rightLine} texts={lines} />
       </footer>
-      {back && panel === null && !marking.current && !footnote && !noted && <WayBack page={back.page} raised={chrome} onBack={goBackThere} onStay={forget} />}
+      {back && panel === null && !marking.current && !footnote && !noted && <WayBack page={back.page} raised={chrome} colours={inBookColours} onBack={goBackThere} onStay={forget} />}
       {missed && missedText.length > 0 && pair && (
         <div className="voice-bar missed-bar glass" role="region" aria-label="What you missed">
           <span>The last {Math.max(1, Math.round((missed.endMs - missed.startMs) / 60_000))} min of listening</span>
@@ -1607,14 +1596,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
           />
           <p>
             <span dir="ltr">{pageLabel || `${percent}%`}</span>
-            <span dir="ltr">{scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : leftLabel ? <Roomy text={leftLabel} extra="pages " /> : `${percent}%`}</span>
+            {/* One thing and no more: how long is left. */}
+            <span dir="ltr" className="time-left">
+              {scrub ? `${Math.round(((scrub - 1) / last) * 100)}%` : chapterTime || leftLabel || bookTime || (pageLabel ? `${percent}%` : "")}
+            </span>
           </p>
-          {!scrub && (bookTime || chapterTime) && (
-            <p className="time-left">
-              <span dir="ltr">{bookTime && <Roomy text={bookTime} extra=" in book" />}</span>
-              <span dir="ltr">{chapterTime}</span>
-            </p>
-          )}
         </div>
         {(speaker || (pair && !pair.differs)) && (
           <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>

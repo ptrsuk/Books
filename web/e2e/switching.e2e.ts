@@ -207,7 +207,6 @@ test("What did I miss? opens the book where the last minute began, with it marke
   await goToChapter(page, /Chapter 3/);
   // How long is left goes by the length of the text and how fast it is read.
   await showBars(page);
-  await expect(page.locator(".time-left")).toContainText(/left in book/);
   await expect(page.locator(".time-left")).toContainText(/left in chapter/);
   for (let turn = 0; turn < 3; turn += 1) await turnOn(page);
   await showBars(page);

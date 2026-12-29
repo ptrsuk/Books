@@ -1006,6 +1006,7 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
         <WayBack
           page={back}
           raised={chrome}
+          colours={inBookColours}
           onBack={() => {
             forget();
             jump(back);

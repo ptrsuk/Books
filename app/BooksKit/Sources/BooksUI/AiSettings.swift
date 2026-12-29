@@ -68,8 +68,8 @@ struct AiSettingsView: View {
                 about = found
                 model.learnAi(found)
             }
-            .environment(model)
             .bookSheet(model.bookInHand)
+            .environment(model)
         }
         .confirmationDialog("Turn this off and forget the key?", isPresented: $turningOff, titleVisibility: .visible) {
             Button("Turn off", role: .destructive, action: turnOff)

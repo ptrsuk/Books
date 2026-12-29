@@ -120,7 +120,7 @@ struct ReaderScreen: View {
     private func page(safeTop: CGFloat, openContents: @escaping () -> Void) -> some View {
         withCompanion(bookPage(safeTop: safeTop, openContents: openContents))
         .sheet(isPresented: $showContents) {
-            if let reader { ContentsList(reader: reader, edition: reading.edition, work: reading.work, close: nil).environment(model).bookSheet(reading.work) }
+            if let reader { ContentsList(reader: reader, edition: reading.edition, work: reading.work, close: nil).bookSheet(reading.work).environment(model) }
         }
         .sheet(isPresented: $showSearch) {
             if let reader { SearchList(reader: reader) }
@@ -228,7 +228,7 @@ struct ReaderScreen: View {
             VStack(spacing: 10) {
                 NoticeBar()
                 if let reader { UndoRemovedBar(reader: reader) }
-                if let reader, reader.state == .ready { WayBackButton(reader: reader) }
+                if let reader, reader.state == .ready { WayBackButton(reader: reader, work: reading.work) }
                 // First of all: while pages turn by themselves there must be a way to stop them.
                 if let reader, let hands = reader.handsFree {
                     HandsFreeBar(reader: reader, hands: hands, waiting: isCovered)
@@ -397,12 +397,7 @@ struct ReaderScreen: View {
         let count = Double(reader.pageCount ?? 100)
         let here = slidingTo ?? (reader.pageCount == nil ? reader.percent * 100 : Double(reader.page ?? 1))
         return VStack(spacing: 8) {
-            VStack(spacing: 2) {
-                Text(reader.chapterNow ?? reading.work.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if let left = reader.timeLeftInChapter {
-                    Text(left).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
+            Text(reader.chapterNow ?? reading.work.title).font(.big(21, relativeTo: .headline)).lineLimit(1)
             Slider(value: Binding(get: { min(max(here, 1), max(count, 2)) }, set: { slidingTo = $0 }), in: 1...max(count, 2)) { editing in
                 reader.userTouchedControls = true
                 guard !editing, let target = slidingTo else { return }
@@ -416,15 +411,16 @@ struct ReaderScreen: View {
                 Spacer()
                 if let slidingTo {
                     Text("\(Int((slidingTo / count * 100).rounded()))%")
-                } else if let left = reader.timeLeftInBook {
+                    // One thing and no more: how long is left.
+                } else if let left = reader.timeLeftInChapter ?? reader.timeLeftInBook {
                     Text(left)
                 } else if let left = reader.pagesLeftInChapter {
                     Text(left == 0 ? "Last page of chapter" : left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter")
-                } else {
+                } else if reader.pageCount != nil {
                     Text("\(Int((reader.percent * 100).rounded()))%")
                 }
             }
-            .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            .font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             if canBeReadOut(reader) {
                 Button {
                     // One voice at a time.
@@ -724,15 +720,7 @@ private struct ContentsList: View {
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) { UndoRemovedBar(reader: reader).padding(.bottom, 8) }
             .safeAreaInset(edge: .top) {
-                Picker("Show", selection: $pane) {
-                    ForEach(panes, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 480)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background { if close == nil { Rectangle().fill(.bar) } }
+                PanelTabs(tabs: panes, chosen: $pane, work: work)
             }
             .toolbar {
                 if let close {

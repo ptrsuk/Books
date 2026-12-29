@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 396cb9ebaa37d764
+// Sources: 75f6364b3c327620
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -514,6 +514,40 @@
 		for (let each = node.previousSibling; each; each = each.previousSibling) yield each;
 	}
 
+// src/reader/titles.ts
+	const TITLE_FONT = "Earmark Title";
+	const MARK = "data-books-titles";
+	const OUTSIDE = ":not(table *, aside *, figure *, li *, blockquote *)";
+	const ROOT = ":root:root:root ";
+	const BIG = `${ROOT}:is(h1,h2,[data-heading="1"])${OUTSIDE}`;
+	const SMALL = `${ROOT}:is(h3,[data-heading="2"])${OUTSIDE}`;
+	const RULES = `${BIG},${SMALL}{font-family:"${TITLE_FONT}","Arial Narrow",sans-serif!important;font-weight:800!important;font-style:normal!important;font-variant:normal!important;letter-spacing:-.012em!important;word-spacing:.06em!important;text-align:start!important;text-indent:0!important;color:var(--earmark-title)!important;hyphens:manual!important;-webkit-hyphens:manual!important;text-wrap:balance}${BIG}{font-size:min(3rem,13vw)!important;line-height:1!important;margin-block-start:.15em!important;margin-block-end:1.1rem!important}${SMALL}{font-size:min(1.5rem,8vw)!important;line-height:1.1!important}:is(${BIG},${SMALL}) :not(sup,sub,img,svg,svg *){font-family:inherit!important;font-weight:inherit!important;font-style:inherit!important;font-variant:inherit!important;letter-spacing:inherit!important;color:inherit!important}${BIG}:has(+ :is(h1,h2,h3,[data-heading])){margin-block-end:.4rem!important}`;
+	/** Whether a colour, as the page says it, is a dark one. */
+	function isDark(colour) {
+		const parts = colour.startsWith("#") ? [
+			1,
+			3,
+			5
+		].map((at) => Number.parseInt(colour.slice(at, at + 2), 16)) : (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+		if (parts.length < 3 || parts.some(Number.isNaN)) return false;
+		return (parts[0] * 299 + parts[1] * 587 + parts[2] * 114) / 1e3 < 118;
+	}
+	const pageColour = (root) => root.style.getPropertyValue("--USER__backgroundColor").trim();
+	/** Sets a chapter's names in the app's lettering, or with null leaves them as the book has them. `page` is the page's colour, when the page may not know it yet. */
+	function styleTitles(doc, look, page) {
+		const root = doc.documentElement;
+		const there = doc.head?.querySelector(`style[${MARK}]`);
+		if (!look) return there?.remove();
+		if (!doc.head) return;
+		const colour = isDark(page ?? pageColour(root)) ? look.dark : look.light;
+		if (root.style.getPropertyValue("--earmark-title") !== colour) root.style.setProperty("--earmark-title", colour);
+		if (there) return;
+		const style = doc.createElement("style");
+		style.setAttribute(MARK, "");
+		style.textContent = RULES;
+		doc.head.append(style);
+	}
+
 // src/reader/names.ts
 	const NAME = "earmark-names";
 	/** A place carried over from another edition of the book may be this far off. */
@@ -709,9 +743,18 @@
 		}
 	} });
 	tidyHeadings(document);
+	/** Said by the app before the page is loaded: the cover's colours for the names of chapters. */
+	const titles = window.earmarkTitles;
 	const settle = () => {
 		markHeadings(window);
 		if (vertical()) return;
+		if (titles) {
+			styleTitles(document, titles);
+			new MutationObserver(() => styleTitles(document, titles)).observe(root, {
+				attributes: true,
+				attributeFilter: ["style"]
+			});
+		}
 		closeEmptyEnds(window);
 		const fit = () => {
 			fitWide(window);

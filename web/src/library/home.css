@@ -4,92 +4,156 @@
   display: grid;
 }
 .hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
   display: grid;
-  grid-template-columns: clamp(108px, 30vw, 168px) minmax(0, 1fr);
-  gap: clamp(16px, 3vw, 30px);
+  grid-template-columns: clamp(168px, 27vw, 330px) minmax(0, 1fr);
+  gap: clamp(24px, 4.4vw, 64px);
   align-items: center;
-  padding: clamp(14px, 2.4vw, 24px);
-  margin-bottom: 28px;
-  border-radius: 30px;
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--glass-shadow);
-  background: var(--surface);
-}
-/* The card takes its colour from the cover, softly enough for the words to stay clear. */
-.hero-tint {
-  position: absolute;
-  inset: -60px;
-  z-index: -1;
-  background-size: cover;
-  background-position: center;
-  filter: blur(50px) saturate(150%);
-  opacity: 0.22;
+  align-content: center;
+  /* The row of covers under it still shows on the first screen. */
+  min-height: min(calc(100svh - 330px), 620px);
+  padding: 8px 0 34px;
 }
 .hero-cover {
-  border-radius: 12px;
+  border-radius: 8px;
   transition: transform 0.18s ease;
 }
 .hero-cover:hover {
   transform: translateY(-3px);
 }
 .hero .cover {
-  border-radius: 12px;
+  border-radius: 8px;
+  box-shadow: 0 26px 50px rgba(0, 0, 0, 0.5);
 }
 .hero .meta {
   display: grid;
-  gap: 5px;
+  justify-items: start;
   min-width: 0;
 }
-.hero .kind {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--accent);
-}
 .hero .title {
-  font: 600 clamp(21px, 3.4vw, 32px) / 1.2 var(--font-title);
+  font: 800 clamp(44px, 7.6vw, 104px) / 0.92 var(--font-title);
+  letter-spacing: -0.018em;
+  word-spacing: 0.08em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* Room for the tails of the last line. */
+  padding-bottom: 0.1em;
+}
+.hero .title[data-long="rather"] {
+  font-size: clamp(38px, 6.2vw, 84px);
+}
+.hero .title[data-long="very"] {
+  font-size: clamp(30px, 4.2vw, 58px);
 }
 .hero .author {
+  max-width: 100%;
+  margin-top: 10px;
+  font-size: clamp(16px, 1.8vw, 21px);
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hero .how-far {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 340px;
-  margin-top: 8px;
-}
 .hero .go {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 12px;
+  margin-top: clamp(18px, 3vw, 30px);
 }
 .hero .go .button {
-  padding: 0 18px;
+  min-height: 54px;
+  padding: 0 27px;
+  font-size: 18px;
 }
 .hero .go svg {
-  width: 19px;
-  height: 19px;
+  width: 22px;
+  height: 22px;
+}
+.hero .how-far {
+  display: grid;
+  gap: 10px;
+  width: min(380px, 100%);
+  margin-top: clamp(20px, 3vw, 32px);
 }
 .hero .meter {
-  flex: 1;
   margin: 0;
 }
-.hero .percent,
+.hero .where,
 .shelf-book .percent {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 620px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 22px;
+    min-height: 0;
+    padding-bottom: 28px;
+  }
+  .hero-cover {
+    width: min(50vw, 210px);
+  }
+  .hero .meta {
+    justify-items: center;
+    text-align: center;
+    width: 100%;
+  }
+  .hero .go {
+    justify-content: center;
+  }
+}
+
+/* The way back to the book in hand, from further down. */
+.back-to-book {
+  position: fixed;
+  z-index: 24;
+  left: 50%;
+  bottom: calc(14px + max(var(--foot), var(--safe-bottom)));
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  height: 66px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 20px 0 12px;
+  border-radius: 20px;
+  text-align: left;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35);
+  animation: rise 0.25s ease;
+}
+.back-to-book .cover {
+  width: 32px;
+  flex: none;
+  border-radius: 3px;
+  box-shadow: none;
+}
+.back-to-book > span:not(.cover) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.back-to-book b,
+.back-to-book small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.back-to-book small {
+  font-size: 13.5px;
+}
+.back-to-book > svg {
+  width: 24px;
+  height: 24px;
+  flex: none;
 }
 
 /* A row of covers that scrolls sideways. */

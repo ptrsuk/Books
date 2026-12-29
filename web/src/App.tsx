@@ -6,6 +6,7 @@ import { MiniPlayer } from "./player/MiniPlayer";
 import { stopPlayer } from "./player/playback";
 import { useRoute } from "./router";
 import { Nav } from "./ui/Nav";
+import { Backdrop } from "./ui/Backdrop";
 import { useSession } from "./session";
 import { getSync, stopSync } from "./sync";
 import { Screen } from "./ui/Screen";
@@ -51,7 +52,7 @@ export function App() {
   const browsing = route.name !== "read" && route.name !== "listen";
   return (
     <div className="shell" data-nav={browsing}>
-      <div className="backdrop" />
+      <Backdrop route={route} />
       {browsing && <Nav route={route} />}
       {route.name === "read" ? (
         <Screen key={route.name}>

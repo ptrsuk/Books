@@ -7,9 +7,9 @@ const subscribe = (listener: () => void) => {
   return () => query.removeEventListener("change", listener);
 };
 
-/** Whether the app is showing dark, from the setting or the system. */
+/** Whether pages are to be dark, from the setting or the system. The colours of a book say nothing about that. */
 export function useDark(): boolean {
   const system = useSyncExternalStore(subscribe, () => query.matches);
   const appearance = useAppearance();
-  return appearance === "auto" ? system : appearance === "dark";
+  return appearance === "auto" || appearance === "book" ? system : appearance === "dark";
 }

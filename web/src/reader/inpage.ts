@@ -3,6 +3,7 @@ import { isNoteMark, noteText } from "./footnote";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
 import { closeEmptyEnds, cutTallBoxes, fitWide } from "./pagefit";
+import { styleTitles, type TitleLook } from "./titles";
 import { markNames, nameAt, type NameMark } from "./names";
 import { markPassage, type Wash } from "./wash";
 
@@ -89,10 +90,17 @@ const earmark = {
 Object.assign(window, { earmark });
 
 tidyHeadings(document);
+/** Said by the app before the page is loaded: the cover's colours for the names of chapters. */
+const titles = (window as { earmarkTitles?: TitleLook }).earmarkTitles;
 // The sizes of the text are known only once the book's own style sheets are in.
 const settle = () => {
   markHeadings(window);
   if (vertical()) return;
+  if (titles) {
+    styleTitles(document, titles);
+    // The page may turn from light to dark while it is open.
+    new MutationObserver(() => styleTitles(document, titles)).observe(root, { attributes: true, attributeFilter: ["style"] });
+  }
   closeEmptyEnds(window);
   const fit = () => {
     fitWide(window);

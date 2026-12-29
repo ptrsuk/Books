@@ -42,6 +42,7 @@ import { canSpeak, Speaker } from "../aloud/speaker";
 import { QuoteCard } from "../../notes/QuoteCard";
 import type { Quote } from "../../notes/cardPicture";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
+import { keepLeft } from "../left";
 import { markPassage } from "../wash";
 import { installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
@@ -52,6 +53,9 @@ import { HandsFree } from "../aids/HandsFree";
 import { aids } from "../aids/prefs";
 import { Ruler, rulerKey } from "../aids/Ruler";
 import { SpeedReader } from "../aids/SpeedReader";
+import { useBookColours } from "../../library/bookColours";
+import { useBookPart } from "../../look";
+import { styleTitles, TITLE_FONT, type TitleLook } from "../titles";
 import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { glideIn, swipesDown } from "../glide";
 import { useStore } from "../../store";
@@ -399,6 +403,14 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   const pendingTap = useRef(0);
 
   const readium = useMemo(() => toReadium(prefs, theme), [prefs, theme]);
+  const cover = useBookColours(work);
+  const inBookColours = useBookPart();
+  const titles = useMemo<TitleLook | null>(
+    () => (prefs.titles === "earmark" && cover && !fixedLayout && !direction.vertical ? { light: cover.heading, dark: cover.accent } : null),
+    [prefs.titles, cover, fixedLayout, direction.vertical],
+  );
+  const titlesRef = useRef(titles);
+  titlesRef.current = titles;
   const readiumRef = useRef(readium);
   readiumRef.current = readium;
 
@@ -617,6 +629,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       tidyHeadings(frame.document);
       if (!fixedLayout) {
         markHeadings(frame);
+        if (!direction.vertical) void installFontsInFrame(frame.document, TITLE_FONT);
+        styleTitles(frame.document, titlesRef.current, readiumRef.current.backgroundColor);
         // Now, and again once Readium has set its columns and the fonts have arrived.
         closeEmptyEnds(frame);
         const fit = () => {
@@ -800,11 +814,13 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   useEffect(() => {
     if (!ready) return;
     for (const frame of frames.current) {
-      if (!frame.closed) void installFontsInFrame(frame.document, readium.fontFamily);
+      if (frame.closed) continue;
+      void installFontsInFrame(frame.document, readium.fontFamily);
+      if (!fixedLayout) styleTitles(frame.document, titles, readium.backgroundColor);
     }
     void navigator.current?.submitPreferences(new EpubPreferences(readium)).catch(() => {});
     lookSoon();
-  }, [readium, ready, lookSoon]);
+  }, [readium, titles, fixedLayout, ready, lookSoon]);
 
   // Page numbers, counted from the length of every chapter once the book is open.
   const [pages, setPages] = useState<PageMap | null>(null);
@@ -1265,7 +1281,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   }, [pages, book]);
   const toChapterEnd = shown && !fixedLayout ? Math.max(0, book.size(shown.href) - shown.from) : null;
   const chapterTime = toChapterEnd === null || sharing ? "" : timeLeft(timeFor(pace, toChapterEnd), "chapter");
-  const bookTime = toChapterEnd === null || !ahead ? "" : timeLeft(timeFor(pace, toChapterEnd + (ahead.get(shown!.href) ?? 0)), "book");
+  const bookLeft = toChapterEnd === null || !ahead ? null : timeFor(pace, toChapterEnd + (ahead.get(shown!.href) ?? 0));
+  const bookTime = bookLeft === null ? "" : timeLeft(bookLeft, "book");
+  useEffect(() => {
+    if (bookLeft !== null) keepLeft(edition.id, bookLeft);
+  }, [edition.id, bookLeft]);
 
   /** The small print around the page. */
   const lines: LineTexts = {
@@ -1561,6 +1581,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
 
       <div
         className="reader-bar bottom glass"
+        {...inBookColours}
         data-visible={chrome && !marking.current}
         inert={!chrome || marking.current}
         // In a right-to-left book the bar runs the same way as the pages: next is on the left.

@@ -33,6 +33,7 @@ import { readerPrefs, resolveTheme, useReaderPrefs } from "../prefs";
 import { glideIn, glides, settleBack, swipeWay } from "../glide";
 import { SettingsPanel } from "../SettingsPanel";
 import { useDark } from "../useSystemDark";
+import { useBookPart } from "../../look";
 import { SearchPanel, type Search, type SearchState } from "../epub/SearchPanel";
 import { findAll, pattern, type Hit } from "../epub/search";
 import { mergeRects, pageFromLocator, pdfHighlightLocator, pdfLocator, rectsOf, type Rect } from "./locator";
@@ -76,6 +77,7 @@ const numberOf = (href?: string) => Number(/page=(\d+)/.exec(href ?? "")?.[1]) |
 export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Props) {
   const prefs = useReaderPrefs();
   const theme = resolveTheme(prefs, useDark());
+  const inBookColours = useBookPart();
   const scroller = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pdfjs, setPdfjs] = useState<typeof import("pdfjs-dist") | null>(null);
@@ -1063,7 +1065,7 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
       )}
 
       {total > 0 && (
-        <div className="reader-bar bottom glass" data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
+        <div className="reader-bar bottom glass" {...inBookColours} data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
           <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
             ‹
           </button>

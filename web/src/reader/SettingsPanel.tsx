@@ -243,6 +243,17 @@ export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, on
               <OwnFonts fonts={mineFonts} />
             </Group>
 
+            <Group label="Chapter names">
+              <div className="segmented">
+                <button aria-pressed={prefs.titles === "earmark"} onClick={() => updatePrefs({ titles: "earmark" })}>
+                  Earmark
+                </button>
+                <button aria-pressed={prefs.titles === "book"} onClick={() => updatePrefs({ titles: "book" })}>
+                  Original
+                </button>
+              </div>
+            </Group>
+
             <Group label="Text size">
               <div className="stepper">
                 <button
@@ -327,8 +338,8 @@ export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, on
               </div>
             </Group>
 
-            <Slider label="Line spacing" field="lineHeight" min={1} max={2.4} step={0.1} fallback={1.5} format={(v) => v.toFixed(1)} />
-            <Slider label="Margins" field="margins" min={0} max={96} step={4} fallback={24} format={(v) => `${v}px`} required />
+            <Slider label="Line spacing" field="lineHeight" min={1} max={2.4} step={0.05} fallback={1.55} format={(v) => String(Math.round(v * 100) / 100)} />
+            <Slider label="Margins" field="margins" min={0} max={96} step={4} fallback={28} format={(v) => `${v}px`} required />
             <Slider label="Line width" field="lineLength" min={30} max={90} step={5} fallback={65} format={(v) => `${v} characters`} required />
             <Slider label="Paragraph spacing" field="paragraphSpacing" min={0} max={2.5} step={0.25} fallback={0} format={(v) => `${v} lines`} />
             <Slider label="First-line indent" field="paragraphIndent" min={0} max={3} step={0.25} fallback={1} format={(v) => `${v}em`} />
@@ -339,7 +350,7 @@ export function SettingsPanel({ kind, sideways = false, onClose, onHandsFree, on
         )}
 
         <button className="button" onClick={() => updatePrefs({ ...DEFAULT_PREFS, ...pageOf(prefs) })}>
-          Reset to the book's own style
+          Reset to Earmark's style
         </button>
       </aside>
     </div>

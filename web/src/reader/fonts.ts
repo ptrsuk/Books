@@ -1,9 +1,10 @@
 // Reading fonts that ship with the app, so these choices look the same on
 // every device and work with no connection. All three are under the SIL Open
-// Font License 1.1 (see THIRD-PARTY-FONTS.md).
+// Font License 1.1 (see THIRD-PARTY-FONTS.md). The titles' font comes first.
 
 import type { OwnFont } from "../api/types";
 import { fontBlob, ownFonts } from "./ownFonts";
+import earmarkTitle from "../fonts/earmark-title.woff2?url";
 import literata from "@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url";
 import literataItalic from "@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url";
 import literataExt from "@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url";
@@ -35,6 +36,7 @@ interface Face {
 }
 
 const FACES: Face[] = [
+  { family: "Earmark Title", file: earmarkTitle, weight: "800", range: `${LATIN},${LATIN_EXT}` },
   { family: "Literata", file: literata, weight: "200 900", range: LATIN },
   { family: "Literata", file: literataItalic, weight: "200 900", italic: true, range: LATIN },
   { family: "Literata", file: literataExt, weight: "200 900", range: LATIN_EXT },

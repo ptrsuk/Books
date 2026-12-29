@@ -38,8 +38,10 @@ html {
     Roboto, "Helvetica Neue", sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
     "Segoe UI", system-ui, Roboto, sans-serif;
-  /* Book titles are set in the reading serif, as on a spine. */
-  --font-title: "Literata", "New York", "Iowan Old Style", Georgia, serif;
+  /* Names of books, chapters and screens: tall and bold. */
+  --font-title: "Earmark Title", "Arial Narrow", "Roboto Condensed", var(--font-display);
+  /* On the cover drawn for a book without one, the reading serif. */
+  --font-spine: "Literata", "New York", "Iowan Old Style", Georgia, serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -683,7 +685,7 @@ a {
   container-type: inline-size;
 }
 .cover .placeholder b {
-  font: 600 clamp(12px, 12.5cqw, 30px) / 1.18 var(--font-title);
+  font: 600 clamp(12px, 12.5cqw, 30px) / 1.18 var(--font-spine);
   display: -webkit-box;
   -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;

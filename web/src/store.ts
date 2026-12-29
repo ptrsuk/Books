@@ -26,15 +26,16 @@ export function useStore<T>(store: Store<T>): T {
 }
 
 /** A store whose value survives reloads, kept as JSON in localStorage. */
-export function persistentStore<T>(key: string, initial: T): Store<T> {
+export function persistentStore<T>(key: string, initial: T, upgrade?: (saved: unknown) => unknown): Store<T> {
   let value = initial;
   try {
     const raw = localStorage.getItem(key);
     if (raw !== null) {
-      const saved = JSON.parse(raw);
+      const found = JSON.parse(raw);
+      const saved = upgrade && isPlainObject(found) ? upgrade(found) : found;
       // Keep new fields' defaults when an older version saved fewer of them.
       value =
-        isPlainObject(initial) && isPlainObject(saved) ? ({ ...initial, ...saved } as T) : saved;
+        isPlainObject(initial) && isPlainObject(saved) ? ({ ...initial, ...saved } as T) : (saved as T);
     }
   } catch {
     // Unreadable or blocked storage: start from the defaults.

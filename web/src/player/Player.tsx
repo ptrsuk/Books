@@ -182,7 +182,7 @@ export default function Player({ editionId }: { editionId: string }) {
 
         <div className="player-panel glass">
           <div className="player-titles">
-            <h1>{work.title}</h1>
+            <h1 data-long={work.title.length > 30}>{work.title}</h1>
             <p>{work.authors.join(", ")}</p>
           </div>
 

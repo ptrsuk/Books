@@ -13,9 +13,10 @@ import { useAllProgress, useBookStates, useCollections } from "../sync";
 import { typing } from "../ui/shortcuts";
 import { BookIcon, GridIcon, HeadphonesIcon, ListIcon, PlusIcon, SearchIcon } from "../ui/icons";
 import { carryOn } from "../align/switching";
-import { getApi } from "../session";
 import { comparing, SORTS, type Sort } from "./arrange";
-import { Cover, coverColour } from "./Cover";
+import { Cover } from "./Cover";
+import { BackToBook } from "./BackToBook";
+import { aboutLeft, useLeft } from "../reader/left";
 import { Inside, useInside } from "./Inside";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
@@ -52,6 +53,9 @@ function matches(work: Work, filter: Filter, kept: Record<string, unknown>): boo
   const wanted: EditionKind[] = filter === "audio" ? ["audio"] : ["epub", "pdf"];
   return work.editions.some((edition) => wanted.includes(edition.kind));
 }
+
+/** So that the name of a book fills its place and never spills out of it. */
+const lengthOf = (title: string) => (title.length > 60 ? "very" : title.length > 26 ? "rather" : undefined);
 
 /** How many titles go on the page at a time. */
 const PAGE = 120;
@@ -137,6 +141,24 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
       .slice(0, 12);
   }, [progress, library.works, states]);
 
+  // How much is left of the book in hand.
+  const lefts = useLeft();
+  const first = continuing[0];
+  const leftNow = first
+    ? aboutLeft(first.found!.edition.kind === "audio" ? (first.found!.edition.duration_ms ?? 0) * (1 - first.row.percent) : lefts[first.row.edition_id])
+    : "";
+  // Once it has scrolled out of sight, a bar at the foot of the screen leads back to it.
+  const hero = useRef<HTMLDivElement>(null);
+  const [past, setPast] = useState(false);
+  const hasHero = first !== undefined && !search;
+  useEffect(() => {
+    const box = hero.current;
+    if (!box) return setPast(hasHero);
+    const watcher = new IntersectionObserver((entries) => setPast(!entries.at(-1)!.isIntersecting), { rootMargin: "-80px 0px 0px 0px" });
+    watcher.observe(box);
+    return () => watcher.disconnect();
+  }, [hasHero]);
+
   // "/" goes to the search box, as it does on most sites.
   const searchBox = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -216,7 +238,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
 
   return (
     <>
-      <header className="topbar glass">
+      <header className="topbar home glass">
         <h1>Library</h1>
         <label className="search">
           <span className="visually-hidden">Search the library</span>
@@ -266,26 +288,18 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
               const twin = audio
                 ? (work.editions.find((each) => each.kind === "epub") ?? work.editions.find((each) => each.kind === "pdf"))
                 : work.editions.find((each) => each.kind === "audio");
-              const cover = getApi().coverUrl(work, false);
               return (
-                <div className="hero">
-                  <div className="hero-tint" style={cover ? { backgroundImage: `url("${cover}")` } : { background: coverColour(work) }} />
+                <div className="hero" ref={hero}>
                   <button className="hero-cover" onClick={() => navigate({ name: "work", workId: work.id })}>
                     <Cover work={work} />
                     <span className="visually-hidden">About {work.title}</span>
                   </button>
                   <div className="meta">
-                    <span className="kind">{audio ? "Keep listening" : "Keep reading"}</span>
-                    <h2 className="title">{work.title}</h2>
+                    <span className="visually-hidden">{audio ? "Keep listening" : "Keep reading"}</span>
+                    <h2 className="title" data-long={lengthOf(work.title)}>
+                      {work.title}
+                    </h2>
                     <span className="author">{work.authors.join(", ")}</span>
-                    <span className="how-far">
-                      <span className="meter">
-                        <i style={{ width: `${row.percent * 100}%` }} />
-                      </span>
-                      <span className="percent">
-                        {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
-                      </span>
-                    </span>
                     <span className="go">
                       {[edition, ...(twin ? [twin] : [])].map((each, index) => (
                         <button key={each.id} className={`button${index === 0 ? " primary" : ""}`} onClick={() => void carryOn(work, each)}>
@@ -293,6 +307,17 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                           {each.kind === "audio" ? "Listen" : "Read"}
                         </button>
                       ))}
+                    </span>
+                    <span className="how-far">
+                      <span className="meter">
+                        <i style={{ width: `${row.percent * 100}%` }} />
+                      </span>
+                      <span className="where">
+                        <span className="percent">
+                          {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
+                        </span>
+                        {leftNow && `, ${leftNow}`}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -365,7 +390,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </section>
         )}
 
-        {!search && (continuing.length > 0 || recent.length > 0 || upNext.length > 0) && <h2 className="section-title">All books</h2>}
+        {!search && (continuing.length > 0 || recent.length > 0 || upNext.length > 0) && <h2 className="section-title all">All books</h2>}
 
         {search && (
           <div className="segmented search-where" role="group" aria-label="Where to look">
@@ -588,6 +613,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         {rest > 0 && !looksInside && <div ref={more} className="grid-more" aria-hidden="true" />}
       </main>
 
+      {first && past && !search && !openWork && <BackToBook work={first.found!.work} edition={first.found!.edition} left={leftNow || `${Math.round(first.row.percent * 100)}%`} />}
       {openWork && <WorkSheet work={openWork} />}
       {dragging && !adding && <div className="library-drop">Drop to add to the library</div>}
       {adding && (

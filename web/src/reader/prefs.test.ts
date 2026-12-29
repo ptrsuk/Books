@@ -13,6 +13,7 @@ import {
   smallPrint,
   THEMES,
   typographyOf,
+  upgraded,
   updatePrefs,
 } from "./prefs";
 
@@ -24,8 +25,8 @@ beforeEach(() => {
 });
 
 describe("presets", () => {
-  it("are the four the iPhone and iPad app has, with its figures", () => {
-    expect(PRESETS.map((preset) => preset.name)).toEqual(["Book's own", "Comfortable", "Compact", "Large print"]);
+  it("are the five the iPhone and iPad app has, with its figures", () => {
+    expect(PRESETS.map((preset) => preset.name)).toEqual(["Earmark", "Book's own", "Comfortable", "Compact", "Large print"]);
     expect(named("Comfortable").typography).toMatchObject({ font: "literata", fontSize: 1.1, lineHeight: 1.6, textAlign: "start" });
     expect(named("Compact").typography).toMatchObject({ font: "georgia", fontSize: 0.9, lineHeight: 1.3, textAlign: "justify" });
     expect(named("Large print").typography).toMatchObject({ font: "seravek", fontSize: 1.5, lineHeight: 1.7 });
@@ -50,8 +51,9 @@ describe("presets", () => {
     expect(PRESETS.some((preset) => matchesPreset(readerPrefs.get(), preset))).toBe(false);
   });
 
-  it("start from the book's own style", () => {
-    expect(matchesPreset(DEFAULT_PREFS, named("Book's own"))).toBe(true);
+  it("start from Earmark's style", () => {
+    expect(matchesPreset(DEFAULT_PREFS, named("Earmark"))).toBe(true);
+    expect(named("Book's own").typography).toMatchObject({ font: "original", titles: "book", fontSize: 1, lineHeight: null, textAlign: "original" });
     expect(typographyOf(DEFAULT_PREFS)).not.toHaveProperty("theme");
   });
 });
@@ -86,16 +88,34 @@ describe("themes", () => {
   });
 });
 
+describe("settings from before Earmark had a look of its own", () => {
+  const before = { theme: "auto", autoLight: "paper", font: "original", fontSize: 1, lineHeight: null, margins: 24, textAlign: "original", hyphens: null } as const;
+
+  it("get it where nothing was chosen", () => {
+    expect({ ...DEFAULT_PREFS, ...upgraded(before) }).toEqual(DEFAULT_PREFS);
+  });
+
+  it("keep what was chosen, and the names of chapters with it", () => {
+    const chosen = upgraded({ ...before, fontSize: 1.4, autoLight: "sepia" });
+    expect(chosen).toMatchObject({ font: "original", fontSize: 1.4, lineHeight: null, autoLight: "sepia" });
+  });
+
+  it("are not touched twice", () => {
+    const saved = { titles: "book", font: "original", fontSize: 1, autoLight: "paper" } as const;
+    expect(upgraded(saved)).toEqual(saved);
+  });
+});
+
 describe("a look for one book", () => {
   it("stays with that book, and the others keep theirs", () => {
     lookFor("a");
     keepForThisBook(true);
     updatePrefs({ fontSize: 2 });
     lookFor("b");
-    expect(readerPrefs.get().fontSize).toBe(1);
+    expect(readerPrefs.get().fontSize).toBe(1.1);
     updatePrefs({ theme: "sepia" });
     lookFor(null);
-    expect(readerPrefs.get()).toMatchObject({ fontSize: 1, theme: "sepia" });
+    expect(readerPrefs.get()).toMatchObject({ fontSize: 1.1, theme: "sepia" });
     lookFor("a");
     expect(readerPrefs.get()).toMatchObject({ fontSize: 2, theme: "auto" });
   });
@@ -105,7 +125,7 @@ describe("a look for one book", () => {
     keepForThisBook(true);
     updatePrefs({ fontSize: 2 });
     keepForThisBook(false);
-    expect(readerPrefs.get().fontSize).toBe(1);
+    expect(readerPrefs.get().fontSize).toBe(1.1);
     updatePrefs({ fontSize: 1.2 });
     lookFor(null);
     expect(readerPrefs.get().fontSize).toBe(1.2);

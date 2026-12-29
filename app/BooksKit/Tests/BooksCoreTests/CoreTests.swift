@@ -140,7 +140,9 @@ struct Vectors: Decodable {
     #expect(BookImport.libraryPath(forFileNamed: "..hidden/odd:name.m4b") == "Imported/hidden-odd-name/hidden-odd-name.m4b")
     #expect(BookImport.isImportable("Book.EPUB"))
     #expect(BookImport.isImportable("talk.m4b"))
-    #expect(!BookImport.isImportable("notes.txt"))
+    #expect(BookImport.isImportable("Emma.AZW3"))
+    #expect(BookImport.isImportable("Walden.txt"))
+    #expect(!BookImport.isImportable("notes.docx"))
 }
 
 @Test func serverInfoReadsTheUploadsFlag() throws {

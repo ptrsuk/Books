@@ -36,8 +36,18 @@ describe("planning an import", () => {
     expect(plan.skipped).toEqual([".DS_Store", "setup.exe"]);
   });
 
+  it("takes Kindle, FictionBook and plain text books", () => {
+    const plan = planUploads([pick("Emma.azw3"), pick("Persuasion.mobi"), pick("Dubrovsky.fb2"), pick("Walden.txt")], "");
+    expect(plan.uploads.map((each) => each.path)).toEqual([
+      "Emma/Emma.azw3",
+      "Persuasion/Persuasion.mobi",
+      "Dubrovsky/Dubrovsky.fb2",
+      "Walden/Walden.txt",
+    ]);
+  });
+
   it("leaves out loose files of other kinds", () => {
-    expect(planUploads([pick("holiday.jpg"), pick("book.mobi")], "").skipped).toEqual(["holiday.jpg", "book.mobi"]);
+    expect(planUploads([pick("holiday.jpg"), pick("book.docx")], "").skipped).toEqual(["holiday.jpg", "book.docx"]);
   });
 
   it("makes names the server accepts", () => {

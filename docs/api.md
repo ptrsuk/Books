@@ -216,6 +216,8 @@ answers stays the same. If it changes between pages, start again.
   with a different hash is out of date.
 - Edition ids are stable across moves and renames of the files.
 - `pages` is the number of pages of a PDF, `null` for other kinds.
+- `locked` is true for an `"unreadable"` ebook that is copy-protected (DRM): say
+  so instead of calling the file damaged. Servers from before it leave it out.
 - `problem` is `null` for a usable book. `"unreadable"`: the file is empty,
   cut short, not what its name says, or the server is not allowed to open
   it (also an audiobook none of whose files
@@ -444,6 +446,8 @@ work may have no cover, or the cover of its other edition.
   A comic (CBZ) is handed out as a PDF with a picture on each page: its
   edition has kind `pdf` and the `size` of that PDF. A manga's PDF says, in
   its viewer preferences, that it is read from right to left (`/Direction /R2L`).
+  A Kindle book (MOBI, AZW, AZW3, PRC), FictionBook or plain text file is handed
+  out as an EPUB: its edition has kind `epub` and the `size` of that EPUB.
 - `GET /api/editions/{id}/tracks/{index}`: one audio track.
 
 Both support `Range` requests (`206` with `Content-Range`, and
@@ -649,8 +653,8 @@ folder, not deleted"), and need do nothing with their own rows.
 ### `GET /api/library/problems`
 Administrators: the books that are in the library but cannot be used, so
 someone can replace the files.
-`{"problems": [{"edition_id", "work_id", "title", "kind", "path", "problem"}]}`,
-with `problem` as on editions and `path` as the server sees it.
+`{"problems": [{"edition_id", "work_id", "title", "kind", "path", "problem", "locked"}]}`,
+with `problem` and `locked` as on editions and `path` as the server sees it.
 
 ## Sync
 

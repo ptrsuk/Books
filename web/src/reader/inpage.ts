@@ -2,6 +2,7 @@ import { screenSpan, offsetRange, textLength, wordRange, wordsAt, type Flow } fr
 import { isNoteMark, noteText } from "./footnote";
 import { markHeadings } from "./headings";
 import { tidyHeadings } from "./pagebreaks";
+import { closeEmptyEnds, cutTallBoxes, fitWide } from "./pagefit";
 import { markNames, nameAt, type NameMark } from "./names";
 import { markPassage, type Wash } from "./wash";
 
@@ -89,5 +90,18 @@ Object.assign(window, { earmark });
 
 tidyHeadings(document);
 // The sizes of the text are known only once the book's own style sheets are in.
-if (document.readyState === "complete") markHeadings(window);
-else addEventListener("load", () => markHeadings(window));
+const settle = () => {
+  markHeadings(window);
+  if (vertical()) return;
+  closeEmptyEnds(window);
+  const fit = () => {
+    fitWide(window);
+    cutTallBoxes(window);
+  };
+  fit();
+  // Once more when the columns are set and the fonts have arrived, and whenever the page changes size.
+  setTimeout(fit, 400);
+  addEventListener("resize", fit);
+};
+if (document.readyState === "complete") settle();
+else addEventListener("load", settle);

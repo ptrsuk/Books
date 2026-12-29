@@ -80,6 +80,14 @@ as a fallback.
   of The Night Bus). The apps get it as a PDF, which the server makes when it is
   asked for and keeps for a while in `/config/comics` (4 GB at most). `.cbr`
   files are not read: convert them to `.cbz` first.
+- Kindle books (`.mobi`, `.azw`, `.azw3`, `.prc`), FictionBook (`.fb2`, `.fb2.zip`,
+  `.fbz`) and plain text (`.txt`) are books too. The apps get them as EPUBs, which
+  the server makes and keeps for a while in `/config/converted` (4 GB at most).
+  Your own files are never changed. When one folder holds the same book under the
+  same name in several of these, or as an EPUB, only the best one is listed.
+  Copy-protected (DRM) books cannot be opened and are marked as such; `.kfx` is
+  not read. A `.txt` counts as a book when it is at least 20 KB, or in a folder of
+  its own name, and does not sit beside another book or an audiobook.
 - Every `.m4b` is an audiobook.
 - Other audio files (`.mp3`, `.m4a`, `.flac`, `.opus`, ...) that share a folder
   are one audiobook, played in file-name order. `CD 1`, `Disc 2`-style

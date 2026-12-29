@@ -242,9 +242,12 @@ struct EditionCard: View {
                     DownloadButton(edition: edition, download: download)
                 }
             } else {
-                Label("The server can't read this file. It may be damaged.", systemImage: "exclamationmark.triangle")
+                let why = edition.locked == true
+                    ? "This copy is copy-protected (DRM), so it can't be opened here."
+                    : "The server can't read this file. It may be damaged."
+                Label(why, systemImage: edition.locked == true ? "lock" : "exclamationmark.triangle")
                     .font(.subheadline).foregroundStyle(.secondary)
-                    .accessibilityLabel("Unavailable. The server can't read this file. It may be damaged.")
+                    .accessibilityLabel("Unavailable. \(why)")
             }
             if download?.isComplete == true, download?.fileHash != edition.fileHash {
                 Button {

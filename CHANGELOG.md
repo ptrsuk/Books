@@ -7,6 +7,19 @@ this file will say so.
 
 ## Unreleased
 
+### More kinds of book
+
+- Kindle books (MOBI, AZW, AZW3, PRC), FictionBook (FB2) and plain text files
+  open like any other book, with their pictures, contents and links. The
+  server turns them into EPUBs for the apps and leaves your files alone.
+- A copy-protected (DRM) book says so, instead of only failing to open.
+- The same book in several formats in one folder is listed once.
+- Long tables, and books that keep all their text in one, go on from page to
+  page instead of stopping at the foot of the first. Wide tables and formulas
+  are made to fit the page.
+- Comics that list bare pictures as their pages open.
+- Empty lines at the end of a chapter no longer make a blank page.
+
 ### More ways to read and to find (web and app)
 
 - Search finds words inside all your books at once, and opens the page.

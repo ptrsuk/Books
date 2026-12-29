@@ -72,6 +72,10 @@ export interface Edition {
   published: string | null;
   identifier: string | null;
   has_cover: boolean;
+  /** Why the server cannot use the file: "unreadable" or "damaged". */
+  problem?: string | null;
+  /** The file is copy-protected (DRM), which is why it is unreadable. */
+  locked?: boolean;
   /** Editions of the other form (audiobook for a book, and the reverse) this one has a read-and-listen map with. */
   aligned_with?: string[];
   /** Those that tell the book too differently to be kept in step with this one. */
@@ -327,6 +331,8 @@ export interface LibraryProblem {
   kind: EditionKind;
   path: string;
   problem: string;
+  /** The file is copy-protected (DRM). */
+  locked?: boolean;
 }
 
 /** `GET /api/users` (administrators). */

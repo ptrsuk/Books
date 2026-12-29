@@ -67,9 +67,9 @@ import { pageShown, steadyFrames } from "./frames";
 import { pageAt, pageMap, placeOfPage, screenOf, type PageMap } from "./pages";
 import { fractionFor, progressionFor } from "./place";
 import { pagesAway } from "./reveal";
-import { fitTables } from "./repair";
+import { closeEmptyEnds, cutTallBoxes, fitWide } from "../pagefit";
 import { searchBook, type Hit } from "./search";
-import { offsetRange, screenSpan, wordRange, wordsAt, type Flow } from "./sentence";
+import { offsetRange, screenSpan, screenStart, wordRange, wordsAt, type Flow } from "./sentence";
 
 interface Props {
   work: Work;
@@ -258,7 +258,8 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     const span = screenSpan(frame, flow);
     const next: Shown = {
       href: splitFragment(at.href)[0],
-      from: span?.from ?? 0,
+      // A page with no text of its own (a picture, say) is where the text would go on.
+      from: span?.from ?? screenStart(frame, flow),
       to: span?.to ?? 0,
       screen: screenOf(at.locations.progression ?? 0, chapter.total, chapter.view),
     };
@@ -617,9 +618,15 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       if (!fixedLayout) {
         markHeadings(frame);
         // Now, and again once Readium has set its columns and the fonts have arrived.
-        fitTables(frame);
-        window.setTimeout(() => !frame.closed && fitTables(frame), 400);
-        frame.addEventListener("resize", () => fitTables(frame));
+        closeEmptyEnds(frame);
+        const fit = () => {
+          if (frame.closed) return;
+          fitWide(frame);
+          cutTallBoxes(frame);
+        };
+        fit();
+        window.setTimeout(fit, 400);
+        frame.addEventListener("resize", fit);
       }
       frame.addEventListener("keydown", onKey);
       // Which link a tap is on, and whether it is a footnote's: Readium says only where it leads.
@@ -1449,6 +1456,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         className="reader-stage"
         ref={stage}
         data-scroll={prefs.scroll && !fixedLayout}
+        data-strip={direction.vertical !== null}
         onClick={(event) => {
           // Clicks beside the page, outside the book's own frame.
           if (event.target !== event.currentTarget) return;

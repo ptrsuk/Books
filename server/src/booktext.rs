@@ -445,7 +445,8 @@ pub async fn source(state: &AppState, edition_id: &str) -> sqlx::Result<Option<S
     let Some((kind, path, hash, made)) = row else {
         return Ok(None);
     };
-    if made.is_some() || (kind != "epub" && kind != "pdf") {
+    // A PDF that was made is a comic.
+    if (made.is_some() && kind == "pdf") || (kind != "epub" && kind != "pdf") {
         return Ok(None);
     }
     let scan: Option<(String, i64)> = sqlx::query_as(
@@ -454,13 +455,22 @@ pub async fn source(state: &AppState, edition_id: &str) -> sqlx::Result<Option<S
     .bind(edition_id)
     .fetch_optional(&state.db)
     .await?;
+    let hash = hash.unwrap_or_default();
+    let file = PathBuf::from(&path);
+    let path = match crate::convert::file_of(state, file.clone(), hash.clone()).await {
+        Ok(path) => path,
+        Err(e) => {
+            tracing::warn!("{e:#}");
+            file
+        }
+    };
     Ok(Some(Source {
         key: format!(
             "{edition_id} {} {}",
-            hash.unwrap_or_default(),
+            hash,
             scan.as_ref().map_or(0, |(_, at)| *at)
         ),
-        path: PathBuf::from(path),
+        path,
         epub: kind == "epub",
         scan: scan.map(|(pages, _)| pages),
         pdfium: state.config.pdfium_lib_path.clone(),

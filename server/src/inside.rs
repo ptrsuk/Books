@@ -479,7 +479,7 @@ async fn take_in(
 /// Which editions are searched. The PDF of a book that is there as an EPUB
 /// too says the same words less well.
 const SEARCHED: &str = "SELECT e.id FROM edition e
-     WHERE e.missing_since IS NULL AND e.made_size IS NULL
+     WHERE e.missing_since IS NULL AND (e.made_size IS NULL OR e.kind = 'epub')
        AND (e.kind = 'epub' OR (e.kind = 'pdf' AND NOT EXISTS (
             SELECT 1 FROM edition o WHERE o.work_id = e.work_id AND o.kind = 'epub'
                                       AND o.missing_since IS NULL)))

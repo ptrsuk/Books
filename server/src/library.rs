@@ -67,6 +67,8 @@ pub struct EditionOut {
     /// `null` when the book is fine. `unreadable`: the file is empty, cut
     /// short or not a book. `damaged`: some audio tracks cannot be read.
     pub problem: Option<String>,
+    /// It is `unreadable` because of the shop's copy protection.
+    pub locked: bool,
     /// Editions of the other form (ebook for an audiobook and the reverse)
     /// that this one has a read-and-listen map with.
     pub aligned_with: Vec<String>,
@@ -137,6 +139,7 @@ struct EditionRow {
     identifier: Option<String>,
     has_cover: bool,
     problem: Option<String>,
+    locked: bool,
     aligned_with: String,
     differs_from: String,
     added_at: i64,
@@ -145,7 +148,7 @@ struct EditionRow {
 
 const EDITION_COLUMNS: &str =
     "id, work_id, kind, mime, COALESCE(made_size, size) AS size, file_hash, duration_ms, pages, narrators, \
-     publisher, published, identifier, has_cover, problem, added_at, updated_at, \
+     publisher, published, identifier, has_cover, problem, locked, added_at, updated_at, \
      (SELECT json_group_array(other) FROM ( \
         SELECT audio_edition_id AS other FROM alignment \
             WHERE ebook_edition_id = edition.id AND NOT differs \
@@ -182,6 +185,7 @@ impl From<EditionRow> for EditionOut {
             identifier: r.identifier,
             has_cover: r.has_cover,
             problem: r.problem,
+            locked: r.locked,
             aligned_with: string_list(&r.aligned_with),
             differs_from: string_list(&r.differs_from),
             added_at: r.added_at,
@@ -642,6 +646,8 @@ struct ProblemOut {
     /// Where the file or folder is, as the server sees it.
     path: String,
     problem: String,
+    /// Copy protection is what is wrong with it.
+    locked: bool,
 }
 
 /// Books that are in the library but cannot be used (administrators), so
@@ -651,7 +657,7 @@ async fn list_problems(
     _admin: AdminUser,
 ) -> ApiResult<Json<serde_json::Value>> {
     let problems: Vec<ProblemOut> = sqlx::query_as(
-        "SELECT e.id AS edition_id, e.work_id, w.title, e.kind, e.path, e.problem
+        "SELECT e.id AS edition_id, e.work_id, w.title, e.kind, e.path, e.problem, e.locked
          FROM edition e JOIN work w ON w.id = e.work_id
          WHERE e.problem IS NOT NULL AND e.missing_since IS NULL
          ORDER BY e.path",

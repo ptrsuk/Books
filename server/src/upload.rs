@@ -25,8 +25,8 @@ use crate::{
 /// What may be uploaded: books, audio, and the cover and metadata files the
 /// scanner reads beside them.
 const ALLOWED_EXTENSIONS: &[&str] = &[
-    "epub", "pdf", "cbz", "m4b", "m4a", "mp3", "flac", "opus", "ogg", "oga", "aac", "wav", "jpg",
-    "jpeg", "png", "webp", "json", "opf", "txt",
+    "epub", "pdf", "cbz", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "m4b", "m4a", "mp3", "flac",
+    "opus", "ogg", "oga", "aac", "wav", "jpg", "jpeg", "png", "webp", "json", "opf", "txt",
 ];
 
 const READ_ONLY: &str = "the server cannot write to the library folder: it is mounted \

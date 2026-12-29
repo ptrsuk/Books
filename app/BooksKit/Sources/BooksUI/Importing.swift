@@ -21,8 +21,8 @@ public struct ImportItem: Identifiable, Equatable, Sendable {
 extension AppModel {
     /// The kinds of file the picker offers.
     public static var importTypes: [UTType] {
-        var types: [UTType] = [.epub, .pdf, .audio, .mpeg4Audio, .mp3]
-        for ending in ["cbz", "m4b", "flac", "opus", "ogg", "oga"] {
+        var types: [UTType] = [.epub, .pdf, .plainText, .audio, .mpeg4Audio, .mp3]
+        for ending in ["cbz", "mobi", "azw", "azw3", "prc", "fb2", "fbz", "m4b", "flac", "opus", "ogg", "oga"] {
             if let type = UTType(filenameExtension: ending) { types.append(type) }
         }
         return types

@@ -18,7 +18,7 @@ use serde::Serialize;
 use sqlx::{Sqlite, Transaction};
 use walkdir::WalkDir;
 
-use crate::{comics, covers, db, new_id, now_ms, AppState, Event};
+use crate::{comics, convert, covers, db, new_id, now_ms, AppState, Event};
 use extract::{Cover, Extracted};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
@@ -152,7 +152,9 @@ fn stat(path: &Path) -> (i64, i64) {
 
 /// Find every book under one library folder.
 ///
-/// EPUB, PDF and comic (CBZ) files are one edition each. For audio: an `.m4b` is always
+/// EPUB, PDF and comic (CBZ) files are one edition each, and so are books in
+/// the formats of `convert` unless a better file of the same book lies beside
+/// them. For audio: an `.m4b` is always
 /// one audiobook; other audio files that share a folder (including its
 /// "CD 1"-style sub-folders) form one multi-file audiobook, unless they sit
 /// loose in the library root or beside other books' folders, in which case
@@ -162,6 +164,7 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
     // Folder -> loose (non-m4b) audio files directly inside it.
     let mut audio_by_dir: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     let mut dirs_with_book_subfolders: HashSet<PathBuf> = HashSet::new();
+    let mut foreign: Vec<(convert::Format, Candidate)> = Vec::new();
 
     let walker = WalkDir::new(root)
         .follow_links(true)
@@ -207,6 +210,10 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
                 sidecar_dir: None,
             }
         };
+        if let Some(format) = convert::format_of(path) {
+            foreign.push((format, single(Kind::Epub)));
+            continue;
+        }
         match ext.as_str() {
             "epub" => out.push(single(Kind::Epub)),
             // A comic is handed out as a PDF, so it is one to everyone else.
@@ -222,6 +229,8 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
             _ => {}
         }
     }
+
+    add_foreign(root, foreign, &audio_by_dir, &mut out);
 
     // Fold "CD 1"-style folders into their parent.
     let mut books: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
@@ -307,6 +316,72 @@ pub fn discover(root: &Path) -> Vec<Candidate> {
     out
 }
 
+/// A text file smaller than this is a note, not a book.
+const SMALLEST_TEXT: i64 = 20 * 1024;
+
+/// Adds the books in other formats. Programs that manage books often keep one
+/// in several formats side by side: one of them is enough, the EPUB if there
+/// is one. Text files are books only where nothing says they belong to another.
+fn add_foreign(
+    root: &Path,
+    mut foreign: Vec<(convert::Format, Candidate)>,
+    audio_by_dir: &BTreeMap<PathBuf, Vec<PathBuf>>,
+    out: &mut Vec<Candidate>,
+) {
+    let place = |path: &Path| {
+        (
+            path.parent().unwrap_or(root).to_path_buf(),
+            convert::stem(path).to_lowercase(),
+        )
+    };
+    // "mobi" after "azw3", which holds more.
+    foreign.sort_by_key(|(format, c)| (*format, extension(&c.path), c.path.clone()));
+    let mut taken: HashSet<(PathBuf, String)> = out
+        .iter()
+        .filter(|c| c.kind == Kind::Epub)
+        .map(|c| place(&c.path))
+        .collect();
+    let mut with_books: HashSet<PathBuf> = audio_by_dir.keys().cloned().collect();
+    with_books.extend(
+        out.iter()
+            .chain(
+                foreign
+                    .iter()
+                    .filter(|f| f.0 != convert::Format::Text)
+                    .map(|f| &f.1),
+            )
+            .filter_map(|c| c.path.parent().map(Path::to_path_buf)),
+    );
+    with_books.remove(root);
+    for (format, candidate) in foreign {
+        let (dir, name) = place(&candidate.path);
+        if format == convert::Format::Text {
+            let about = [
+                "readme",
+                "license",
+                "licence",
+                "copying",
+                "changelog",
+                "desc",
+                "reader",
+            ]
+            .contains(&name.as_str());
+            // A folder of the same name is how an upload arrives: somebody
+            // chose that file as a book, however short it is.
+            let chosen = dir
+                .file_name()
+                .is_some_and(|folder| folder.to_string_lossy().to_lowercase() == name);
+            let short = candidate.size < SMALLEST_TEXT && !(chosen && candidate.size > 0);
+            if about || short || with_books.contains(&dir) {
+                continue;
+            }
+        }
+        if taken.insert((dir, name)) {
+            out.push(candidate);
+        }
+    }
+}
+
 // ----------------------------------------------------------------- applying
 
 struct Prepared {
@@ -319,11 +394,34 @@ struct Prepared {
     cover: Option<covers::Rendered>,
     /// Why the book cannot be used, if it cannot: see migration 0010.
     problem: Option<&'static str>,
+    /// The shop's copy protection is what is wrong with it.
+    locked: bool,
+}
+
+/// Reads a book in another format by way of the EPUB it is made into.
+fn extract_foreign(path: &Path, converted: &Path) -> anyhow::Result<Extracted> {
+    let made = convert::made(converted, path, &extract::quick_hash(path)?)?;
+    let mut out = extract::extract_epub(&made)?;
+    out.made_size = Some(std::fs::metadata(&made)?.len() as i64);
+    // An EPUB has to say something here even when nothing is known.
+    out.title = out.title.filter(|t| t != "Untitled");
+    out.language = out.language.filter(|l| l != "und");
+    out.identifier = out
+        .identifier
+        .filter(|i| out.title.as_ref() != Some(i) && i != "Untitled");
+    Ok(out)
 }
 
 /// Blocking: read one candidate's metadata and fingerprint.
-fn prepare(mut candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<Prepared> {
+fn prepare(
+    mut candidate: Candidate,
+    pdfium: Option<PathBuf>,
+    converted: &Path,
+) -> anyhow::Result<Prepared> {
     let meta = match candidate.kind {
+        Kind::Epub if convert::is_foreign(&candidate.path) => {
+            extract_foreign(&candidate.path, converted)
+        }
         Kind::Epub => extract::extract_epub(&candidate.path),
         Kind::Pdf if comics::is_comic(&candidate.path) => comics::extract(&candidate.path),
         Kind::Pdf => extract::extract_pdf(&candidate.path, pdfium.as_deref()),
@@ -332,9 +430,11 @@ fn prepare(mut candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<
     // A file we cannot parse is still listed, under its file name, and
     // marked so that apps do not offer to open it.
     let mut problem = None;
+    let mut locked = false;
     let mut meta = meta.unwrap_or_else(|e| {
         tracing::warn!("{e:#}");
         problem = Some("unreadable");
+        locked = e.downcast_ref::<convert::Locked>().is_some();
         Extracted {
             mime: match candidate.kind {
                 Kind::Epub => Some("application/epub+zip".into()),
@@ -422,6 +522,7 @@ fn prepare(mut candidate: Candidate, pdfium: Option<PathBuf>) -> anyhow::Result<
         meta,
         cover,
         problem,
+        locked,
     })
 }
 
@@ -691,8 +792,8 @@ async fn apply(
         "INSERT INTO edition (id, work_id, kind, path, file_hash, size, mtime, mime, duration_ms,
                               narrators, publisher, published, identifier, has_cover, added_at,
                               updated_at, cover_from_lookup, problem, pages, made_size,
-                              missing_since)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                              locked, missing_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT (id) DO UPDATE SET
             work_id = excluded.work_id, path = excluded.path, file_hash = excluded.file_hash,
             size = excluded.size, mtime = excluded.mtime, mime = excluded.mime,
@@ -703,7 +804,7 @@ async fn apply(
             kosync_digest = CASE WHEN edition.file_hash = excluded.file_hash
                                  THEN edition.kosync_digest END,
             cover_from_lookup = excluded.cover_from_lookup, problem = excluded.problem,
-            pages = excluded.pages, made_size = excluded.made_size",
+            pages = excluded.pages, made_size = excluded.made_size, locked = excluded.locked",
     )
     .bind(&edition_id)
     .bind(&work_id)
@@ -725,6 +826,7 @@ async fn apply(
     .bind(p.problem)
     .bind(p.meta.pages)
     .bind(p.meta.made_size)
+    .bind(p.locked)
     .execute(&mut *tx)
     .await?;
     // A file whose details changed can belong to another work now. If it
@@ -966,6 +1068,7 @@ pub async fn own_details(
 ) -> anyhow::Result<Option<OwnDetails>> {
     let roots = state.config.library_dirs.clone();
     let pdfium = state.config.pdfium_lib_path.clone();
+    let converted = state.config.converted_dir();
     let wanted = PathBuf::from(edition_path);
     tokio::task::spawn_blocking(move || {
         for root in roots {
@@ -977,7 +1080,7 @@ pub async fn own_details(
             let Some(candidate) = discover(&root).into_iter().find(|c| c.path == wanted) else {
                 continue;
             };
-            let p = prepare(candidate, pdfium)?;
+            let p = prepare(candidate, pdfium, &converted)?;
             return Ok(Some(OwnDetails {
                 title: p.title,
                 authors: p.authors,
@@ -1191,14 +1294,16 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
         // read at once; results are stored one by one, in the same order.
         let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
         let pdfium = state.config.pdfium_lib_path.clone();
+        let converted = state.config.converted_dir();
         let mut prepared = futures_util::stream::iter(to_read)
             .map(|(path, candidate, existing)| {
-                let pdfium = pdfium.clone();
+                let (pdfium, converted) = (pdfium.clone(), converted.clone());
                 async move {
-                    let result = tokio::task::spawn_blocking(move || prepare(candidate, pdfium))
-                        .await
-                        .map_err(anyhow::Error::from)
-                        .and_then(|r| r);
+                    let result =
+                        tokio::task::spawn_blocking(move || prepare(candidate, pdfium, &converted))
+                            .await
+                            .map_err(anyhow::Error::from)
+                            .and_then(|r| r);
                     (path, existing, result)
                 }
             })
@@ -1250,6 +1355,7 @@ pub async fn scan(state: &AppState, force: bool) -> anyhow::Result<ScanSummary> 
     }
     tidy(state).await?;
     comics::tidy(state).await?;
+    convert::tidy(state).await?;
     if state.config.kosync_enabled {
         crate::kosync::fill_digests(state).await?;
     }

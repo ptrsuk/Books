@@ -378,6 +378,11 @@ impl Config {
         self.config_dir.join("comics")
     }
 
+    /// Where the EPUBs made from books in other formats are kept for a while.
+    pub fn converted_dir(&self) -> PathBuf {
+        self.config_dir.join("converted")
+    }
+
     pub fn backups_dir(&self) -> PathBuf {
         self.config_dir.join("backups")
     }

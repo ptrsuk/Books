@@ -6,7 +6,8 @@ A self-hosted reader for ebooks and audiobooks. One small server owns your
 library; the apps download books, work fully offline and keep your place,
 highlights and notes in step between devices.
 
-- **Read and listen**: EPUB, PDF and comics (CBZ), and audiobooks in M4B, MP3, M4A, FLAC
+- **Read and listen**: EPUB, PDF, Kindle (MOBI, AZW3), FB2, plain text and
+  comics (CBZ), and audiobooks in M4B, MP3, M4A, FLAC
   and Opus, with chapters.
 - **Offline first**: download a book and it works with no connection. What
   you do offline syncs when you are back.

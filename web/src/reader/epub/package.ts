@@ -1,3 +1,4 @@
+import { isPicture } from "./picturepage";
 import { isExternal, pathToHref, resolvePath, splitFragment, typeFromPath } from "./paths";
 
 // Reads an EPUB's package document and table of contents and describes the
@@ -88,7 +89,8 @@ export function readPackage(archive: Archive): PackageInfo {
   for (const ref of spine ? all(spine, "itemref") : []) {
     const item = items.get(ref.getAttribute("idref") ?? "");
     if (!item || archive.storedSize(item.path) === undefined) continue;
-    readingOrder.push({ href: pathToHref(item.path), type: item.type });
+    // A bare picture is shown on a page made for it (see picturepage.ts).
+    readingOrder.push({ href: pathToHref(item.path), type: isPicture(item.type) ? "application/xhtml+xml" : item.type });
   }
   if (readingOrder.length === 0) throw new EpubError("This EPUB has no readable chapters.");
 

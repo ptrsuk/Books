@@ -278,3 +278,60 @@ test("a book whose styles would cut its text off is shown in full all the same",
     )
     .toBeGreaterThan(450);
 });
+
+/** Turns pages until these words are on show, and says how many pages with nothing on them went by. */
+async function turnTo(page: Page, words: string, most: number): Promise<number> {
+  let empty = 0;
+  for (let turn = 0; turn < most; turn += 1) {
+    const seen = await (await shown(page))[0]!.evaluate((wanted) => {
+      let text = "";
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent!.trim()) continue;
+        range.selectNodeContents(node);
+        const box = range.getClientRects()[0];
+        if (box && box.right > 0 && box.left < innerWidth && box.bottom > 0 && box.top < innerHeight) text += `${node.textContent} `;
+      }
+      return { found: text.includes(wanted), empty: !text.trim() };
+    }, words);
+    if (seen.found) return empty;
+    if (seen.empty) empty += 1;
+    const before = await moved(page);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => moved(page), `a page after ${before} on the way to ${words}`).toBeGreaterThan(before);
+  }
+  throw new Error(`${words} never came on show.`);
+}
+
+test("a table longer than the page goes on over the next ones", async ({ page }) => {
+  test.slow();
+  await open(page, "The Weir Ledger", "Boxed", "Boxed 1");
+  await turnTo(page, "Boxed 90", 60);
+  await page.keyboard.press("c");
+  await page.getByRole("dialog").getByRole("button", { name: "Long", exact: true }).click();
+  await expectInBook(page, "Long 1");
+  await turnTo(page, "Long 90", 60);
+});
+
+test("empty lines at the end of a chapter do not make a page of their own", async ({ page }) => {
+  await open(page, "The Weir Ledger", "Gaps", "Chapter 1");
+  expect(await turnTo(page, "Chapter 4", 20)).toBe(0);
+});
+
+test("pictures listed as pages are shown as pages", async ({ page }) => {
+  await open(page, "Bare Drawings", "Drawing 1", "Drawing 1");
+  await expectInBook(page, "foot of 1");
+  await page.keyboard.press("ArrowRight");
+  await expectInBook(page, "foot of 2");
+});
+
+test("FictionBook and plain text files open like any other book", async ({ page }) => {
+  await open(page, "The Lamplighter", "The last lamp", "The last lamp was lit in the dark.");
+  await page.goto("/");
+  await openTitle(page, "The Ferry Log", "Read");
+  await bookReady(page);
+  await page.keyboard.press("c");
+  await page.getByRole("dialog").getByRole("button", { name: /Evening/ }).click();
+  await expectInBook(page, "The ferry crossed back in the evening");
+});

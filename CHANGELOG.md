@@ -7,6 +7,19 @@ this file will say so.
 
 ## Unreleased
 
+### A new look (web and app)
+
+- The cover of the book you are in fills the screen behind Home, softly out of
+  focus, and the colours of the app come from it. The library, the player and
+  the reader's bars and side panel follow. Prefer it plain? The web has
+  Automatic, Light and Dark under Settings, and the app has a switch there.
+- Books open on a cream page in Literata, with tall, bold chapter names in a
+  colour from the cover. Everything about the page can still be changed, and
+  "Book's own" shows a book the way its publisher made it. Settings you have
+  already changed are kept.
+- Home says about how long is left in your book, and a bar in the library
+  leads back to it.
+
 ### More kinds of book
 
 - Kindle books (MOBI, AZW, AZW3, PRC), FictionBook (FB2) and plain text files

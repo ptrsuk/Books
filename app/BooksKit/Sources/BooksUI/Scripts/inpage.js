@@ -1,8 +1,8 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: e6a52b993d23f928
+// Sources: d4f899172dbf3bb9
 (function() {
 
-// src/reader/epub/sentence.ts
+// web/src/reader/epub/sentence.ts
 	const SKIP = /* @__PURE__ */ new Set([
 		"script",
 		"style",
@@ -157,7 +157,7 @@
 		return (text.length >= length ? text.replace(/\s+\S*$/, "") : text).trim();
 	}
 
-// src/reader/footnote.ts
+// web/src/reader/footnote.ts
 	const EPUB = "http://www.idpf.org/2007/ops";
 	const kind = (el) => `${el.getAttributeNS(EPUB, "type") ?? el.getAttribute("epub:type") ?? ""} ${el.getAttribute("role") ?? ""}`.toLowerCase();
 	const NUMBER = /^[[({]?\s*(\d{1,4}|[ivxlc]{1,6}|[a-z])\s*[\])}]?\.?$/i;
@@ -222,7 +222,7 @@
 		return (copy.textContent ?? "").split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n").replace(/\s*[↩↑⏎]\uFE0E?\uFE0F?\s*$/, "").replace(/^(?:\[\s*\w{1,4}\s*\]|\(\s*\w{1,4}\s*\)|\d{1,4}\s*[.):]?|[*†‡§¶‖]{1,4})\s+(?=\S)/, "");
 	}
 
-// src/reader/headings.ts
+// web/src/reader/headings.ts
 	const NUMBERED = new RegExp(`^(?:chapter|part|book|section|act|scene|letter|volume|canto|stave)\\s+(?:\\d{1,3}|[ivxlc]{1,8}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ]\\w+)?|thirty(?:[- ]\\w+)?|forty(?:[- ]\\w+)?|the first|the second|the third|the last)\\b`, "i");
 	const NAMED = /^(?:prologue|epilogue|introduction|foreword|preface|afterword|conclusion|acknowledge?ments|appendix(?:\s+\w{1,3})?|glossary|bibliography|index|interlude|postscript)[.:]?$/i;
 	/** True for "Chapter 4", "PART TWO: The Sea", "Epilogue": lines that say what they are. */
@@ -319,7 +319,7 @@
 		}
 	}
 
-// src/reader/pagebreaks.ts
+// web/src/reader/pagebreaks.ts
 	const HEADINGS = "h1,h2,h3,h4,h5,h6,hgroup,[data-heading]";
 	/**
 	* A long word in a big heading is hyphenated where the language allows,
@@ -333,7 +333,7 @@
 		doc.head.append(style);
 	}
 
-// src/reader/pagefit.ts
+// web/src/reader/pagefit.ts
 /** Kinds of box that a browser never cuts between two pages, and what each can be instead. */
 	const CUTTABLE = {
 		"inline-block": "block",
@@ -526,7 +526,7 @@
 		for (let each = node.previousSibling; each; each = each.previousSibling) yield each;
 	}
 
-// src/reader/titles.ts
+// web/src/reader/titles.ts
 	const TITLE_FONT = "Earmark Title";
 	const MARK = "data-books-titles";
 	const OUTSIDE = ":not(table *, aside *, figure *, li *, blockquote *)";
@@ -560,7 +560,7 @@
 		doc.head.append(style);
 	}
 
-// src/reader/names.ts
+// web/src/reader/names.ts
 	const NAME = "earmark-names";
 	/** A place carried over from another edition of the book may be this far off. */
 	const NEAR = 80;
@@ -626,7 +626,7 @@
 		return null;
 	}
 
-// src/reader/wash.ts
+// web/src/reader/wash.ts
 /** The kinds of passage that are washed with colour without touching the page. */
 	const COLOURS = {
 		/** The sentence being read out. */
@@ -656,7 +656,7 @@
 		marks.set(name, mark);
 	}
 
-// src/reader/inpage.ts
+// web/src/reader/inpage.ts
 	const root = document.documentElement;
 	const style = () => getComputedStyle(root);
 	const vertical = () => style().writingMode.startsWith("vertical");
@@ -667,6 +667,11 @@
 	let pressed = null;
 	addEventListener("click", (event) => {
 		pressed = event.target?.closest?.("a[href]") ?? null;
+	}, true);
+	/** When a finger last came down on something that answers to it itself. */
+	let answered = 0;
+	addEventListener("pointerdown", (event) => {
+		answered = event.target?.closest?.("a[href], button, input, select, textarea, label, summary, audio, video, [onclick], [role=button]") ? Date.now() : 0;
 	}, true);
 	/** The underlined name a finger came down on last, and when. */
 	let named = null;
@@ -744,6 +749,10 @@
 			}) : "";
 			named = null;
 			return name;
+		},
+		/** Whether the last tap was on something that answers to it itself. */
+		pressedSomething() {
+			return Date.now() - answered < 1500;
 		},
 		/** Whether the link just pressed is a footnote's mark. */
 		onNoteMark() {

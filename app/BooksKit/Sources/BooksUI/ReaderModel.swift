@@ -83,6 +83,33 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
         watcher.cancelsTouchesInView = false
         watcher.delegate = watcher
         view.addGestureRecognizer(watcher)
+        taps.host = self
+        let tap = UITapGestureRecognizer(target: taps, action: #selector(Taps.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = taps
+        view.addGestureRecognizer(tap)
+    }
+
+    private let taps = Taps()
+
+    /// Hears of every tap on the page, next to whatever else makes something of
+    /// it. Readium's own word of a tap is not enough: it wants the finger not to
+    /// move by more than a point, and has the page's script tell of it, which
+    /// may be busy.
+    private final class Taps: NSObject, UIGestureRecognizerDelegate {
+        weak var host: ReaderHostController?
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // A finger that stops the page while it runs on has done what it came for.
+            var over = touch.view
+            while let view = over {
+                if let scroller = view as? UIScrollView, scroller.isDecelerating, !scroller.isPagingEnabled { return false }
+                over = view.superview
+            }
+            return host?.model?.mayBeTapped() ?? false
+        }
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+        @objc func tapped(_ tap: UITapGestureRecognizer) { host?.model?.pageTapped(at: tap.location(in: nil)) }
     }
 
     /// Hears of every touch and takes none.
@@ -1856,32 +1883,69 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         made.delegate = self
         made.observeDecorationInteractions(inGroup: "highlights") { [weak self] event in
             guard let self, let row = self.annotations.first(where: { $0.id == event.decoration.id }) else { return }
+            self.tapTaken = Date()
             self.editing = row
         }
         return made
     }
 
-    private func pageTapped() {
-        userTouchedControls = true
-        showControls.toggle()
+    /// When a tap last went to something on the page: a link or a highlight.
+    @ObservationIgnored private var tapTaken = Date.distantPast
+    /// Words were selected when the finger came down; a tap then lets go of them.
+    @ObservationIgnored private var selectedBefore = false
+    private var hasSelection: Bool {
+        if let view = pdf?.pdfView { return view.currentSelection?.string?.isEmpty == false }
+        return epub?.currentSelection != nil
+    }
+
+    /// A finger comes down on the page. False when a tap there is not for the controls.
+    fileprivate func mayBeTapped() -> Bool {
+        selectedBefore = hasSelection
+        return !isDrawing
+    }
+
+    /// A tap anywhere on the page shows or hides the controls, unless it was for
+    /// a link, a highlight, an underlined name or words that were selected.
+    fileprivate func pageTapped(at point: CGPoint) {
+        guard !selectedBefore, !isDrawing else { return }
+        if let view = pdf?.pdfView {
+            let place = view.convert(point, from: nil)
+            if let page = view.page(for: place, nearest: false), page.annotation(at: view.convert(place, to: page)) != nil { return }
+        }
+        let began = Date()
+        Task { [weak self] in
+            // The page hears of the tap a moment after this.
+            try? await Task.sleep(for: .milliseconds(80))
+            guard let self, await !self.tookTap(), self.tapTaken < began, !self.hasSelection else { return }
+            self.userTouchedControls = true
+            self.showControls.toggle()
+        }
+    }
+
+    /// Whether the tap was for something the page knows of. A page that does not answer took nothing.
+    private func tookTap() async -> Bool {
+        guard epub != nil, isReflowable else { return false }
+        final class Answer { var taken: Bool? }
+        let answer = Answer()
+        Task {
+            if self.namesUnderlined, await self.askAboutTapped() {
+                answer.taken = true
+            } else if case .success(let said) = await self.epub?.evaluateJavaScript("window.earmark ? earmark.pressedSomething() : false") {
+                answer.taken = said as? Bool ?? false
+            } else {
+                answer.taken = false
+            }
+        }
+        for _ in 0..<20 {
+            if let taken = answer.taken { return taken }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        return false
     }
 
     /// Puts pages on the screen, with everything that answers to a finger or a key.
     private func show(_ navigator: any UIViewController & VisualNavigator) {
-        // A tap anywhere on the page shows or hides the controls; pages turn with a swipe.
-        navigator.addObserver(.tap { [weak self] _ in
-            guard let self else { return false }
-            guard self.namesUnderlined else {
-                self.pageTapped()
-                return true
-            }
-            // A tap on an underlined name tells who that is, wherever on the page it stands.
-            Task {
-                if await !self.askAboutTapped() { self.pageTapped() }
-            }
-            return true
-        })
-        // So do the arrow keys and the space bar.
+        // Pages turn with a swipe, or the arrow keys and the space bar. Taps are heard by the host.
         navigator.addObserver(.key { [weak self] event in
             guard let self, event.modifiers.isEmpty else { return false }
             switch event.key {
@@ -2213,6 +2277,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// A link in the text was pressed. A footnote is shown where the reader is;
     /// any other link is gone to.
     func navigator(_ navigator: VisualNavigator, shouldNavigateToLink link: ReadiumShared.Link) -> Bool {
+        tapTaken = Date()
         guard isReflowable, let mark = link.href.firstIndex(of: "#") else { return true }
         let id = String(link.href[link.href.index(after: mark)...])
         Task { [weak self] in

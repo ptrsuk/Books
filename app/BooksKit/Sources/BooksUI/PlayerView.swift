@@ -15,7 +15,7 @@ struct MiniPlayer: View {
                     window.showPlayer = true
                 } label: {
                     HStack(spacing: 10) {
-                        CoverView(work: book.work, tiny: true).frame(width: 30, height: 30)
+                        CoverView(work: book.work, tiny: true, framed: false).frame(width: 30, height: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(book.work.title).font(.footnote.weight(.semibold)).lineLimit(1)
                             Text(player.currentChapter?.title ?? book.work.authorLine)

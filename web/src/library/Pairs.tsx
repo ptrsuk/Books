@@ -79,7 +79,7 @@ export function PairPrompt() {
     <section className="pair-prompt" aria-label={isPdf(first) ? "Link a book and its PDF" : "Link a book and its audiobook"}>
       <div className="pair-covers" aria-hidden="true">
         <Cover work={ebook} square={false} />
-        <Cover work={audiobook} square={isPdf(first) ? false : undefined} />
+        <Cover work={audiobook} square={false} />
       </div>
       <div className="pair-ask">
         <h2>Are these the same book?</h2>

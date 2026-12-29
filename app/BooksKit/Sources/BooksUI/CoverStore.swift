@@ -77,14 +77,21 @@ struct CoverView: View {
     var thumb = true
     /// The size of a stamp: a drawn cover is then only its colour, as its words would be scraps.
     var tiny = false
+    /// In a list every cover has the same 2:3 shape; large, or where it stands
+    /// alone, it keeps the shape it was drawn in.
+    var framed = true
     @State private var image: PlatformImage?
 
     var body: some View {
         ZStack {
             if let image {
-                Image(platformImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                if thumb && framed {
+                    evened(image)
+                } else {
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                }
             } else {
                 placeholder
             }
@@ -98,6 +105,31 @@ struct CoverView: View {
             }
         }
         .accessibilityLabel(Text("Cover of \(work.title)"))
+    }
+
+    /// The picture in a 2:3 frame: filling it when little is lost at the edges,
+    /// or else whole, on a blurred copy of itself.
+    private func evened(_ image: PlatformImage) -> some View {
+        let whole = CoverFit.showsWhole(width: image.size.width, height: image.size.height)
+        return Color.clear
+            .aspectRatio(CoverFit.frame, contentMode: .fit)
+            .overlay {
+                if whole {
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .blur(radius: 12, opaque: true)
+                        .brightness(-0.12)
+                }
+            }
+            .overlay {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: whole ? .fit : .fill)
+            }
+            .clipped()
+            // What is clipped away must not take taps meant for the next book.
+            .contentShape(Rectangle())
     }
 
     private var placeholder: some View {

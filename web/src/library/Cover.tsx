@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Work } from "../api/types";
 import { getApi } from "../session";
+import { coverFit } from "./coverfit";
 import { BookIcon, HeadphonesIcon, DownloadedIcon } from "../ui/icons";
 
 // Cloth-binding colours for books with no cover of their own, top to bottom.
@@ -43,20 +44,23 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
   // A picture that would not load is not tried again until the cover changes.
   const address = getApi().coverUrl(work, !large);
   const [failedFor, setFailed] = useState<string | null>(null);
-  // A cover has the shape it was drawn in, within reason, so nothing printed near its edge is cut off.
-  const [shape, setShape] = useState<{ of: string; ratio: number } | null>(null);
+  // In a list every cover has one shape. On its own page, large, it keeps the shape it was drawn in.
+  const [shape, setShape] = useState<{ of: string; ratio: number; whole: boolean } | null>(null);
   const url = failedFor === address ? null : address;
   const [from, to] = GRADIENTS[hash(work.id) % GRADIENTS.length]!;
   const kinds = new Set(work.editions.map((edition) => edition.kind));
   const audioOnly = kinds.size === 1 && kinds.has("audio");
 
-  const isSquare = square || (square === undefined && audioOnly);
+  const isSquare = square || (large && square === undefined && audioOnly);
+  const known = shape && shape.of === address ? shape : null;
+  const whole = !large && !isSquare && known?.whole;
 
   return (
     <span
-      className={`cover${isSquare ? " square" : ""}`}
-      style={!isSquare && shape && shape.of === address ? { aspectRatio: shape.ratio } : undefined}
+      className={`cover${isSquare ? " square" : ""}${whole ? " whole" : ""}`}
+      style={large && !isSquare && known ? { aspectRatio: known.ratio } : undefined}
     >
+      {url && whole && <img className="behind" src={url} alt="" aria-hidden="true" />}
       {url ? (
         <img
           src={url}
@@ -64,7 +68,7 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
           loading="lazy"
           decoding="async"
           onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => {
-            if (w && h) setShape({ of: url, ratio: Math.min(1, Math.max(0.58, w / h)) });
+            if (w && h) setShape({ of: url, ratio: Math.min(1, Math.max(0.58, w / h)), whole: coverFit(w, h) === "whole" });
           }}
           onError={() => setFailed(address)}
         />

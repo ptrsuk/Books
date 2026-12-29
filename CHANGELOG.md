@@ -20,6 +20,11 @@ this file will say so.
 - Comics that list bare pictures as their pages open.
 - Empty lines at the end of a chapter no longer make a blank page.
 
+### Tidier shelves (web and app)
+
+- Every cover in a list is the same size and shape. A very tall or square one
+  is shown whole, on a blurred copy of itself.
+
 ### More ways to read and to find (web and app)
 
 - Search finds words inside all your books at once, and opens the page.

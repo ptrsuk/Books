@@ -354,13 +354,15 @@ struct ReaderScreen: View {
     /// looked at before. If it still has to be fetched, the book does not wait long for it.
     private func colours(for reader: ReaderModel) async {
         let work = reading.work
-        let looking = Task { await model.learnColours(of: work) }
-        let limit = Task {
-            try? await Task.sleep(for: .milliseconds(700))
-            looking.cancel()
+        // Looked at from outside: a cover on its way from the server is waited for to the end,
+        // cancelled or not, and the book would stay shut for as long as the server is out of reach.
+        final class Looking { var isOver = false }
+        let looking = Looking()
+        Task {
+            await model.learnColours(of: work)
+            looking.isOver = true
         }
-        await looking.value
-        limit.cancel()
+        for _ in 0..<35 where !looking.isOver { try? await Task.sleep(for: .milliseconds(20)) }
         reader.cover = model.colours(of: work)
     }
 

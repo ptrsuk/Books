@@ -152,6 +152,14 @@ private struct ScreenWords: View {
     }
 }
 
+#if DEBUG
+public enum ShellDebug {
+    static let swiped = Notification.Name("ShellDebug.swiped")
+    /// Goes to the next screen as a finger would.
+    @MainActor public static func swipe(_ way: Int) { NotificationCenter.default.post(name: swiped, object: way) }
+}
+#endif
+
 /// The app's screens, one over the other: each stays as it was left.
 struct Shell: View {
     @Environment(AppModel.self) private var model
@@ -162,20 +170,28 @@ struct Shell: View {
     @State private var typing = false
     @State private var footRoom: CGFloat = 0
     @State private var unit: CGFloat = 1
+    @State private var width: CGFloat = 0
+    /// How far a finger has moved the screen aside, and the one that comes in next to it.
+    @State private var aside: CGFloat = 0
+    @State private var beside: AppModel.TabID?
+    @State private var swipes = 0
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         ZStack {
             ForEach(AppModel.TabID.allCases, id: \.self) { tab in
                 let isHere = window.tab == tab
-                if isHere || visited.contains(tab) {
+                if isHere || tab == beside || visited.contains(tab) {
                     screen(tab)
-                        .opacity(isHere ? 1 : 0)
+                        .offset(x: isHere ? aside : tab == beside ? aside + side(of: tab) * width : 0)
+                        .opacity(isHere || tab == beside ? 1 : 0)
                         .allowsHitTesting(isHere)
                         .accessibilityHidden(!isHere)
                         .zIndex(isHere ? 1 : 0)
                 }
             }
         }
+        .background { SideSwipe(leads: { neighbour($0) != nil }, moved: follow, ended: settle) }
         .environment(\.footRoom, typing ? 0 : footRoom)
         .overlay(alignment: .bottom) {
             if !typing { foot.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footRoom = $0 } }
@@ -187,6 +203,7 @@ struct Shell: View {
             CGSize(width: room.size.width, height: room.size.height + room.safeAreaInsets.top + room.safeAreaInsets.bottom)
         } action: { room in
             wide = room.width >= 700
+            width = room.width
             let drawn = room.width > room.height ? CGSize(width: 942, height: 664) : CGSize(width: 760, height: 1060)
             unit = wide ? min(1.75, max(0.92, min(room.width / drawn.width, room.height / drawn.height))) : 1
         }
@@ -195,7 +212,52 @@ struct Shell: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         #if DEBUG
         .onChange(of: model.debugShowStats) { _, wanted in window.tab = wanted ? .stats : .settings }
+        .onReceive(NotificationCenter.default.publisher(for: ShellDebug.swiped)) { note in
+            guard let way = note.object as? Int, neighbour(way) != nil else { return }
+            follow(CGFloat(-way) * width * 0.4)
+            settle(way)
+        }
         #endif
+    }
+
+    // MARK: From one screen to the next with a swipe
+
+    private static let order = AppModel.TabID.words.map(\.tab)
+
+    /// The screen next to this one in the row of words. None from a book's page, where a swipe leads back.
+    private func neighbour(_ way: Int) -> AppModel.TabID? {
+        guard let here = Self.order.firstIndex(of: window.tab), !typing, Self.order.indices.contains(here + way) else { return nil }
+        if window.tab == .home, !window.homePath.isEmpty { return nil }
+        if window.tab == .library, !window.libraryPath.isEmpty { return nil }
+        return Self.order[here + way]
+    }
+
+    /// 1 when a screen is to the right of the one shown, -1 to the left.
+    private func side(of tab: AppModel.TabID) -> CGFloat {
+        guard let here = Self.order.firstIndex(of: window.tab), let there = Self.order.firstIndex(of: tab) else { return 0 }
+        return there > here ? 1 : there < here ? -1 : 0
+    }
+
+    private func follow(_ across: CGFloat) {
+        let next = neighbour(across < 0 ? 1 : -1)
+        if beside != next { swipes += 1; beside = next }
+        // At either end there is nothing to bring in.
+        aside = next == nil || calm ? 0 : across
+    }
+
+    private func settle(_ way: Int) {
+        let next = way == 0 ? nil : neighbour(way)
+        swipes += 1
+        let this = swipes
+        withAnimation(calm ? nil : .snappy(duration: 0.32)) {
+            if let next {
+                beside = window.tab
+                window.tab = next
+            }
+            aside = 0
+        } completion: {
+            if swipes == this { beside = nil }
+        }
     }
 
     @ViewBuilder private func screen(_ tab: AppModel.TabID) -> some View {

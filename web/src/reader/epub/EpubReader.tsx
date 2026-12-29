@@ -462,7 +462,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     },
     [direction, frameOnScreen],
   );
-  /** A turn asked for by side: the left arrow, or a tap on the left edge. */
+  /** A turn asked for by side: the left arrow, or the right. */
   const turnToward = useCallback((side: "left" | "right") => turn((side === "left") === direction.rightToLeft ? 1 : -1), [direction, turn]);
 
   // ------------------------------------------------------------ navigator
@@ -547,20 +547,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
 
     // A tap on a highlight is reported twice: as a plain tap, and a moment
     // later as the highlight being chosen. The plain tap waits that moment,
-    // so choosing a highlight near the edge does not also turn the page.
-    const pageTap = (event: { x: number; targetFrameSrc: string }): boolean => {
-      if (fixedLayout) return false;
-      const frame = [...frames.current].find((each) => {
-        try {
-          return !each.closed && each.location.href === event.targetFrameSrc;
-        } catch {
-          return false;
-        }
-      });
-      const width = (frame?.innerWidth ?? window.innerWidth) * (frame?.devicePixelRatio ?? window.devicePixelRatio);
+    // so choosing a highlight does not also bring up the bars.
+    // Anywhere on the page it does the same: pages turn with a swipe, a key or a button.
+    const pageTap = (): boolean => {
       const name = nameMark;
       nameMark = null;
-      const across = width > 0 ? event.x / width : 0.5;
       window.clearTimeout(pendingTap.current);
       pendingTap.current = window.setTimeout(() => {
         if (!alive) return;
@@ -570,10 +561,6 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
           setActiveId(null);
         } else if (name) {
           tellNow.current(name.id, name.text);
-        } else if (across < 0.25) {
-          turnToward("left");
-        } else if (across > 0.75) {
-          turnToward("right");
         } else {
           setChrome((shown) => !shown);
         }
@@ -705,12 +692,11 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         getSync().setProgress(edition.id, json, atEnd ? 1 : percent, atEnd);
         placed.current = { json: json as Placed["json"], percent: atEnd ? 1 : percent, atEnd, when: performance.now() };
       },
-      // A tap in the middle of the page shows or hides the bars.
       // Readium watches which heading is on screen, which is what tells
       // sections apart when a whole book is a single file.
       timelineItemChanged: (item) => alive && setSection(item?.references[0] ?? null),
-      tap: (event) => (readingActivity(), pageTap(event)),
-      click: (event) => (readingActivity(), pageTap(event)),
+      tap: () => (readingActivity(), pageTap()),
+      click: () => (readingActivity(), pageTap()),
       miscPointer: () => setChrome((shown) => !shown),
       scroll: () => {
         readingActivity();
@@ -1475,13 +1461,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         data-strip={direction.vertical !== null}
         onClick={(event) => {
           // Clicks beside the page, outside the book's own frame.
-          if (event.target !== event.currentTarget) return;
-          const box = event.currentTarget.getBoundingClientRect();
-          const x = (event.clientX - box.left) / box.width;
-          // By side, as on the page itself: in a right-to-left book the left margin goes on.
-          if (x < 0.25) turnToward("left");
-          else if (x > 0.75) turnToward("right");
-          else setChrome((shown) => !shown);
+          if (event.target === event.currentTarget || container.current?.contains(event.target as Node)) setChrome((shown) => !shown);
         }}
       >
         <p className="page-line" aria-hidden={chrome}>

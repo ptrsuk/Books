@@ -4,7 +4,7 @@
 // one long strip that scrolls sideways instead of cutting it into pages.
 
 export interface Direction {
-  /** The next page is to the left: the right arrow and a tap on the right go back. */
+  /** The next page is to the left: the right arrow and a swipe to the left go back. */
   rightToLeft: boolean;
   /** Lines run top to bottom and the chapter scrolls sideways: "rl" towards the left, "lr" towards the right. */
   vertical: "rl" | "lr" | null;

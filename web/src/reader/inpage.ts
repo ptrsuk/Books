@@ -22,6 +22,13 @@ let total = 0;
 let pressed: Element | null = null;
 addEventListener("click", (event) => { pressed = (event.target as Element | null)?.closest?.("a[href]") ?? null; }, true);
 
+/** When a finger last came down on something that answers to it itself. */
+let answered = 0;
+addEventListener("pointerdown", (event) => {
+  const own = (event.target as Element | null)?.closest?.("a[href], button, input, select, textarea, label, summary, audio, video, [onclick], [role=button]");
+  answered = own ? Date.now() : 0;
+}, true);
+
 /** The underlined name a finger came down on last, and when. */
 let named: { id: number; text: string; when: number } | null = null;
 addEventListener("pointerdown", (event) => {
@@ -77,6 +84,10 @@ const earmark = {
     const name = named && Date.now() - named.when < 1500 ? JSON.stringify({ id: named.id, text: named.text }) : "";
     named = null;
     return name;
+  },
+  /** Whether the last tap was on something that answers to it itself. */
+  pressedSomething(): boolean {
+    return Date.now() - answered < 1500;
   },
   /** Whether the link just pressed is a footnote's mark. */
   onNoteMark(): boolean {

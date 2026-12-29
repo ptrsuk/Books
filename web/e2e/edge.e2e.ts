@@ -71,7 +71,7 @@ test("a fixed-layout book shows each page whole, two at a time on a wide screen"
   await expect(page.getByRole("button", { name: "Search in this book" })).toHaveCount(0);
 });
 
-test("a right-to-left book turns leftwards: arrows, taps and the bar follow the page", async ({ page }) => {
+test("a right-to-left book turns leftwards: arrows and the bar follow the page", async ({ page }) => {
   await open(page, "Kitab al-Nahr", "الفصل الأول", "الفصل الأول");
   const frame = (await shown(page))[0]!;
   expect(await frame.evaluate(() => getComputedStyle(document.documentElement).direction)).toBe("rtl");
@@ -86,13 +86,6 @@ test("a right-to-left book turns leftwards: arrows, taps and the bar follow the 
   await page.keyboard.press("ArrowRight");
   await expect(head(page)).toContainText("الفصل الأول");
   expect(await moved(page)).toBe(0);
-
-  // A tap on the left edge goes on, one on the right edge goes back.
-  const view = page.viewportSize()!;
-  await page.mouse.click(view.width * 0.08, view.height / 2);
-  await expect.poll(() => moved(page)).toBe(once);
-  await page.mouse.click(view.width * 0.92, view.height / 2);
-  await expect.poll(() => moved(page)).toBe(0);
 
   // The bar at the bottom runs the same way as the book.
   await showBars(page);

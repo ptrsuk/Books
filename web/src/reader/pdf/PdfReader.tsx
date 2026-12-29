@@ -957,12 +957,6 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
             if (tapped) return setActiveId(tapped.id);
             // With a highlight's bar up, a tap on the page only puts it away.
             if (active) return setActiveId(null);
-            const box = event.currentTarget.getBoundingClientRect();
-            const across = (event.clientX - box.left) / box.width;
-            if (paged && (across < 0.2 || across > 0.8)) {
-              setChrome(false);
-              return turn(across < 0.5 ? left : right);
-            }
             setChrome((shown) => !shown);
           }}
           tabIndex={0}

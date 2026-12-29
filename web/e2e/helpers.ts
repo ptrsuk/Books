@@ -98,7 +98,7 @@ export async function bookReady(page: Page) {
   await expect(page.locator(".reader iframe").first()).toBeAttached();
 }
 
-/** The reader's top bar hides while reading; a tap in the middle of the page brings it back. */
+/** The reader's top bar hides while reading; a tap on the page brings it back. */
 export async function showBars(page: Page) {
   const bar = page.locator(".reader-bar.top");
   const size = page.viewportSize()!;

@@ -80,3 +80,27 @@ test("a book's pages turn with a swipe up once that is chosen", async ({ page })
   // The bars have not come up: a swipe is not a tap.
   await expect(page.locator(".reader")).toHaveAttribute("data-chrome", "false");
 });
+
+test("a swipe goes from one screen of the app to the next", async ({ page }) => {
+  const here = (name: string) => expect(page.getByRole("navigation", { name: "Main" }).locator('[aria-current="page"]')).toHaveText(name, { timeout: 3000 });
+  await page.goto("/#/");
+  await here("Now");
+  await swipe(page, 180, 0);
+  await here("Now");
+  await swipe(page, -180, 0);
+  await here("Library");
+  // Going down the list is not going sideways.
+  await swipe(page, -20, -220);
+  await here("Library");
+  await swipe(page, -180, 0);
+  await here("Notes");
+  await swipe(page, -180, 0);
+  await here("Stats");
+  await swipe(page, -180, 0);
+  await here("Stats");
+  // The chart of the year goes first, as far as it has more to show.
+  await expect(async () => {
+    await swipe(page, 180, 0);
+    await here("Notes");
+  }).toPass({ timeout: 25_000 });
+});

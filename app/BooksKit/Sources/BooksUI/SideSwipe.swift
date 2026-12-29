@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Listens for a finger, or two on a trackpad, going sideways over the app's
-/// main screens. What scrolls sideways itself keeps its own swipes, and so does
+/// main screens. What scrolls sideways itself comes first, and so does
 /// whatever lies over these screens, such as an open book.
 struct SideSwipe: UIViewRepresentable {
     /// Whether there is a screen that way: 1 for the one to the right, -1 to the left.
@@ -52,12 +52,18 @@ struct SideSwipe: UIViewRepresentable {
         func gestureRecognizerShouldBegin(_: UIGestureRecognizer) -> Bool {
             guard let view = pan.view else { return false }
             let speed = pan.velocity(in: view), moved = pan.translation(in: view)
-            guard abs(speed.x) > abs(speed.y) * 1.3, swipe.leads(speed.x < 0 ? 1 : -1) else { return false }
+            let way = speed.x < 0 ? 1 : -1
+            guard abs(speed.x) > abs(speed.y) * 1.3, swipe.leads(way) else { return false }
             let now = pan.location(in: view)
             var under = view.hitTest(CGPoint(x: now.x - moved.x, y: now.y - moved.y), with: nil)
             while let each = under, each !== view {
                 if each is UISlider { return false }
-                if let strip = each as? UIScrollView, strip.isScrollEnabled, strip.contentSize.width > strip.bounds.width + 1 { return false }
+                if let strip = each as? UIScrollView, strip.isScrollEnabled, strip.contentSize.width > strip.bounds.width + 1 {
+                    // Until it has nothing more to show that way.
+                    let first = -strip.adjustedContentInset.left
+                    let last = strip.contentSize.width + strip.adjustedContentInset.right - strip.bounds.width
+                    if way > 0 ? strip.contentOffset.x < last - 1 : strip.contentOffset.x > first + 1 { return false }
+                }
                 under = each.superview
             }
             return true

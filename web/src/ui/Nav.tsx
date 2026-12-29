@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { navigate, placeOf, type Route } from "../router";
 import { GearIcon } from "./icons";
+import { comeIn, sideSwipe } from "./sideSwipe";
 
 const PLACES = [
   { name: "home", label: "Now", full: "Now" },
@@ -20,6 +21,21 @@ export function Nav({ route }: { route: Route }) {
     document.addEventListener("scroll", look, { capture: true, passive: true });
     return () => document.removeEventListener("scroll", look, { capture: true });
   }, []);
+  // From a book's own page a swipe goes nowhere: it lies over the others.
+  const at = PLACES.findIndex((place) => place.name === route.name);
+  const came = useRef<1 | -1 | 0>(0);
+  useEffect(() => {
+    const way = came.current;
+    came.current = 0;
+    if (way) comeIn(way);
+    if (at < 0) return;
+    return sideSwipe((towards) => {
+      const next = PLACES[at + towards];
+      if (!next) return;
+      came.current = towards;
+      navigate({ name: next.name });
+    });
+  }, [at]);
   return (
     <nav className="nav" aria-label="Main">
       {PLACES.map(({ name, label, full }) => (

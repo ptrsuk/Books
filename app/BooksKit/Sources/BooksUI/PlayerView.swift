@@ -86,7 +86,12 @@ private struct SoundBars: View {
     let part: Double
     let move: (Double) -> Void
     let done: () -> Void
-    private static let heights: [CGFloat] = (0..<47).map { 0.18 + 0.8 * abs(sin(CGFloat($0) * 1.7) * cos(CGFloat($0) * 0.53)) }
+    // In steps: as one sum it takes some versions of Swift too long to work out.
+    private static let heights: [CGFloat] = (0..<47).map { (index: Int) -> CGFloat in
+        let along = Double(index)
+        let wave: Double = sin(along * 1.7) * cos(along * 0.53)
+        return CGFloat(0.18 + 0.8 * abs(wave))
+    }
 
     var body: some View {
         GeometryReader { room in

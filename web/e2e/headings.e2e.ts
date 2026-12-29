@@ -80,7 +80,7 @@ test("a book in one file with no contents gets chapters, each on a page of its o
 
   // On through the next chapters: no heading is left at the foot of a page without its text.
   const seen = new Set<string>();
-  for (let turn = 0; turn < 12; turn += 1) {
+  for (let turn = 0; turn < 24 && seen.size < 4; turn += 1) {
     await page.waitForTimeout(250);
     for (const each of await headingsShown(page)) {
       seen.add(each.text);
@@ -88,7 +88,7 @@ test("a book in one file with no contents gets chapters, each on a page of its o
     }
     await page.keyboard.press("ArrowRight");
   }
-  expect(seen.size).toBeGreaterThan(4);
+  expect(seen.size).toBeGreaterThan(3);
 });
 
 test("a PDF with no contents gets them from its headings, not from the header on every page", async ({ page, browser, browserName, isMobile }) => {

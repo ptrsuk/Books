@@ -2,9 +2,11 @@ import { expect } from "@playwright/test";
 import { check } from "./axe";
 import { bookReady, openSheet, openTitle, showBars, signIn, test } from "./helpers";
 
-for (const look of ["light", "dark"] as const) {
+// The colours of the book in hand, and the plain ones for whoever likes those better.
+for (const look of ["book", "light", "dark"] as const) {
   test.describe(`${look} look`, () => {
-    test.use({ colorScheme: look });
+    test.use({ colorScheme: look === "dark" ? "dark" : "light" });
+    test.beforeEach(({ page }) => page.addInitScript((look) => localStorage.setItem("books.appearance", JSON.stringify(look)), look === "book" ? "book" : "auto"));
 
     test("the library, a book's sheet, settings and stats pass the accessibility checks", async ({ page }) => {
       await page.goto("/");

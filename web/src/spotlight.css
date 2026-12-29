@@ -16,7 +16,7 @@
   --fill-strong: rgba(255, 255, 255, 0.22);
   --accent: var(--book-accent, #efc766);
   --accent-text: var(--book-on-accent, #1d2a26);
-  --danger: #ff9b8f;
+  --danger: #ffd3cd;
   --glass: color-mix(in srgb, var(--bg) 62%, transparent);
   --glass-strong: color-mix(in srgb, color-mix(in srgb, var(--bg) 92%, #fff) 94%, transparent);
   --glass-edge: rgba(255, 255, 255, 0.12);
@@ -101,12 +101,14 @@
 @media (min-width: 760px) {
   .shell[data-nav="true"] {
     --rail: 0px;
+    --edge: calc(max(0px, (100% - var(--page)) / 2) + clamp(16px, 4vw, 44px));
   }
   .shell .nav {
     inset: 0 0 auto;
     width: auto;
     height: calc(72px + var(--safe-top));
-    padding: var(--safe-top) clamp(16px, 4vw, 44px) 0;
+    /* Edge to edge with what is under it. */
+    padding: var(--safe-top) var(--edge) 0;
     flex-direction: row;
     align-items: center;
     gap: 6px;
@@ -152,14 +154,13 @@
   }
   .shell .nav button[aria-current="page"] {
     color: var(--text);
-    box-shadow: inset 0 -3px 0 -0px transparent;
   }
   .shell .nav button[aria-current="page"] span {
     box-shadow: 0 3px 0 var(--accent);
   }
   .shell .topbar.home {
     left: auto;
-    right: clamp(12px, 3.6vw, 40px);
+    right: var(--edge);
     top: calc(6px + var(--safe-top));
     transform: none;
     width: min(420px, 42vw);
@@ -214,6 +215,12 @@
   background: var(--accent);
   color: var(--accent-text);
   box-shadow: none;
+}
+
+/* Four looks do not fit across a small phone. */
+.settings .segmented {
+  flex-wrap: wrap;
+  border-radius: 20px;
 }
 
 /* ------------------------------------------------------- what is playing */

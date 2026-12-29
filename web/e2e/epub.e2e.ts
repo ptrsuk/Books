@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { bookReady, expectInBook, letterHeight, rootStyle, goToChapter, openTitle, selectWords, showBars, signIn, test } from "./helpers";
+import { bookReady, chapterFont, expectInBook, letterHeight, rootStyle, goToChapter, openTitle, selectWords, showBars, signIn, test } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -146,7 +146,12 @@ test("a ready-made style sets the text, and the reader's own can be saved", asyn
   await showBars(page);
   await page.getByRole("button", { name: "Display settings" }).click();
   const styles = page.getByRole("region", { name: "Style" });
-  await expect(styles.getByRole("button", { name: "Book's own" })).toHaveAttribute("aria-pressed", "true");
+  // The names of chapters come in Earmark's lettering, and can be put back.
+  await expect(styles.getByRole("button", { name: "Earmark" })).toHaveAttribute("aria-pressed", "true");
+  const lettering = () => chapterFont(page);
+  await expect.poll(lettering).toContain("Earmark Title");
+  await styles.getByRole("button", { name: "Book's own" }).click();
+  await expect.poll(lettering).not.toContain("Earmark Title");
 
   await styles.getByRole("button", { name: "Comfortable" }).click();
   await expect(styles.getByRole("button", { name: "Comfortable" })).toHaveAttribute("aria-pressed", "true");

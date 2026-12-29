@@ -21,7 +21,7 @@ const SMALL = `${ROOT}:is(h3,[data-heading="2"])${OUTSIDE}`;
 const RULES =
   `${BIG},${SMALL}{font-family:"${TITLE_FONT}","Arial Narrow",sans-serif!important;font-weight:800!important;font-style:normal!important;font-variant:normal!important;` +
   "letter-spacing:-.012em!important;word-spacing:.06em!important;text-align:start!important;text-indent:0!important;color:var(--earmark-title)!important;" +
-  "hyphens:manual!important;-webkit-hyphens:manual!important;text-wrap:balance}" +
+  "hyphens:manual!important;-webkit-hyphens:manual!important;text-wrap:pretty}" +
   // Sized by the text around it, and never so wide that a long word has to be cut.
   `${BIG}{font-size:min(3rem,13vw)!important;line-height:1!important;margin-block-start:.15em!important;margin-block-end:1.1rem!important}` +
   `${SMALL}{font-size:min(1.5rem,8vw)!important;line-height:1.1!important}` +

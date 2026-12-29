@@ -1461,7 +1461,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         data-strip={direction.vertical !== null}
         onClick={(event) => {
           // Clicks beside the page, outside the book's own frame.
-          if (event.target === event.currentTarget) setChrome((shown) => !shown);
+          if (event.target === event.currentTarget || container.current?.contains(event.target as Node)) setChrome((shown) => !shown);
         }}
       >
         <p className="page-line" aria-hidden={chrome}>

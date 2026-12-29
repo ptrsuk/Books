@@ -59,6 +59,8 @@ struct BigName: View {
             at = next
         }
         return Text(set).font(.big(size, relativeTo: .largeTitle)).lineHeight(.multiple(factor: 0.9))
+            // Lines this close end above the tails of their letters, and what comes next would touch them.
+            .padding(.bottom, size * 0.13)
             .accessibilityAddTraits(.isHeader)
     }
 }

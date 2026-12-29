@@ -73,7 +73,7 @@ struct AllNotesView: View {
             }
         }
         .bookLook(model.bookInHand, faint: true)
-        .sheet(item: $card) { QuoteCardSheet(quote: $0) }
+        .sheet(item: $card) { QuoteCardSheet(quote: $0).environment(model) }
         .onAppear(perform: load)
         .onChange(of: model.snapshot.lastSyncAt) { _, _ in load() }
     }

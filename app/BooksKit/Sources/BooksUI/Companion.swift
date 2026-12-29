@@ -96,7 +96,7 @@ final class Companion {
 
     let editionID: String
     let work: Work
-    private let model: AppModel
+    fileprivate let model: AppModel
     private(set) var notes: BookNotes?
     private(set) var turns: [Turn] = []
     /// Days the book lay untouched, while the reminder is still on offer.
@@ -622,6 +622,7 @@ extension View {
                 }
                 }
                 .bookSheet(companion.work)
+                .environment(companion.model)
             }
         }
     }

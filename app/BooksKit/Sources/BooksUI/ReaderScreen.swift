@@ -123,19 +123,20 @@ struct ReaderScreen: View {
             if let reader { ContentsList(reader: reader, edition: reading.edition, work: reading.work, close: nil).bookSheet(reading.work).environment(model) }
         }
         .sheet(isPresented: $showSearch) {
-            if let reader { SearchList(reader: reader) }
+            if let reader { SearchList(reader: reader).environment(model) }
         }
         .sheet(item: editingBinding) { row in
             if let reader {
                 AnnotationEditor(reader: reader, row: row, work: reading.work)
+                    .environment(model)
                     .presentationDetents([.medium, .large])
             }
         }
         .sheet(item: footnoteBinding) { note in
-            FootnoteView(note: note) { reader?.goToFootnote() }
+            FootnoteView(note: note) { reader?.goToFootnote() }.environment(model)
         }
         .fullScreenCover(isPresented: Binding(get: { reader?.speedReading != nil }, set: { if !$0 { reader?.endSpeedReading() } })) {
-            if let reader, let speed = reader.speedReading { SpeedReaderView(reader: reader, speed: speed) { reader.endSpeedReading() } }
+            if let reader, let speed = reader.speedReading { SpeedReaderView(reader: reader, speed: speed) { reader.endSpeedReading() }.environment(model) }
         }
         .onChange(of: reader?.speedAsked) { _, asked in
             guard asked == true else { return }
@@ -149,6 +150,7 @@ struct ReaderScreen: View {
         }) {
             if let reader {
                 ReaderSettingsView(reader: reader)
+                    .environment(model)
                     .presentationDetents([.medium, .large])
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
@@ -415,6 +417,7 @@ struct ReaderScreen: View {
                 // One thing and no more: how long is left. While the slider moves, where it is.
                 Text(slidingTo != nil ? placeLine(reader, page: Int(here.rounded())) : whatIsLeft(reader))
                     .font(.subheadline).monospacedDigit().opacity(0.88).lineLimit(1).minimumScaleFactor(0.8)
+                    .layoutPriority(1)
             }
             .frame(minHeight: 44)
             Slider(value: Binding(get: { min(max(here, 1), max(count, 2)) }, set: { slidingTo = $0 }), in: 1...max(count, 2)) { editing in
@@ -454,10 +457,16 @@ struct ReaderScreen: View {
                 .frame(width: 44, height: 44)
                 .modifier(OnAccent())
                 .background(Color.accentColor, in: Circle())
-                Text(isOn ? "Stop listening" : "Listen from this page").font(.plain(16, "SemiBold", relativeTo: .callout)).lineLimit(1).minimumScaleFactor(0.8)
+                // On a phone there may be no room for all of it.
+                ViewThatFits(in: .horizontal) {
+                    Text(isOn ? "Stop listening" : "Listen from this page")
+                    Text(isOn ? "Stop" : "Listen")
+                }
+                .font(.plain(16, "SemiBold", relativeTo: .callout)).lineLimit(1)
             }
             .contentShape(.rect)
         }
+        .accessibilityLabel(isOn ? "Stop listening" : "Listen from this page")
         .buttonStyle(.plain)
         .disabled(model.isSwitching)
     }

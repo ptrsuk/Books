@@ -2116,6 +2116,13 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 guard self.touched < made else { return }
                 let isBack = before.map { $0.href.string == now.href.string && $0.locations.progression == now.locations.progression } ?? false
                 guard isBack || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
+                    if isFar, self.saysStart(now, short: want, of: place.href.string) {
+                        // The page is there, but Readium did not hear it move and tells of the chapter's first.
+                        undone += 1
+                        self.trace("there, but not told, \(undone)")
+                        _ = await self.answer(to: "window.dispatchEvent(new Event('scroll'))")
+                        continue
+                    }
                     held += 1
                     continue
                 }
@@ -2161,9 +2168,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// On a chapter's first page, when the place wanted is further on than that page goes.
     private func isStuckAtStart(_ now: Locator, short want: Double, of href: String) -> Bool {
-        guard ChapterFile.same(now.href.string, href), (now.locations.progression ?? 0) < 0.005, want > 0.02 else { return false }
+        guard saysStart(now, short: want, of: href) else { return false }
         guard let shown, shownHref == now.href.string, shown.total > 0 else { return true }
         return Double(shown.to) / Double(shown.total) < want - 0.02
+    }
+
+    /// Told to be at a chapter's start, when the place wanted is further on.
+    private func saysStart(_ now: Locator, short want: Double, of href: String) -> Bool {
+        ChapterFile.same(now.href.string, href) && (now.locations.progression ?? 0) < 0.005 && want > 0.02
     }
 
     /// A move is over, unless another has been asked for since: where the book stands now is the place.

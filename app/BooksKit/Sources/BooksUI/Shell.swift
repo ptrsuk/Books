@@ -228,9 +228,9 @@ struct Shell: View {
         .background {
             if !wide {
                 if fromTheBook {
-                    LinearGradient(stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground.opacity(0.94), location: 0.35), .init(color: ground, location: 1)],
+                    LinearGradient(stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground.opacity(0.98), location: 0.28), .init(color: ground, location: 0.4)],
                                    startPoint: .top, endPoint: .bottom)
-                        .padding(.top, -14).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+                        .padding(.top, -26).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
                 } else {
                     Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
                 }

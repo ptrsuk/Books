@@ -142,6 +142,10 @@ export async function installFontsInFrame(doc: Document, stack: string | null | 
     style.setAttribute(MARK, family);
     style.textContent = [...rules, ...faces.map((face, index) => rule(face, addresses[index]!))].join("\n");
     doc.head.append(style);
+    // A chapter waiting out of sight would only load them once it is shown, and
+    // its lines would move under the reader then.
+    const called = (face: FontFace) => face.family.replace(/^["']|["']$/g, "") === family;
+    await Promise.all([...(doc.fonts ?? [])].filter(called).map((face) => face.load()));
   } catch (error) {
     // The stack's next font is used instead.
     console.warn("A reading font could not be loaded:", error);

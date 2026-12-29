@@ -870,7 +870,9 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
             {
               id: "search-hit",
               locator: at,
-              style: { type: DecorationStyleType.Outline, tint: theme.dark ? "#5fd0c0" : "#0f766e", enforceContrast: false },
+              // Painted on the words themselves. A box laid over them is put too far along by
+              // Firefox and Safari when the text is larger, and adds empty pages to the chapter.
+              style: { type: DecorationStyleType.HighlightUnderline, tint: theme.dark ? "#5fd0c0" : "#0f766e", enforceContrast: false },
             },
           ]
         : [],

@@ -247,7 +247,7 @@ struct PlayerView: View {
                         .accessibilityLabel("More")
                     }
                 }
-                .sheet(isPresented: $showChapters) { chapterList(player).bookSheet(book.work) }
+                .sheet(isPresented: $showChapters) { chapterList(player).bookSheet(book.work).environment(model) }
                 .companionSheet($about, companion: companion, here: { soFar(player) }, links: PlaceLinks { $0.audioMs?.clockText } go: { spot in
                     if let ms = spot.audioMs { player.seek(to: ms) }
                 })

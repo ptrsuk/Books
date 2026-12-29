@@ -34,6 +34,8 @@ test("a tap at the side of a page of pictures is for the bars", async ({ page })
   await signIn(page);
   await openTitle(page, "River Plates", "Read");
   await bookReady(page);
+  // Its name comes a moment after the picture.
+  await expect(page.locator(".page-line").first()).toContainText("Plate");
   await tapAllOver(page, () => page.locator(".page-line").first().textContent());
 });
 

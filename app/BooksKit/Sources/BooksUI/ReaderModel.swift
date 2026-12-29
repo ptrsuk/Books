@@ -2692,7 +2692,9 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// over the real place; the view is sent to the right place once more.
     private func isFalseStart(_ locator: Locator) -> Bool {
         guard let target = restoreTarget else { return false }
-        guard Date() < restoreDeadline, target.href.string == locator.href.string || isPDF,
+        // On a device that is held up the page can take far longer to come. Nobody who has not
+        // touched it has gone to the start of the chapter.
+        guard Date() < restoreDeadline || (!isPDF && touched == .distantPast), target.href.string == locator.href.string || isPDF,
               let wanted = target.locations.totalProgression, let got = locator.locations.totalProgression else {
             restoreTarget = nil
             return false
@@ -2711,9 +2713,11 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if !restoreRetried {
             restoreRetried = true
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                guard let self, let target = self.restoreTarget else { return }
-                _ = await self.navigator?.go(to: target)
+                for wait in [0.6, 4, 10, 20] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard let self, let target = self.restoreTarget, wait < 1 || self.touched == .distantPast, let navigator = self.navigator else { return }
+                    _ = await self.ask(navigator) { await $0.go(to: target) }
+                }
             }
         }
         return true

@@ -1486,7 +1486,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         {ready && <Corner folded={bookmark !== undefined} onToggle={() => toggleBookmark()} />}
         {ready && (
           <Ruler
-            page={shown ? (scrolls ? shown.href : `${shown.href}:${shown.from}`) : String(position)}
+            page={fixedLayout ? String(position) : scrolls ? (shown?.href ?? null) : shown}
             onPast={(way) => (scrolls ? scrollOn(way * Math.max(80, (frameOnScreen()?.innerHeight ?? 0) - 1.5 * aids.get().rulerHeight)) || turn(way) : turn(way))}
           />
         )}

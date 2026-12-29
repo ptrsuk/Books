@@ -2,9 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../../store";
 import { aids } from "./prefs";
 
+/** A page by its number, or by the words on it. */
+export type RulerPage = string | { href: string; from: number; to: number };
+
+/** The first words of a page shift a little while a book settles: that is the same page still. */
+export function samePage(a: RulerPage, b: RulerPage): boolean {
+  if (typeof a === "string" || typeof b === "string") return a === b;
+  return a.href === b.href && Math.abs(a.from - b.from) <= Math.max(0, a.to - a.from) / 2;
+}
+
 interface Props {
-  /** Changes with the page: the band goes back to the top. */
-  page: string;
+  /** With another page the band goes back to the top. Null while it is not known yet. */
+  page: RulerPage | null;
   /** Moved on past the foot of the page, or back past its top. */
   onPast?: (way: 1 | -1) => void;
 }
@@ -22,11 +31,17 @@ export function Ruler({ page, onPast }: Props) {
   const fromBelow = useRef(false);
 
   const room = useCallback(() => Math.max(0, (box.current?.clientHeight ?? 0) - rulerHeight), [rulerHeight]);
+  const on = useRef<RulerPage | null>(null);
   useEffect(() => {
+    if (!page) return;
+    const before = on.current;
+    on.current = page;
+    // Learning which page it is, is no new page.
+    if (!before || samePage(before, page)) return;
     setTop(fromBelow.current ? room() : 0);
     fromBelow.current = false;
-    // Only a new page moves it.
-  }, [page, ruler]);
+  }, [page, room]);
+  useEffect(() => setTop(0), [ruler]);
 
   const step = useCallback(
     (way: 1 | -1) => {

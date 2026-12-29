@@ -654,6 +654,15 @@ a {
   object-fit: cover;
   display: block;
 }
+/* Too tall, square or wide for the frame: all of it, on a blurred copy of itself. */
+.cover.whole img {
+  object-fit: contain;
+}
+.cover.whole img.behind {
+  object-fit: cover;
+  filter: blur(12px) brightness(0.8) saturate(1.2);
+  transform: scale(1.25);
+}
 .cover::after {
   /* The soft highlight down the spine edge that makes a cover read as a book. */
   content: "";

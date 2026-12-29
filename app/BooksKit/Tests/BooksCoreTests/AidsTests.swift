@@ -71,3 +71,12 @@ import Testing
     #expect(OwnFont.families(fonts) == ["Bitter", "lora"])
     #expect(fonts[1].weightRange == 100...900 && fonts[0].weightRange == nil)
 }
+
+@Test func coversFillTheFrameUnlessMuchWouldBeLost() {
+    #expect(!CoverFit.showsWhole(width: 600, height: 900))
+    #expect(!CoverFit.showsWhole(width: 590, height: 1000))
+    #expect(!CoverFit.showsWhole(width: 3, height: 4))
+    #expect(CoverFit.showsWhole(width: 1736, height: 2992))
+    #expect(CoverFit.showsWhole(width: 1000, height: 1000))
+    #expect(!CoverFit.showsWhole(width: 0, height: 0))
+}

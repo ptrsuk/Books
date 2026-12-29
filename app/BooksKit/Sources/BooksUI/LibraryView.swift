@@ -354,8 +354,7 @@ struct WorkCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // Every cover sits on the floor of the same 2:3 slot, so a row's
-            // titles line up whatever shape the pictures are.
+            // Every cover fills the same 2:3 slot, so a row's titles line up.
             Color.clear
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(alignment: .bottom) {

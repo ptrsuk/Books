@@ -80,7 +80,7 @@ struct PairPrompt: View {
             HStack(alignment: .center, spacing: 16) {
                 HStack(alignment: .bottom, spacing: -14) {
                     CoverView(work: first.ebook, tiny: true).frame(width: 58, height: 86)
-                    CoverView(work: first.audiobook, tiny: true).frame(width: 58, height: first.isAudio ? 58 : 86)
+                    CoverView(work: first.audiobook, tiny: true).frame(width: 58, height: 86)
                 }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {

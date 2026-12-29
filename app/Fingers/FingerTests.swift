@@ -52,31 +52,32 @@ final class FingerTests: XCTestCase {
 
     func testTapsAndSwipesOnAPage() {
         launch("fingers-read")
-        let close = app.buttons["Close book"].firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 240))
+        // "Close book" is also the name of an unseen button for the keyboard, there with or without the menu.
+        let menu = app.buttons["Text settings"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 240))
         sleep(12)
-        XCTAssertTrue(close.waitForExistence(timeout: 30))
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
         let place = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Place in the book'")).firstMatch
         XCTAssertTrue(place.waitForExistence(timeout: 20))
         let before = String(describing: place.value ?? "")
         picture("book")
         for across in [0.06, 0.94, 0.06, 0.5] {
-            let shown = close.exists
+            let shown = menu.exists
             app.coordinate(withNormalizedOffset: CGVector(dx: across, dy: 0.45)).tap()
-            XCTAssertTrue(shown ? close.waitForNonExistence(timeout: 5) : close.waitForExistence(timeout: 5), "a tap at \(across) is for the menu")
+            XCTAssertTrue(shown ? menu.waitForNonExistence(timeout: 5) : menu.waitForExistence(timeout: 5), "a tap at \(across) is for the menu")
             sleep(1)
-            if close.exists { XCTAssertEqual(String(describing: place.value ?? ""), before, "a tap at \(across) does not turn the page") }
+            if menu.exists { XCTAssertEqual(String(describing: place.value ?? ""), before, "a tap at \(across) does not turn the page") }
         }
         // And the page still turns with a swipe.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
         for _ in 0..<3 {
             drag(from: CGVector(dx: 0.8, dy: 0.45), to: CGVector(dx: 0.15, dy: 0.46))
             sleep(2)
         }
-        XCTAssertFalse(close.exists, "a swipe does not bring up the menu")
+        XCTAssertFalse(menu.exists, "a swipe does not bring up the menu")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.45)).tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
         picture("book, three pages on")
         XCTAssertNotEqual(String(describing: place.value ?? ""), before, "swipes turn the page")
     }

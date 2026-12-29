@@ -7,7 +7,7 @@ import { getApi } from "../../session";
 import { getSync, useAnnotations, useInk } from "../../sync";
 import { OfferGate, offerDetail } from "../../sync/offers";
 import { GUTTER, rowsOf, scaleFor, twoAcross } from "./layout";
-import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
+import { BookmarkIcon, CloseIcon, PlayIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import { changeAnnotation, createAnnotation, deleteAnnotation, quoteOf, tint, type Color } from "../annotations";
 import { boxesOf, heardBetween, type Box, type Handover, type Sentence } from "../../align";
@@ -1067,6 +1067,14 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
 
       {total > 0 && (
         <div className="reader-bar bottom glass" {...inBookColours} data-visible={chrome && !selected && !active} inert={!chrome || Boolean(selected || active)}>
+          {(speech || (pair && !pair.differs)) && (
+            <button className="aloud" aria-label="Listen from this page" title="Listen from this page (P)" onClick={readAloud}>
+              <i>
+                <PlayIcon />
+              </i>
+              <span>Listen from this page</span>
+            </button>
+          )}
           <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
             ‹
           </button>
@@ -1092,11 +1100,6 @@ export function PdfReader({ work, edition, start, startAt, cameFrom, data }: Pro
               <span>{outline[outlineIndex]?.title ?? `${Math.round(((page - 1) / total) * 100)}%`}</span>
             </p>
           </div>
-          {(speech || (pair && !pair.differs)) && (
-            <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
-              <SpeakerIcon />
-            </button>
-          )}
           <button className="button small" onClick={() => turn(1)} aria-label="Next page">
             ›
           </button>

@@ -1991,6 +1991,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if isPDF {
             if let page = place.page { goToPDFPage(page - 1) }
         } else if let offset = place.offset {
+            // With two pages beside each other the words may come back on the right one: it is still the page gone back to.
+            if let page = place.page { asked = (page, place.locator.href.string, offset) }
             land(href: place.locator.href.string, offset: offset)
         } else {
             travel(to: place.locator) { await $0.go(to: place.locator) }

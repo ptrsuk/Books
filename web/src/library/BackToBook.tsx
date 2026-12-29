@@ -12,7 +12,7 @@ export function BackToBook({ work, edition, twin, left }: { work: Work; edition:
   const icon = (each: Edition) => (each.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />);
   return (
     <div className="back-to-book">
-      <button onClick={() => void carryOn(work, edition)} aria-label={`${go(edition)}, ${left}`}>
+      <button onClick={() => void carryOn(work, edition)} aria-label={`${go(edition)} ${left}`}>
         <Cover work={work} />
         <span className="words">
           <b>{work.title}</b>

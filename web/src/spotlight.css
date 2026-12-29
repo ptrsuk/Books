@@ -18,13 +18,13 @@
   --bg: var(--book-ground, #12343d);
   --bg-tint-a: transparent;
   --bg-tint-b: transparent;
-  --surface: color-mix(in srgb, var(--bg) 86%, #fff);
+  --surface: color-mix(in srgb, var(--bg) 88%, #fff);
   --text: #f7efdc;
-  --text-2: rgba(247, 239, 220, 0.8);
+  --text-2: rgba(247, 239, 220, 0.86);
   --text-3: rgba(247, 239, 220, 0.7);
   --line: rgba(255, 255, 255, 0.14);
-  --fill: rgba(255, 255, 255, 0.12);
-  --fill-strong: rgba(255, 255, 255, 0.22);
+  --fill: rgba(255, 255, 255, 0.11);
+  --fill-strong: rgba(255, 255, 255, 0.19);
   --accent: var(--book-accent, #efc766);
   --accent-text: var(--book-on-accent, #1d2a26);
   --danger: #ffd3cd;
@@ -262,6 +262,10 @@
   .shell .search:is(:focus-within, :has(input:not(:placeholder-shown))) {
     width: calc(100vw - 74px);
   }
+  /* It is written over the name of the screen. */
+  .shell .topbar:has(.search:is(:focus-within, :has(input:not(:placeholder-shown)))) + .page .place {
+    visibility: hidden;
+  }
   .shell .topbar.home {
     right: 10px;
     top: calc(14px + var(--safe-top));
@@ -403,6 +407,7 @@
   background: var(--bg);
 }
 .shell .player-backdrop {
+  z-index: -2;
   inset: -80px;
   opacity: 0.6;
   filter: blur(50px) saturate(1.15);
@@ -428,12 +433,20 @@
 }
 .shell .player-titles {
   display: grid;
+  gap: 2px;
+  text-align: start;
+}
+.shell .player-titles p {
+  font-size: 16px;
+  color: inherit;
+  opacity: 0.85;
 }
 .shell .player-titles h1 {
-  font: 800 clamp(34px, 5vw, 56px) / 1 var(--font-title);
-  letter-spacing: -0.012em;
+  font: 800 clamp(40px, 5vw, 60px) / 1 var(--font-title);
+  letter-spacing: -0.018em;
+  word-spacing: 0.09em;
   white-space: normal;
-  text-wrap: balance;
+  text-wrap: pretty;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -443,12 +456,53 @@
   font-size: clamp(26px, 3.4vw, 40px);
 }
 .shell .play-button {
+  width: 70px;
+  height: 70px;
   background: var(--accent);
   color: var(--accent-text);
   border: 0;
+  box-shadow: none;
 }
-.shell .chapter-name {
-  font-size: 15px;
+.shell .play-button svg {
+  width: 32px;
+  height: 32px;
+}
+/* The place in the chapter: a row of bars, with the slider unseen over it. */
+.scrubber {
+  position: relative;
+}
+.scrubber .bars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 46px;
+}
+.scrubber .bars i {
+  flex: 1;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 33%, transparent);
+}
+.scrubber .bars i.past {
+  background: var(--accent);
+}
+.player .scrubber input[type="range"] {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 46px;
+  opacity: 0;
+}
+.scrubber:has(input:focus-visible) .bars {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.shell .player .times {
+  font-size: 14.5px;
+  color: inherit;
+  opacity: 0.85;
+}
+.shell .transport .icon-button:is(:first-child, :last-child) {
+  opacity: 0.72;
 }
 
 /* ------------------------------------------------------------- the reader */
@@ -462,11 +516,43 @@
 .shell .way-back[data-look="book"] button:first-child svg {
   color: var(--accent);
 }
-.shell .reader-bar[data-look="book"] .aloud {
-  width: 46px;
-  height: 46px;
+.shell .reader-bar .aloud {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+.shell .reader-bar .aloud i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
   background: var(--accent);
   color: var(--accent-text);
+}
+.shell .reader-bar .aloud svg {
+  width: 22px;
+  height: 22px;
+}
+.shell .reader-bar.bottom {
+  height: 68px;
+  border-radius: 20px;
+}
+.shell .reader-bar.bottom .button.small {
+  background: none;
+  font-size: 20px;
+  min-width: 34px;
+  padding: 0 6px;
+}
+@media (max-width: 899px) {
+  .shell .reader-bar .aloud span {
+    display: none;
+  }
 }
 .shell .drawer.companion[data-look="book"] {
   --page: var(--bg);

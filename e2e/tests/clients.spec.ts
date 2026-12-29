@@ -36,12 +36,12 @@ async function openFromLibrary(title: string, button: RegExp) {
 }
 
 async function backToLibrary() {
-  await page.goto(`${baseUrl()}/#/`);
+  await page.goto(`${baseUrl()}/#/library`);
   await expect(page.locator("button.work", { hasText: BOOK_TITLE })).toBeVisible();
 }
 
 test("first run: the browser creates the administrator and shows the library", async () => {
-  await page.goto(baseUrl());
+  await page.goto(`${baseUrl()}/#/library`);
   await page.getByLabel("User name").fill(ADMIN.username);
   await page.getByLabel("Password").fill(ADMIN.password);
   await page.getByRole("button", { name: "Create account" }).click();

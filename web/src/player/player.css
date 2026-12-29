@@ -71,16 +71,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chapter-name {
-  text-align: center;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-height: 18px;
-}
 .scrubber {
   display: grid;
   gap: 6px;

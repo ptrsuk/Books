@@ -18,7 +18,7 @@ import { audioPlace, bookPlace, switchToListening, usePair, type ReadingPlace } 
 import { listenFrom, pause, playingNow } from "../../player/playback";
 import { formatClock } from "../../library/data";
 import { navigate } from "../../router";
-import { BookmarkIcon, CloseIcon, SpeakerIcon } from "../../ui/icons";
+import { BookmarkIcon, CloseIcon, PlayIcon } from "../../ui/icons";
 import { showToast } from "../../ui/toasts";
 import {
   changeAnnotation,
@@ -1576,6 +1576,14 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
         // In a right-to-left book the bar runs the same way as the pages: next is on the left.
         dir={direction.rightToLeft ? "rtl" : undefined}
       >
+        {(speaker || (pair && !pair.differs)) && (
+          <button className="aloud" aria-label="Listen from this page" title="Listen from this page (P)" onClick={readAloud}>
+            <i>
+              <PlayIcon />
+            </i>
+            <span>Listen from this page</span>
+          </button>
+        )}
         <button className="button small" onClick={() => turn(-1)} aria-label="Previous page">
           {direction.rightToLeft ? "›" : "‹"}
         </button>
@@ -1602,11 +1610,6 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
             </span>
           </p>
         </div>
-        {(speaker || (pair && !pair.differs)) && (
-          <button className="icon-button aloud" aria-label="Read aloud from this page" title="Read aloud from this page (P)" onClick={readAloud}>
-            <SpeakerIcon />
-          </button>
-        )}
         <button className="button small" onClick={() => turn(1)} aria-label="Next page">
           {direction.rightToLeft ? "‹" : "›"}
         </button>

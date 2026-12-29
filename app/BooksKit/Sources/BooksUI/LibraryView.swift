@@ -351,7 +351,7 @@ struct LibraryView: View {
             .padding(.top, 60)
         } else if !search.isEmpty {
             ContentUnavailableView.search(text: search).padding(.top, 60)
-            Button("Look inside the books") { inside = true }.buttonStyle(.glass).frame(maxWidth: .infinity)
+            Button("Look inside the books") { inside = true }.buttonStyle(.quiet).frame(maxWidth: .infinity)
         } else {
             ContentUnavailableView("Nothing here", systemImage: "tray",
                                    description: Text(selectedShelf != nil && status == .any && filter == .all ? "This collection is empty. Add books to it from a book's page."

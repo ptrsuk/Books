@@ -1361,47 +1361,6 @@ a {
   padding: 7px 4px;
 }
 
-/* On a narrow phone the search box is only an icon wide beside the other
-   buttons: in use, it takes the whole bar. */
-@media (max-width: 420px) {
-  .topbar .search:focus-within,
-  .topbar .search:has(input:not(:placeholder-shown)) {
-    position: absolute;
-    inset: 8px;
-    max-width: none;
-    margin: 0;
-    z-index: 2;
-  }
-  .topbar .search:focus-within input,
-  .topbar .search:has(input:not(:placeholder-shown)) input {
-    height: 100%;
-    background: var(--surface);
-  }
-}
-
-/* Five things share the library's bar on a phone: keep them from overlapping. */
-@media (max-width: 420px) {
-  .topbar {
-    gap: 4px;
-  }
-  .topbar .search {
-    min-width: 44px;
-  }
-}
-@media (max-width: 350px) {
-  .topbar {
-    gap: 2px;
-    padding-left: 14px;
-    padding-right: 6px;
-  }
-  .topbar .icon-button {
-    width: 38px;
-  }
-  .topbar .search {
-    min-width: 40px;
-  }
-}
-
 /* Something the reader should know before relying on this. */
 .row.caution {
   background: color-mix(in srgb, #d99a1c 13%, transparent);

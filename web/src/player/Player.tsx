@@ -52,6 +52,9 @@ import {
 } from "./playback";
 import { waysBack } from "./slept";
 
+/** The bars where the place in the chapter is shown. They are for the eye: not the sound itself. */
+const BARS = Array.from({ length: 47 }, (_, i) => Math.round(18 + Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.53)) * 80));
+
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP_MINUTES = [5, 15, 30, 45, 60];
 const MISSED_MINUTES = [1, 2, 5, 10, 20];
@@ -182,14 +185,18 @@ export default function Player({ editionId }: { editionId: string }) {
 
         <div className="player-panel glass">
           <div className="player-titles">
-            <h1 data-long={work.title.length > 30}>{work.title}</h1>
-            <p>{work.authors.join(", ")}</p>
+            <h1 data-long={(chapter?.title ?? work.title).length > 30} aria-live="polite">
+              {chapter?.title ?? work.title}
+            </h1>
+            <p>{chapter?.title ? work.title : work.authors.join(", ")}</p>
           </div>
 
           <div className="scrubber">
-            <p className="chapter-name" aria-live="polite">
-              {chapter?.title ?? ""}
-            </p>
+            <div className="bars" aria-hidden="true">
+              {BARS.map((height, i) => (
+                <i key={i} className={(i + 0.5) / BARS.length <= inChapter / chapterLength ? "past" : undefined} style={{ height: `${height}%` }} />
+              ))}
+            </div>
             <input
               type="range"
               aria-label="Position in this chapter"
@@ -197,7 +204,6 @@ export default function Player({ editionId }: { editionId: string }) {
               max={chapterLength}
               step={1000}
               value={inChapter}
-              style={{ "--fill": `${(inChapter / chapterLength) * 100}%` } as React.CSSProperties}
               onChange={(event) => setScrubMs(chapterStart + Number(event.target.value))}
               onPointerUp={commitScrub}
               onKeyUp={commitScrub}
@@ -206,11 +212,12 @@ export default function Player({ editionId }: { editionId: string }) {
             />
             <div className="times">
               <span>{formatClock(inChapter)}</span>
-              <span className="whole">
+              {/* Said, not shown: two figures are enough to look at. */}
+              <span className="whole visually-hidden">
                 {Math.round((positionMs / Math.max(1, durationMs)) * 100)}% · {formatDuration(remaining)} left
                 {prefs.rate !== 1 ? ` at ${prefs.rate}×` : ""}
               </span>
-              <span>-{formatClock(chapterLength - inChapter)}</span>
+              <span>{formatClock(chapterLength - inChapter)} left</span>
             </div>
           </div>
 

@@ -159,7 +159,8 @@ final class CoverPalette {
 
 extension AppModel {
     /// The book the app is about just now: the one playing, else the one in hand.
-    var bookInHand: Work? { player.book?.work ?? continuing.first?.work }
+    /// With nothing begun it is the newest arrival, which the first screen then puts forward.
+    var bookInHand: Work? { player.book?.work ?? continuing.first?.work ?? recentlyAdded.first }
 
     /// The colours of a book's cover, or while they are not known those it is bound in.
     func colours(of work: Work?) -> CoverColours {
@@ -223,6 +224,41 @@ struct AccentButtonStyle: ButtonStyle {
 extension ButtonStyle where Self == AccentButtonStyle {
     static var accent: AccentButtonStyle { AccentButtonStyle() }
     static var bigAccent: AccentButtonStyle { AccentButtonStyle(large: true) }
+}
+
+/// The other things to do: see-through, so that the colours of the book come through.
+struct QuietButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var size
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(.semibold)
+            .padding(.horizontal, size == .large ? 18 : 14)
+            .padding(.vertical, size == .large ? 12 : 8)
+            .frame(minHeight: 34)
+            .background(.primary.opacity(0.14), in: Capsule())
+            .contentShape(Capsule())
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.75 : 1)
+            .hoverEffectIfThere()
+    }
+}
+
+extension ButtonStyle where Self == QuietButtonStyle {
+    static var quiet: QuietButtonStyle { QuietButtonStyle() }
+}
+
+/// What belongs together on a screen in the colours of a book.
+private struct BookCard: ViewModifier {
+    @AppStorage(LookSetting.key) private var fromTheBook = true
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        if fromTheBook {
+            content.background(.white.opacity(0.09), in: .rect(cornerRadius: radius, style: .continuous))
+        } else {
+            content.glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+        }
+    }
 }
 
 private extension View {
@@ -328,6 +364,7 @@ private struct BookSheet: ViewModifier {
 }
 
 extension View {
+    func bookCard(_ radius: CGFloat = 20) -> some View { modifier(BookCard(radius: radius)) }
     func bookTone(_ work: Work?) -> some View { modifier(BookTone(work: work)) }
     func bookSheet(_ work: Work?) -> some View { modifier(BookSheet(work: work)) }
     /// In the colours of this book, on its cover.
@@ -357,6 +394,8 @@ struct PanelTabs<Tab: Hashable & RawRepresentable>: View where Tab.RawValue == S
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        // It stands outside the screen that has the colours.
+        .bookTone(work)
         .padding(.vertical, 8)
         .background { if fromTheBook { Color(hex: model.colours(of: work).ground) } else { Rectangle().fill(.bar) } }
     }

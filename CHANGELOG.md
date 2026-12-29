@@ -23,6 +23,9 @@ this file will say so.
   "Book's own" shows a book the way its publisher made it. Settings you have
   already changed are kept.
 - A bar in the library leads back to your book, to read or to listen.
+- The audiobook player shows the chapter's name large, over a row of bars to
+  drag along. The bar under a page says how long is left in the chapter, and
+  has one round button to listen from there.
 
 ### More kinds of book
 

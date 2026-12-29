@@ -30,7 +30,7 @@ test("a book with no audiobook is read out by the device, page after page", asyn
   const jump = page.getByLabel("Go to page");
   await jump.fill("3");
   await jump.press("Enter");
-  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await page.getByRole("button", { name: "Listen from this page" }).click();
   const bar = page.getByRole("region", { name: "Reading aloud" });
   await expect(bar).toBeVisible();
   await expect.poll(async () => (await said(page)).slice(0, 2)).toEqual(["usual 1: Section 3", expect.stringMatching(/^usual 1: Field notes on the quiet habits/)]);
@@ -57,7 +57,7 @@ test("the sentence and the word being read out are marked in an ebook", async ({
   const words = page.frameLocator('.reader-container iframe:not([style*="hidden"])').first().locator("body");
   await expect(words).toBeVisible({ timeout: 30_000 });
   await showBars(page);
-  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await page.getByRole("button", { name: "Listen from this page" }).click();
   await expect.poll(async () => (await said(page)).length).toBeGreaterThan(2);
   await expect
     .poll(async () => {

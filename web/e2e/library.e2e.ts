@@ -93,7 +93,7 @@ test.describe("with a made-up list", () => {
     await signIn(page);
     const titles = page.locator(".work");
     await expect(titles.first()).toBeVisible();
-    await expect(page.getByText("2000 titles")).toBeVisible();
+    await expect(page.locator(".toolbar .count")).toHaveText("2000 titles");
     expect(await titles.count()).toBeLessThan(400);
     const before = await titles.count();
     await titles.last().scrollIntoViewIfNeeded();

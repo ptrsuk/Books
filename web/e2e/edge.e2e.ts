@@ -328,7 +328,7 @@ test("pictures listed as pages are shown as pages", async ({ page }) => {
 
 test("FictionBook and plain text files open like any other book", async ({ page }) => {
   await open(page, "The Lamplighter", "The last lamp", "The last lamp was lit in the dark.");
-  await page.goto("/");
+  await page.goto("/#/library");
   await openTitle(page, "The Ferry Log", "Read");
   await bookReady(page);
   await page.keyboard.press("c");

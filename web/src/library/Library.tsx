@@ -348,7 +348,7 @@ export function Library({ place, openWorkId }: { place: "home" | "library"; open
 
         {admin && !search && !now && <PairPrompt />}
 
-        {now && upNext.length > 0 && (
+        {place === "home" && upNext.length > 0 && !search && (
           <section aria-label="Next in series">
             <h2 className="section-title">Next in series</h2>
             <div className="shelf covers">

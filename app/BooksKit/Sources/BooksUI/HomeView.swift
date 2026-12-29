@@ -25,10 +25,19 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 28) {
                 if let first = continuing.first {
                     VStack(spacing: 0) {
-                        hero(first)
+                        hero(first.work, first)
                         Spacer(minLength: 24 * unit)
                         ExpiryNotice().padding(.horizontal, margin).padding(.bottom, 20 * unit)
                         rail(continuing.dropFirst().map(\.work), without: first.work)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: wide ? room.height : nil)
+                } else if let newest = model.recentlyAdded.first {
+                    // Nothing begun: the newest arrival is put forward.
+                    VStack(spacing: 0) {
+                        hero(newest, nil)
+                        Spacer(minLength: 24 * unit)
+                        ExpiryNotice().padding(.horizontal, margin).padding(.bottom, 20 * unit)
+                        rail([], without: newest)
                     }
                     .frame(maxWidth: .infinity, minHeight: wide ? room.height : nil)
                 } else {
@@ -39,9 +48,6 @@ struct HomeView: View {
                 }
                 if !wanted.isEmpty {
                     shelf("Want to read") { covers(wanted) }
-                }
-                if continuing.isEmpty, !model.recentlyAdded.isEmpty {
-                    shelf("Recently added") { covers(model.recentlyAdded) }
                 }
                 if model.snapshot.works.isEmpty {
                     ContentUnavailableView {
@@ -75,8 +81,7 @@ struct HomeView: View {
 
     // MARK: The book in hand
 
-    @ViewBuilder private func hero(_ item: AppModel.ContinueItem) -> some View {
-        let work = item.work
+    @ViewBuilder private func hero(_ work: Work, _ item: AppModel.ContinueItem?) -> some View {
         let cover = NavigationLink(value: work.id) {
             CoverView(work: work, thumb: false, even: true)
                 .frame(width: isBeside ? 248 * unit : wide ? 290 * unit : min(236, room.width * 0.54))
@@ -87,14 +92,14 @@ struct HomeView: View {
         if isBeside {
             HStack(alignment: .top, spacing: 44 * unit) {
                 cover
-                words(item).padding(.top, 8 * unit).frame(maxWidth: .infinity, alignment: .leading)
+                words(work, item).padding(.top, 8 * unit).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, margin)
             .accessibilityElement(children: .contain)
         } else {
             VStack(spacing: 26 * unit) {
                 cover
-                words(item)
+                words(work, item)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, margin)
@@ -102,8 +107,7 @@ struct HomeView: View {
         }
     }
 
-    private func words(_ item: AppModel.ContinueItem) -> some View {
-        let work = item.work
+    private func words(_ work: Work, _ item: AppModel.ContinueItem?) -> some View {
         // The longer the name, the smaller: it fills its place and never spills out of it.
         let long = work.title.count
         let size: CGFloat = wide ? (long > 60 ? 46 : long > 26 ? 64 : 84) * unit : (long > 60 ? 30 : long > 26 ? 40 : 50)
@@ -115,13 +119,15 @@ struct HomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: wide ? 580 * unit : nil, alignment: isBeside ? .leading : .center)
             Text(work.authorLine).font(.plain(wide ? 20 * unit : 17)).opacity(0.88).lineLimit(1).padding(.top, wide ? 14 * unit : 10)
-            ways(item).padding(.top, wide ? 28 * unit : 22)
-            VStack(alignment: side, spacing: wide ? 11 * unit : 10) {
-                ThinBar(part: item.progress.percent, height: wide ? 4 * unit : 4)
-                Text(whereabouts(item)).font(.plain(wide ? 16 * unit : 15)).monospacedDigit().opacity(0.88)
+            ways(work, item).padding(.top, wide ? 28 * unit : 22)
+            if let item {
+                VStack(alignment: side, spacing: wide ? 11 * unit : 10) {
+                    ThinBar(part: item.progress.percent, height: wide ? 4 * unit : 4)
+                    Text(whereabouts(item)).font(.plain(wide ? 16 * unit : 15)).monospacedDigit().opacity(0.88)
+                }
+                .frame(maxWidth: wide ? 440 * unit : 340)
+                .padding(.top, wide ? 28 * unit : 24)
             }
-            .frame(maxWidth: wide ? 440 * unit : 340)
-            .padding(.top, wide ? 28 * unit : 24)
         }
         .multilineTextAlignment(isBeside ? .leading : .center)
     }
@@ -136,17 +142,18 @@ struct HomeView: View {
     }
 
     /// Read and Listen when the title has both, the one used last standing out.
-    private func ways(_ item: AppModel.ContinueItem) -> some View {
-        let other = model.counterpart(of: item.edition)?.edition
+    private func ways(_ work: Work, _ item: AppModel.ContinueItem?) -> some View {
+        let first = item?.edition ?? ([.epub, .pdf, .audio] as [EditionKind]).compactMap { work.edition($0) }.first { $0.isUsable }
+        let other = first.flatMap { model.counterpart(of: $0)?.edition }
         return HStack(spacing: wide ? 12 * unit : 12) {
-            ForEach([item.edition, other].compactMap { $0 }, id: \.id) { edition in
-                Button { resume(item.work, edition) } label: {
+            ForEach([first, other].compactMap { $0 }, id: \.id) { edition in
+                Button { resume(work, edition) } label: {
                     HStack(spacing: wide ? 10 * unit : 10) {
                         Image(systemName: edition.kind == .audio ? "headphones" : "book")
                         Text(edition.kind == .audio ? "Listen" : "Read").lineLimit(1).fixedSize()
                     }
                 }
-                .buttonStyle(PillStyle(filled: edition.id == item.edition.id, unit: wide ? unit : 0.95))
+                .buttonStyle(PillStyle(filled: edition.id == first?.id, unit: wide ? unit : 0.95))
             }
         }
     }

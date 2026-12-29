@@ -396,74 +396,78 @@ struct ReaderScreen: View {
     private func bottomPanel(_ reader: ReaderModel) -> some View {
         let count = Double(reader.pageCount ?? 100)
         let here = slidingTo ?? (reader.pageCount == nil ? reader.percent * 100 : Double(reader.page ?? 1))
-        return VStack(spacing: 8) {
-            Text(reader.chapterNow ?? reading.work.title).font(.big(21, relativeTo: .headline)).lineLimit(1)
+        let listens = model.counterpart(of: reading.edition) != nil && !canBeReadOut(reader)
+        return VStack(spacing: 6) {
+            HStack(spacing: 14) {
+                if listens || canBeReadOut(reader) {
+                    listenButton(reader, listens: listens)
+                }
+                if listens, pair?.isExact == true {
+                    Button { readAlong(reader) } label: {
+                        Image(systemName: model.isReadingAlong ? "speaker.wave.2.fill" : "speaker.wave.2").font(.system(size: 18, weight: .medium))
+                            .frame(width: 40, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isSwitching)
+                    .accessibilityLabel(model.isReadingAlong ? "Stop reading aloud" : "Read aloud from this page")
+                }
+                Spacer(minLength: 8)
+                // One thing and no more: how long is left. While the slider moves, where it is.
+                Text(slidingTo != nil ? placeLine(reader, page: Int(here.rounded())) : whatIsLeft(reader))
+                    .font(.subheadline).monospacedDigit().opacity(0.88).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(minHeight: 44)
             Slider(value: Binding(get: { min(max(here, 1), max(count, 2)) }, set: { slidingTo = $0 }), in: 1...max(count, 2)) { editing in
                 reader.userTouchedControls = true
                 guard !editing, let target = slidingTo else { return }
                 if reader.pageCount == nil { reader.goToFraction(target / 100) } else { reader.goToPage(Int(target.rounded())) }
                 slidingTo = nil
             }
+            .controlSize(.mini)
             .accessibilityLabel("Place in the book")
             .accessibilityValue(placeLine(reader, page: Int(here.rounded())))
-            HStack {
-                Text(placeLine(reader, page: Int(here.rounded())))
-                Spacer()
-                if let slidingTo {
-                    Text("\(Int((slidingTo / count * 100).rounded()))%")
-                    // One thing and no more: how long is left.
-                } else if let left = reader.timeLeftInChapter ?? reader.timeLeftInBook {
-                    Text(left)
-                } else if let left = reader.pagesLeftInChapter {
-                    Text(left == 0 ? "Last page of chapter" : left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter")
-                } else if reader.pageCount != nil {
-                    Text("\(Int((reader.percent * 100).rounded()))%")
-                }
-            }
-            .font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            if canBeReadOut(reader) {
-                Button {
-                    // One voice at a time.
-                    model.player.close()
-                    reader.readAloud(title: reading.work.title, language: reading.work.language)
-                } label: {
-                    let isOn = reader.aloud.map { $0.status != .off } ?? false
-                    Label(isOn ? "Stop reading aloud" : "Read aloud", systemImage: isOn ? "speaker.wave.2.fill" : "speaker.wave.2")
-                }
-                .buttonStyle(.glass)
-            }
-            if model.counterpart(of: reading.edition) != nil {
-                HStack(spacing: 10) {
-                    Button { listen(reader) } label: {
-                        Label { Text("Listen from this page") } icon: {
-                            if model.isSwitching { ProgressView().controlSize(.small) } else { Image(systemName: "headphones") }
-                        }
-                        .font(.subheadline.weight(.semibold))
-                    }
-                    .buttonStyle(.accent)
-                    .disabled(model.isSwitching)
-                    if pair?.isExact == true {
-                        Button { readAlong(reader) } label: {
-                            Image(systemName: model.isReadingAlong ? "speaker.wave.2.fill" : "speaker.wave.2").frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .disabled(model.isSwitching)
-                        .accessibilityLabel(model.isReadingAlong ? "Stop reading aloud" : "Read aloud from this page")
-                    }
-                }
-            }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .frame(maxWidth: 560)
+        .padding(.horizontal, 16)
+        .padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: 640)
         // A page of text shows through plain glass and tangles with the small print here.
-        .background(barColour, in: .rect(cornerRadius: 28, style: .continuous))
-        .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+        .background(barColour, in: .rect(cornerRadius: 20, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         .bookTone(reading.work)
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
+
+    /// The one round button: the audiobook from this page, or a voice where there is none.
+    private func listenButton(_ reader: ReaderModel, listens: Bool) -> some View {
+        let isOn = !listens && (reader.aloud.map { $0.status != .off } ?? false)
+        return Button {
+            if listens { return listen(reader) }
+            // One voice at a time.
+            model.player.close()
+            reader.readAloud(title: reading.work.title, language: reading.work.language)
+        } label: {
+            HStack(spacing: 14) {
+                Group {
+                    if model.isSwitching { ProgressView().controlSize(.small) } else { Image(systemName: isOn ? "stop.fill" : "play.fill").font(.system(size: 17)) }
+                }
+                .frame(width: 44, height: 44)
+                .modifier(OnAccent())
+                .background(Color.accentColor, in: Circle())
+                Text(isOn ? "Stop listening" : "Listen from this page").font(.plain(16, "SemiBold", relativeTo: .callout)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isSwitching)
+    }
+
+    private func whatIsLeft(_ reader: ReaderModel) -> String {
+        if let left = reader.timeLeftInChapter ?? reader.timeLeftInBook { return left }
+        if let left = reader.pagesLeftInChapter { return left == 0 ? "Last page of chapter" : left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter" }
+        return "\(Int((reader.percent * 100).rounded()))%"
+    }
+
     private var barColour: Color { fromTheBook ? Color(hex: model.colours(of: reading.work).ground).opacity(0.93) : Color(.systemBackground).opacity(0.85) }
 
     /// By the device's own voice, where there is no audiobook that tells the same book.
@@ -482,46 +486,54 @@ struct ReaderScreen: View {
                 // A PDF has the most buttons, more than fit across a phone at the usual distance.
                 let tight = (reader.isPDF || companion?.isUseful == true) && horizontalSizeClass == .compact
                 HStack(spacing: tight ? 2 : 12) {
-                    Button(action: close) { Image(systemName: "chevron.down").frame(width: 28, height: 28) }
+                    Button(action: close) { Image(systemName: "chevron.left").frame(width: 40, height: 44).contentShape(.rect) }
                         .accessibilityLabel("Close book")
-                    Spacer(minLength: 0)
+                    // On the page itself, as in a printed book: the name in the middle, the signs beside it.
+                    Text(horizontalSizeClass == .compact ? "" : reading.work.title)
+                        .font(.plain(16, "SemiBold", relativeTo: .callout)).lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(horizontalSizeClass == .compact)
                     // Makes room for the eraser.
                     if !(tight && reader.isDrawing) {
-                        Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
+                        Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
                             .accessibilityLabel("Search in this book")
                     }
                     if companion?.isUseful == true, !(tight && reader.isDrawing) {
-                        Button { if aboutShown { aboutBeside = false } else { openAbout(.book()) } } label: { Image(systemName: "person.2").frame(width: 28, height: 28) }
+                        Button { if aboutShown { aboutBeside = false } else { openAbout(.book()) } } label: { Image(systemName: "person.2").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
                             .accessibilityLabel("People, story and questions")
                     }
                     Button { reader.toggleBookmark() } label: {
-                        Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: 28, height: 28)
+                        Image(systemName: reader.bookmarkHere == nil ? "bookmark" : "bookmark.fill").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
                     }
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
-                    Button(action: openContents) { Image(systemName: "list.bullet").frame(width: 28, height: 28) }
+                    Button(action: openContents) { Image(systemName: "list.bullet").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
                     if reader.isPDF {
                         PDFLayoutMenu(reader: reader)
                         Button { reader.isDrawing.toggle() } label: {
                             Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                                .frame(width: 28, height: 28)
+                                .frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
                         }
                         .accessibilityLabel(reader.isDrawing ? "Stop drawing" : "Draw on the page")
                         if reader.isDrawing {
                             Button(role: .destructive) { reader.ink?.eraseCurrentPage() } label: {
-                                Image(systemName: "eraser").frame(width: 28, height: 28)
+                                Image(systemName: "eraser").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
                             }
                             .accessibilityLabel("Erase this page's drawing")
                         }
                     }
                     if !reader.isPDF {
-                        Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 28, height: 28) }
+                        Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
                             .accessibilityLabel("Text settings")
                     }
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .padding(.horizontal, tight ? 10 : 16)
+                .font(.system(size: 19, weight: .medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(SwiftUI.Color(reader.pageInk))
+                .tint(SwiftUI.Color(reader.pageInk))
+                .padding(.horizontal, tight ? 8 : 20)
+                .frame(minHeight: 52)
+                .background { SwiftUI.Color(reader.pageBackground).opacity(0.97).ignoresSafeArea(edges: .top) }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
             Spacer()

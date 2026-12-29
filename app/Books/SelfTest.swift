@@ -571,6 +571,9 @@ enum SelfTest {
         model.tab = .downloads
         await pause(1.5)
         shot("08-downloads")
+        model.tab = .home
+        await pause(1.5)
+        shot("08b-now")
         model.tab = .settings
         await pause(4)
         shot("09-settings")
@@ -963,6 +966,7 @@ enum SelfTest {
         if let start = ReaderDebug.page, let index = entries.lastIndex(where: { ($0.page ?? start) < start - 2 || ($0.page ?? start) > start + 2 }) {
             // The checks before this one jumped about too, and the way back is to where the first jump began.
             ReaderDebug.forgetWayBack()
+            let words = ReaderDebug.shownRange
             ReaderDebug.goToContentsEntry(index)
             // With two pages beside each other the chapter may begin on the right one, and the place is the left one's.
             let aim = entries[index].page ?? 0
@@ -973,7 +977,7 @@ enum SelfTest {
             shot("20-way-back")
             ReaderDebug.goBack()
             check("the way back leads back", await wait("the page before the jump", seconds: 40) { ReaderDebug.page == start && ReaderDebug.wayBack == nil })
-            note("back on page \(ReaderDebug.page ?? 0), from \(start)")
+            note("back on page \(ReaderDebug.page ?? 0), from \(start); the words were \(words.map { "\($0)" } ?? "?") and are \(ReaderDebug.shownRange.map { "\($0)" } ?? "?")")
         }
         await pause(2)
         let looks: [(String, (inout ReaderSettings) -> Void)] = [

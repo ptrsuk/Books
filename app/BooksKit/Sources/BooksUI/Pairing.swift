@@ -94,8 +94,8 @@ struct PairPrompt: View {
                             act { if let problem = await model.link(ebook: first.ebook, audiobook: first.audiobook) { model.alertMessage = problem } }
                         }
                         .buttonStyle(.accent)
-                        Button("No") { act { await model.refuse(first) } }.buttonStyle(.glass)
-                        Button("Later") { withAnimation { later = true } }.buttonStyle(.glass)
+                        Button("No") { act { await model.refuse(first) } }.buttonStyle(.quiet)
+                        Button("Later") { withAnimation { later = true } }.buttonStyle(.quiet)
                     }
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
@@ -105,7 +105,7 @@ struct PairPrompt: View {
                 Spacer(minLength: 0)
             }
             .padding(16)
-            .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+            .bookCard(24)
             .padding(.horizontal)
             .accessibilityElement(children: .contain)
         }
@@ -176,14 +176,14 @@ struct PairingCard: View {
                     }
                 }
                 .buttonStyle(.accent)
-                Button("No") { Task { await model.refuse(pair) } }.buttonStyle(.glass)
+                Button("No") { Task { await model.refuse(pair) } }.buttonStyle(.quiet)
             }
             .lineLimit(1)
         }
         .disabled(working)
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .bookCard(22)
     }
 
     @ViewBuilder private var unlinked: some View {
@@ -202,8 +202,8 @@ struct PairingCard: View {
                 }
                 HStack(spacing: 8) {
                     Button("Link") { join(other) }.buttonStyle(.accent)
-                    Button("No") { Task { await model.refuse(first) } }.buttonStyle(.glass)
-                    Button("Choose another") { choosing = true }.buttonStyle(.glass)
+                    Button("No") { Task { await model.refuse(first) } }.buttonStyle(.quiet)
+                    Button("Choose another") { choosing = true }.buttonStyle(.quiet)
                 }
                 .lineLimit(1)
             } else {
@@ -213,14 +213,14 @@ struct PairingCard: View {
                         Text("Link them and you can stop reading and carry on listening.").font(.footnote).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    Button("Link") { choosing = true }.buttonStyle(.glass)
+                    Button("Link") { choosing = true }.buttonStyle(.quiet)
                 }
             }
         }
         .disabled(working)
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .bookCard(22)
     }
 
     @ViewBuilder private var linked: some View {
@@ -250,7 +250,7 @@ struct PairingCard: View {
                             jobs = await model.alignmentJobs()
                         }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.quiet)
                 }
                 Spacer(minLength: 0)
             }

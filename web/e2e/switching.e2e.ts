@@ -148,7 +148,7 @@ test("read aloud marks each sentence, turns the page with the voice, and lets go
   await goToChapter(page, /Chapter 3/);
   await expect.poll(() => pageLabel(page)).toMatch(/^Page/);
   await showBars(page);
-  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await page.getByRole("button", { name: "Listen from this page" }).click();
   await expect(page.getByRole("region", { name: "Audiobook" })).toBeVisible();
   const sentences = new Set(
     points.map(([resource, from], index) => {
@@ -291,7 +291,7 @@ test("a different version of the book says so, and each keeps its own place", as
   await showBars(page);
   await expect(page.getByRole("button", { name: "Listen from here" })).toBeVisible();
   // The audiobook says other words than the book, so it is the device that reads this one out.
-  await page.getByRole("button", { name: "Read aloud from this page" }).click();
+  await page.getByRole("button", { name: "Listen from this page" }).click();
   await expect(page.getByRole("region", { name: "Reading aloud" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Audiobook" })).toHaveCount(0);
   await page.getByRole("button", { name: "Stop reading aloud" }).click();

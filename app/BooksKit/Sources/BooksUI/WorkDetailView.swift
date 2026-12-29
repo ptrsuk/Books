@@ -48,7 +48,7 @@ struct WorkDetailView: View {
                         ReadAhead(editionID: book.id) { _ = try? await model.fetchNotes(book.id) }
                             .id(book.id)
                             .padding()
-                            .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+                            .bookCard(22)
                     }
                     if model.canEditLibrary { PairingCard(work: work, onLinked: { gone in if gone { dismiss() } }) }
                     if let description = work.description, !description.isEmpty {
@@ -260,7 +260,7 @@ struct EditionCard: View {
             }
         }
         .padding()
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .bookCard(22)
     }
 
     @ViewBuilder
@@ -363,7 +363,7 @@ struct DownloadButton: View {
                 }
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.quiet)
         .controlSize(.large)
     }
 }
@@ -393,7 +393,7 @@ struct ShelfAndRating: View {
                 Label(shelf?.title ?? "Not started", systemImage: Self.icon(shelf))
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .glassEffect(.regular, in: .capsule)
+                    .background(.primary.opacity(0.14), in: .capsule)
             }
             .accessibilityLabel("Shelf: \(shelf?.title ?? "Not started")")
             HStack(spacing: 4) {

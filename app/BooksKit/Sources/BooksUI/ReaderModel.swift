@@ -2120,7 +2120,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         // The page is there, but Readium did not hear it move and tells of the chapter's first.
                         undone += 1
                         self.trace("there, but not told, \(undone)")
-                        _ = await self.answer(to: "window.dispatchEvent(new Event('scroll'))")
+                        _ = await self.answer(to: Self.tellPlace)
                         continue
                     }
                     held += 1

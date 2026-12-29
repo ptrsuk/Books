@@ -574,6 +574,7 @@ enum SelfTest {
         model.tab = .home
         await pause(1.5)
         shot("08b-now")
+        check("the other books stand along the foot of Now", ReaderDebug.coversAtFoot(model) == min(10, model.snapshot.works.count - 1))
         model.tab = .settings
         await pause(4)
         shot("09-settings")

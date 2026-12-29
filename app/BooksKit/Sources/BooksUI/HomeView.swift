@@ -91,8 +91,8 @@ struct HomeView: View {
         .accessibilityLabel("\(work.title), details")
         if isBeside {
             HStack(alignment: .top, spacing: 44 * unit) {
-                cover
-                words(work, item).padding(.top, 8 * unit).frame(maxWidth: .infinity, alignment: .leading)
+                cover.padding(.top, 8 * unit)
+                words(work, item).padding(.top, 16 * unit).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, margin)
             .accessibilityElement(children: .contain)
@@ -182,9 +182,10 @@ struct HomeView: View {
         }
     }
 
-    private static func few(_ works: [Work], without first: String) -> [Work] {
+    static func few(_ works: [Work], without first: String) -> [Work] {
         var seen: Set<String> = [first]
-        return Array(works.lazy.filter { seen.insert($0.id).inserted }.prefix(10))
+        // Not lazily: that asks about each more than once, and the second time all of them have been seen.
+        return Array(works.filter { seen.insert($0.id).inserted }.prefix(10))
     }
 
     /// A titled row that scrolls sideways.
@@ -208,6 +209,15 @@ struct HomeView: View {
         }
     }
 }
+
+#if DEBUG
+extension ReaderDebug {
+    /// How many covers stand along the foot of Now, for the self-test.
+    public static func coversAtFoot(_ model: AppModel) -> Int {
+        HomeView.few(model.snapshot.works, without: model.bookInHand?.id ?? "").count
+    }
+}
+#endif
 
 /// The two large ways into a book: one filled with the accent colour, the other see-through.
 struct PillStyle: ButtonStyle {

@@ -1,5 +1,5 @@
 // Made by web/scripts/make-inpage.mjs from web/src/reader/inpage.ts. Do not edit.
-// Sources: 75f6364b3c327620
+// Sources: e6a52b993d23f928
 (function() {
 
 // src/reader/epub/sentence.ts
@@ -94,6 +94,18 @@
 		range.setEnd(letters.nodes[letters.node[last]], letters.at[last] + 1);
 		return range;
 	}
+	/**
+	* Where one character stands. Beside the hyphen of a broken word Safari gives a letter
+	* two boxes, one on each line and maybe on two pages: its own is the last.
+	*/
+	function letterBox(doc, offset) {
+		const range = offsetRange(doc, offset, offset + 1);
+		if (!range) return null;
+		const boxes = [...range.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
+		return boxes.length > 1 ? boxes[boxes.length - 1] : range.getBoundingClientRect();
+	}
+	/** How many pages ahead of the one on the screen a character is, judged as `screenSpan` judges it. */
+	const screensAway = (box, width) => Math.floor(middleX(box) / width);
 	/** The text between two offsets, with a space for every gap. */
 	function textBetween(doc, from, to) {
 		const { node, at, nodes } = lettersIn(doc);
@@ -129,7 +141,7 @@
 	function offsetWhere(frame, holds) {
 		const doc = frame.document;
 		const { node } = lettersIn(doc);
-		const boxAt = (index) => offsetRange(doc, index, index + 1).getBoundingClientRect();
+		const boxAt = (index) => letterBox(doc, index);
 		let low = 0;
 		let high = node.length;
 		while (low < high) {
@@ -681,7 +693,7 @@
 		/** Shows the page with this character of the chapter on it. */
 		goTo(offset) {
 			if (vertical()) return false;
-			const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+			const box = letterBox(document, offset);
 			if (!box) return false;
 			const scroller = document.scrollingElement ?? root;
 			if (scrolls()) {
@@ -690,7 +702,7 @@
 					behavior: "instant"
 				});
 			} else {
-				const left = Math.floor((box.left + scrollX + 1) / innerWidth) * innerWidth;
+				const left = Math.floor(((box.left + box.right) / 2 + scrollX) / innerWidth) * innerWidth;
 				if (Math.abs(left - scrollX) > 1) scroller.scrollTo({
 					left,
 					behavior: "instant"
@@ -709,14 +721,14 @@
 		/** How many pages ahead a character is (0: on the screen), and where the chapter now stands, as JSON; empty when it has no such character. */
 		away(offset) {
 			if (vertical() || !document.body) return "";
-			const box = offsetRange(document, offset, offset + 1)?.getBoundingClientRect();
+			const box = letterBox(document, offset);
 			if (!box) return "";
 			if (scrolls()) return JSON.stringify({
 				away: box.top < 0 ? -1 : box.bottom > innerHeight ? 1 : 0,
 				at: Math.round(scrollY)
 			});
 			return JSON.stringify({
-				away: Math.floor((box.left + 1) / innerWidth),
+				away: screensAway(box, innerWidth),
 				at: Math.round(scrollX)
 			});
 		},

@@ -73,7 +73,7 @@ import { fractionFor, progressionFor } from "./place";
 import { pagesAway } from "./reveal";
 import { closeEmptyEnds, cutTallBoxes, fitWide } from "../pagefit";
 import { searchBook, type Hit } from "./search";
-import { offsetRange, screenSpan, screenStart, wordRange, wordsAt, type Flow } from "./sentence";
+import { letterBox, offsetRange, screensAway, screenSpan, screenStart, wordRange, wordsAt, type Flow } from "./sentence";
 
 interface Props {
   work: Work;
@@ -1145,10 +1145,10 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
   };
   /** How far a character of the chapter on show is from the page on screen. */
   const distanceTo = (offset: number) => (frame: Window, chapter: { view: number; paged: boolean }) => {
-    const box = offsetRange(frame.document, offset, offset + 1)?.getBoundingClientRect();
+    const box = letterBox(frame.document, offset);
     if (!box) return null;
     if (!chapter.paged) return box.top >= 0 && box.bottom <= chapter.view ? 0 : box.top - 40;
-    const across = Math.floor((box.left + 1) / chapter.view) * chapter.view;
+    const across = screensAway(box, chapter.view) * chapter.view;
     return direction.rightToLeft ? -across : across;
   };
   /** Shows the page that has this character of a chapter's text on it. */

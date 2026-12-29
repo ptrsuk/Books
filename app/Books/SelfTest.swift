@@ -114,10 +114,25 @@ enum SelfTest {
         if env["BOOKS_SELFTEST_MODE"] == "corpus" { return await runCorpus(model) }
         if env["BOOKS_SELFTEST_MODE"] == "library" { return await runLibrary(model) }
         if env["BOOKS_SELFTEST_MODE"] == "jumps" { return await runJumps(model) }
+        if env["BOOKS_SELFTEST_MODE"]?.hasPrefix("fingers") == true { return await waitForFingers(model) }
         await pause(2.5)
         shot("02-home")
         note("home: continuing \(model.continuing.count), wanted \(model.wanted.count), recently added \(model.recentlyAdded.count)")
         check("the app opens on Home with something to show", model.tab == .home && (!model.recentlyAdded.isEmpty || !model.continuing.isEmpty))
+        ShellDebug.swipe(-1)
+        await pause(0.8)
+        check("nothing is before the first screen", model.tab == .home)
+        for next in [AppModel.TabID.library, .notes, .stats] {
+            ShellDebug.swipe(1)
+            await pause(0.8)
+            check("a swipe goes to \(next)", model.tab == next)
+        }
+        ShellDebug.swipe(1)
+        await pause(0.8)
+        check("nothing is after the last screen", model.tab == .stats)
+        ShellDebug.swipe(-1)
+        await pause(0.8)
+        check("a swipe the other way goes back", model.tab == .notes)
         model.tab = .library
         await pause(1.5)
         shot("02-library")
@@ -1329,6 +1344,21 @@ enum SelfTest {
         while let next = top?.presentedViewController { top = next }
         top?.dismiss(animated: false)
         await pause(1.5)
+    }
+
+    /// Gets the app ready for Fingers/FingerTests.swift, which touches it from outside.
+    private static func waitForFingers(_ model: AppModel) async {
+        guard env["BOOKS_SELFTEST_MODE"] == "fingers-read",
+              let work = model.snapshot.works.first(where: { $0.edition(.epub) != nil }), let edition = work.edition(.epub) else { return }
+        model.startDownload(edition)
+        _ = await wait("epub download", seconds: 60) { model.download(edition)?.isComplete == true }
+        model.openBook(work, edition)
+        _ = await wait("reader to open", seconds: 60) { ReaderDebug.isOpen }
+        await pause(2)
+        ReaderDebug.go(fraction: 0.5)
+        _ = await wait("the middle of the book", seconds: 60) { ReaderDebug.percent > 0.35 }
+        await pause(3)
+        ReaderDebug.setControls(true)
     }
 
     private static func finish() {

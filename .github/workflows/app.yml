@@ -199,6 +199,14 @@ jobs:
           BOOKS_TEST_REPEAT: ${{ inputs.jumps && '10' || '' }}
           BOOKS_TEST_SIMULATOR: ${{ matrix.on != 'Mac' && matrix.on || '' }}
         run: app/scripts/selftest.sh "$RUNNER_TEMP/selftest"
+      - name: Touch it as a finger does
+        if: "!cancelled() && matrix.on != 'Mac' && !inputs.jumps"
+        env:
+          BOOKS_TEST_SERVER: http://localhost:8080
+          BOOKS_TEST_USER: reader
+          BOOKS_TEST_PASSWORD: correct-horse
+          BOOKS_TEST_SIMULATOR: ${{ matrix.on }}
+        run: app/scripts/fingers.sh "$RUNNER_TEMP/selftest/fingers"
       # Small, to be read without waiting for the pictures.
       - uses: actions/upload-artifact@v4
         if: always()

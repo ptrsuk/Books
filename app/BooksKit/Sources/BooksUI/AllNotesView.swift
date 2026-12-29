@@ -32,16 +32,12 @@ struct AllNotesView: View {
                             ForEach(book.marks) { mark in
                                 Button { model.open(mark: mark) } label: { MarkRow(mark: mark) }
                                     .buttonStyle(.plain)
+                                    // Not with a swipe: that goes to the next screen.
                                     .contextMenu {
                                         if let quote = mark.quote {
                                             Button("Make a quote card", systemImage: "quote.opening") { card = .init(text: quote, title: book.title, author: book.author) }
                                         }
-                                    }
-                                    .swipeActions {
-                                        Button("Remove", role: .destructive) { remove(mark) }
-                                        if let quote = mark.quote {
-                                            Button("Card") { card = .init(text: quote, title: book.title, author: book.author) }.tint(.orange)
-                                        }
+                                        Button("Remove", systemImage: "trash", role: .destructive) { remove(mark) }
                                     }
                             }
                         } header: {

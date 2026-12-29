@@ -1,0 +1,28 @@
+# The app together with tests that touch it as a finger does (scripts/fingers.sh):
+#   xcodegen generate --spec project-fingers.yml
+include:
+  - project.yml
+targets:
+  Fingers:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Fingers
+    dependencies:
+      - target: Books
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID:default=com.example.books).fingers
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  Fingers:
+    build:
+      targets:
+        Books: all
+        Fingers: [test]
+    test:
+      config: Debug
+      targets:
+        - Fingers

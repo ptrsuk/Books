@@ -257,11 +257,12 @@ test("an audiobook opens where the phone stopped listening", async () => {
 
 test("the library shows what is in progress", async () => {
   await backToLibrary();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Now" }).click();
   const shelf = page.getByRole("region", { name: "Continue" });
-  // The one used last is the big card, the other two are beneath it, and none is there twice.
+  // The one used last is the big one, the other two come first at the foot, and none is there twice.
   await expect(shelf.locator(".hero")).toContainText("The Test Audiobook");
-  await expect(shelf.locator(".shelf-book")).toHaveCount(2);
-  for (const title of [BOOK_TITLE, "Six Pages", "The Test Audiobook"]) {
-    await expect(shelf.getByRole("button", { name: title })).toHaveCount(1);
-  }
+  const others = await shelf.locator(".rail button").evaluateAll((all) => all.map((each) => each.getAttribute("aria-label") ?? ""));
+  expect(others.slice(0, 2).sort()).toEqual([BOOK_TITLE, "Six Pages"].sort());
+  expect(others).not.toContain("The Test Audiobook");
+  expect(new Set(others).size).toBe(others.length);
 });

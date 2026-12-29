@@ -598,3 +598,30 @@
   min-height: 34px;
   font-size: 13px;
 }
+
+/* The bar over a page is part of the page: signs in its ink on its own paper, the name in the middle. */
+.shell .reader-bar.top {
+  --text: var(--ink);
+  --text-2: color-mix(in srgb, var(--ink) 78%, var(--page));
+  --fill: color-mix(in srgb, var(--ink) 9%, transparent);
+  inset: 0 0 auto;
+  max-width: none;
+  width: auto;
+  transform: none;
+  height: calc(60px + var(--safe-top));
+  padding: var(--safe-top) clamp(8px, 2.4vw, 28px) 0;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--page) 97%, transparent);
+  color: var(--ink);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.shell .reader-bar.top[data-visible="false"] {
+  transform: translateY(-30%);
+}
+.shell .reader-bar.top .mode-switch button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--page);
+}

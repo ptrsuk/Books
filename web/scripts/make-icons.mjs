@@ -17,6 +17,8 @@ const icons = [
   { file: "apple-touch-icon.png", size: 180, source: full },
   // The iPhone, iPad and Mac app's icon: Apple cuts the corners itself and wants no see-through parts.
   { file: "../../../app/Books/Assets.xcassets/AppIcon.appiconset/icon-1024.png", size: 1024, source: full },
+  // On the app's welcome screen.
+  { file: "../../../app/BooksKit/Sources/BooksUI/Pictures/icon.png", size: 384, source: svg },
   { file: "../../../app/BooksWatch/Assets.xcassets/AppIcon.appiconset/icon-1024.png", size: 1024, source: full },
 ];
 

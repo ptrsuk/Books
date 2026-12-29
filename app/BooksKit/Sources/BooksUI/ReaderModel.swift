@@ -103,7 +103,10 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
             // A finger that stops the page while it runs on has done what it came for.
             var over = touch.view
             while let view = over {
-                if let scroller = view as? UIScrollView, scroller.isDecelerating, !scroller.isPagingEnabled { return false }
+                if let scroller = view as? UIScrollView, scroller.isDecelerating, !scroller.isPagingEnabled {
+                    host?.model?.trace("a finger stopped the page")
+                    return false
+                }
                 over = view.superview
             }
             return host?.model?.mayBeTapped() ?? false
@@ -1901,12 +1904,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     /// A finger comes down on the page. False when a tap there is not for the controls.
     fileprivate func mayBeTapped() -> Bool {
         selectedBefore = hasSelection
+        trace("finger down, selected \(selectedBefore)")
         return !isDrawing
     }
 
     /// A tap anywhere on the page shows or hides the controls, unless it was for
     /// a link, a highlight, an underlined name or words that were selected.
     fileprivate func pageTapped(at point: CGPoint) {
+        trace("tapped at \(Int(point.x)), \(Int(point.y))")
         guard !selectedBefore, !isDrawing else { return }
         if let view = pdf?.pdfView {
             let place = view.convert(point, from: nil)
@@ -1916,7 +1921,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         Task { [weak self] in
             // The page hears of the tap a moment after this.
             try? await Task.sleep(for: .milliseconds(80))
-            guard let self, await !self.tookTap(), self.tapTaken < began, !self.hasSelection else { return }
+            guard let self else { return }
+            let took = await self.tookTap()
+            self.trace("the page took the tap: \(took), a link or highlight: \(self.tapTaken >= began), selected \(self.hasSelection)")
+            guard !took, self.tapTaken < began, !self.hasSelection else { return }
             self.userTouchedControls = true
             self.showControls.toggle()
         }
@@ -2221,7 +2229,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     /// For the self-test: what became of a move, and when.
-    private func trace(_ what: String) {
+    fileprivate func trace(_ what: String) {
         #if DEBUG
         ReaderDebug.traced(what)
         #endif

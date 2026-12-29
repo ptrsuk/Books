@@ -253,12 +253,14 @@ enum SelfTest {
                     ReaderDebug.setMovement(movement)
                     await pause(2)
                     let words = ReaderDebug.firstWords
+                    let asked = Date()
                     ReaderDebug.turn(1)
                     let turned = await wait("a page to turn \(movement)", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != words }
                     await ReaderDebug.drag(1, to: 0.4, holding: .milliseconds(400), turning: false)
                     _ = await wait("the page to be put back", seconds: 40) { !ReaderDebug.isTurning }
                     ReaderDebug.turn(-1)
                     let back = await wait("the page to turn back \(movement)", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == words }
+                    if !turned || !back { note("turning \(movement): turning still \(ReaderDebug.isTurning), on page \(ReaderDebug.page ?? 0); \(stages(since: asked)); \(ReaderDebug.standing(goingTo: 1))") }
                     check("a page of a book turns \(movement) and back", turned && back)
                 }
                 ReaderDebug.setMovement(.sideways)
@@ -1359,6 +1361,14 @@ enum SelfTest {
         _ = await wait("the middle of the book", seconds: 60) { ReaderDebug.percent > 0.35 }
         await pause(3)
         ReaderDebug.setControls(true)
+        // What the reader makes of each touch, for when one goes missing.
+        note("ready for fingers")
+        var told = ReaderDebug.stages.count
+        while true {
+            await pause(0.5)
+            for each in ReaderDebug.stages.dropFirst(told) { note("\(String(format: "%.2f", each.at.timeIntervalSince1970)) \(each.what)") }
+            told = ReaderDebug.stages.count
+        }
     }
 
     private static func finish() {

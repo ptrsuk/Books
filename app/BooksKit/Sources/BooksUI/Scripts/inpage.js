@@ -548,7 +548,7 @@
 	/** Sets a chapter's names in the app's lettering, or with null leaves them as the book has them. `page` is the page's colour, when the page may not know it yet. */
 	function styleTitles(doc, look, page) {
 		const root = doc.documentElement;
-		const there = doc.head?.querySelector(`style[${MARK}]`);
+		const there = doc.head?.querySelector(`[${MARK}]`);
 		if (!look) return there?.remove();
 		if (!doc.head) return;
 		const colour = isDark(page ?? pageColour(root)) ? look.dark : look.light;

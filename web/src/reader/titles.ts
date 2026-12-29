@@ -3,6 +3,8 @@
 // it, keep the look chosen for the page. In the app the same rules come in with
 // inpage.ts.
 
+import { sheetLink } from "./sheet";
+
 export const TITLE_FONT = "Earmark Title";
 
 export interface TitleLook {
@@ -41,10 +43,13 @@ function isDark(colour: string): boolean {
 
 const pageColour = (root: HTMLElement) => root.style.getPropertyValue("--USER__backgroundColor").trim();
 
+/** The rules as an element, for a chapter that has not been opened yet. */
+export const titleStyle = () => sheetLink(MARK, "", RULES);
+
 /** Sets a chapter's names in the app's lettering, or with null leaves them as the book has them. `page` is the page's colour, when the page may not know it yet. */
 export function styleTitles(doc: Document, look: TitleLook | null, page?: string | null): void {
   const root = doc.documentElement;
-  const there = doc.head?.querySelector(`style[${MARK}]`);
+  const there = doc.head?.querySelector(`[${MARK}]`);
   if (!look) return there?.remove();
   if (!doc.head) return;
   const colour = isDark(page ?? pageColour(root)) ? look.dark : look.light;

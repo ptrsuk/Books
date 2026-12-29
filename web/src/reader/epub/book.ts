@@ -42,12 +42,12 @@ export class ZipArchive implements Archive {
 class BookResource extends Resource {
   constructor(
     private readonly resourceLink: Link,
-    private readonly load: () => Uint8Array | undefined,
+    private readonly load: () => Uint8Array | undefined | Promise<Uint8Array | undefined>,
   ) {
     super();
   }
   link = () => Promise.resolve(this.resourceLink);
-  length = async () => this.load()?.length;
+  length = async () => (await this.load())?.length;
   read = async () => this.load();
   close() {}
 }
@@ -55,6 +55,8 @@ class BookResource extends Resource {
 /** Serves a book's files to Readium, with references rewritten to blob URLs. */
 class BookFetcher implements Fetcher {
   private urls = new Map<string, string | undefined>();
+  /** Styles for the head of every chapter, asked for as it is opened. */
+  dress: (() => Promise<string>) | null = null;
 
   constructor(
     private readonly archive: Archive,
@@ -113,7 +115,19 @@ class BookFetcher implements Fetcher {
     const known = this.manifest.linkWithHref(link.href.split("#")[0]!) ?? link;
     const typed = known.type ? known : new Link({ href: known.href, type: this.typeOf(path) });
     const pages = isPicture(this.typeOf(path)) && this.manifest.readingOrder.items.some((page) => hrefToPath(page.href) === path);
-    return new BookResource(typed, () => (pages ? this.picture(path) : this.content(path)));
+    if (pages) return new BookResource(typed, () => this.picture(path));
+    const chapter = /html/.test(this.typeOf(path)) && this.info.manifest.metadata.layout !== "fixed";
+    return new BookResource(typed, () => (chapter ? this.dressed(path) : this.content(path)));
+  }
+
+  /** A chapter with the reader's own styles in it from the start: put in later, each has it all laid out anew. */
+  private async dressed(path: string): Promise<Uint8Array | undefined> {
+    const styles = await this.dress?.().catch(() => "");
+    const bytes = this.content(path);
+    if (!bytes || !styles) return bytes;
+    const text = new TextDecoder().decode(bytes);
+    const end = text.search(/<\/head\s*>/i);
+    return end < 0 ? bytes : new TextEncoder().encode(text.slice(0, end) + styles + text.slice(end));
   }
 
   close() {
@@ -144,6 +158,8 @@ export interface OpenBook {
   offsetOfId(href: string, id: string): number;
   /** The words of the footnote with this id in a file of the book; empty when it is not one. */
   note(href: string, id: string): string;
+  /** Has styles, as elements (sheet.ts), put in the head of every chapter opened from now on. */
+  dress(styles: () => Promise<string>): void;
   /** Frees the blob URLs made for this book. */
   close(): void;
 }
@@ -240,7 +256,7 @@ export function openEpub(bytes: Uint8Array): OpenBook {
     if (found.length > toc.length) toc.splice(0, toc.length, ...found);
   }
 
-  return { publication, positions, toc, text, spoken, size, offsetOfId, note, close: () => fetcher.close() };
+  return { publication, positions, toc, text, spoken, size, offsetOfId, note, dress: (styles) => void (fetcher.dress = styles), close: () => fetcher.close() };
 }
 
 /** A table of contents from the headings in the chapters. */

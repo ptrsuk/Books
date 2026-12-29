@@ -44,7 +44,7 @@ import type { Quote } from "../../notes/cardPicture";
 import { loadPace, readPage, savePace, timeFor, timeLeft } from "../pace";
 import { keepLeft } from "../left";
 import { markPassage } from "../wash";
-import { fontsComing, installFontsInFrame } from "../fonts";
+import { fontsComing, fontStyle, installFontsInFrame } from "../fonts";
 import { markHeadings } from "../headings";
 import { tidyHeadings } from "../pagebreaks";
 import { pageRead, readingActivity } from "../../stats";
@@ -55,7 +55,7 @@ import { Ruler, rulerKey } from "../aids/Ruler";
 import { SpeedReader } from "../aids/SpeedReader";
 import { useBookColours } from "../../library/bookColours";
 import { useBookPart } from "../../look";
-import { styleTitles, TITLE_FONT, type TitleLook } from "../titles";
+import { styleTitles, titleStyle, TITLE_FONT, type TitleLook } from "../titles";
 import { readerPrefs, resolveTheme, toReadium, useReaderPrefs } from "../prefs";
 import { glideIn, swipesDown } from "../glide";
 import { useStore } from "../../store";
@@ -612,11 +612,10 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       // The same page can be announced twice; it is to answer a key or a swipe once.
       if (met.has(frame.document)) return;
       met.add(frame.document);
-      void installFontsInFrame(frame.document, readiumRef.current.fontFamily);
+      void installFontsInFrame(frame.document, readiumRef.current.fontFamily, fixedLayout || direction.vertical ? null : TITLE_FONT);
       tidyHeadings(frame.document);
       if (!fixedLayout) {
         markHeadings(frame);
-        if (!direction.vertical) void installFontsInFrame(frame.document, TITLE_FONT);
         styleTitles(frame.document, titlesRef.current, readiumRef.current.backgroundColor);
         // Now, and again once Readium has set its columns and the fonts have arrived.
         closeEmptyEnds(frame);
@@ -725,6 +724,12 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
       },
     };
 
+    if (!fixedLayout && !direction.vertical) {
+      book.dress(async () => {
+        const titled = titlesRef.current;
+        return (await fontStyle(readiumRef.current.fontFamily, titled && TITLE_FONT)) + (titled ? titleStyle() : "");
+      });
+    }
     const stopSteadying = steadyFrames(element);
     const nav = new EpubNavigator(
       element,

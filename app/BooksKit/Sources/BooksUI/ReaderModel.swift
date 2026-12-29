@@ -739,6 +739,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 self.shown = found
                 self.shownHref = locator.href.string
                 self.shownFor = locator
+                if self.heldBack {
+                    self.takeHeldBack()
+                    if !self.heldBack { self.saveSoon() }
+                }
                 await self.paintMissed()
                 await self.paintNames()
                 answers += 1
@@ -2188,7 +2192,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// A chapter of one page is at its start wherever in it one goes: seen once its words are known.
     private func takeHeldBack() {
-        guard heldBack, let location, !isPassing(location) else { return }
+        guard heldBack, let location, !isPassing(location), !isBelied(location) else { return }
         heldBack = false
         latest = location
     }
@@ -2732,7 +2736,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         guard let goal, !isPDF, touched < goal.since, Date().timeIntervalSince(goal.since) < 40 else { return false }
         guard ChapterFile.same(locator.href.string, goal.href) else { return true }
         return goal.progression > 0.02 && (locator.locations.progression ?? 0) < 0.005
-            && !(shown.map { shownHref == locator.href.string && $0.total > 0 && Double($0.to) / Double($0.total) >= goal.progression } ?? false)
+            && !(shown.map { shownHref == locator.href.string && $0.total > 0 && $0.from <= $0.to - $0.from && Double($0.to) / Double($0.total) >= goal.progression } ?? false)
+    }
+
+    /// Told to be at the start of a chapter, when the words last seen on the screen are from further on.
+    /// Either Readium did not hear where the page went, or it has just gone there: the words are looked
+    /// up at once, and until then it is not taken for the reader's place.
+    private func isBelied(_ locator: Locator) -> Bool {
+        guard !isPDF, (locator.locations.progression ?? 0) < 0.005, let shown, shownHref == locator.href.string else { return false }
+        return shown.from > 2 * (shown.to - shown.from)
     }
 
     /// The contents entry for the file being read, when exactly one points
@@ -2753,7 +2765,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         if isFalseStart(locator) { return }
         // On the way to a place, the start of its chapter or another chapter may be
         // reported first. Saved, it would be where the book opens if closed just then.
-        let passing = isPassing(locator)
+        let passing = isPassing(locator) || isBelied(locator)
         heldBack = passing
         if !passing { latest = locator }
         // The PDF's pages exist only once it has loaded; draw its highlights then.

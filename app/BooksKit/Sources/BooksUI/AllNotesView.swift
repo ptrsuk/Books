@@ -54,16 +54,13 @@ struct AllNotesView: View {
                 }
             }
         }
-        .navigationTitle("Highlights and notes")
-        .bookLook(model.bookInHand, faint: true)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        .screenTop(.notes, "Highlights and notes") {
             if !books.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: Self.markdown(books)) { Label("Export", systemImage: "square.and.arrow.up") }
-                }
+                ShareLink(item: Self.markdown(books)) { Image(systemName: "square.and.arrow.up").frame(minWidth: 42, minHeight: 44).contentShape(.rect) }
+                    .accessibilityLabel("Export")
             }
         }
+        .bookLook(model.bookInHand, faint: true)
         .safeAreaInset(edge: .bottom) {
             if let removed {
                 HStack(spacing: 14) {

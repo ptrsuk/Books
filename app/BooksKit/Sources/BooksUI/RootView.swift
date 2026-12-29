@@ -26,6 +26,7 @@ public struct RootView: View {
                 ContentUnavailableView("Something went wrong", systemImage: "exclamationmark.triangle", description: Text(message))
             }
         }
+        .font(.body)
         .task {
             if window == nil {
                 let made = model.makeWindow()
@@ -98,13 +99,19 @@ struct MainView: View {
     }
 
     @ViewBuilder private var tabs: some View {
+        #if os(iOS)
+        Shell()
+        #else
         @Bindable var window = window
-        let tabView = TabView(selection: $window.tab) {
-            Tab("Home", systemImage: "house", value: AppModel.TabID.home) {
+        TabView(selection: $window.tab) {
+            Tab("Now", systemImage: "book", value: AppModel.TabID.home) {
                 NavigationStack(path: $window.homePath) { HomeView() }
             }
             Tab("Library", systemImage: "books.vertical", value: AppModel.TabID.library) {
                 NavigationStack(path: $window.libraryPath) { LibraryView() }
+            }
+            Tab("Stats", systemImage: "chart.bar", value: AppModel.TabID.stats) {
+                NavigationStack { StatsView() }
             }
             Tab("Downloads", systemImage: "arrow.down.circle", value: AppModel.TabID.downloads) {
                 NavigationStack { DownloadsView() }
@@ -113,16 +120,7 @@ struct MainView: View {
                 NavigationStack { SettingsView() }
             }
         }
-        #if os(iOS)
-        // A tab bar on iPhone; on iPad and the Mac the same tabs become a sidebar.
-        let styled = tabView.tabViewStyle(.sidebarAdaptable).tabBarMinimizeBehavior(.onScrollDown)
-        if model.player.book != nil {
-            styled.tabViewBottomAccessory { MiniPlayer().environment(model).environment(window) }
-        } else {
-            styled
-        }
-        #else
-        tabView.safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom) {
             if model.player.book != nil {
                 MiniPlayer().padding(8).glassEffect(in: .rect(cornerRadius: 14)).padding(8)
             }

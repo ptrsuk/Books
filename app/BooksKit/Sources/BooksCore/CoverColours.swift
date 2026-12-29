@@ -94,10 +94,12 @@ public struct CoverColours: Codable, Equatable, Sendable {
         self.heading = heading
     }
 
-    private static func made(_ groundHue: Double, _ groundDepth: Double, _ accentHue: Double, _ accentDepth: Double) -> CoverColours {
+    private static func made(_ groundHue: Double, _ groundDepth: Double, _ found: Double, _ accentDepth: Double) -> CoverColours {
+        // Brass, ochre and sand all shine as gold.
+        let accentHue = found >= 25 && found <= 60 ? (found + 3 * gold) / 4 : found
         let groundS = groundDepth == grey ? grey : min(0.6, max(0.36, groundDepth * 1.15))
         let ground = light(groundHue, groundS, 0.14)
-        let accentS = min(0.84, max(0.62, accentDepth))
+        let accentS = min(0.86, max(0.8, accentDepth))
         var accentL = 0.66
         while accentL < 0.92, contrast(light(accentHue, accentS, accentL), ground) < 8 { accentL += 0.02 }
         // On the darkest of the light pages it still has to be read.

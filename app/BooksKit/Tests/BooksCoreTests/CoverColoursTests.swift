@@ -14,12 +14,12 @@ private func cover(_ parts: (Int, String)...) -> [UInt8] {
 /// The same covers and answers as the web's coverColours.test.ts.
 @Test func aCoverGivesTheSameColoursAsOnTheWeb() {
     let covers: [(String, [UInt8], String)] = [
-        ("gold on blue", cover((60, "#1d4e6b"), (40, "#c9a24a")), "#0e2939 #debd73 #0a1d29 #184762"),
-        ("red with a little green", cover((80, "#a01c22"), (20, "#2c6b3a")), "#390e10 #e9c767 #290a0c #6a1b1e"),
-        ("black and white", cover((70, "#101010"), (30, "#f2f2f2")), "#1f2428 #e5c56c #161a1d #3a444a"),
-        ("all yellow", cover((100, "#f2d43c")), "#39320e #f1d95f #29240a #494012"),
-        ("all purple", cover((100, "#5a2d82")), "#251038 #e9c767 #1a0b28 #441d67"),
-        ("nothing at all", [], "#1f2428 #e5c56c #161a1d #3a444a"),
+        ("gold on blue", cover((60, "#1d4e6b"), (40, "#c9a24a")), "#0e2939 #eec763 #0a1d29 #184762"),
+        ("red with a little green", cover((80, "#a01c22"), (20, "#2c6b3a")), "#390e10 #eec963 #290a0c #6a1b1e"),
+        ("black and white", cover((70, "#101010"), (30, "#f2f2f2")), "#1f2428 #eec963 #161a1d #3a444a"),
+        ("all yellow", cover((100, "#f2d43c")), "#39320e #f3cf5e #29240a #494012"),
+        ("all purple", cover((100, "#5a2d82")), "#251038 #eec963 #1a0b28 #441d67"),
+        ("nothing at all", [], "#1f2428 #eec963 #161a1d #3a444a"),
     ]
     for (name, dots, wanted) in covers {
         let found = CoverColours(dots: dots)

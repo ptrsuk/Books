@@ -53,12 +53,18 @@ export const test = base.extend<{ pageLog: void }>({
 /** The account this browser set-up reads as (made in global-setup.ts). */
 export const userFor = (project: string) => `reader-${project}`;
 
+/** From the first screen, which is about the book in hand, to all of them. */
+export async function toLibrary(page: Page) {
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Library" }).click();
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+}
+
 export async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("User name").fill(userFor(test.info().project.name));
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  await toLibrary(page);
 }
 
 /** The server's own administrator, whose library page also adds and links books. */
@@ -67,7 +73,7 @@ export async function signInAsAdministrator(page: Page) {
   await page.getByLabel("User name").fill("reader");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
+  await toLibrary(page);
 }
 
 /** Opens a title's sheet in the library. */

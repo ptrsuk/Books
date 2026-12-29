@@ -50,10 +50,12 @@ function light(h: number, s: number, l: number): number {
 const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 const within = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
-function made(groundHue: number, groundDepth: number, accentHue: number, accentDepth: number): CoverColours {
+function made(groundHue: number, groundDepth: number, found: number, accentDepth: number): CoverColours {
+  // Brass, ochre and sand all shine as gold.
+  const accentHue = found >= 25 && found <= 60 ? (found + 3 * GOLD) / 4 : found;
   const groundS = groundDepth === GREY ? GREY : within(groundDepth * 1.15, 0.36, 0.6);
   const ground = light(groundHue, groundS, 0.14);
-  const accentS = within(accentDepth, 0.62, 0.84);
+  const accentS = within(accentDepth, 0.8, 0.86);
   let accentL = 0.66;
   while (accentL < 0.92 && contrast(light(accentHue, accentS, accentL), ground) < 8) accentL += 0.02;
   // On the darkest of the light pages it still has to be read.

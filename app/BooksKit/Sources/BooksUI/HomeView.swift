@@ -1,57 +1,38 @@
 import BooksCore
 import SwiftUI
 
-/// What the app opens on: the book in hand, the others under way, what is
-/// new in the library, and what the user has said they want to read.
+/// Now: the book in hand over the whole screen, with the ways to carry on,
+/// and what else there is along the foot. The web's first screen is laid out
+/// the same (web/src/library/home.css).
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var width: CGFloat = 0
-    /// Room for the cover and the words side by side.
-    private var isWide: Bool { width >= 600 && !typeSize.isAccessibilitySize }
+    @Environment(\.wideScreen) private var wide
+    @Environment(\.unit) private var unit
+    @State private var room = CGSize.zero
+    /// The cover and the words side by side, on a screen lying down.
+    private var isBeside: Bool { wide && room.width > room.height && !typeSize.isAccessibilitySize }
+    private var margin: CGFloat { wide ? 44 * unit : 16 }
 
     var body: some View {
         // One entry a book: whichever of its ebook and audiobook was used last.
         var seen = Set<String>()
         let continuing = model.continuing.filter { seen.insert($0.work.id).inserted }
-        let recent = model.recentlyAdded
         let wanted = model.wanted
         let upNext = model.nextInSeries
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 28) {
                 if let first = continuing.first {
-                    hero(first)
-                }
-                Group {
-                    ExpiryNotice()
-                    PairPrompt()
-                }
-                .padding(.horizontal, margin - 16)
-                if continuing.count > 1 {
-                    shelf("Continue") {
-                        ForEach(continuing.dropFirst(), id: \.edition.id) { item in
-                            Button { resume(item.work, item.edition) } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    CoverView(work: item.work)
-                                        .frame(height: 150)
-                                        .overlay(alignment: .bottomTrailing) {
-                                            Image(systemName: item.isAudio ? "headphones" : "book")
-                                                .font(.caption.weight(.semibold))
-                                                .padding(6)
-                                                .glassEffect()
-                                                .padding(5)
-                                        }
-                                    ProgressView(value: item.progress.percent).tint(.accentColor)
-                                    Text("\(Int((item.progress.percent * 100).rounded()))%")
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                }
-                                .frame(width: 104)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Continue \(item.isAudio ? "listening to" : "reading") \(item.work.title), \(Int((item.progress.percent * 100).rounded())) percent through")
-                        }
+                    VStack(spacing: 0) {
+                        hero(first)
+                        Spacer(minLength: 24 * unit)
+                        ExpiryNotice().padding(.horizontal, margin).padding(.bottom, 20 * unit)
+                        rail(continuing.dropFirst().map(\.work), without: first.work)
                     }
+                    .frame(maxWidth: .infinity, minHeight: wide ? room.height : nil)
+                } else {
+                    ExpiryNotice().padding(.horizontal, margin)
                 }
                 if !upNext.isEmpty {
                     shelf("Next in series") { covers(upNext) }
@@ -59,8 +40,8 @@ struct HomeView: View {
                 if !wanted.isEmpty {
                     shelf("Want to read") { covers(wanted) }
                 }
-                if !recent.isEmpty {
-                    shelf("Recently added") { covers(recent) }
+                if continuing.isEmpty, !model.recentlyAdded.isEmpty {
+                    shelf("Recently added") { covers(model.recentlyAdded) }
                 }
                 if model.snapshot.works.isEmpty {
                     ContentUnavailableView {
@@ -72,12 +53,10 @@ struct HomeView: View {
                     .padding(.top, 60)
                 }
             }
-            .padding(.vertical)
+            .padding(.bottom, wide ? 0 : 20)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .navigationTitle("Home")
-        // The name of the book is the title here.
-        .inlineTitle()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
+        .screenTop(.home, "Now")
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
                 SeriesView(name: name).environment(model)
@@ -94,18 +73,124 @@ struct HomeView: View {
         model.carryOn(work, edition)
     }
 
+    // MARK: The book in hand
+
+    @ViewBuilder private func hero(_ item: AppModel.ContinueItem) -> some View {
+        let work = item.work
+        let cover = NavigationLink(value: work.id) {
+            CoverView(work: work, thumb: false, even: true)
+                .frame(width: isBeside ? 248 * unit : wide ? 290 * unit : min(236, room.width * 0.54))
+                .shadow(color: .black.opacity(0.45), radius: 25 * unit, y: 22 * unit)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(work.title), details")
+        if isBeside {
+            HStack(alignment: .top, spacing: 44 * unit) {
+                cover
+                words(item).padding(.top, 8 * unit).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, margin)
+            .accessibilityElement(children: .contain)
+        } else {
+            VStack(spacing: 26 * unit) {
+                cover
+                words(item)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, margin)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func words(_ item: AppModel.ContinueItem) -> some View {
+        let work = item.work
+        // The longer the name, the smaller: it fills its place and never spills out of it.
+        let long = work.title.count
+        let size: CGFloat = wide ? (long > 60 ? 46 : long > 26 ? 64 : 84) * unit : (long > 60 ? 30 : long > 26 ? 40 : 50)
+        let side: HorizontalAlignment = isBeside ? .leading : .center
+        return VStack(alignment: side, spacing: 0) {
+            BigName(work.title, size: size)
+                .lineLimit(4)
+                .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: wide ? 580 * unit : nil, alignment: isBeside ? .leading : .center)
+            Text(work.authorLine).font(.plain(wide ? 20 * unit : 17)).opacity(0.88).lineLimit(1).padding(.top, wide ? 14 * unit : 10)
+            ways(item).padding(.top, wide ? 28 * unit : 22)
+            VStack(alignment: side, spacing: wide ? 11 * unit : 10) {
+                ThinBar(part: item.progress.percent, height: wide ? 4 * unit : 4)
+                Text(whereabouts(item)).font(.plain(wide ? 16 * unit : 15)).monospacedDigit().opacity(0.88)
+            }
+            .frame(maxWidth: wide ? 440 * unit : 340)
+            .padding(.top, wide ? 28 * unit : 24)
+        }
+        .multilineTextAlignment(isBeside ? .leading : .center)
+    }
+
+    /// "Chapter 7, about 4 hours left".
+    private func whereabouts(_ item: AppModel.ContinueItem) -> String {
+        let locator = item.progress.locator
+        let at = Int64(locator["position_ms"]?.intValue ?? 0)
+        let name = item.isAudio ? item.edition.chapters?.last { ($0.startMs ?? 0) <= at }?.title : locator["title"]?.stringValue
+        let place = chapterInPassing(name) ?? "\(Int((item.progress.percent * 100).rounded()))%"
+        return [place, LeftInBook.words(item)].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// Read and Listen when the title has both, the one used last standing out.
+    private func ways(_ item: AppModel.ContinueItem) -> some View {
+        let other = model.counterpart(of: item.edition)?.edition
+        return HStack(spacing: wide ? 12 * unit : 12) {
+            ForEach([item.edition, other].compactMap { $0 }, id: \.id) { edition in
+                Button { resume(item.work, edition) } label: {
+                    HStack(spacing: wide ? 10 * unit : 10) {
+                        Image(systemName: edition.kind == .audio ? "headphones" : "book")
+                        Text(edition.kind == .audio ? "Listen" : "Read").lineLimit(1).fixedSize()
+                    }
+                }
+                .buttonStyle(PillStyle(filled: edition.id == item.edition.id, unit: wide ? unit : 0.95))
+            }
+        }
+    }
+
+    // MARK: What else there is
+
+    /// The others under way, then the newest arrivals: covers alone, along the foot.
+    @ViewBuilder private func rail(_ reading: [Work], without first: Work) -> some View {
+        let newest = model.snapshot.works.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        let works = Self.few(reading + newest, without: first.id)
+        let books = ForEach(works) { work in
+            NavigationLink(value: work.id) { CoverView(work: work, even: true) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(work.title)
+                .frame(maxWidth: wide ? 73 * unit : 76)
+        }
+        if wide {
+            // Ten of them reach from edge to edge.
+            HStack(spacing: max(8, (room.width - 2 * margin - 730 * unit) / 9)) { books }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, margin).padding(.bottom, 24 * unit)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) { books }.frame(height: 114).padding(.horizontal, margin)
+            }
+        }
+    }
+
+    private static func few(_ works: [Work], without first: String) -> [Work] {
+        var seen: Set<String> = [first]
+        return Array(works.lazy.filter { seen.insert($0.id).inserted }.prefix(10))
+    }
+
     /// A titled row that scrolls sideways.
     private func shelf(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.big(25, relativeTo: .title3)).padding(.horizontal, margin)
+            Text(title).font(.big(28, relativeTo: .title3)).padding(.horizontal, margin)
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) { content() }
+                LazyHStack(alignment: .top, spacing: 16) { content() }
                     .padding(.horizontal, margin)
             }
         }
     }
-    private var margin: CGFloat { isWide ? 36 : 16 }
 
     private func covers(_ works: [Work]) -> some View {
         ForEach(works) { work in
@@ -115,74 +200,26 @@ struct HomeView: View {
             .buttonStyle(.plain)
         }
     }
+}
 
-    /// Read and Listen when the title has both, the one used last standing out.
-    private func heroButtons(_ item: AppModel.ContinueItem) -> some View {
-        let other = model.counterpart(of: item.edition)?.edition
-        let book = item.isAudio ? other : item.edition
-        let audio = item.isAudio ? item.edition : other
-        return HStack(spacing: 12) {
-            if let book { carryOnButton("Read", "book.fill", item.work, book, first: !item.isAudio) }
-            if let audio { carryOnButton("Listen", "headphones", item.work, audio, first: item.isAudio) }
-        }
-    }
+/// The two large ways into a book: one filled with the accent colour, the other see-through.
+struct PillStyle: ButtonStyle {
+    let filled: Bool
+    var unit: CGFloat = 1
 
-    @ViewBuilder
-    private func carryOnButton(_ title: String, _ icon: String, _ work: Work, _ edition: Edition, first: Bool) -> some View {
-        let button = Button { resume(work, edition) } label: {
-            Label(title, systemImage: icon).font(.headline).lineLimit(1).fixedSize()
-        }
-        if first { button.buttonStyle(.bigAccent) } else { button.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large) }
-    }
-
-    /// The book the user was in last, over the whole screen, with the ways to carry on.
-    private func hero(_ item: AppModel.ContinueItem) -> some View {
-        let work = item.work
-        let cover = NavigationLink(value: work.id) {
-            CoverView(work: work, thumb: false, even: true)
-                .frame(maxWidth: isWide ? min(310, width * 0.29) : min(230, width * 0.56))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(work.title), details")
-        // The longer the name, the smaller: it fills its place and never spills out of it.
-        let long = work.title.count
-        let size: CGFloat = isWide ? (long > 60 ? 46 : long > 26 ? 62 : 80) * min(1, max(0.72, width / 1100)) : (long > 60 ? 30 : long > 26 ? 36 : 46)
-        let words = VStack(alignment: isWide ? .leading : .center, spacing: 0) {
-            Text(work.title)
-                .font(.big(size, relativeTo: .largeTitle))
-                .kerning(-size * 0.012)
-                .lineSpacing(-size * 0.06)
-                .lineLimit(4)
-                .minimumScaleFactor(0.6)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(work.authorLine).font(isWide ? .title3 : .body).foregroundStyle(.secondary).lineLimit(1).padding(.top, 8)
-            heroButtons(item).padding(.top, isWide ? 26 : 20)
-            VStack(alignment: isWide ? .leading : .center, spacing: 9) {
-                ProgressView(value: item.progress.percent).tint(.accentColor)
-                Text(["\(Int((item.progress.percent * 100).rounded()))%", LeftInBook.words(item)].compactMap { $0 }.joined(separator: ", "))
-                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            }
-            .frame(maxWidth: 360)
-            .padding(.top, isWide ? 28 : 22)
-        }
-        .multilineTextAlignment(isWide ? .leading : .center)
-        return Group {
-            if isWide {
-                HStack(spacing: min(56, width * 0.045)) {
-                    cover
-                    words.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.vertical, 10)
+    func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label
+            .font(.plain(18 * unit, "SemiBold"))
+            .padding(.horizontal, 26 * unit)
+            .frame(minHeight: 52 * unit)
+        Group {
+            if filled {
+                label.modifier(OnAccent()).background(Color.accentColor, in: Capsule())
             } else {
-                VStack(spacing: 22) {
-                    cover
-                    words
-                }
-                .frame(maxWidth: .infinity)
+                label.background(.primary.opacity(0.14), in: Capsule())
             }
         }
-        .padding(.horizontal, margin)
-        .accessibilityElement(children: .contain)
+        .contentShape(Capsule())
+        .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }

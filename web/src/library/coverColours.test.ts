@@ -30,12 +30,12 @@ describe("the colours of a cover", () => {
   it("stay what they are", () => {
     expect(Object.fromEntries(Object.entries(COVERS).map(([name, dots]) => [name, Object.values(coverColours(dots)).join(" ")]))).toMatchInlineSnapshot(`
       {
-        "all purple": "#251038 #e9c767 #1a0b28 #441d67",
-        "all yellow": "#39320e #f1d95f #29240a #494012",
-        "black and white": "#1f2428 #e5c56c #161a1d #3a444a",
-        "gold on blue": "#0e2939 #debd73 #0a1d29 #184762",
-        "nothing at all": "#1f2428 #e5c56c #161a1d #3a444a",
-        "red with a little green": "#390e10 #e9c767 #290a0c #6a1b1e",
+        "all purple": "#251038 #eec963 #1a0b28 #441d67",
+        "all yellow": "#39320e #f3cf5e #29240a #494012",
+        "black and white": "#1f2428 #eec963 #161a1d #3a444a",
+        "gold on blue": "#0e2939 #eec763 #0a1d29 #184762",
+        "nothing at all": "#1f2428 #eec963 #161a1d #3a444a",
+        "red with a little green": "#390e10 #eec963 #290a0c #6a1b1e",
       }
     `);
   });

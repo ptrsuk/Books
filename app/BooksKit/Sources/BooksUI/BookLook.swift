@@ -20,6 +20,66 @@ extension Font {
     }
 }
 
+// The app's own words are in Figtree, whatever they are for. These stand in
+// for the system's styles of the same names, sizes and growth.
+extension Font {
+    static func plain(_ size: CGFloat, _ cut: String = "Regular", relativeTo style: Font.TextStyle = .body) -> Font {
+        TitleFont.register()
+        return .custom("Figtree-\(cut)", size: size, relativeTo: style)
+    }
+    static var largeTitle: Font { plain(34, relativeTo: .largeTitle) }
+    static var title: Font { plain(28, relativeTo: .title) }
+    static var title2: Font { plain(22, relativeTo: .title2) }
+    static var title3: Font { plain(20, relativeTo: .title3) }
+    static var headline: Font { plain(17, "SemiBold", relativeTo: .headline) }
+    static var body: Font { plain(17) }
+    static var callout: Font { plain(16, relativeTo: .callout) }
+    static var subheadline: Font { plain(15, relativeTo: .subheadline) }
+    static var footnote: Font { plain(13, relativeTo: .footnote) }
+    static var caption: Font { plain(12, relativeTo: .caption) }
+    static var caption2: Font { plain(11, relativeTo: .caption2) }
+}
+
+/// The name of a book or a screen, set close and a little open between its words.
+struct BigName: View {
+    let name: String
+    let size: CGFloat
+    init(_ name: String, size: CGFloat) {
+        self.name = name
+        self.size = size
+    }
+
+    var body: some View {
+        var set = AttributedString(name)
+        set.kern = -size * 0.018
+        var at = set.startIndex
+        while at < set.endIndex {
+            let next = set.index(afterCharacter: at)
+            if set.characters[at] == " " { set[at..<next].kern = size * 0.072 }
+            at = next
+        }
+        return Text(set).font(.big(size, relativeTo: .largeTitle)).lineHeight(.multiple(factor: 0.9))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// How far along, as a thin line.
+struct ThinBar: View {
+    let part: Double
+    var height: CGFloat = 4
+    var body: some View {
+        Capsule().fill(.primary.opacity(0.19))
+            .overlay(alignment: .leading) {
+                GeometryReader { room in
+                    Rectangle().fill(Color.accentColor).frame(width: room.size.width * min(1, max(0, part)))
+                }
+            }
+            .clipShape(Capsule())
+            .frame(height: height)
+            .accessibilityHidden(true)
+    }
+}
+
 @MainActor
 enum TitleFont {
     nonisolated static let family = "Earmark Title"
@@ -27,7 +87,12 @@ enum TitleFont {
     nonisolated static var url: URL? { Bundle.module.url(forResource: "EarmarkTitle", withExtension: "ttf", subdirectory: "Fonts") }
     /// Once, and before anything is drawn with it.
     nonisolated private static let registered: Void = {
-        if let url { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
+        let files = ["EarmarkTitle", "Figtree-Regular", "Figtree-Medium", "Figtree-SemiBold", "Figtree-Bold"]
+        for file in files {
+            if let url = Bundle.module.url(forResource: file, withExtension: "ttf", subdirectory: "Fonts") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
     }()
     nonisolated static func register() { _ = registered }
 }
@@ -61,6 +126,14 @@ final class CoverPalette {
     func forget() {
         known = [:]
         try? FileManager.default.removeItem(at: file)
+    }
+
+    /// How light a cover is as a whole, 0 to 1.
+    static func light(of image: PlatformImage) -> Double {
+        guard let dots = dots(of: image) else { return 0.5 }
+        var light = 0.0
+        for at in stride(from: 0, to: dots.count, by: 4) { light += 0.3 * Double(dots[at]) + 0.59 * Double(dots[at + 1]) + 0.11 * Double(dots[at + 2]) }
+        return light / 255 / Double(dots.count / 4)
     }
 
     /// A small drawing of the picture: 32 by 48 dots.
@@ -198,7 +271,7 @@ private struct BookLook: ViewModifier {
 }
 
 #if os(iOS)
-/// Tells the tabs a screen is in that they are dark, for the parts the system
+/// Tells the pages a screen is in that they are dark, for the parts the system
 /// draws. What opens over them, like a book, still goes by the device.
 private struct TabsTone: UIViewControllerRepresentable {
     let dark: Bool
@@ -209,7 +282,7 @@ private struct TabsTone: UIViewControllerRepresentable {
             super.viewWillAppear(animated)
             tell()
         }
-        private func tell() { tabBarController?.overrideUserInterfaceStyle = dark ? .dark : .unspecified }
+        private func tell() { navigationController?.overrideUserInterfaceStyle = dark ? .dark : .unspecified }
     }
 
     func makeUIViewController(context: Context) -> Teller {
@@ -236,6 +309,7 @@ private struct BookTone: ViewModifier {
                 .accentColor(Color(hex: colours.accent))
                 .environment(\.onAccent, Color(hex: colours.onAccent))
                 .environment(\.colorScheme, .dark)
+                .foregroundStyle(Color(hex: "#F7EFDC"))
         } else {
             content
         }
@@ -254,20 +328,6 @@ private struct BookSheet: ViewModifier {
 }
 
 extension View {
-    /// The large name over a screen, in the lettering of the books.
-    @ViewBuilder func bigTitle(_ title: String) -> some View {
-        #if os(iOS)
-        navigationTitle(title).toolbar {
-            ToolbarItem(placement: .largeTitle) {
-                Text(title).font(.big(46, relativeTo: .largeTitle)).kerning(-0.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
-            }
-        }
-        #else
-        navigationTitle(title)
-        #endif
-    }
     func bookTone(_ work: Work?) -> some View { modifier(BookTone(work: work)) }
     func bookSheet(_ work: Work?) -> some View { modifier(BookSheet(work: work)) }
     /// In the colours of this book, on its cover.
@@ -328,9 +388,12 @@ private struct BookBackdrop: View {
     let colours: CoverColours
     let faint: Bool
     @State private var image: PlatformImage?
+    @State private var dim = 1.0
 
     var body: some View {
         let ground = Color(hex: colours.ground)
+        // The same, darker still: over the cover, under what stands on it.
+        let shade = ground.mix(with: .black, by: 0.22)
         GeometryReader { proxy in
             ZStack {
                 ground
@@ -338,16 +401,22 @@ private struct BookBackdrop: View {
                     Image(platformImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .frame(width: proxy.size.width + 120, height: proxy.size.height + 120)
                         .clipped()
-                        .blur(radius: 46, opaque: true)
-                        .saturation(1.3)
-                        // However pale the cover, white words are read on it.
-                        .colorMultiply(Color(white: 0.68))
-                        .opacity(faint ? 0.35 : 0.85)
+                        .blur(radius: 46 * max(1, min(proxy.size.width, proxy.size.height) / 664), opaque: true)
+                        .saturation(1.15)
+                        // A cover that is mostly white would leave nothing to read the words on.
+                        .colorMultiply(Color(white: dim))
+                        .opacity(faint ? 0.35 : 0.62)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
                 }
-                LinearGradient(colors: [ground.opacity(0.72), ground.opacity(0.22)], startPoint: .leading, endPoint: .trailing)
-                LinearGradient(stops: [.init(color: ground, location: 0.06), .init(color: ground.opacity(0), location: 0.62)], startPoint: .bottom, endPoint: .top)
+                if faint {
+                    shade.opacity(0.6)
+                } else {
+                    LinearGradient(stops: [.init(color: shade, location: 0.04), .init(color: shade.opacity(0), location: 0.52)], startPoint: .bottom, endPoint: .top)
+                    LinearGradient(stops: [.init(color: shade.opacity(0.8), location: 0), .init(color: shade.opacity(0.33), location: 0.6), .init(color: shade.opacity(0.13), location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                }
             }
         }
         .ignoresSafeArea()
@@ -355,9 +424,22 @@ private struct BookBackdrop: View {
             guard let work, let covers = model.covers else { return image = nil }
             image = covers.cached(workID: work.id, thumb: true)
             if image == nil, work.coverEditionID != nil || work.coverVersion != nil { image = await covers.image(workID: work.id, thumb: true) }
+            if let image { dim = min(1, 0.5 / max(0.05, CoverPalette.light(of: image))) }
         }
         .accessibilityHidden(true)
     }
+}
+
+/// A chapter's name for saying in passing, or nil when it is too long for that:
+/// "CHAPTER II." is Chapter II. The web says it the same way (reader/left.ts).
+func chapterInPassing(_ name: String?) -> String? {
+    guard var said = name?.split(whereSeparator: \.isWhitespace).joined(separator: " "), !said.isEmpty else { return nil }
+    if said.hasSuffix(".") || said.hasSuffix(":") { said.removeLast() }
+    if said == said.uppercased() {
+        said = said.split(separator: " ", omittingEmptySubsequences: false)
+            .map { $0.allSatisfy { "IVXLC".contains($0) } ? String($0) : $0.prefix(1) + $0.dropFirst().lowercased() }.joined(separator: " ")
+    }
+    return !said.isEmpty && said.count <= 34 ? said : nil
 }
 
 /// How much reading was left in a book when it was last open here, for Home to say.

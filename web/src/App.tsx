@@ -4,7 +4,7 @@ import { SignIn } from "./auth/SignIn";
 import { Library } from "./library/Library";
 import { MiniPlayer } from "./player/MiniPlayer";
 import { stopPlayer } from "./player/playback";
-import { useRoute } from "./router";
+import { placeOf, useRoute } from "./router";
 import { Nav } from "./ui/Nav";
 import { Backdrop } from "./ui/Backdrop";
 import { useSession } from "./session";
@@ -80,7 +80,7 @@ export function App() {
         </Screen>
       ) : (
         <Screen key="library">
-          <Library openWorkId={route.name === "work" ? route.workId : null} />
+          <Library place={placeOf(route)} openWorkId={route.name === "work" ? route.workId : null} />
         </Screen>
       )}
       <Screen kind="quiet">{browsing && <MiniPlayer />}</Screen>

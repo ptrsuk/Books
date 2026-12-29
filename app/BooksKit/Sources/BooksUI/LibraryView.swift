@@ -2,18 +2,12 @@ import BooksCore
 import SwiftUI
 
 struct LibraryView: View {
-    private static var searchPlacement: SearchFieldPlacement {
-        #if os(iOS)
-        .navigationBarDrawer(displayMode: .always)
-        #else
-        .automatic
-        #endif
-    }
-
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    @Environment(\.wideScreen) private var wide
+    @Environment(\.unit) private var unit
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", books = "Books", audio = "Audiobooks", downloaded = "Downloaded"
@@ -61,26 +55,32 @@ struct LibraryView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Wider cells at the largest text sizes, so titles still fit under covers.
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 104, maximum: typeSize.isAccessibilitySize ? 240 : 170),
-                  spacing: 16, alignment: .top)]
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize || wide ? 140 : 96, maximum: 240), spacing: 18, alignment: .top)]
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                #if os(iOS)
+                if window.searching || !search.isEmpty { SearchLine(words: $search) { window.searching = false }.padding(.horizontal, margin) }
+                #endif
                 if !search.isEmpty {
-                    Picker("Look in", selection: $inside) {
-                        Text("Titles").tag(false)
-                        Text("Inside books").tag(true)
+                    HStack(spacing: 8) {
+                        chip("Titles", selected: !inside) { inside = false }
+                        chip("Inside books", selected: inside) { inside = true }
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
+                    .padding(.horizontal, margin)
                 }
                 if inside, !search.isEmpty { InsideView(words: search) } else { titles }
             }
             .padding(.vertical)
         }
-        .bigTitle("Library")
+        #if os(iOS)
+        .screenTop(.library, "Library") { sorting }
+        #else
+        .navigationTitle("Library")
+        .searchable(text: $search, prompt: "Title, author, series or narrator")
+        #endif
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
                 SeriesView(name: name).environment(model)
@@ -88,15 +88,12 @@ struct LibraryView: View {
                 WorkDetailView(workID: id).environment(model)
             }
         }
-        // Always on show: on a phone a search field that hides until the list
-        // is pulled down is easy never to find.
-        .searchable(text: $search, placement: Self.searchPlacement, prompt: "Title, author, series or narrator")
         .refreshable { await model.refreshNow() }
         .safeAreaInset(edge: .bottom) {
             if model.player.book == nil, search.isEmpty, let item = model.continuing.first {
-                BackToBook(item: item) {
+                BackToBook(item: item, other: model.counterpart(of: item.edition)?.edition) { edition in
                     model.focus(window)
-                    model.carryOn(item.work, item.edition)
+                    model.carryOn(item.work, edition)
                 }
             }
         }
@@ -123,6 +120,7 @@ struct LibraryView: View {
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: AppModel.importTypes, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.importFiles(urls) }
         }
+        #if !os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -136,31 +134,40 @@ struct LibraryView: View {
                 }
                 .accessibilityLabel(model.isImporting ? "Adding books" : "Add books")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("View", selection: $asList) {
-                        Label("Covers", systemImage: "square.grid.2x2").tag(false)
-                        Label("List", systemImage: "list.bullet").tag(true)
-                    }
-                    Picker("Sort by", selection: $sort) {
-                        ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Picker("Show", selection: $status) {
-                        ForEach(Status.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Toggle("Group series", isOn: $groupSeries)
-                    Button("New collection", systemImage: "plus.rectangle.on.folder") {
-                        newName = ""
-                        creating = true
-                    }
-                } label: {
-                    Label("Sort and filter", systemImage: status == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                }
+            ToolbarItem(placement: .primaryAction) { sorting }
+        }
+        #endif
+    }
+
+    private var margin: CGFloat { wide ? 44 * unit : 16 }
+
+    private var sorting: some View {
+        Menu {
+            Picker("View", selection: $asList) {
+                Label("Covers", systemImage: "square.grid.2x2").tag(false)
+                Label("List", systemImage: "list.bullet").tag(true)
             }
+            Picker("Sort by", selection: $sort) {
+                ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Show", selection: $status) {
+                ForEach(Status.allCases) { Text($0.rawValue).tag($0) }
+            }
+            Toggle("Group series", isOn: $groupSeries)
+            Button("New collection", systemImage: "plus.rectangle.on.folder") {
+                newName = ""
+                creating = true
+            }
+        } label: {
+            Label("Sort and filter", systemImage: status == .any ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                #if os(iOS)
+                .labelStyle(.iconOnly).frame(minWidth: 42, minHeight: 44).contentShape(.rect)
+                #endif
         }
     }
 
     @ViewBuilder private var titles: some View {
+        if search.isEmpty { PairPrompt().padding(.horizontal, margin - 16) }
         shelfRow
 
         if shown.isEmpty {
@@ -172,13 +179,13 @@ struct LibraryView: View {
                     Divider().padding(.leading, 60)
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, margin)
         } else {
             LazyVGrid(columns: columns, spacing: 20) {
                 ForEach(items) { item in
                     NavigationLink(value: item.id) {
                         switch item {
-                        case .work(let work): WorkCell(work: work)
+                        case .work(let work): WorkCell(work: work, bare: !typeSize.isAccessibilitySize)
                         case .series(let name, let works): SeriesCell(name: name, works: works)
                         }
                     }
@@ -192,7 +199,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, margin)
         }
     }
 
@@ -242,7 +249,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, margin)
         }
     }
 
@@ -373,63 +380,107 @@ struct ChipLook: ViewModifier {
     }
 }
 
+#if os(iOS)
+/// Where to write what is looked for.
+private struct SearchLine: View {
+    @Binding var words: String
+    let close: () -> Void
+    @FocusState private var writing: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Title, author, series or narrator", text: $words)
+                .focused($writing).autocorrectionDisabled().submitLabel(.search)
+                .accessibilityLabel("Search the library")
+            Button {
+                words = ""
+                close()
+            } label: {
+                Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 40, height: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close search")
+        }
+        .padding(.leading, 16).padding(.trailing, 4)
+        .background(.primary.opacity(0.12), in: .capsule)
+        .onAppear { if words.isEmpty { writing = true } }
+    }
+}
+#endif
+
 /// The way back to the book in hand from anywhere in the library.
 private struct BackToBook: View {
     let item: AppModel.ContinueItem
-    let action: () -> Void
-    @Environment(\.onAccent) private var onAccent
-    @Environment(\.colorScheme) private var colorScheme
+    let other: Edition?
+    let open: (Edition) -> Void
 
     var body: some View {
-        let left = LeftInBook.words(item) ?? "\(Int((item.progress.percent * 100).rounded()))%"
-        Button(action: action) {
-            HStack(spacing: 14) {
-                CoverView(work: item.work, tiny: true).frame(width: 34)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.work.title).font(.subheadline.weight(.bold)).lineLimit(1)
-                    Text(left.prefix(1).uppercased() + left.dropFirst()).font(.footnote).lineLimit(1)
+        let left = LeftInBook.words(item)?.replacingOccurrences(of: "about ", with: "") ?? "\(Int((item.progress.percent * 100).rounded()))%"
+        // To hear, then to read, as on the first screen the other way about: the thumb is at the right.
+        let ways = [item.edition, other].compactMap { $0 }.sorted { $0.kind == .audio && $1.kind != .audio }
+        HStack(spacing: 6) {
+            Button { open(item.edition) } label: {
+                HStack(spacing: 14) {
+                    CoverView(work: item.work, tiny: true).frame(width: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.work.title).font(.subheadline.weight(.bold)).lineLimit(1)
+                        Text(left.prefix(1).uppercased() + left.dropFirst()).font(.subheadline).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
                 }
-                Spacer(minLength: 8)
-                Image(systemName: item.isAudio ? "headphones" : "book.fill").font(.title3)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
             }
-            .foregroundStyle(onAccent ?? (colorScheme == .dark ? .black : .white))
-            .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 8)
-            .background(Color.accentColor, in: .rect(cornerRadius: 20, style: .continuous))
-            .contentShape(.rect(cornerRadius: 20, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(item.isAudio ? "Listen to" : "Read") \(item.work.title), \(left)")
+            ForEach(ways, id: \.id) { edition in
+                Button { open(edition) } label: {
+                    Image(systemName: edition.kind == .audio ? "headphones" : "book").font(.system(size: 23, weight: .medium))
+                        .frame(width: 48, height: 56).contentShape(.rect)
+                }
+                .accessibilityLabel(edition.kind == .audio ? "Listen" : "Read")
+            }
         }
         .buttonStyle(.plain)
+        .modifier(OnAccent())
+        .padding(.leading, 12).padding(.trailing, 8)
+        .frame(height: 70)
+        .background(Color.accentColor, in: .rect(cornerRadius: 20, style: .continuous))
         .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 14).padding(.bottom, 8)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("\(item.isAudio ? "Listen to" : "Read") \(item.work.title), \(left)")
+        .padding(.horizontal, 16).padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
     }
 }
 
 struct WorkCell: View {
     @Environment(AppModel.self) private var model
     let work: Work
+    /// The cover alone, and how far along.
+    var bare = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: bare ? 9 : 6) {
             // Every cover fills the same 2:3 slot, so a row's titles line up.
             Color.clear
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(alignment: .bottom) {
                     CoverView(work: work)
-                        .overlay(alignment: .topTrailing) { badges }
+                        .overlay(alignment: .topTrailing) { if !bare { badges } }
                 }
-            if let percent = started {
-                ProgressView(value: percent).tint(.accentColor)
+            if bare {
+                ThinBar(part: finished ? 1 : started ?? 0).opacity(finished || started != nil ? 1 : 0)
+            } else {
+                if let percent = started { ThinBar(part: percent) }
+                Text(work.title)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Text(work.authorLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Text(work.title)
-                .font(.footnote.weight(.semibold))
-                .lineLimit(2)
-            Text(work.authorLine)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

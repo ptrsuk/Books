@@ -696,10 +696,11 @@ enum SelfTest {
             return check("the audiobook is unlinked", false)
         }
         check("the likely audiobook is offered first", model.debugLinkable(with: ebook).first?.id == audiobook.id)
-        model.tab = .home
+        model.libraryPath = []
+        model.tab = .library
         model.debugSuggest(ebook: ebook, audiobook: audiobook)
         await pause(1.5)
-        shot("18-home-question")
+        shot("18-library-question")
         model.tab = .library
         model.libraryPath = [ebook.id]
         await pause(1.5)

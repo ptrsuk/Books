@@ -9,6 +9,8 @@ import literata from "@fontsource-variable/literata/files/literata-latin-wght-no
 import literataItalic from "@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url";
 import literataExt from "@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url";
 import literataExtItalic from "@fontsource-variable/literata/files/literata-latin-ext-wght-italic.woff2?url";
+import figtree from "@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2?url";
+import figtreeExt from "@fontsource-variable/figtree/files/figtree-latin-ext-wght-normal.woff2?url";
 import atkinson from "@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2?url";
 import atkinsonItalic from "@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-italic.woff2?url";
 import atkinsonBold from "@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2?url";
@@ -37,6 +39,8 @@ interface Face {
 
 const FACES: Face[] = [
   { family: "Earmark Title", file: earmarkTitle, weight: "800", range: `${LATIN},${LATIN_EXT}` },
+  { family: "Figtree", file: figtree, weight: "300 900", range: LATIN },
+  { family: "Figtree", file: figtreeExt, weight: "300 900", range: LATIN_EXT },
   { family: "Literata", file: literata, weight: "200 900", range: LATIN },
   { family: "Literata", file: literataItalic, weight: "200 900", italic: true, range: LATIN },
   { family: "Literata", file: literataExt, weight: "200 900", range: LATIN_EXT },

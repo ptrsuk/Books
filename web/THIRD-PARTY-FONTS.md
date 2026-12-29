@@ -11,6 +11,7 @@ bundling and redistribution with software.
 | Literata | The Literata Project Authors | `@fontsource-variable/literata` |
 | Atkinson Hyperlegible | Braille Institute of America, Inc. | `@fontsource/atkinson-hyperlegible` |
 | OpenDyslexic | Abbie Gonzalez | `@fontsource/opendyslexic` |
+| Figtree | The Figtree Project Authors | `@fontsource-variable/figtree` |
 | Earmark Title | The Archivo Project Authors | None: a file in this repository, one narrow, extra bold cut of Archivo with Latin letters only, renamed because it was changed; its licence is beside it |
 
 The full license text is in each package's `LICENSE` file under

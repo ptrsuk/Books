@@ -3,10 +3,10 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
     @State private var confirmSignOut = false
     @State private var confirmRemoveDownloads = false
     @State private var deviceToRemove: Device?
-    @State private var showStats = false
     @AppStorage(LookSetting.key) private var fromTheBook = true
 
     private static func icon(_ platform: String?) -> String {
@@ -28,29 +28,21 @@ struct SettingsView: View {
                 }
             }
             Section {
-                Button {
-                    showStats = true
-                } label: {
-                    HStack {
-                        Label("Reading stats", systemImage: "chart.bar")
-                        Spacer()
-                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
                 #if os(iOS)
                 NavigationLink {
                     ReadingSettingsView()
                 } label: {
                     Label("Reading", systemImage: "textformat.size")
                 }
-                NavigationLink {
-                    AllNotesView()
-                } label: {
-                    Label("Highlights and notes", systemImage: "highlighter")
+                Button { window.tab = .downloads } label: {
+                    HStack {
+                        Label("Downloads", systemImage: "arrow.down.circle")
+                        Spacer()
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
                 #endif
                 if model.canEditLibrary {
                     NavigationLink {
@@ -143,13 +135,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .bigTitle("Settings")
+        .screenTop(.settings, "Settings")
         .bookLook(model.bookInHand, faint: true)
-        .navigationDestination(isPresented: $showStats) { StatsView() }
         .task { await model.loadDevices() }
-        #if DEBUG
-        .onChange(of: model.debugShowStats, initial: true) { _, wanted in showStats = wanted }
-        #endif
         .confirmationDialog("Sign out \(deviceToRemove?.name ?? "this device")?",
                             isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),
                             titleVisibility: .visible) {

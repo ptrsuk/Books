@@ -72,7 +72,7 @@ test.afterEach(async ({ page }) => void (await ready(page, false)));
 
 test("an administrator sets a service up, tests it and turns it off", async ({ page }) => {
   await ready(page, false);
-  await page.goto("/");
+  await page.goto("/#/library");
   await page.getByLabel("User name").fill("reader");
   await page.getByLabel("Password").fill("correct-horse");
   await page.getByRole("button", { name: "Sign in" }).click();

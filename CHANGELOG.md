@@ -9,16 +9,20 @@ this file will say so.
 
 ### A new look (web and app)
 
-- The cover of the book you are in fills the screen behind Home, softly out of
-  focus, and the colours of the app come from it. The library, the player and
-  the reader's bars and side panel follow. Prefer it plain? The web has
+- The app opens on Now: the book you are in over its own cover, softly out of
+  focus, with Read, Listen and how long is left, and your other books along the
+  foot. The colours of the app come from the cover. Prefer it plain? The web has
   Automatic, Light and Dark under Settings, and the app has a switch there.
+- Now, Library, Notes and Stats are plain words along the top (along the foot
+  of a phone), with search, adding books and settings beside them. Downloads
+  are under Settings in the app.
+- The library is covers alone, with how far along you are under each. The list
+  view has the names.
 - Books open on a cream page in Literata, with tall, bold chapter names in a
   colour from the cover. Everything about the page can still be changed, and
   "Book's own" shows a book the way its publisher made it. Settings you have
   already changed are kept.
-- Home says about how long is left in your book, and a bar in the library
-  leads back to it.
+- A bar in the library leads back to your book, to read or to listen.
 
 ### More kinds of book
 

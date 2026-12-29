@@ -18,7 +18,7 @@ final class CoverStore {
         self.api = api
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        palette = CoverPalette(file: folder.appendingPathComponent("colours.json"))
+        palette = CoverPalette(file: folder.appendingPathComponent("cover-colours.json"))
         memory.countLimit = 300
     }
 
@@ -101,7 +101,7 @@ struct CoverView: View {
                 placeholder
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: thumb ? 8 : 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: thumb ? 5 : 8, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: thumb ? 4 : 12, y: thumb ? 2 : 6)
         .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
             image = model.covers?.cached(workID: work.id, thumb: thumb)

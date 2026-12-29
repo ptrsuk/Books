@@ -63,8 +63,7 @@ struct StatsView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Reading stats")
-        .inlineTitle()
+        .screenTop(.stats, "Reading stats")
         .bookLook(model.bookInHand, faint: true)
         .task { await load() }
         .refreshable { await load() }

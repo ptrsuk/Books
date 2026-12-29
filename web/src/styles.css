@@ -34,9 +34,9 @@ html {
   --glass-shadow: 0 1px 1px rgba(0, 0, 0, 0.04), 0 10px 34px rgba(0, 0, 0, 0.1);
   --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 10px 24px -8px rgba(0, 0, 0, 0.28);
   --radius: 22px;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui,
+  --font: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui,
     Roboto, "Helvetica Neue", sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
+  --font-display: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
     "Segoe UI", system-ui, Roboto, sans-serif;
   /* Names of books, chapters and screens: tall and bold. */
   --font-title: "Earmark Title", "Arial Narrow", "Roboto Condensed", var(--font-display);
@@ -1443,9 +1443,6 @@ a {
   z-index: 25;
   display: flex;
 }
-.nav-mark {
-  display: none;
-}
 .nav button {
   display: grid;
   justify-items: center;
@@ -1500,12 +1497,6 @@ a {
     gap: 6px;
     padding: 14px 8px;
     border-radius: 28px;
-  }
-  .nav-mark {
-    display: block;
-    width: 44px;
-    height: 44px;
-    margin: 0 auto 14px;
   }
   .nav button {
     height: 62px;

@@ -5,7 +5,7 @@ import type { Picked } from "./importing";
 import { accountKey, useSession } from "../session";
 import { EmptyLibrary, Welcome, welcomed } from "./FirstRun";
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { BookStatus, EditionKind, Work } from "../api/types";
+import type { BookStatus, Edition, EditionKind, ProgressRow, Work } from "../api/types";
 import { useKept } from "../offline";
 import { navigate } from "../router";
 import { persistentStore, useStore } from "../store";
@@ -16,7 +16,7 @@ import { carryOn } from "../align/switching";
 import { comparing, SORTS, type Sort } from "./arrange";
 import { Cover } from "./Cover";
 import { BackToBook } from "./BackToBook";
-import { aboutLeft, useLeft } from "../reader/left";
+import { aboutLeft, chapterInPassing, useLeft } from "../reader/left";
 import { Inside, useInside } from "./Inside";
 import "./home.css";
 import { findEdition, kindLabel, latestProgress, refreshLibrary, useLibrary } from "./data";
@@ -60,7 +60,23 @@ const lengthOf = (title: string) => (title.length > 60 ? "very" : title.length >
 /** How many titles go on the page at a time. */
 const PAGE = 120;
 
-export function Library({ openWorkId }: { openWorkId: string | null }) {
+/** The same book to listen to, or to read. */
+const twinOf = (work: Work, edition: Edition) =>
+  edition.kind === "audio"
+    ? (work.editions.find((each) => each.kind === "epub") ?? work.editions.find((each) => each.kind === "pdf"))
+    : work.editions.find((each) => each.kind === "audio");
+
+/** The books along the foot of the first screen. */
+const RAIL = 10;
+
+/** The chapter someone is in, when the book gave it a name short enough to say in passing. */
+function chapterOf(row: ProgressRow, edition: Edition): string | null {
+  const at = Number(row.locator.position_ms);
+  const spoken = edition.kind === "audio" ? edition.chapters?.filter((chapter) => (chapter.start_ms ?? 0) <= at).at(-1)?.title : row.locator.title;
+  return chapterInPassing(spoken);
+}
+
+export function Library({ place, openWorkId }: { place: "home" | "library"; openWorkId: string | null }) {
   const library = useLibrary();
   const progress = useAllProgress();
   const { filter, sort, list: readingList = "any", layout = "grid" } = useStore(view);
@@ -147,17 +163,7 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
   const leftNow = first
     ? aboutLeft(first.found!.edition.kind === "audio" ? (first.found!.edition.duration_ms ?? 0) * (1 - first.row.percent) : lefts[first.row.edition_id])
     : "";
-  // Once it has scrolled out of sight, a bar at the foot of the screen leads back to it.
-  const hero = useRef<HTMLDivElement>(null);
-  const [past, setPast] = useState(false);
   const hasHero = first !== undefined && !search;
-  useEffect(() => {
-    const box = hero.current;
-    if (!box) return setPast(hasHero);
-    const watcher = new IntersectionObserver((entries) => setPast(!entries.at(-1)!.isIntersecting), { rootMargin: "-80px 0px 0px 0px" });
-    watcher.observe(box);
-    return () => watcher.disconnect();
-  }, [hasHero]);
 
   // "/" goes to the search box, as it does on most sites.
   const searchBox = useRef<HTMLInputElement>(null);
@@ -172,12 +178,12 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // The newest arrivals, once the library is big enough for that to say something.
-  const recent = useMemo(
-    () =>
-      library.works.length < 8 ? [] : [...library.works].sort((a, b) => b.created_at - a.created_at).slice(0, 12),
-    [library.works],
-  );
+  // What else is being read, then the newest arrivals.
+  const rail = useMemo(() => {
+    const newest = [...library.works].sort((a, b) => b.created_at - a.created_at);
+    const all = [...continuing.slice(1).map((entry) => entry.found!.work), ...newest];
+    return [...new Map(all.map((work) => [work.id, work])).values()].filter((work) => work.id !== continuing[0]?.found!.work.id).slice(0, RAIL);
+  }, [library.works, continuing]);
 
   // Administrators can add books: with the + button, or by dropping files on the library.
   const session = useSession();
@@ -236,10 +242,29 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
   const openWork = openWorkId ? library.works.find((work) => work.id === openWorkId) : undefined;
   const loadingFirst = library.loading && library.works.length === 0;
 
+  // With a book in hand the first screen is about that book alone.
+  const now = place === "home" && hasHero;
+  const offlineNote = offline && (
+    <div className="offline-note" role="status">
+            <span>
+              <b>Offline.</b> The server cannot be reached, so this is the library as last seen. Downloaded books still open, and your
+              place is saved and sent when the server is back.
+            </span>
+            <button
+              className="button small"
+              onClick={() => {
+                void refreshLibrary();
+                void getSync().sync();
+              }}
+            >
+              Try again
+            </button>
+          </div>
+  );
+
   return (
     <>
-      <header className="topbar home glass">
-        <h1>Library</h1>
+      <header className="topbar home">
         <label className="search">
           <span className="visually-hidden">Search the library</span>
           <SearchIcon />
@@ -258,38 +283,21 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
         )}
       </header>
 
-      <main className="page">
-        {offline && (
-          <div className="offline-note" role="status">
-            <span>
-              <b>Offline.</b> The server cannot be reached, so this is the library as last seen. Downloaded books still open, and your
-              place is saved and sent when the server is back.
-            </span>
-            <button
-              className="button small"
-              onClick={() => {
-                void refreshLibrary();
-                void getSync().sync();
-              }}
-            >
-              Try again
-            </button>
-          </div>
-        )}
-
+      <main className={now ? "page now" : "page"}>
+        <h1 className={now ? "visually-hidden" : "place"}>{now ? "Now" : "Library"}</h1>
+        {!now && offlineNote}
         {newcomer && !search && <Welcome name={session!.user.display_name || session!.user.username} account={account} onDone={() => setGreeted(true)} />}
 
-        {continuing.length > 0 && !search && (
+        {now && (
           <section aria-label="Continue" className="home-continue">
             {(() => {
               const { row, found } = continuing[0]!;
               const { work, edition } = found!;
               const audio = edition.kind === "audio";
-              const twin = audio
-                ? (work.editions.find((each) => each.kind === "epub") ?? work.editions.find((each) => each.kind === "pdf"))
-                : work.editions.find((each) => each.kind === "audio");
+              const twin = twinOf(work, edition);
+              const chapter = chapterOf(row, edition);
               return (
-                <div className="hero" ref={hero}>
+                <div className="hero">
                   <button className="hero-cover" onClick={() => navigate({ name: "work", workId: work.id })}>
                     <Cover work={work} />
                     <span className="visually-hidden">About {work.title}</span>
@@ -313,9 +321,11 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                         <i style={{ width: `${row.percent * 100}%` }} />
                       </span>
                       <span className="where">
-                        <span className="percent">
-                          {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
-                        </span>
+                        {chapter ?? (
+                          <>
+                            {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
+                          </>
+                        )}
                         {leftNow && `, ${leftNow}`}
                       </span>
                     </span>
@@ -323,40 +333,22 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                 </div>
               );
             })()}
-            {continuing.length > 1 && (
-              <>
-                <h2 className="section-title">Continue</h2>
-                <div className="shelf covers">
-                  {continuing.slice(1).map(({ row, found }) => (
-                    <button
-                      key={row.edition_id}
-                      className="shelf-book"
-                      onClick={() => void carryOn(found!.work, found!.edition)}
-                    >
-                      <span className="shelf-cover"><Cover work={found!.work} square={false} /></span>
-                      <span className="visually-hidden">
-                        {found!.work.title}, {found!.edition.kind === "audio" ? "audiobook" : "book"},
-                      </span>
-                      <span className="kind-badge" aria-hidden="true">
-                        {found!.edition.kind === "audio" ? <HeadphonesIcon /> : <BookIcon />}
-                      </span>
-                      <span className="meter">
-                        <i style={{ width: `${row.percent * 100}%` }} />
-                      </span>
-                      <span className="percent">
-                        {Math.round(row.percent * 100)}%<span className="visually-hidden"> done</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </>
+            {offlineNote}
+            {rail.length > 0 && (
+              <div className="rail">
+                {rail.map((work) => (
+                  <button key={work.id} aria-label={work.title} title={work.title} onClick={() => navigate({ name: "work", workId: work.id })}>
+                    <Cover work={work} />
+                  </button>
+                ))}
+              </div>
             )}
           </section>
         )}
 
-        {admin && !search && <PairPrompt />}
+        {admin && !search && !now && <PairPrompt />}
 
-        {upNext.length > 0 && !search && (
+        {now && upNext.length > 0 && (
           <section aria-label="Next in series">
             <h2 className="section-title">Next in series</h2>
             <div className="shelf covers">
@@ -371,27 +363,6 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </section>
         )}
 
-        {recent.length > 0 && !search && (
-          <section aria-label="Recently added">
-            <h2 className="section-title">Recently added</h2>
-            <div className="shelf covers">
-              {recent.map((work) => (
-                <button
-                  key={work.id}
-                  className="shelf-book"
-                  onClick={() => navigate({ name: "work", workId: work.id })}
-                >
-                  <span className="shelf-cover"><Cover work={work} square={false} /></span>
-                  <span className="title">{work.title}</span>
-                  <span className="author">{work.authors.join(", ")}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {!search && (continuing.length > 0 || recent.length > 0 || upNext.length > 0) && <h2 className="section-title all">All books</h2>}
-
         {search && (
           <div className="segmented search-where" role="group" aria-label="Where to look">
             <button aria-pressed={!looksInside} onClick={() => setWhere("titles")}>
@@ -403,9 +374,8 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
           </div>
         )}
 
-        {!looksInside && (
+        {!now && !looksInside && (
         <>
-        <ShelfBar selected={shelf} onSelect={setShelfId} />
 
         {seriesName && (
           <div className="series-head">
@@ -476,10 +446,11 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             {layout === "list" ? <GridIcon /> : <ListIcon />}
           </button>
         </div>
+        <ShelfBar selected={shelf} onSelect={setShelfId} />
         </>
         )}
 
-        {looksInside ? (
+        {now ? null : looksInside ? (
           <Inside words={words} state={inside} />
         ) : loadingFirst ? (
           <div className="empty">
@@ -589,13 +560,11 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
                   className="work"
                   onClick={() => navigate({ name: "work", workId: work.id })}
                 >
-                  <Cover
-                    work={work}
-                    badges
-                    kept={work.editions.some((edition) => edition.id in kept)}
-                    progress={row?.finished ? 1 : row?.percent}
-                  />
-                  <span className="caption">
+                  <Cover work={work} />
+                  <span className="meter" data-started={row !== null && row !== undefined && (row.finished || row.percent > 0)}>
+                    <i style={{ width: `${(row?.finished ? 1 : (row?.percent ?? 0)) * 100}%` }} />
+                  </span>
+                  <span className="caption visually-hidden">
                     <span className="title">{work.title}</span>
                     <span className="author">
                       {seriesName ? [numberLabel(work), work.authors.join(", ")].filter(Boolean).join(" · ") : work.authors.join(", ")}
@@ -610,10 +579,10 @@ export function Library({ openWorkId }: { openWorkId: string | null }) {
             })}
           </div>
         )}
-        {rest > 0 && !looksInside && <div ref={more} className="grid-more" aria-hidden="true" />}
+        {rest > 0 && !now && !looksInside && <div ref={more} className="grid-more" aria-hidden="true" />}
       </main>
 
-      {first && past && !search && !openWork && <BackToBook work={first.found!.work} edition={first.found!.edition} left={leftNow || `${Math.round(first.row.percent * 100)}%`} />}
+      {first && !now && !search && !openWork && <BackToBook work={first.found!.work} edition={first.found!.edition} twin={twinOf(first.found!.work, first.found!.edition)} left={leftNow.replace(/^about /, "") || `${Math.round(first.row.percent * 100)}%`} />}
       {openWork && <WorkSheet work={openWork} />}
       {dragging && !adding && <div className="library-drop">Drop to add to the library</div>}
       {adding && (

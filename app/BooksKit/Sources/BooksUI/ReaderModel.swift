@@ -359,7 +359,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     private var pdfPreferences: PDFPreferences {
-        PDFPreferences(offsetFirstPage: true, readingProgression: pdfLeftwards ? .rtl : nil, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
+        PDFPreferences(backgroundColor: ReadiumNavigator.Color(hex: settings.colors(systemDark: systemIsDark).page), offsetFirstPage: true, readingProgression: pdfLeftwards ? .rtl : nil, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
     }
 
     // MARK: Turning pages
@@ -507,6 +507,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             case .down: return .down
             }
         }
+        // Down is down: a finger going sideways over such a page moves nothing.
+        turner.onlyDown = { [weak self] in
+            guard let self, !self.isDrawing, self.movement != .sideways else { return false }
+            // Lines that run down the page are scrolled sideways.
+            guard self.movement == .scroll, let strip = self.strip else { return true }
+            return strip.contentSize.width <= strip.bounds.width + 1
+        }
+        turner.strip = { [weak self] in
+            guard let self, !self.isPDF, self.movement == .scroll else { return nil }
+            return self.strip
+        }
+        turner.pastTheEnd = { [weak self] way in self?.turnByKey(way) }
         turner.rightToLeft = { [weak self] in self?.isRightToLeft ?? false }
         turner.style = { [weak self] in self?.turnStyle ?? .none }
         turner.background = { [weak self] in self?.pageBackground ?? .systemBackground }
@@ -757,7 +769,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             // On a slow device it may not answer yet; it is asked until it has, or the page
             // would go uncounted and what was missed unmarked until the next turn.
             var answers = 0
-            for wait in [60, 400, 600, 1000, 2000, 3000, 4000] where answers < 2 {
+            for wait in [60, 400, 600, 1000, 2000, 3000, 4000, 6000, 10000, 15000] where answers < 2 {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled else { return }
                 guard case .success(let answer) = await epub.evaluateJavaScript("window.earmark ? earmark.here() : ''"),
@@ -2735,20 +2747,32 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func applySettings() {
         userTouchedControls = true
         epub?.submitPreferences(preferences())
-        if !isPDF { host?.texture(settings.texture, dark: pageIsDark) }
+        if isPDF { colourAroundPages() } else { host?.texture(settings.texture, dark: pageIsDark) }
+    }
+
+    /// The colour around a PDF's pages. The views PDFKit puts between itself and the pages
+    /// have a grey of their own, and are made anew when the pages are laid out another way.
+    private func colourAroundPages() {
+        guard let view = pdf?.pdfView else { return }
+        let colour = pageBackground
+        func paint(_ each: UIView) {
+            // The pages themselves stay as they are.
+            guard !String(describing: type(of: each)).contains("Page") else { return }
+            if each === view || each is UIScrollView || (each.backgroundColor?.cgColor.alpha ?? 0) > 0 {
+                if each.backgroundColor != colour { each.backgroundColor = colour }
+            }
+            each.subviews.forEach(paint)
+        }
+        paint(view)
     }
 
     /// The page colour, so the area around the page matches it.
     var pageBackground: UIColor {
-        if isPDF { return .secondarySystemBackground }
-        return UIColor(hex: settings.colors(systemDark: systemIsDark).page)
+        UIColor(hex: settings.colors(systemDark: systemIsDark).page)
     }
-    var pageInk: UIColor { isPDF ? .label : UIColor(hex: settings.colors(systemDark: systemIsDark).ink) }
+    var pageInk: UIColor { UIColor(hex: settings.colors(systemDark: systemIsDark).ink) }
 
-    var pageIsDark: Bool {
-        if isPDF { return systemIsDark }
-        return settings.colors(systemDark: systemIsDark).isDark
-    }
+    var pageIsDark: Bool { settings.colors(systemDark: systemIsDark).isDark }
 
     // MARK: Saving the place
 
@@ -2828,6 +2852,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        if isPDF { colourAroundPages() }
         if isFalseStart(locator) { return }
         // On the way to a place, the start of its chapter or another chapter may be
         // reported first. Saved, it would be where the book opens if closed just then.
@@ -3182,6 +3207,28 @@ public enum ReaderDebug {
     public static func pauseSpeedReading() { current?.speedReading?.pause() }
     public static func endSpeedReading() { current?.endSpeedReading() }
     /// Where the page on the screen begins and ends in its chapter's text.
+    /// The views around a PDF's pages, with their colours, and whether each is the page colour or clear.
+    public static var aroundPDF: (views: String, same: Bool)? {
+        guard let current, let view = current.pdf?.pdfView else { return nil }
+        var lines: [String] = []
+        var same = true
+        // The same colour written down in two ways is one colour.
+        func tone(_ colour: UIColor) -> [Int] {
+            var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            colour.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            return [red, green, blue, alpha].map { Int(($0 * 255).rounded()) }
+        }
+        func look(_ each: UIView) {
+            let name = String(describing: type(of: each))
+            guard !name.contains("Page") else { return }
+            let alpha = each.backgroundColor?.cgColor.alpha ?? 0
+            if alpha > 0, let colour = each.backgroundColor, tone(colour) != tone(current.pageBackground) { same = false }
+            lines.append("\(name) \(each.backgroundColor?.description ?? "none")")
+            each.subviews.forEach(look)
+        }
+        look(view)
+        return (lines.joined(separator: "; "), same)
+    }
     public static var shownRange: Range<Int>? { current?.shownRange }
     /// Adds one of the app's own fonts as if it were the person's.
     public static func addFont(named name: String) async -> String? {

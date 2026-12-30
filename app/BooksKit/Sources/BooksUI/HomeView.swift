@@ -62,7 +62,7 @@ struct HomeView: View {
             .padding(.bottom, wide ? 0 : 20)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
-        .screenTop(.home, "Now")
+        .screenTop(.home, "Home")
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
                 SeriesView(name: name).environment(model)

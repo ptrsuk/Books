@@ -105,7 +105,7 @@ struct MainView: View {
         #else
         @Bindable var window = window
         TabView(selection: $window.tab) {
-            Tab("Now", systemImage: "book", value: AppModel.TabID.home) {
+            Tab("Home", systemImage: "book", value: AppModel.TabID.home) {
                 NavigationStack(path: $window.homePath) { HomeView() }
             }
             Tab("Library", systemImage: "books.vertical", value: AppModel.TabID.library) {

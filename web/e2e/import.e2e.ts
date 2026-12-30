@@ -176,7 +176,7 @@ test("books of a series are gathered, and the next one is offered once one is fi
   await page.locator(".work", { hasText: "The River Book" }).first().click();
   await sheet.getByLabel("Reading list").selectOption({ label: "Finished" });
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Now", exact: true }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
   const next = page.getByRole("region", { name: "Next in series" });
   await expect(next.getByRole("button").first()).toContainText(/Corrected Book/);
   await expect(next.getByRole("button").first()).toContainText("Waterways · Book 2");

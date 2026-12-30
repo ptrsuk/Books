@@ -335,6 +335,8 @@ enum SelfTest {
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05g-pdf")
+                note("around the pdf: \(ReaderDebug.aroundPDF?.views ?? "nothing")")
+                check("a PDF has the page colour around it", ReaderDebug.aroundPDF?.same == true)
                 _ = await wait("the page's edges to be trimmed", seconds: 20) { (ReaderDebug.shownPart?.width ?? 1) < 0.95 }
                 await pause(1)
                 shot("05g2-pdf-trimmed")
@@ -591,7 +593,7 @@ enum SelfTest {
         model.tab = .home
         await pause(1.5)
         shot("08b-now")
-        check("the other books stand along the foot of Now", ReaderDebug.coversAtFoot(model) == min(10, model.snapshot.works.count - 1))
+        check("the other books stand along the foot of Home", ReaderDebug.coversAtFoot(model) == min(10, model.snapshot.works.count - 1))
         model.tab = .settings
         await pause(4)
         shot("09-settings")
@@ -1350,15 +1352,19 @@ enum SelfTest {
 
     /// Gets the app ready for Fingers/FingerTests.swift, which touches it from outside.
     private static func waitForFingers(_ model: AppModel) async {
-        guard env["BOOKS_SELFTEST_MODE"] == "fingers-read",
-              let work = model.snapshot.works.first(where: { $0.edition(.epub) != nil }), let edition = work.edition(.epub) else { return }
+        let mode = env["BOOKS_SELFTEST_MODE"] ?? ""
+        let kind: EditionKind = mode == "fingers-pdf" ? .pdf : .epub
+        guard mode != "fingers", let work = model.snapshot.works.first(where: { $0.edition(kind) != nil }), let edition = work.edition(kind) else { return }
         model.startDownload(edition)
         _ = await wait("epub download", seconds: 60) { model.download(edition)?.isComplete == true }
         model.openBook(work, edition)
         _ = await wait("reader to open", seconds: 60) { ReaderDebug.isOpen }
         await pause(2)
-        ReaderDebug.go(fraction: 0.5)
-        _ = await wait("the middle of the book", seconds: 60) { ReaderDebug.percent > 0.35 }
+        ReaderDebug.setMovement(mode == "fingers-down" ? .down : mode == "fingers-scroll" ? .scroll : .sideways)
+        // A strip is tried from the cover on, which is a chapter of its own and shorter than the screen.
+        let start = mode == "fingers-scroll"
+        ReaderDebug.go(fraction: start ? 0 : 0.5)
+        _ = await wait("the place in the book", seconds: 60) { start ? ReaderDebug.percent < 0.02 : ReaderDebug.percent > 0.35 }
         await pause(3)
         ReaderDebug.setControls(true)
         // What the reader makes of each touch, for when one goes missing.

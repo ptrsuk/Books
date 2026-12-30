@@ -1,5 +1,8 @@
 import BooksCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // The frame around the screens: plain words for the places of the app, over
 // the cover of the book in hand. Along the top where there is width for them,
@@ -14,7 +17,7 @@ extension EnvironmentValues {
 
 extension AppModel.TabID {
     /// The places named in words. Settings are behind the gear, and downloads in there.
-    static let words: [(tab: AppModel.TabID, name: String)] = [(.home, "Now"), (.library, "Library"), (.notes, "Notes"), (.stats, "Stats")]
+    static let words: [(tab: AppModel.TabID, name: String)] = [(.home, "Home"), (.library, "Library"), (.notes, "Notes"), (.stats, "Stats")]
 }
 
 extension View {
@@ -41,6 +44,25 @@ private struct InLineWithTitle: ViewModifier {
     func body(content: Content) -> some View {
         content.contentMargins(.horizontal, rows && wide ? 44 * unit : nil, for: .scrollContent)
     }
+}
+
+/// The rabbit and the app's name, at the top of the settings.
+struct BurrowMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: size * 0.3) {
+            if let icon = AppIcon.picture { Image(uiImage: icon).resizable().frame(width: size, height: size) }
+            Text("Burrow").font(.big(size * 0.76, relativeTo: .title2)).lineLimit(1).fixedSize()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Burrow")
+    }
+}
+
+/// The app's icon, as web/scripts/make-icons.mjs draws it.
+enum AppIcon {
+    static let picture = Bundle.module.url(forResource: "icon", withExtension: "png", subdirectory: "Pictures").flatMap { UIImage(contentsOfFile: $0.path) }
 }
 
 private struct ScreenTop<More: View>: View {
@@ -116,7 +138,7 @@ private struct ScreenTop<More: View>: View {
     }
 }
 
-/// Now, Library, Notes, Stats.
+/// Home, Library, Notes, Stats.
 private struct ScreenWords: View {
     @Environment(AppModel.WindowState.self) private var window
     /// Nil spreads them evenly over the width.

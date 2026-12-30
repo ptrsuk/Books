@@ -257,7 +257,7 @@ test("an audiobook opens where the phone stopped listening", async () => {
 
 test("the library shows what is in progress", async () => {
   await backToLibrary();
-  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Now" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Home" }).click();
   const shelf = page.getByRole("region", { name: "Continue" });
   // The one used last is the big one, the other two come first at the foot, and none is there twice.
   await expect(shelf.locator(".hero")).toContainText("The Test Audiobook");

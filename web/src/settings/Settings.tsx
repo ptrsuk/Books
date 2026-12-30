@@ -40,6 +40,10 @@ export function Settings() {
       </header>
       <main className="page">
         <div className="settings">
+          <p className="brand">
+            <img src="./icon.svg" alt="" />
+            Burrow
+          </p>
           <section className="card">
             <h3>Appearance</h3>
             <div className="row">

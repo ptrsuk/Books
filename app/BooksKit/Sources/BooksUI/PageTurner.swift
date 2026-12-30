@@ -24,6 +24,17 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     var style: () -> TurnStyle = { .slide }
     var background: () -> UIColor = { .systemBackground }
 
+    /// Nothing is to move sideways just now.
+    var onlyDown: () -> Bool = { false }
+    /// A chapter shown as one long strip. Pulling on where it has come to its end asks for the next one.
+    var strip: () -> UIScrollView? = { nil }
+    var pastTheEnd: (_ way: Int) -> Void = { _ in }
+    /// The drag under way goes sideways where only down counts.
+    private var ignoring = false
+    private var pull: UIPanGestureRecognizer?
+    /// Which ends of the strip were in sight when the finger came down.
+    private var ends = (top: false, foot: false)
+
     private struct Turn {
         let id: Int
         /// The old page's picture.
@@ -62,6 +73,13 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
         pan.allowedScrollTypesMask = .continuous
         pan.delegate = self
         page.addGestureRecognizer(pan)
+        let pull = UIPanGestureRecognizer(target: self, action: #selector(pulled))
+        pull.maximumNumberOfTouches = 1
+        pull.allowedScrollTypesMask = .continuous
+        pull.cancelsTouchesInView = false
+        pull.delegate = self
+        page.addGestureRecognizer(pull)
+        self.pull = pull
     }
 
     // MARK: A tap or a key
@@ -79,8 +97,15 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     // MARK: A drag
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = recognizer as? UIPanGestureRecognizer, let axis = dragAxis() else { return false }
+        guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
         let speed = pan.velocity(in: page.superview), moved = pan.translation(in: page.superview)
+        if pan === pull { return abs(speed.y) > abs(speed.x) * 1.5 && strip() != nil }
+        ignoring = abs(speed.x) > abs(speed.y) * 1.2 && onlyDown()
+        if ignoring {
+            let now = pan.location(in: page)
+            return mayDrag(1, CGPoint(x: now.x - moved.x, y: now.y - moved.y))
+        }
+        guard let axis = dragAxis() else { return false }
         let along = axis == .down ? speed.y : speed.x, across = axis == .down ? speed.x : speed.y
         guard abs(along) > abs(across) * 1.2 else { return false }
         let now = pan.location(in: page)
@@ -88,8 +113,25 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// The page view's own scrolling waits to hear that a drag is not a page turn.
-    func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        other is UIPanGestureRecognizer && other.view is UIScrollView && dragAxis() != nil
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        recognizer !== pull && other is UIPanGestureRecognizer && other.view is UIScrollView && (dragAxis() != nil || onlyDown())
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool {
+        recognizer === pull
+    }
+
+    @objc private func pulled(_ pull: UIPanGestureRecognizer) {
+        guard let strip = strip() else { return }
+        let last = strip.contentSize.height + strip.adjustedContentInset.bottom - strip.bounds.height
+        let now = (top: strip.contentOffset.y <= -strip.adjustedContentInset.top + 2, foot: strip.contentOffset.y >= last - 2)
+        switch pull.state {
+        case .began: ends = now
+        case .ended:
+            let down = pull.translation(in: page).y
+            if down < -70, ends.foot, now.foot { pastTheEnd(1) } else if down > 70, ends.top, now.top { pastTheEnd(-1) }
+        default: break
+        }
     }
 
     /// Dragging the page left or up brings the next one, or the one before where the next is on the left.
@@ -99,7 +141,7 @@ final class PageTurner: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func dragged(_ pan: UIPanGestureRecognizer) {
-        guard let space = page.superview else { return }
+        guard !ignoring, let space = page.superview else { return }
         let moved = pan.translation(in: space), speed = pan.velocity(in: space)
         switch pan.state {
         case .began:

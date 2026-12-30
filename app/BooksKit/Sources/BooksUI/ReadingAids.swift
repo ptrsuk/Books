@@ -550,7 +550,7 @@ struct SpeedReaderView: View {
         }
         .foregroundStyle(ink)
         .background { Color(uiColor: reader.pageBackground).ignoresSafeArea() }
-        .preferredColorScheme(reader.isPDF ? nil : reader.pageIsDark ? .dark : .light)
+        .preferredColorScheme(reader.pageIsDark ? .dark : .light)
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 speed.pause()

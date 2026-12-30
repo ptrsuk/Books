@@ -16,9 +16,6 @@ struct ConnectView: View {
     @State private var error: String?
     @FocusState private var focus: Field?
 
-    /// The app's icon, as web/scripts/make-icons.mjs draws it.
-    private static let icon = Bundle.module.url(forResource: "icon", withExtension: "png", subdirectory: "Pictures").flatMap { UIImage(contentsOfFile: $0.path) }
-
     private enum Field { case address, username, password }
 
     var body: some View {
@@ -26,7 +23,7 @@ struct ConnectView: View {
             Form {
                 Section {
                     VStack(spacing: 10) {
-                        if let icon = Self.icon {
+                        if let icon = AppIcon.picture {
                             Image(uiImage: icon).resizable().frame(width: 96, height: 96).accessibilityHidden(true)
                         }
                         Text(server == nil ? "Welcome to Burrow" : "Nearly there")

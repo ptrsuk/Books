@@ -284,7 +284,7 @@ export function Library({ place, openWorkId }: { place: "home" | "library"; open
       </header>
 
       <main className={now ? "page now" : "page"}>
-        <h1 className={now ? "visually-hidden" : "place"}>{now ? "Now" : "Library"}</h1>
+        <h1 className={now ? "visually-hidden" : "place"}>{now ? "Home" : "Library"}</h1>
         {!now && offlineNote}
         {newcomer && !search && <Welcome name={session!.user.display_name || session!.user.username} account={account} onDone={() => setGreeted(true)} />}
 

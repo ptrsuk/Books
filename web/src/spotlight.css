@@ -197,6 +197,19 @@
   width: max(25px, calc(25 * var(--u)));
   height: max(25px, calc(25 * var(--u)));
 }
+/* The rabbit and the app's name, at the top of the settings. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.42em;
+  margin: 0;
+  font: 700 26px / 1 var(--font-title);
+  color: var(--text);
+}
+.brand img {
+  width: 1.7em;
+  height: 1.7em;
+}
 @media (min-width: 760px) {
   .shell[data-nav="true"] {
     --rail: 0px;

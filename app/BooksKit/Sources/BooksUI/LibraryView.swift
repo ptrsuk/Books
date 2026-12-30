@@ -75,20 +75,6 @@ struct LibraryView: View {
             }
             .padding(.vertical)
         }
-        #if os(iOS)
-        .screenTop(.library, "Library") { sorting }
-        #else
-        .navigationTitle("Library")
-        .searchable(text: $search, prompt: "Title, author, series or narrator")
-        #endif
-        .navigationDestination(for: String.self) { id in
-            if let name = LibraryRoute.seriesName(id) {
-                SeriesView(name: name).environment(model)
-            } else {
-                WorkDetailView(workID: id).environment(model)
-            }
-        }
-        .refreshable { await model.refreshNow() }
         .safeAreaInset(edge: .bottom) {
             if model.player.book == nil, search.isEmpty, let item = model.continuing.first {
                 BackToBook(item: item, other: model.counterpart(of: item.edition)?.edition) { edition in
@@ -97,7 +83,21 @@ struct LibraryView: View {
                 }
             }
         }
-        .bookLook(model.bookInHand, faint: true)
+        #if os(iOS)
+        .screenTop(.library, "Library") { sorting }
+        #else
+        .navigationTitle("Library")
+        .searchable(text: $search, prompt: "Title, author, series or narrator")
+        #endif
+        .navigationDestination(for: String.self) { id in
+            if let name = LibraryRoute.seriesName(id) {
+                SeriesView(name: name).environment(model).opensOutOfCover(id)
+            } else {
+                WorkDetailView(workID: id).environment(model).opensOutOfCover(id)
+            }
+        }
+        .refreshable { await model.refreshNow() }
+        .placeLook(model.bookInHand)
         #if DEBUG
         .onChange(of: model.debugSearch) { _, words in
             search = words ?? ""
@@ -175,7 +175,7 @@ struct LibraryView: View {
         } else if asList {
             LazyVStack(spacing: 0) {
                 ForEach(shown) { work in
-                    NavigationLink(value: work.id) { WorkRow(work: work) }.buttonStyle(.plain)
+                    BookLink(id: work.id, spot: "library") { WorkRow(work: work) }
                     Divider().padding(.leading, 60)
                 }
             }
@@ -183,13 +183,12 @@ struct LibraryView: View {
         } else {
             LazyVGrid(columns: columns, spacing: 20) {
                 ForEach(items) { item in
-                    NavigationLink(value: item.id) {
+                    BookLink(id: item.id, spot: "library") {
                         switch item {
                         case .work(let work): WorkCell(work: work, bare: !typeSize.isAccessibilitySize)
                         case .series(let name, let works): SeriesCell(name: name, works: works)
                         }
                     }
-                    .buttonStyle(.plain)
                     .contextMenu {
                         if case .work(let work) = item, supportsMultipleWindows {
                             Button("Open in New Window", systemImage: "macwindow.badge.plus") {
@@ -422,7 +421,7 @@ private struct BackToBook: View {
         HStack(spacing: 6) {
             Button { open(item.edition) } label: {
                 HStack(spacing: 14) {
-                    CoverView(work: item.work, tiny: true).frame(width: 34)
+                    CoverView(work: item.work, tiny: true).frame(width: 34).environment(\.spot, "bar")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.work.title).font(.subheadline.weight(.bold)).lineLimit(1)
                         Text(left.prefix(1).uppercased() + left.dropFirst()).font(.subheadline).lineLimit(1)
@@ -545,6 +544,8 @@ struct SeriesCell: View {
                         .shadow(radius: index == 0 ? 3 : 0, x: 2)
                 }
             }
+            .environment(\.spot, nil)
+            .zoomSource(LibraryRoute.series(name))
             .padding(.trailing, 24)
             }
             Text(name).font(.footnote.weight(.semibold)).lineLimit(2)
@@ -577,7 +578,7 @@ struct SeriesView: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 20) {
                 ForEach(works) { work in
-                    NavigationLink(value: work.id) {
+                    BookLink(id: work.id, spot: "series") {
                         VStack(alignment: .leading, spacing: 4) {
                             WorkCell(work: work)
                             if let index = work.seriesIndex {
@@ -586,7 +587,6 @@ struct SeriesView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding()

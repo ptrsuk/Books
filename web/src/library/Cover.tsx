@@ -57,6 +57,7 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
 
   return (
     <span
+      data-cover={work.id}
       className={`cover${isSquare ? " square" : ""}${whole ? " whole" : ""}`}
       style={large && !isSquare && known ? { aspectRatio: known.ratio } : undefined}
     >

@@ -102,6 +102,7 @@ struct CoverView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: thumb ? 5 : 8, style: .continuous))
+        .zoomSource(work.id, corner: thumb ? 5 : 8)
         .shadow(color: .black.opacity(0.18), radius: thumb ? 4 : 12, y: thumb ? 2 : 6)
         .task(id: "\(work.id)|\(work.coverVersion ?? 0)") {
             image = model.covers?.cached(workID: work.id, thumb: thumb)

@@ -123,6 +123,9 @@ enum SelfTest {
         await pause(0.8)
         check("nothing is before the first screen", model.tab == .home)
         for next in [AppModel.TabID.library, .notes, .stats] {
+            ShellDebug.hold(1)
+            await pause(0.8)
+            shot("02-half-way-to-\(next)")
             ShellDebug.swipe(1)
             await pause(0.8)
             check("a swipe goes to \(next)", model.tab == next)
@@ -136,6 +139,17 @@ enum SelfTest {
         model.tab = .library
         await pause(1.5)
         shot("02-library")
+        if let first = model.snapshot.works.first {
+            ShellDebug.open(first.id, model)
+            await pause(0.15)
+            shot("02-opening-a-book")
+            await pause(1)
+            shot("02-opened-a-book")
+            check("a cover opens the page of its book", model.libraryPath == [first.id])
+            model.libraryPath = []
+            await pause(1)
+            shot("02-back-in-the-library")
+        }
 
         let works = model.snapshot.works
         note("works: \(works.map(\.title))")

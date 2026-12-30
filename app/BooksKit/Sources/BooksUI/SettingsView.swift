@@ -139,7 +139,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .screenTop(.settings, "Settings")
-        .bookLook(model.bookInHand, faint: true)
+        .placeLook(model.bookInHand)
         .task { await model.loadDevices() }
         .confirmationDialog("Sign out \(deviceToRemove?.name ?? "this device")?",
                             isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),

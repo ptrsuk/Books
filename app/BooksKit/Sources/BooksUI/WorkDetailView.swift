@@ -18,6 +18,7 @@ struct WorkDetailView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     CoverView(work: work, thumb: false)
+                        .environment(\.spot, "page")
                         .frame(maxHeight: 300)
                         .padding(.top, 8)
                     VStack(spacing: 4) {

@@ -278,7 +278,8 @@ private extension View {
 
 /// Puts a screen in the colours of a book.
 private struct BookLook: ViewModifier {
-    enum Behind { case cover, faint, plain }
+    /// `shell` is one of the app's places: the cover stands behind all of them at once, and does not move with any.
+    enum Behind { case cover, faint, plain, shell }
     @Environment(AppModel.self) private var model
     @AppStorage(LookSetting.key) private var fromTheBook = true
     @Environment(\.footRoom) private var footRoom
@@ -293,8 +294,10 @@ private struct BookLook: ViewModifier {
             content
                 .scrollContentBackground(.hidden)
                 .background {
-                    if behind == .plain { Color(hex: colours.ground).ignoresSafeArea() } else {
-                        BookBackdrop(work: work, colours: colours, faint: behind == .faint)
+                    if behind == .plain {
+                        Color(hex: colours.ground).ignoresSafeArea()
+                    } else if behind != .shell {
+                        BookBackdrop(work: work, colours: colours, faint: behind == .faint ? 1 : 0)
                     }
                 }
                 .modifier(BookTone(work: work))
@@ -303,12 +306,15 @@ private struct BookLook: ViewModifier {
                 #endif
                 .task(id: work.map(CoverPalette.key)) { if let work { await model.learnColours(of: work) } }
                 #if os(iOS)
-                .background { TabsTone(dark: true) }
+                .background { TabsTone(dark: true, clear: behind == .shell) }
+                .modifier(SeeThrough(on: behind == .shell))
                 #endif
         } else {
             content
                 #if os(iOS)
-                .background { TabsTone(dark: false) }
+                .scrollContentBackground(behind == .shell ? .hidden : .automatic)
+                .background { TabsTone(dark: false, clear: behind == .shell) }
+                .modifier(SeeThrough(on: behind == .shell))
                 #endif
         }
     }
@@ -319,6 +325,7 @@ private struct BookLook: ViewModifier {
 /// draws. What opens over them, like a book, still goes by the device.
 private struct TabsTone: UIViewControllerRepresentable {
     let dark: Bool
+    let clear: Bool
 
     final class Teller: UIViewController {
         var dark = false { didSet { tell() } }
@@ -326,7 +333,11 @@ private struct TabsTone: UIViewControllerRepresentable {
             super.viewWillAppear(animated)
             tell()
         }
-        private func tell() { navigationController?.overrideUserInterfaceStyle = dark ? .dark : .unspecified }
+        var clear = false
+        private func tell() {
+            navigationController?.overrideUserInterfaceStyle = dark ? .dark : .unspecified
+            if clear { navigationController?.view.backgroundColor = .clear }
+        }
     }
 
     func makeUIViewController(context: Context) -> Teller {
@@ -335,7 +346,42 @@ private struct TabsTone: UIViewControllerRepresentable {
         teller.view.backgroundColor = .clear
         return teller
     }
-    func updateUIViewController(_ teller: Teller, context: Context) { teller.dark = dark }
+    func updateUIViewController(_ teller: Teller, context: Context) {
+        teller.clear = clear
+        teller.dark = dark
+    }
+}
+#endif
+
+#if os(iOS)
+private struct SeeThrough: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.containerBackground(.clear, for: .navigation) } else { content }
+    }
+}
+
+/// What is behind the app's places: brighter on Home than on the others, and it goes over from the one into the other.
+struct ShellBackdrop: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AppModel.WindowState.self) private var window
+    @Environment(Slide.self) private var slide
+    @AppStorage(LookSetting.key) private var fromTheBook = true
+
+    var body: some View {
+        let home = slide.share(of: .home, here: window.tab)
+        if fromTheBook {
+            BookBackdrop(work: model.bookInHand, colours: model.colours(of: model.bookInHand), faint: 1 - home)
+        } else {
+            // Rows stand on another ground than covers do.
+            let bare = home + slide.share(of: .library, here: window.tab)
+            ZStack {
+                Color(.systemBackground)
+                Color(.systemGroupedBackground).opacity(1 - bare)
+            }
+            .ignoresSafeArea()
+        }
+    }
 }
 #endif
 
@@ -394,6 +440,14 @@ extension View {
     func bookSheet(_ work: Work?) -> some View { modifier(BookSheet(work: work)) }
     /// In the colours of this book, on its cover.
     func bookLook(_ work: Work?, faint: Bool = false) -> some View { modifier(BookLook(work: work, behind: faint ? .faint : .cover)) }
+    /// The same for one of the app's places, which has the cover behind it already.
+    func placeLook(_ work: Work?) -> some View {
+        #if os(iOS)
+        modifier(BookLook(work: work, behind: .shell))
+        #else
+        bookLook(work, faint: true)
+        #endif
+    }
     /// In the colours of this book, on one even colour: a panel or a bar.
     func bookPanel(_ work: Work?) -> some View { modifier(BookLook(work: work, behind: .plain)) }
 }
@@ -450,7 +504,8 @@ private struct BookBackdrop: View {
     @Environment(AppModel.self) private var model
     let work: Work?
     let colours: CoverColours
-    let faint: Bool
+    /// From 0, the cover in full, to 1, with only its colours left.
+    let faint: Double
     @State private var image: PlatformImage?
     @State private var dim = 1.0
 
@@ -471,16 +526,16 @@ private struct BookBackdrop: View {
                         .saturation(1.15)
                         // A cover that is mostly white would leave nothing to read the words on.
                         .colorMultiply(Color(white: dim))
-                        .opacity(faint ? 0.35 : 0.62)
+                        .opacity(0.62 - 0.27 * faint)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                 }
-                if faint {
-                    shade.opacity(0.6)
-                } else {
+                shade.opacity(0.6 * faint)
+                Group {
                     LinearGradient(stops: [.init(color: shade, location: 0.04), .init(color: shade.opacity(0), location: 0.52)], startPoint: .bottom, endPoint: .top)
                     LinearGradient(stops: [.init(color: shade.opacity(0.8), location: 0), .init(color: shade.opacity(0.33), location: 0.6), .init(color: shade.opacity(0.13), location: 1)],
                                    startPoint: .leading, endPoint: .trailing)
                 }
+                .opacity(1 - faint)
             }
         }
         .ignoresSafeArea()

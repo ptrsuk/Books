@@ -39,7 +39,16 @@ export function Nav({ route }: { route: Route }) {
   return (
     <nav className="nav" aria-label="Main">
       {PLACES.map(({ name, label, full }) => (
-        <button key={name} aria-label={full} aria-current={here === name ? "page" : undefined} onClick={() => navigate({ name })}>
+        <button
+          key={name}
+          aria-label={full}
+          aria-current={here === name ? "page" : undefined}
+          onClick={() => {
+            const to = PLACES.findIndex((place) => place.name === name);
+            if (at >= 0 && to !== at) came.current = to > at ? 1 : -1;
+            navigate({ name });
+          }}
+        >
           {label}
         </button>
       ))}

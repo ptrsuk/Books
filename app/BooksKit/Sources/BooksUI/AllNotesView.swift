@@ -50,12 +50,6 @@ struct AllNotesView: View {
                 }
             }
         }
-        .screenTop(.notes, "Highlights and notes") {
-            if !books.isEmpty {
-                ShareLink(item: Self.markdown(books)) { Image(systemName: "square.and.arrow.up").frame(minWidth: 42, minHeight: 44).contentShape(.rect) }
-                    .accessibilityLabel("Export")
-            }
-        }
         .safeAreaInset(edge: .bottom) {
             if let removed {
                 HStack(spacing: 14) {
@@ -68,7 +62,13 @@ struct AllNotesView: View {
                 .padding(.bottom, 8)
             }
         }
-        .bookLook(model.bookInHand, faint: true)
+        .screenTop(.notes, "Highlights and notes") {
+            if !books.isEmpty {
+                ShareLink(item: Self.markdown(books)) { Image(systemName: "square.and.arrow.up").frame(minWidth: 42, minHeight: 44).contentShape(.rect) }
+                    .accessibilityLabel("Export")
+            }
+        }
+        .placeLook(model.bookInHand)
         .sheet(item: $card) { QuoteCardSheet(quote: $0).environment(model) }
         .onAppear(perform: load)
         .onChange(of: model.snapshot.lastSyncAt) { _, _ in load() }

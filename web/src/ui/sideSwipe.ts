@@ -43,11 +43,11 @@ export function sideSwipe(go: (way: 1 | -1) => void): () => void {
   };
 }
 
-/** Brings the screen gone to in from its own side. */
+/** Brings what the screen gone to holds in from its own side. Its name stays where the last one's was. */
 export function comeIn(way: 1 | -1) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const [x] = startOf(way, false);
-  document
-    .querySelector("main")
-    ?.animate?.([{ translate: `${x}px 0`, opacity: 0.1 }, { translate: "0 0", opacity: 1 }], { duration: 320, easing: "cubic-bezier(0.22, 0.7, 0.2, 1)" });
+  for (const part of document.querySelectorAll("main > :not(h1)")) {
+    part.animate?.([{ translate: `${x}px 0`, opacity: 0.1 }, { translate: "0 0", opacity: 1 }], { duration: 320, easing: "cubic-bezier(0.22, 0.7, 0.2, 1)" });
+  }
 }

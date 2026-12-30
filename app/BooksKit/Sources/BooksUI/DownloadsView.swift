@@ -24,7 +24,7 @@ struct DownloadsView: View {
             } else {
                 Section {
                     ForEach(rows, id: \.edition.id) { row in
-                        NavigationLink(value: row.work.id) {
+                        BookLink(id: row.work.id, spot: "downloads") {
                             HStack(spacing: 12) {
                                 CoverView(work: row.work, tiny: true).frame(width: 44)
                                 VStack(alignment: .leading, spacing: 3) {
@@ -46,12 +46,12 @@ struct DownloadsView: View {
             }
         }
         .screenTop(.downloads, "Downloads")
-        .bookLook(model.bookInHand, faint: true)
+        .placeLook(model.bookInHand)
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
-                SeriesView(name: name).environment(model)
+                SeriesView(name: name).environment(model).opensOutOfCover(id)
             } else {
-                WorkDetailView(workID: id).environment(model)
+                WorkDetailView(workID: id).environment(model).opensOutOfCover(id)
             }
         }
     }

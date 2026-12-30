@@ -13,6 +13,14 @@ this file will say so.
   lit by its pages. Your books, places and settings stay as they are, and so do
   the Docker image and container, still called `books-server`.
 
+### Screens that lead into each other
+
+- Going between Home, Library, Notes and Stats moves only what is on them. The
+  words at the top and the cover behind stay where they are. A tap on a word
+  goes the same way as a swipe.
+- A book opens out of its cover and goes back into it: its page, and in the app
+  the book itself and the player too.
+
 ### Swipes and taps
 
 - A tap on the page only shows or hides the menu, wherever it lands. Pages turn

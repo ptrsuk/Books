@@ -136,3 +136,22 @@ test("a swipe goes from one screen of the app to the next", async ({ page }) => 
     await here("Notes");
   }).toPass({ timeout: 25_000 });
 });
+
+test("a book's page opens out of its cover and goes back into it", async ({ page }) => {
+  await page.goto("/#/library");
+  const cover = page.locator("main [data-cover]").first();
+  await cover.waitFor();
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+    const start = document.startViewTransition?.bind(document);
+    if (start) document.startViewTransition = ((change: () => void) => (seen.push("moved"), start(change))) as typeof document.startViewTransition;
+  });
+  await cover.click();
+  await expect(page.locator(".sheet [data-cover]")).toBeVisible();
+  await page.locator(".sheet .close").click();
+  await expect(page.locator(".sheet")).toHaveCount(0);
+  await expect(cover).toBeVisible();
+  // Nothing of the movement is left behind.
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-cover]")].filter((each) => each.style.viewTransitionName).length)).toBe(0);
+  if (await page.evaluate(() => "startViewTransition" in document)) expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(["moved", "moved"]);
+});

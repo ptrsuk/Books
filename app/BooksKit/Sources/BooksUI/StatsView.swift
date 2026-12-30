@@ -64,7 +64,7 @@ struct StatsView: View {
         }
         .formStyle(.grouped)
         .screenTop(.stats, "Reading stats")
-        .bookLook(model.bookInHand, faint: true)
+        .placeLook(model.bookInHand)
         .task { await load() }
         .refreshable { await load() }
     }

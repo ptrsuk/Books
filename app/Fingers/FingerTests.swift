@@ -79,7 +79,41 @@ final class FingerTests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.45)).tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         picture("book, three pages on")
-        XCTAssertNotEqual(String(describing: place.value ?? ""), before, "swipes turn the page")
+        let after = String(describing: place.value ?? "")
+        XCTAssertNotEqual(after, before, "swipes turn the page")
+        // The book came out of its cover, and is not to be pulled back into it by a finger that turns pages.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.85, dy: 0.46))
+        sleep(2)
+        drag(from: CGVector(dx: 0.5, dy: 0.2), to: CGVector(dx: 0.51, dy: 0.85))
+        sleep(2)
+        drag(from: CGVector(dx: 0.005, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.46))
+        sleep(2)
+        picture("book, after going back and down")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "the book is still open")
+        XCTAssertNotEqual(String(describing: place.value ?? ""), after, "a swipe the other way turns back")
+    }
+
+    /// A book opens out of its cover, and goes back into it.
+    func testABookOpensOutOfItsCover() {
+        launch("fingers")
+        let library = app.buttons["Library"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: 120))
+        sleep(6)
+        library.tap()
+        expect("Library", "a tap on a word goes there")
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.42)).tap()
+        let page = app.buttons["Collections"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 8), "a tap on a cover opens its page")
+        sleep(1)
+        picture("page of a book")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 8), "and back")
+        sleep(1)
+        picture("library again")
     }
 
     // MARK: Only down

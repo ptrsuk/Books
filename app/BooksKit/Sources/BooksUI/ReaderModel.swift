@@ -81,6 +81,7 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
         navigator.didMove(toParent: self)
         let watcher = TouchWatcher { [weak self] in self?.model?.touched = Date() }
         watcher.cancelsTouchesInView = false
+        watcher.delaysTouchesEnded = false
         watcher.delegate = watcher
         view.addGestureRecognizer(watcher)
         taps.host = self
@@ -122,9 +123,14 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
             self.heard = heard
             super.init(target: nil, action: nil)
         }
-        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
+        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) { heard() }
+        // For as long as the finger is there: a swipe begun while the page still came to rest counts too.
+        override func touchesMoved(_: Set<UITouch>, with _: UIEvent) { heard() }
+        override func touchesEnded(_: Set<UITouch>, with event: UIEvent) { lifted(event) }
+        override func touchesCancelled(_: Set<UITouch>, with event: UIEvent) { lifted(event) }
+        private func lifted(_ event: UIEvent) {
             heard()
-            state = .failed
+            if (event.allTouches ?? []).allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) { state = .failed }
         }
         func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
     }
@@ -393,6 +399,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         Task { [weak self] in
             guard let navigator = self?.navigator else { return }
             _ = way > 0 ? await navigator.goForward(options: options) : await navigator.goBackward(options: options)
+            self?.touched = Date()
         }
     }
 
@@ -547,6 +554,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             try? await Task.sleep(for: .milliseconds(40))
             return true
         }
+        // On the way to a place, the page turned is the one there.
+        for _ in 0..<160 where landing != nil { try? await Task.sleep(for: .milliseconds(60)) }
         guard let epub else { return false }
         let options = NavigatorGoOptions(animated: false)
         func step() async -> Bool { way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options) }
@@ -557,9 +566,17 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             moved = await step()
         }
         trace("turned \(way): \(moved)")
-        if moved { tellAgain() }
+        if moved {
+            // It was asked for some time ago. What kept the page in its place meanwhile is not to undo it.
+            turned = Date()
+            touched = turned
+            tellAgain()
+        }
         return moved
     }
+    /// When a page was last turned, and since when a place is being gone to that is not there yet.
+    @ObservationIgnored private var turned = Date.distantPast
+    @ObservationIgnored private var landing: Date?
 
     /// There is no page to turn to this way, as far as is known.
     private func isAtEnd(_ way: Int) -> Bool {
@@ -826,8 +843,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         landingUntil = Date().addingTimeInterval(8)
         let since = Date()
         goal = about(href, offset).map { (href, $0.locations.progression ?? 0, since) }
+        landing = since
         jumpTask = Task { [weak self] in
-            defer { self?.arrived(since) }
+            defer {
+                if self?.landing == since { self?.landing = nil }
+                self?.arrived(since)
+            }
             guard let self, self.epub != nil else { return }
             // The chapter may still be loading; the script answers once it is there.
             var landed = false
@@ -843,6 +864,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             }
             while !landed, Date().timeIntervalSince(began) < 25 {
                 if Task.isCancelled { return }
+                if self.turned > since { break }
                 if self.isIn(href) {
                     landed = await self.showText(at: offset)
                     // The chapter's page never came to life: a new one does.
@@ -868,6 +890,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 if !landed { try? await Task.sleep(for: .milliseconds(150)) }
             }
             self.landingUntil = .distantPast
+            if self.landing == since { self.landing = nil }
             guard landed else { return }
             // A chapter still settling can fall back to its start after that, or be
             // laid out anew (its typeface came late), which leaves other words here.

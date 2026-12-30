@@ -30,6 +30,8 @@ this file will say so.
   note is now removed by holding a finger on it. The swipe need not be straight,
   and the last year in Stats always fits the screen instead of taking it.
 
+- In the app a page turned just after opening a book or jumping to a place is no
+  longer turned back again.
 - With pages that go down, or a chapter that scrolls, nothing moves sideways any
   more. In the app, pull on past the end of a scrolled chapter for the next one.
 

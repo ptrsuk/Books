@@ -261,6 +261,29 @@ enum SelfTest {
                 } else {
                     check("pages are counted", false)
                 }
+                // A page turned while the reader is still on the way to a place: neither is lost.
+                ReaderDebug.setControls(false)
+                let start = ReaderDebug.page ?? 1
+                ReaderDebug.goToPage(start)
+                await pause(5)
+                if let here = ReaderDebug.firstWords {
+                    ReaderDebug.turn(1)
+                    _ = await wait("the next page", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != here }
+                    await pause(1)
+                    let next = ReaderDebug.firstWords
+                    ReaderDebug.goToPage(1)
+                    _ = await wait("page 1 again", seconds: 45) { ReaderDebug.page == 1 }
+                    let asked = Date()
+                    ReaderDebug.goToPage(start)
+                    ReaderDebug.turn(1)
+                    _ = await wait("the page after the one gone to", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords == next }
+                    await pause(5)
+                    let kept = ReaderDebug.firstWords == next
+                    note("turned on the way to page \(start): on \(ReaderDebug.page ?? 0), kept=\(kept)\(kept ? "" : "; \(stages(since: asked))")")
+                    check("a page turned on the way to a place stays turned", kept)
+                    ReaderDebug.goToPage(start)
+                    await pause(3)
+                }
                 // Turning pages, both ways of doing it: the words on the page change and come back.
                 ReaderDebug.setControls(false)
                 for movement in [PageMovement.sideways, .down] {

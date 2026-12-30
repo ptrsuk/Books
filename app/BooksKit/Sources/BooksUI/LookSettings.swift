@@ -10,7 +10,7 @@ struct ReaderSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                LookSections(settings: $reader.settings)
+                LookSections(settings: $reader.settings, pdf: reader.isPDF ? reader : nil)
                 AidsSection(reader: reader)
                 Section {
                     Toggle("Only for this book", isOn: Binding(get: { reader.onlyThisBook }, set: { reader.keepForThisBook($0) }))
@@ -19,7 +19,7 @@ struct ReaderSettingsView: View {
                         : "Turn this on to give this book a look of its own.")
                 }
             }
-            .navigationTitle("Text")
+            .navigationTitle("Appearance")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -115,12 +115,49 @@ struct SampleTexture: UIViewRepresentable {
 /// Presets, colours, typeface, size, spacing, and how pages turn.
 struct LookSections: View {
     @Binding var settings: ReaderSettings
+    /// The open book when it is a PDF, whose pages are pictures: the same page of settings, without what is only for text.
+    var pdf: ReaderModel?
     @State private var custom = ReaderSettings.loadCustom()
     @Environment(\.colorScheme) private var scheme
 
     private var presets: [ReaderSettings.Preset] { ReaderSettings.presets + (custom.map { [$0] } ?? []) }
 
     var body: some View {
+        if let pdf {
+            page
+            pages(of: pdf)
+            PageLightSection(settings: $settings)
+        } else {
+            text
+        }
+    }
+
+    private func pages(of pdf: ReaderModel) -> some View {
+        let pdf = Bindable(pdf)
+        return Group {
+            Section {
+                Toggle("Two pages side by side", isOn: pdf.pdfSpread)
+                Toggle("Trim empty edges", isOn: $settings.trimsPDF)
+            } header: {
+                Text("Layout")
+            } footer: {
+                Text("The pages of a PDF are fixed, so the size and typeface of its text cannot be changed.")
+            }
+            Section("Turning pages") {
+                Picker("Turn pages", selection: pdf.movement) {
+                    ForEach(PageMovement.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if pdf.wrappedValue.pdfPaged {
+                    Picker("Page turn", selection: $settings.turnStyle) {
+                        ForEach(TurnStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var text: some View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -228,7 +265,7 @@ struct LookSections: View {
     // MARK: The page itself
 
     private var page: some View {
-        Section("Page") {
+        Section(pdf == nil ? "Page" : "Around the page") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 58, maximum: 84), spacing: 6)], spacing: 12) {
                 ForEach(ReaderSettings.Theme.allCases, id: \.self) { theme in
                     let selected = settings.theme == theme
@@ -264,8 +301,10 @@ struct LookSections: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Picker("Paper", selection: $settings.texture) {
-                ForEach(PageTexture.allCases, id: \.self) { Text($0.label).tag($0) }
+            if pdf == nil {
+                Picker("Paper", selection: $settings.texture) {
+                    ForEach(PageTexture.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
             }
         }
     }

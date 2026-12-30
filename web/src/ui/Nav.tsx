@@ -4,7 +4,7 @@ import { GearIcon } from "./icons";
 import { comeIn, sideSwipe } from "./sideSwipe";
 
 const PLACES = [
-  { name: "home", label: "Now", full: "Now" },
+  { name: "home", label: "Home", full: "Home" },
   { name: "library", label: "Library", full: "Library" },
   { name: "notes", label: "Notes", full: "Highlights and notes" },
   { name: "stats", label: "Stats", full: "Reading stats" },

@@ -21,6 +21,9 @@ struct SettingsView: View {
 
     var body: some View {
         BookForm {
+            Section {
+                BurrowMark(size: 44).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
             if let session = model.session {
                 Section("Account") {
                     LabeledContent("Signed in as", value: session.user.shownName)

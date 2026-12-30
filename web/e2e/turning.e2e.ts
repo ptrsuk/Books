@@ -77,16 +77,48 @@ test("a book's pages turn with a swipe up once that is chosen", async ({ page })
   await expect.poll(at).toBeGreaterThan(100);
   await swipe(page, 0, 220);
   await expect.poll(at).toBe(0);
+  // Down is down: going sideways moves nothing.
+  await swipe(page, -180, 0);
+  await page.waitForTimeout(500);
+  expect(await at()).toBe(0);
   // The bars have not come up: a swipe is not a tap.
   await expect(page.locator(".reader")).toHaveAttribute("data-chrome", "false");
+});
+
+test("a chapter that scrolls goes only up and down", async ({ page }) => {
+  // Chosen before the book opens: Readium throws, harmlessly, in a page it is taking away.
+  await page.addInitScript(() => localStorage.setItem("books.reader", JSON.stringify({ scroll: true })));
+  await page.reload();
+  await openTitle(page, "The River Book", "Read");
+  await bookReady(page);
+  await goToChapter(page, /Chapter 3\./);
+  const frame = page.locator("iframe.readium-navigator-iframe:visible").first();
+  // Something wider than the screen, as a badly made book has.
+  const at = () =>
+    frame.evaluate((each) => {
+      const { scrollingElement, body } = (each as HTMLIFrameElement).contentDocument!;
+      return [scrollingElement!.scrollLeft, body.scrollLeft, scrollingElement!.scrollTop];
+    });
+  await frame.evaluate((each) => {
+    const page = (each as HTMLIFrameElement).contentDocument!;
+    const wide = page.createElement("div");
+    wide.style.cssText = "width: 1500px; height: 40px; max-width: none";
+    page.body.prepend(wide);
+  });
+  await swipe(page, -220, 0);
+  await page.waitForTimeout(500);
+  expect((await at()).slice(0, 2)).toEqual([0, 0]);
+  await swipe(page, 0, -220);
+  await expect.poll(async () => (await at())[2]).toBeGreaterThan(100);
+  expect((await at()).slice(0, 2)).toEqual([0, 0]);
 });
 
 test("a swipe goes from one screen of the app to the next", async ({ page }) => {
   const here = (name: string) => expect(page.getByRole("navigation", { name: "Main" }).locator('[aria-current="page"]')).toHaveText(name, { timeout: 3000 });
   await page.goto("/#/");
-  await here("Now");
+  await here("Home");
   await swipe(page, 180, 0);
-  await here("Now");
+  await here("Home");
   await swipe(page, -180, 0);
   await here("Library");
   // Going down the list is not going sideways.

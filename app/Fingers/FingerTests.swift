@@ -36,7 +36,7 @@ final class FingerTests: XCTestCase {
         sleep(6)
         let right = CGVector(dx: 0.8, dy: 0.4), left = CGVector(dx: 0.2, dy: 0.42)
         drag(from: right, to: left)
-        expect("Library", "a swipe goes from Now to Library")
+        expect("Library", "a swipe goes from Home to Library")
         drag(from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.52, dy: 0.4))
         expect("Library", "going down the list stays in Library")
         drag(from: right, to: left)
@@ -53,7 +53,7 @@ final class FingerTests: XCTestCase {
     func testTapsAndSwipesOnAPage() {
         launch("fingers-read")
         // "Close book" is also the name of an unseen button for the keyboard, there with or without the menu.
-        let menu = app.buttons["Text settings"].firstMatch
+        let menu = app.buttons["Appearance"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 240))
         sleep(12)
         XCTAssertTrue(menu.waitForExistence(timeout: 30))
@@ -80,5 +80,59 @@ final class FingerTests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         picture("book, three pages on")
         XCTAssertNotEqual(String(describing: place.value ?? ""), before, "swipes turn the page")
+    }
+
+    // MARK: Only down
+
+    private var menu: XCUIElement { app.buttons["Appearance"].firstMatch }
+
+    private func openBook(_ mode: String) {
+        launch(mode)
+        XCTAssertTrue(menu.waitForExistence(timeout: 240))
+        sleep(12)
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
+    }
+
+    /// The page the reader says it is on, with the menu brought up to ask it.
+    private func place() -> String {
+        if !menu.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        }
+        let slider = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Place in the book'")).firstMatch
+        return String(describing: slider.value ?? "")
+    }
+
+    private func onlyDown(_ mode: String) {
+        openBook(mode)
+        let before = place()
+        for (from, to) in [(0.85, 0.15), (0.15, 0.85)] {
+            drag(from: CGVector(dx: from, dy: 0.45), to: CGVector(dx: to, dy: 0.46))
+            sleep(2)
+            XCTAssertEqual(place(), before, "\(mode): a finger going sideways moves nothing")
+        }
+        picture("\(mode), after going sideways")
+        for _ in 0..<5 {
+            drag(from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.51, dy: 0.25))
+            sleep(2)
+        }
+        XCTAssertNotEqual(place(), before, "\(mode): a finger going up goes on in the book")
+        picture("\(mode), after going down")
+    }
+
+    func testPagesThatGoDownDoNotGoSideways() { onlyDown("fingers-down") }
+    func testAStripGoesOnlyDownAndOnIntoTheNextChapter() { onlyDown("fingers-scroll") }
+
+    /// A PDF has the same menu as any other book.
+    func testThePDFHasTheSameMenu() {
+        openBook("fingers-pdf")
+        for name in ["Search in this book", "Bookmark this page", "Contents, bookmarks and highlights", "Draw on the page"] {
+            XCTAssertTrue(app.buttons[name].firstMatch.exists, name)
+        }
+        picture("pdf menu")
+        menu.tap()
+        XCTAssertTrue(app.switches["Two pages side by side"].firstMatch.waitForExistence(timeout: 8) || app.staticTexts["Turning pages"].firstMatch.exists)
+        sleep(1)
+        picture("pdf appearance")
     }
 }

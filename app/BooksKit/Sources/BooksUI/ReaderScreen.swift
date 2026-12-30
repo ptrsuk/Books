@@ -262,7 +262,7 @@ struct ReaderScreen: View {
         }
         .statusBarHidden(reader?.showControls == false)
         .persistentSystemOverlays(reader?.showControls == false ? .hidden : .automatic)
-        .preferredColorScheme(reader.map { $0.settings.theme == .auto || $0.isPDF ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
+        .preferredColorScheme(reader.map { $0.settings.theme == .auto ? nil : ($0.pageIsDark ? .dark : .light) } ?? nil)
         .task {
             guard reader == nil else { return }
             let editionID = reading.edition.id
@@ -504,6 +504,20 @@ struct ReaderScreen: View {
                         .font(.plain(16, "SemiBold", relativeTo: .callout)).lineLimit(1)
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(horizontalSizeClass == .compact)
+                    // The one thing only a PDF has comes first, and the rest stands where it does over any book.
+                    if reader.isPDF {
+                        if reader.isDrawing {
+                            Button(role: .destructive) { reader.ink?.eraseCurrentPage() } label: {
+                                Image(systemName: "eraser").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
+                            }
+                            .accessibilityLabel("Erase this page's drawing")
+                        }
+                        Button { reader.isDrawing.toggle() } label: {
+                            Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                                .frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
+                        }
+                        .accessibilityLabel(reader.isDrawing ? "Stop drawing" : "Draw on the page")
+                    }
                     // Makes room for the eraser.
                     if !(tight && reader.isDrawing) {
                         Button { showSearch = true } label: { Image(systemName: "magnifyingglass").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
@@ -519,24 +533,8 @@ struct ReaderScreen: View {
                     .accessibilityLabel(reader.bookmarkHere == nil ? "Bookmark this page" : "Remove bookmark")
                     Button(action: openContents) { Image(systemName: "list.bullet").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
                         .accessibilityLabel("Contents, bookmarks and highlights")
-                    if reader.isPDF {
-                        PDFLayoutMenu(reader: reader)
-                        Button { reader.isDrawing.toggle() } label: {
-                            Image(systemName: reader.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                                .frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
-                        }
-                        .accessibilityLabel(reader.isDrawing ? "Stop drawing" : "Draw on the page")
-                        if reader.isDrawing {
-                            Button(role: .destructive) { reader.ink?.eraseCurrentPage() } label: {
-                                Image(systemName: "eraser").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect)
-                            }
-                            .accessibilityLabel("Erase this page's drawing")
-                        }
-                    }
-                    if !reader.isPDF {
-                        Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
-                            .accessibilityLabel("Text settings")
-                    }
+                    Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: tight ? 36 : 40, height: 44).contentShape(.rect) }
+                        .accessibilityLabel("Appearance")
                 }
                 .font(.system(size: 19, weight: .medium))
                 .buttonStyle(.plain)
@@ -661,44 +659,6 @@ private struct MissedBar: View {
 }
 
 extension AnnotationRow: Identifiable {}
-
-/// How a PDF is laid out: a page at a time or one long strip, one page wide or two.
-private struct PDFLayoutMenu: View {
-    @Bindable var reader: ReaderModel
-
-    var body: some View {
-        Menu {
-            Picker("Turn pages", selection: $reader.movement) {
-                Label("Swipe sideways", systemImage: PageMovement.sideways.symbol).tag(PageMovement.sideways)
-                Label("Swipe down", systemImage: PageMovement.down.symbol).tag(PageMovement.down)
-                Label("Scroll", systemImage: PageMovement.scroll.symbol).tag(PageMovement.scroll)
-            }
-            Toggle("Two pages side by side", systemImage: "rectangle.split.2x1", isOn: $reader.pdfSpread)
-            if reader.pdfPaged {
-                Picker("Page turn", systemImage: "book.pages", selection: $reader.settings.turnStyle) {
-                    ForEach(TurnStyle.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.menu)
-            }
-            Toggle("Trim empty edges", systemImage: "crop", isOn: $reader.settings.trimsPDF)
-            Picker("Warm pages", systemImage: "sun.horizon", selection: $reader.settings.warmth) {
-                ForEach(PageWarmth.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.menu)
-            if UIDevice.current.userInterfaceIdiom != .mac {
-                Toggle("Swipe left edge for brightness", systemImage: "sun.max", isOn: $reader.settings.edgeBrightness)
-            }
-            Section("Reading aids") {
-                Toggle("Reading ruler", systemImage: "ruler", isOn: Bindable(ReadingAids.shared).ruler)
-                Button(reader.movement == .scroll ? "Scroll by itself" : "Turn pages by itself", systemImage: "hand.raised.slash") { reader.startHandsFree() }
-                Button("Speed reading", systemImage: "bolt") { reader.speedAsked = true }
-            }
-        } label: {
-            Image(systemName: reader.pdfPaged ? "book.pages" : "scroll").frame(width: 28, height: 28)
-        }
-        .accessibilityLabel("Page layout")
-    }
-}
 
 /// Contents, bookmarks and highlights: the three ways to find a place.
 private struct ContentsList: View {

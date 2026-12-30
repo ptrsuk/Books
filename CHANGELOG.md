@@ -17,16 +17,25 @@ this file will say so.
 
 - A tap on the page only shows or hides the menu, wherever it lands. Pages turn
   with a swipe, or with the arrow keys.
-- Swipe sideways to go between Now, Library, Notes and Stats. In the app a
+- Swipe sideways to go between Home, Library, Notes and Stats. In the app a
   note is now removed by holding a finger on it.
+
+- With pages that go down, or a chapter that scrolls, nothing moves sideways any
+  more. In the app, pull on past the end of a scrolled chapter for the next one.
+
+### PDFs and books alike (app)
+
+- A PDF has the same menu as a book, and the same settings behind it: the colour
+  around the page, two pages side by side, trimmed margins, how pages turn and
+  the light. Drawing tools are the only extra.
 
 ### A new look (web and app)
 
-- The app opens on Now: the book you are in over its own cover, softly out of
+- The app opens on Home: the book you are in over its own cover, softly out of
   focus, with Read, Listen and how long is left, and your other books along the
   foot. The colours of the app come from the cover. Prefer it plain? The web has
   Automatic, Light and Dark under Settings, and the app has a switch there.
-- Now, Library, Notes and Stats are plain words along the top (along the foot
+- Home, Library, Notes and Stats are plain words along the top (along the foot
   of a phone), with search, adding books and settings beside them. Downloads
   are under Settings in the app.
 - The library is covers alone, with how far along you are under each. The list

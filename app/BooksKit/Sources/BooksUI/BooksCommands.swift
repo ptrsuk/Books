@@ -12,7 +12,7 @@ public struct BooksCommands: Commands {
 
     public var body: some Commands {
         CommandGroup(after: .sidebar) {
-            Button("Now") { model.tab = .home }.keyboardShortcut("1", modifiers: .command)
+            Button("Home") { model.tab = .home }.keyboardShortcut("1", modifiers: .command)
             Button("Library") { model.tab = .library }.keyboardShortcut("2", modifiers: .command)
             #if os(iOS)
             Button("Notes") { model.tab = .notes }.keyboardShortcut("3", modifiers: .command)

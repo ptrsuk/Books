@@ -42,7 +42,7 @@ export function swipeWay(across: number, down: number, took: number, turnsDown: 
 
 /**
  * Turns the pages of a chapter with swipes up and down, where that is chosen.
- * Readium follows every finger sideways, so it is not told of a finger that goes up or down.
+ * Readium follows every finger sideways, so it is not told of any but one that is selecting words.
  */
 export function swipesDown(frame: Window, turn: (way: 1 | -1) => void) {
   let from: { x: number; y: number; at: number; mine: boolean | null } | null = null;
@@ -57,7 +57,7 @@ export function swipesDown(frame: Window, turn: (way: 1 | -1) => void) {
     const across = Math.abs(finger.clientX - from.x);
     const down = Math.abs(finger.clientY - from.y);
     if (from.mine === null) {
-      if (Math.max(across, down) >= 6) from.mine = down > across && frame.getSelection()?.isCollapsed !== false;
+      if (Math.max(across, down) >= 6) from.mine = frame.getSelection()?.isCollapsed !== false;
       // Not yet clear which way it goes, and Readium moves the page at the first touch of it.
       else return event.stopImmediatePropagation();
     }

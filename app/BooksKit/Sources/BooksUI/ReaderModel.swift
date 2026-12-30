@@ -359,7 +359,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     private var pdfPreferences: PDFPreferences {
-        PDFPreferences(offsetFirstPage: true, readingProgression: pdfLeftwards ? .rtl : nil, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
+        PDFPreferences(backgroundColor: ReadiumNavigator.Color(hex: settings.colors(systemDark: systemIsDark).page), offsetFirstPage: true, readingProgression: pdfLeftwards ? .rtl : nil, scroll: !pdfPaged, scrollAxis: .vertical, spread: pdfSpread ? .always : .never)
     }
 
     // MARK: Turning pages
@@ -507,6 +507,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             case .down: return .down
             }
         }
+        // Down is down: a finger going sideways over such a page moves nothing.
+        turner.onlyDown = { [weak self] in
+            guard let self, !self.isDrawing, self.movement != .sideways else { return false }
+            // Lines that run down the page are scrolled sideways.
+            guard self.movement == .scroll, let strip = self.strip else { return true }
+            return strip.contentSize.width <= strip.bounds.width + 1
+        }
+        turner.strip = { [weak self] in
+            guard let self, !self.isPDF, self.movement == .scroll else { return nil }
+            return self.strip
+        }
+        turner.pastTheEnd = { [weak self] way in self?.turnByKey(way) }
         turner.rightToLeft = { [weak self] in self?.isRightToLeft ?? false }
         turner.style = { [weak self] in self?.turnStyle ?? .none }
         turner.background = { [weak self] in self?.pageBackground ?? .systemBackground }
@@ -2735,20 +2747,16 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     private func applySettings() {
         userTouchedControls = true
         epub?.submitPreferences(preferences())
-        if !isPDF { host?.texture(settings.texture, dark: pageIsDark) }
+        if isPDF { pdf?.pdfView?.backgroundColor = pageBackground } else { host?.texture(settings.texture, dark: pageIsDark) }
     }
 
     /// The page colour, so the area around the page matches it.
     var pageBackground: UIColor {
-        if isPDF { return .secondarySystemBackground }
-        return UIColor(hex: settings.colors(systemDark: systemIsDark).page)
+        UIColor(hex: settings.colors(systemDark: systemIsDark).page)
     }
-    var pageInk: UIColor { isPDF ? .label : UIColor(hex: settings.colors(systemDark: systemIsDark).ink) }
+    var pageInk: UIColor { UIColor(hex: settings.colors(systemDark: systemIsDark).ink) }
 
-    var pageIsDark: Bool {
-        if isPDF { return systemIsDark }
-        return settings.colors(systemDark: systemIsDark).isDark
-    }
+    var pageIsDark: Bool { settings.colors(systemDark: systemIsDark).isDark }
 
     // MARK: Saving the place
 

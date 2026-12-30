@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -26,11 +28,30 @@ function precacheList(): Plugin {
   };
 }
 
+/**
+ * Browsers hold on to a page's icon for as long as its address is the same, so
+ * the address says which icon it is.
+ */
+function iconVersions(): Plugin {
+  return {
+    name: "books-icon-versions",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler: (html) =>
+        html.replace(/href="\.\/(icon\.svg|icons\/[\w-]+\.png|manifest\.webmanifest)"/g, (_, file: string) => {
+          const mark = createHash("sha256").update(readFileSync(new URL(`public/${file}`, import.meta.url))).digest("hex");
+          return `href="./${file}?v=${mark.slice(0, 8)}"`;
+        }),
+    },
+  };
+}
+
 export default defineConfig({
   // Relative asset paths, so the build works at the root of a domain and
   // under any BASE_URL sub-path without rebuilding.
   base: "./",
-  plugins: [react(), precacheList()],
+  plugins: [react(), precacheList(), iconVersions()],
   build: { target: "es2022", sourcemap: true },
   server: {
     proxy: { "/api": { target: server, ws: true, changeOrigin: true } },

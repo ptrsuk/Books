@@ -222,6 +222,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // The icons and the manifest keep their names when they change: the newest when
+  // the server answers, the kept one when not.
+  if (!path.startsWith("assets/")) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(SHELL);
+        const plain = url.origin + url.pathname;
+        try {
+          const response = await fetch(request);
+          if (response.ok && response.type === "basic") void cache.put(plain, response.clone());
+          return response;
+        } catch {
+          return (await cache.match(plain)) ?? Response.error();
+        }
+      })(),
+    );
+    return;
+  }
+
   // Built files have their contents in their names, so a kept copy is always right.
   event.respondWith(
     (async () => {

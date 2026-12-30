@@ -53,20 +53,38 @@ struct SideSwipe: UIViewRepresentable {
             guard let view = pan.view else { return false }
             let speed = pan.velocity(in: view), moved = pan.translation(in: view)
             let way = speed.x < 0 ? 1 : -1
-            guard abs(speed.x) > abs(speed.y) * 1.3, swipe.leads(way) else { return false }
+            // A thumb goes round in a bow, the more so on a tablet held upright.
+            guard abs(speed.x) > abs(speed.y) * 1.05 else { return tell(false, "not sideways: \(speed)") }
+            guard swipe.leads(way) else { return tell(false, "nothing that way: \(way)") }
             let now = pan.location(in: view)
             var under = view.hitTest(CGPoint(x: now.x - moved.x, y: now.y - moved.y), with: nil)
             while let each = under, each !== view {
-                if each is UISlider { return false }
-                if let strip = each as? UIScrollView, strip.isScrollEnabled, strip.contentSize.width > strip.bounds.width + 1 {
+                if each is UISlider { return tell(false, "a slider") }
+                // What goes down as well is a screen, even if something on it is a little too wide.
+                if let strip = each as? UIScrollView, strip.isScrollEnabled, strip.contentSize.width > strip.bounds.width + 1,
+                   strip.contentSize.height <= strip.bounds.height + 1 {
                     // Until it has nothing more to show that way.
                     let first = -strip.adjustedContentInset.left
                     let last = strip.contentSize.width + strip.adjustedContentInset.right - strip.bounds.width
-                    if way > 0 ? strip.contentOffset.x < last - 1 : strip.contentOffset.x > first + 1 { return false }
+                    if way > 0 ? strip.contentOffset.x < last - 1 : strip.contentOffset.x > first + 1 {
+                        return tell(false, "a strip: \(strip.contentSize) in \(strip.bounds), \(type(of: strip))")
+                    }
                 }
                 under = each.superview
             }
-            return true
+            return tell(true, "goes \(way)")
+        }
+
+        /// For the finger tests: what became of each finger that went over the screen.
+        private func tell(_ begins: Bool, _ why: @autoclosure () -> String) -> Bool {
+            #if DEBUG
+            if let folder = ProcessInfo.processInfo.environment["BOOKS_SELFTEST_DIR"] {
+                let file = URL(fileURLWithPath: folder).appendingPathComponent("swipes.txt")
+                let before = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+                try? (before + "\(pan.view?.bounds.size ?? .zero) \(why())\n").write(to: file, atomically: true, encoding: .utf8)
+            }
+            #endif
+            return begins
         }
 
         /// Lists wait to hear that a finger is not going sideways, as pages do in PageTurner.

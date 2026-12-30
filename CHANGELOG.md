@@ -11,7 +11,8 @@ this file will say so.
 
 - Earmark is now called Burrow, with a new icon: a rabbit behind an open book,
   lit by its pages. Your books, places and settings stay as they are, and so do
-  the Docker image and container, still called `books-server`.
+  the Docker image and container, still called `books-server`. The browser's tab
+  shows the new icon without its cache being cleared.
 
 ### Screens that lead into each other
 

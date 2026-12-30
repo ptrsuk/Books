@@ -21,6 +21,7 @@ fn web_dir(dir: &std::path::Path) -> std::path::PathBuf {
     )
     .unwrap();
     fs::write(web.join("assets/app-abc123.js"), "console.log('books')").unwrap();
+    fs::write(web.join("icon.svg"), "<svg/>").unwrap();
     web
 }
 
@@ -45,6 +46,12 @@ async fn web_reader_is_served_beside_the_api() {
         .await;
     assert_eq!(script.status, StatusCode::OK);
     assert_eq!(script.bytes, b"console.log('books')");
+    assert!(!script.headers.contains_key(header::CACHE_CONTROL));
+
+    // The icon keeps its name when it changes, so it is asked for again too.
+    let icon = server.call(Method::GET, "/icon.svg?v=1", None, None).await;
+    assert_eq!(icon.status, StatusCode::OK);
+    assert_eq!(icon.headers[header::CACHE_CONTROL], "no-cache");
 
     let missing = server
         .call(Method::GET, "/assets/nope.js", None, None)

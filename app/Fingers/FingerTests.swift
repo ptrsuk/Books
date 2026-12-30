@@ -50,6 +50,31 @@ final class FingerTests: XCTestCase {
         XCTAssertFalse(app.buttons["Close book"].exists, "no book was opened by a swipe")
     }
 
+    /// Held upright and lying down, after turning from the one to the other, and wherever the finger is.
+    func testSwipingHoweverItIsHeld() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch("fingers")
+        XCTAssertTrue(app.buttons["Library"].firstMatch.waitForExistence(timeout: 120))
+        sleep(6)
+        for (way, held) in [("lying down", UIDeviceOrientation.landscapeLeft), ("upright", .portrait)] {
+            XCUIDevice.shared.orientation = held
+            sleep(3)
+            picture(way)
+            for height in [0.3, 0.55, 0.8] {
+                let right = CGVector(dx: 0.8, dy: height), left = CGVector(dx: 0.25, dy: height + 0.03)
+                for word in ["Library", "Notes", "Stats"] {
+                    drag(from: right, to: left)
+                    expect(word, "\(way), at \(height), on to \(word)")
+                }
+                for word in ["Notes", "Library", "Home"] {
+                    drag(from: left, to: right)
+                    expect(word, "\(way), at \(height), back to \(word)")
+                }
+            }
+        }
+    }
+
     func testTapsAndSwipesOnAPage() {
         launch("fingers-read")
         // "Close book" is also the name of an unseen button for the keyboard, there with or without the menu.

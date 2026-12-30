@@ -66,6 +66,8 @@ export function Cover({ work, large, progress, badges, kept, square }: Props) {
         <img
           src={url}
           alt=""
+          // The small one is there already, and stands in until the large one has come.
+          style={large ? { background: `url("${getApi().coverUrl(work, true)}") center / cover` } : undefined}
           loading="lazy"
           decoding="async"
           onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => {

@@ -89,7 +89,7 @@ struct CoverView: View {
 
     var body: some View {
         ZStack {
-            if let image {
+            if let image = image ?? ready {
                 if even || (thumb && framed) {
                     evened(image)
                 } else {
@@ -113,6 +113,11 @@ struct CoverView: View {
             }
         }
         .accessibilityLabel(Text("Cover of \(work.title)"))
+    }
+
+    /// What is there already: the small picture until the large one has come.
+    private var ready: PlatformImage? {
+        model.covers?.cached(workID: work.id, thumb: thumb) ?? (thumb ? nil : model.covers?.cached(workID: work.id, thumb: true))
     }
 
     /// The picture in a 2:3 frame: filling it when little is lost at the edges,

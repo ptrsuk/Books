@@ -64,7 +64,8 @@ private struct FadesOver: ViewModifier {
 
     func body(content: Content) -> some View {
         let isHere = tab == window.tab
-        let share = slide.share(of: tab, here: window.tab)
+        // One name is gone before the other comes: over each other neither can be read.
+        let share = max(0, 2 * slide.share(of: tab, here: window.tab) - 1)
         // A book's page has none of it, so there it does fade.
         let other = isHere ? slide.beside : window.tab
         let stays = shared && (other.map { window.path(of: $0).isEmpty } ?? true)

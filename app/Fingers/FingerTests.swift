@@ -61,6 +61,11 @@ final class FingerTests: XCTestCase {
             XCUIDevice.shared.orientation = held
             sleep(3)
             picture(way)
+            // Across and well down: the same way over the glass is far steeper upright.
+            drag(from: CGVector(dx: 0.78, dy: 0.35), to: CGVector(dx: 0.3, dy: held == .portrait && app.frame.width >= 700 ? 0.61 : 0.42))
+            expect("Library", "\(way), across and down")
+            drag(from: CGVector(dx: 0.25, dy: 0.4), to: CGVector(dx: 0.8, dy: 0.42))
+            expect("Home", "\(way), and back")
             for height in [0.3, 0.55, 0.8] {
                 let right = CGVector(dx: 0.8, dy: height), left = CGVector(dx: 0.25, dy: height + 0.03)
                 for word in ["Library", "Notes", "Stats"] {

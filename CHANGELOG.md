@@ -27,7 +27,8 @@ this file will say so.
 - A tap on the page only shows or hides the menu, wherever it lands. Pages turn
   with a swipe, or with the arrow keys.
 - Swipe sideways to go between Home, Library, Notes and Stats. In the app a
-  note is now removed by holding a finger on it.
+  note is now removed by holding a finger on it. The swipe need not be straight,
+  and the last year in Stats always fits the screen instead of taking it.
 
 - With pages that go down, or a chapter that scrolls, nothing moves sideways any
   more. In the app, pull on past the end of a scrolled chapter for the next one.

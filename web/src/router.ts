@@ -66,10 +66,14 @@ export const placeOf = (to: Route) => (to.name === "home" || to.name === "librar
 /** Puts a book's page away. */
 export const closeWork = () => navigate({ name: shelf }, { replace: true });
 
+/** The screen last asked for: a book on its way out of its cover is not shown yet. */
+let wanted = route.get();
 /** Shows a screen. A book's page opens out of the cover it was opened from, and goes back into it. */
 function show(to: Route) {
-  const from = route.get();
-  const set = () => route.set(noted(to));
+  const from = wanted;
+  wanted = noted(to);
+  // By the time a cover starts to move, somewhere else may have been asked for.
+  const set = () => route.set(wanted);
   const onShelf = (each: Route) => each.name === "home" || each.name === "library";
   if (to.name === "work" && onShelf(from)) outOfCover(to.workId, true, set);
   else if (from.name === "work" && onShelf(to)) outOfCover(from.workId, false, set);
@@ -77,7 +81,7 @@ function show(to: Route) {
 }
 
 window.addEventListener("hashchange", () => {
-  previous = route.get();
+  previous = wanted;
   show(parseRoute(window.location.hash));
 });
 

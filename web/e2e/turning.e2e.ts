@@ -155,3 +155,17 @@ test("a book's page opens out of its cover and goes back into it", async ({ page
   await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-cover]")].filter((each) => each.style.viewTransitionName).length)).toBe(0);
   if (await page.evaluate(() => "startViewTransition" in document)) expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(["moved", "moved"]);
 });
+
+test("going elsewhere while a book's page opens ends up elsewhere", async ({ page }) => {
+  await page.goto("/#/library");
+  const cover = page.locator("main [data-cover]").first();
+  await cover.waitFor();
+  const id = await cover.getAttribute("data-cover");
+  await page.evaluate((work) => {
+    window.location.hash = `#/work/${work}`;
+    setTimeout(() => (window.location.hash = "#/notes"), 1);
+  }, id);
+  await page.waitForTimeout(1200);
+  await expect(page.getByRole("heading", { name: "Highlights and notes" })).toBeVisible();
+  await expect(page.locator(".sheet")).toHaveCount(0);
+});

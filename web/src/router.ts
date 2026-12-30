@@ -1,4 +1,5 @@
 import { Store, useStore } from "./store";
+import { outOfCover } from "./ui/outOfCover";
 
 // Routes live in the URL fragment (#/read/<id>), so the app works from any
 // path the server puts it on and a reload never asks the server for a page
@@ -65,9 +66,23 @@ export const placeOf = (to: Route) => (to.name === "home" || to.name === "librar
 /** Puts a book's page away. */
 export const closeWork = () => navigate({ name: shelf }, { replace: true });
 
+/** The screen last asked for: a book on its way out of its cover is not shown yet. */
+let wanted = route.get();
+/** Shows a screen. A book's page opens out of the cover it was opened from, and goes back into it. */
+function show(to: Route) {
+  const from = wanted;
+  wanted = noted(to);
+  // By the time a cover starts to move, somewhere else may have been asked for.
+  const set = () => route.set(wanted);
+  const onShelf = (each: Route) => each.name === "home" || each.name === "library";
+  if (to.name === "work" && onShelf(from)) outOfCover(to.workId, true, set);
+  else if (from.name === "work" && onShelf(to)) outOfCover(from.workId, false, set);
+  else set();
+}
+
 window.addEventListener("hashchange", () => {
-  previous = route.get();
-  route.set(noted(parseRoute(window.location.hash)));
+  previous = wanted;
+  show(parseRoute(window.location.hash));
 });
 
 export const useRoute = () => useStore(route);
@@ -76,7 +91,7 @@ export function navigate(to: Route, options: { replace?: boolean } = {}) {
   const hash = routeHash(to);
   if (options.replace) {
     window.history.replaceState(null, "", hash);
-    route.set(noted(parseRoute(hash)));
+    show(parseRoute(hash));
   } else {
     window.location.hash = hash;
   }

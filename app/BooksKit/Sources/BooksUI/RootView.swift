@@ -71,23 +71,31 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppModel.WindowState.self) private var window
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var covers
 
     var body: some View {
         @Bindable var window = window
         tabs
             .bookTone(model.bookInHand)
             .environment(\.deviceIsDark, colorScheme == .dark)
+            .environment(\.covers, covers)
             .overlay(alignment: .bottom) {
                 NoticeBar().padding(.bottom, 130).animation(.easeInOut(duration: 0.2), value: model.notice)
             }
             .sheet(isPresented: $window.showPlayer, onDismiss: { model.playerClosed(in: window) }) {
                 PlayerView().environment(model).environment(window)
                     .presentationSizing(.page)
+                    #if os(iOS)
+                    .navigationTransition(.zoom(sourceID: "player", in: covers))
+                    #endif
                     .onAppear { window.playerIsUp = true }
             }
             #if os(iOS)
             .fullScreenCover(item: $window.reading, onDismiss: { model.readerClosed(in: window) }) { reading in
                 ReaderScreen(reading: reading).environment(model).environment(window)
+                    .navigationTransition(.zoom(sourceID: window.coverInSight(of: reading.work.id), in: covers))
+                    // A finger in the book turns its pages, and never puts it away.
+                    .interactiveDismissDisabled()
             }
             #else
             .sheet(item: $window.reading) { _ in

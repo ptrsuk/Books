@@ -44,10 +44,10 @@ struct HomeView: View {
                     ExpiryNotice().padding(.horizontal, margin)
                 }
                 if !upNext.isEmpty {
-                    shelf("Next in series") { covers(upNext) }
+                    shelf("Next in series") { covers(upNext, "next") }
                 }
                 if !wanted.isEmpty {
-                    shelf("Want to read") { covers(wanted) }
+                    shelf("Want to read") { covers(wanted, "wanted") }
                 }
                 if model.snapshot.works.isEmpty {
                     ContentUnavailableView {
@@ -65,13 +65,13 @@ struct HomeView: View {
         .screenTop(.home, "Home")
         .navigationDestination(for: String.self) { id in
             if let name = LibraryRoute.seriesName(id) {
-                SeriesView(name: name).environment(model)
+                SeriesView(name: name).environment(model).opensOutOfCover(id)
             } else {
-                WorkDetailView(workID: id).environment(model)
+                WorkDetailView(workID: id).environment(model).opensOutOfCover(id)
             }
         }
         .refreshable { await model.refreshNow() }
-        .bookLook(model.bookInHand)
+        .placeLook(model.bookInHand)
     }
 
     private func resume(_ work: Work, _ edition: Edition) {
@@ -82,12 +82,11 @@ struct HomeView: View {
     // MARK: The book in hand
 
     @ViewBuilder private func hero(_ work: Work, _ item: AppModel.ContinueItem?) -> some View {
-        let cover = NavigationLink(value: work.id) {
+        let cover = BookLink(id: work.id, spot: "hero") {
             CoverView(work: work, thumb: false, even: true)
                 .frame(width: isBeside ? 248 * unit : wide ? 290 * unit : min(236, room.width * 0.54))
                 .shadow(color: .black.opacity(0.45), radius: 25 * unit, y: 22 * unit)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("\(work.title), details")
         if isBeside {
             HStack(alignment: .top, spacing: 44 * unit) {
@@ -165,8 +164,7 @@ struct HomeView: View {
         let newest = model.snapshot.works.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
         let works = Self.few(reading + newest, without: first.id)
         let books = ForEach(works) { work in
-            NavigationLink(value: work.id) { CoverView(work: work, even: true) }
-                .buttonStyle(.plain)
+            BookLink(id: work.id, spot: "rail") { CoverView(work: work, even: true) }
                 .accessibilityLabel(work.title)
                 .frame(maxWidth: wide ? 73 * unit : 76)
         }
@@ -200,12 +198,11 @@ struct HomeView: View {
         }
     }
 
-    private func covers(_ works: [Work]) -> some View {
+    private func covers(_ works: [Work], _ spot: String) -> some View {
         ForEach(works) { work in
-            NavigationLink(value: work.id) {
+            BookLink(id: work.id, spot: spot) {
                 WorkCell(work: work).frame(width: 112)
             }
-            .buttonStyle(.plain)
         }
     }
 }

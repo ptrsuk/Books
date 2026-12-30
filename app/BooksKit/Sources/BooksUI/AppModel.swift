@@ -59,6 +59,9 @@ public final class AppModel {
         public var homePath: [String] = []
         /// The work pages open on top of the library list.
         public var libraryPath: [String] = []
+        public var downloadsPath: [String] = []
+        /// Which cover each open page came out of, by the id of its book.
+        @ObservationIgnored var spots: [String: String] = [:]
         /// The search field of the library is open.
         public var searching = false
         @ObservationIgnored fileprivate var claimed = false
@@ -323,6 +326,7 @@ public final class AppModel {
         showPlayer = false
         libraryPath = []
         window.homePath = []
+        window.downloadsPath = []
         tab = .home
     }
 

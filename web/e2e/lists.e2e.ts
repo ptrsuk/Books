@@ -11,6 +11,7 @@ test("a book can be put on a reading list and rated, and the server keeps both",
   await expect(sheet.getByRole("button", { name: "4 stars" })).toHaveAttribute("aria-pressed", "true");
   await saved;
   await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toHaveCount(0);
 
   const list = page.getByRole("combobox", { name: "Reading list" });
   await list.selectOption({ label: "Want to read" });

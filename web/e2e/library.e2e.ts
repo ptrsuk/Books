@@ -34,6 +34,7 @@ test("collections can be made, filled and deleted", async ({ page }, info) => {
   await openSheet(page, "The River Book");
   await page.getByRole("group", { name: "Collections this title is in" }).getByRole("button", { name }).click();
   await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".sheet")).toHaveCount(0);
 
   await chip.click();
   await expect(page.locator(".work")).toHaveCount(1);
@@ -63,8 +64,8 @@ test.describe("with a made-up list", () => {
     if (page.viewportSize()!.width >= 760) {
       await page.setViewportSize({ width: 2400, height: 1200 });
       const mark = (await page.getByRole("navigation", { name: "Main" }).getByRole("button").first().boundingBox())!;
-      const grid = (await page.locator(".grid").boundingBox())!;
-      expect(Math.abs(mark.x - grid.x)).toBeLessThan(2);
+      // The books may still be sliding in.
+      await expect.poll(async () => Math.abs(mark.x - (await page.locator(".grid").boundingBox())!.x)).toBeLessThan(2);
     }
     await openSheet(page, "The River Book");
     const sheet = page.locator(".sheet");

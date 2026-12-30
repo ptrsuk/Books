@@ -79,7 +79,11 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
         navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(navigator.view)
         navigator.didMove(toParent: self)
-        let watcher = TouchWatcher { [weak self] in self?.model?.touched = Date() }
+        let watcher = TouchWatcher { [weak self] isDown in
+            self?.model?.touched = Date()
+            // Once the page has slid to where the finger sent it.
+            if !isDown { self?.model?.keepPage(after: 0.7) }
+        }
         watcher.cancelsTouchesInView = false
         watcher.delaysTouchesEnded = false
         watcher.delegate = watcher
@@ -118,18 +122,18 @@ final class ReaderHostController: UIViewController, UIGestureRecognizerDelegate 
 
     /// Hears of every touch and takes none.
     private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
-        private let heard: @MainActor () -> Void
-        init(_ heard: @escaping @MainActor () -> Void) {
+        private let heard: @MainActor (_ isDown: Bool) -> Void
+        init(_ heard: @escaping @MainActor (_ isDown: Bool) -> Void) {
             self.heard = heard
             super.init(target: nil, action: nil)
         }
-        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) { heard() }
+        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) { heard(true) }
         // For as long as the finger is there: a swipe begun while the page still came to rest counts too.
-        override func touchesMoved(_: Set<UITouch>, with _: UIEvent) { heard() }
+        override func touchesMoved(_: Set<UITouch>, with _: UIEvent) { heard(true) }
         override func touchesEnded(_: Set<UITouch>, with event: UIEvent) { lifted(event) }
         override func touchesCancelled(_: Set<UITouch>, with event: UIEvent) { lifted(event) }
         private func lifted(_ event: UIEvent) {
-            heard()
+            heard(false)
             if (event.allTouches ?? []).allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) { state = .failed }
         }
         func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
@@ -555,7 +559,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             return true
         }
         // On the way to a place, the page turned is the one there.
-        for _ in 0..<160 where landing != nil { try? await Task.sleep(for: .milliseconds(60)) }
+        let going = landing
+        for _ in 0..<160 where landing != nil && landing == going { try? await Task.sleep(for: .milliseconds(60)) }
+        // Another place was asked for since: the turn was of the page before that.
+        if going != nil, landing != nil, landing != going { return false }
         guard let epub else { return false }
         let options = NavigatorGoOptions(animated: false)
         func step() async -> Bool { way > 0 ? await epub.goForward(options: options) : await epub.goBackward(options: options) }
@@ -571,9 +578,44 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             turned = Date()
             touched = turned
             tellAgain()
+            keepPage(after: 0.06)
         }
         return moved
     }
+
+    /// For some seconds after a place was gone to, Readium may still be busy with that, and go
+    /// there again when the reader has turned on already. The page they turned to is kept then.
+    fileprivate func keepPage(after wait: Double) {
+        keeping?.cancel()
+        guard isReflowable, movement != .scroll, Date().timeIntervalSince(landed) < 8 else { return }
+        let done = Date()
+        keeping = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            // The page has come to rest when it says the same twice.
+            guard let first = await self?.pageHere() else { return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self, let page = await self.pageHere(), page.from == first.from, page.to > page.from else { return }
+            let href = self.currentHref
+            for _ in 0..<12 {
+                // Touched again, on the way elsewhere, or in another chapter: not a matter of this page any more.
+                @MainActor func isOver() -> Bool { Task.isCancelled || self.touched > done || self.landing != nil || self.currentHref != href }
+                try? await Task.sleep(for: .milliseconds(200))
+                if isOver() { return }
+                guard let now = await self.layout(around: page.from), !isOver() else { return }
+                guard now.away != 0 else { continue }
+                self.trace("kept at \(page.from)")
+                _ = await self.showText(at: page.from)
+                self.stood = nil
+            }
+        }
+    }
+    private func pageHere() async -> ShownText? {
+        guard let text = await answer(to: "window.earmark ? earmark.here() : ''") as? String else { return nil }
+        return try? JSONDecoder().decode(ShownText.self, from: Data(text.utf8))
+    }
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+    /// When the words of a place gone to last came on the screen.
+    @ObservationIgnored private var landed = Date.distantPast
     /// When a page was last turned, and since when a place is being gone to that is not there yet.
     @ObservationIgnored private var turned = Date.distantPast
     @ObservationIgnored private var landing: Date?
@@ -844,6 +886,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         let since = Date()
         goal = about(href, offset).map { (href, $0.locations.progression ?? 0, since) }
         landing = since
+        keeping?.cancel()
         jumpTask = Task { [weak self] in
             defer {
                 if self?.landing == since { self?.landing = nil }
@@ -892,6 +935,7 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
             self.landingUntil = .distantPast
             if self.landing == since { self.landing = nil }
             guard landed else { return }
+            self.landed = Date()
             // A chapter still settling can fall back to its start after that, or be
             // laid out anew (its typeface came late), which leaves other words here.
             // Or Readium, still busy with an earlier move, goes on with that. Until the

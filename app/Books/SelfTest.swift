@@ -265,7 +265,8 @@ enum SelfTest {
                 ReaderDebug.setControls(false)
                 let start = ReaderDebug.page ?? 1
                 ReaderDebug.goToPage(start)
-                await pause(5)
+                // Longer than the pages take to come to rest.
+                await pause(12)
                 if let here = ReaderDebug.firstWords {
                     ReaderDebug.turn(1)
                     _ = await wait("the next page", seconds: 40) { !ReaderDebug.isTurning && ReaderDebug.firstWords != here }
@@ -1361,6 +1362,8 @@ enum SelfTest {
         if let found = await model.debugOpenFound("Queequeg", in: "Moby") {
             _ = await wait("the book to open at the words", seconds: 40) { ReaderDebug.isOpen }
             let there = await wait("the words that were found", seconds: 40) { ReaderDebug.shownRange?.contains(found.offset) == true }
+            // It says a page, for which they are counted first.
+            _ = await wait("the way back", seconds: 20) { ReaderDebug.wayBack != nil }
             await pause(3)
             note("found at \(found.href) \(found.offset); on page \(ReaderDebug.page ?? 0), way back to \(ReaderDebug.wayBack ?? 0), was on \(left ?? 0)")
             shot("37-found-words")

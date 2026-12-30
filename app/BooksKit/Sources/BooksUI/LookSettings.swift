@@ -124,8 +124,9 @@ struct LookSections: View {
 
     var body: some View {
         if let pdf {
-            page
+            // First what is chosen most, in sight on a phone without scrolling.
             pages(of: pdf)
+            page
             PageLightSection(settings: $settings)
         } else {
             text
@@ -135,14 +136,6 @@ struct LookSections: View {
     private func pages(of pdf: ReaderModel) -> some View {
         let pdf = Bindable(pdf)
         return Group {
-            Section {
-                Toggle("Two pages side by side", isOn: pdf.pdfSpread)
-                Toggle("Trim empty edges", isOn: $settings.trimsPDF)
-            } header: {
-                Text("Layout")
-            } footer: {
-                Text("The pages of a PDF are fixed, so the size and typeface of its text cannot be changed.")
-            }
             Section("Turning pages") {
                 Picker("Turn pages", selection: pdf.movement) {
                     ForEach(PageMovement.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -153,6 +146,14 @@ struct LookSections: View {
                         ForEach(TurnStyle.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                 }
+            }
+            Section {
+                Toggle("Two pages side by side", isOn: pdf.pdfSpread)
+                Toggle("Trim empty edges", isOn: $settings.trimsPDF)
+            } header: {
+                Text("Layout")
+            } footer: {
+                Text("The pages of a PDF are fixed, so the size and typeface of its text cannot be changed.")
             }
         }
     }

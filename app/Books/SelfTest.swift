@@ -335,6 +335,8 @@ enum SelfTest {
                 ReaderDebug.setControls(true)
                 await pause(1)
                 shot("05g-pdf")
+                note("around the pdf: \(ReaderDebug.aroundPDF?.views ?? "nothing")")
+                check("a PDF has the page colour around it", ReaderDebug.aroundPDF?.same == true)
                 _ = await wait("the page's edges to be trimmed", seconds: 20) { (ReaderDebug.shownPart?.width ?? 1) < 0.95 }
                 await pause(1)
                 shot("05g2-pdf-trimmed")

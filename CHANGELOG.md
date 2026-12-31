@@ -19,6 +19,12 @@ this file will say so.
   it took. Every answer says so too.
 - When Google's free plan is used up for the day, the message says that.
 
+### Chapters that share a file (app)
+
+- In a book that keeps many chapters in one file, an entry of the contents
+  could open the first of them instead of the one that was tapped. It now goes
+  to the chapter itself, and so do links in the text.
+
 ### A new name
 
 - Earmark is now called Burrow, with a new icon: a rabbit behind an open book,

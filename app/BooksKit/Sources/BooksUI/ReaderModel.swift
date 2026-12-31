@@ -1487,6 +1487,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
     @ObservationIgnored private var fileOfHref: [String: Int] = [:]
 
+    /// The character a link to a mark in a chapter leads to, if that is known by now.
+    private func markedPlace(_ link: ReadiumShared.Link) -> (href: String, offset: Int)? {
+        guard let publication, let hash = link.href.firstIndex(of: "#") else { return nil }
+        let mark = String(link.href[link.href.index(after: hash)...])
+        guard let file = fileOfHref[ChapterFile.plain(link.href)], publication.readingOrder.indices.contains(file),
+              let offset = marks[file]?[mark.removingPercentEncoding ?? mark] else { return nil }
+        return (publication.readingOrder[file].href, offset)
+    }
+
     /// The file on the screen, and the first character after the screen.
     private var here: (file: Int, until: Int)? {
         guard let href = currentHref, let file = fileOfHref[ChapterFile.plain(href)] else { return nil }
@@ -2201,6 +2210,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     private func travel(to link: ReadiumShared.Link) {
+        // Where a mark is in the text is known once the book has been read through. By its words a
+        // place is found for certain; by its mark the page could stay at the start of the file,
+        // which in a book with many chapters in one file is another chapter altogether.
+        if isReflowable, let place = markedPlace(link) { return land(href: place.href, offset: place.offset) }
         jumpTask?.cancel()
         jumpTask = Task { [weak self] in
             let place = await self?.publication?.locate(link)
@@ -2262,8 +2275,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(800))
                 guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
                 guard self.touched < made else { return }
+                // With a mark to go to, only the page can say whether it got there: it may well be in
+                // the right file and at the start of it.
+                if let mark, self.isIn(place.href.string), await self.isOnScreen(mark) {
+                    held += 1
+                    continue
+                }
                 let isBack = before.map { $0.href.string == now.href.string && $0.locations.progression == now.locations.progression } ?? false
-                guard isBack || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
+                guard isBack || mark != nil || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
                     if isFar, self.saysStart(now, short: want, of: place.href.string) {
                         // The page is there, but Readium did not hear it move and tells of the chapter's first.
                         undone += 1
@@ -2271,11 +2290,6 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         _ = await self.answer(to: Self.tellPlace)
                         continue
                     }
-                    held += 1
-                    continue
-                }
-                if let mark, await self.isOnScreen(mark) {
-                    self.trace("the mark is on the screen, the place not known")
                     held += 1
                     continue
                 }
@@ -2294,15 +2308,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
 
-    /// Whether a mark in the chapter is on the page shown. The page is made to say where
+    /// Whether a mark in the chapter is on the page shown (one that is not in the chapter at all
+    /// is not waited for). The page is made to say where
     /// it stands as well, in case it was not heard when it moved.
     private func isOnScreen(_ mark: String) async -> Bool {
         guard let data = try? JSONEncoder().encode(mark.removingPercentEncoding ?? mark), let id = String(data: data, encoding: .utf8) else { return false }
         return await answer(to: """
         (() => {
           window.dispatchEvent(new Event('scroll'));
-          const box = document.getElementById(\(id))?.getBoundingClientRect();
-          return !!box && box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
+          const element = document.getElementById(\(id));
+          if (!element) return true;
+          const box = element.getBoundingClientRect();
+          return box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
         })()
         """) as? Bool == true
     }

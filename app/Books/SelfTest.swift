@@ -340,8 +340,12 @@ enum SelfTest {
                 ReaderDebug.highlightHit(3, color: "yellow")
                 ReaderDebug.highlightHit(4, color: "blue", note: "A note written by the self-test.")
                 // An earlier run against the same server may have left its bookmark here.
+                let marked = Date(), words = ReaderDebug.shownRange
                 if !ReaderDebug.hasBookmarkHere { ReaderDebug.toggleBookmark() }
                 await pause(2)
+                if !ReaderDebug.hasBookmarkHere {
+                    note("the words were \(words.map { "\($0)" } ?? "?") and are \(ReaderDebug.shownRange.map { "\($0)" } ?? "?"); \(stages(since: marked))")
+                }
                 note("annotations: \(countBefore) before, \(ReaderDebug.annotationCount) now; bookmark on this page: \(ReaderDebug.hasBookmarkHere)")
                 check("highlights and a bookmark were added", ReaderDebug.annotationCount > countBefore && ReaderDebug.hasBookmarkHere)
                 ReaderDebug.clearSearch()

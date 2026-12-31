@@ -2579,6 +2579,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     func toggleBookmark() {
         userTouchedControls = true
+        // Just after a jump the words at hand can still be those of the page before: they say
+        // which page the bookmark is on, so the page is asked first.
+        guard isReflowable, let place = location, shownFor != place else { return changeBookmark() }
+        Task { [weak self] in
+            let text = await self?.answer(to: "window.earmark ? earmark.here() : ''") as? String
+            guard let self else { return }
+            if let text, let found = try? JSONDecoder().decode(ShownText.self, from: Data(text.utf8)), self.location == place {
+                self.shown = found
+                self.shownHref = place.href.string
+                self.shownFor = place
+            }
+            self.changeBookmark()
+        }
+    }
+
+    private func changeBookmark() {
         if var existing = bookmarkHere {
             existing.deleted = true
             _ = saveAnnotation(existing)

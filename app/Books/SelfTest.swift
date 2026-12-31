@@ -1423,6 +1423,8 @@ enum SelfTest {
         ReaderDebug.go(fraction: start ? 0 : 0.5)
         _ = await wait("the place in the book", seconds: 60) { start ? ReaderDebug.percent < 0.02 : ReaderDebug.percent > 0.35 }
         await pause(3)
+        // Its button lies where the finger comes down, and would be pressed instead of the page moved.
+        ReaderDebug.forgetWayBack()
         ReaderDebug.setControls(true)
         // What the reader makes of each touch, for when one goes missing.
         note("ready for fingers")

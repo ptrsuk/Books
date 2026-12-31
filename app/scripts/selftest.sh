@@ -64,9 +64,17 @@ else
   env "$@" build/Build/Products/Debug-maccatalyst/Books.app/Contents/MacOS/Books > "$OUT/stdout.txt" 2>&1 &
 fi
 APP=$!
+# BOOKS_TEST_BUSY=4 keeps the machine busy with that many other things, to see the app when all is slow.
+BUSY=""
+if [ "${BOOKS_TEST_BUSY:-0}" -gt 0 ]; then
+  # Once the app is running: a simulator starved from the start may never open it.
+  for _ in $(seq 120); do [ -f "$OUT/log.txt" ] && break; sleep 1; done
+  for _ in $(seq "$BOOKS_TEST_BUSY"); do yes >/dev/null & BUSY="$BUSY $!"; done
+fi
 # The usual run takes about two minutes; give up after BOOKS_TEST_TIMEOUT seconds (default 300).
 ( sleep "${BOOKS_TEST_TIMEOUT:-300}"; kill "$APP" ) >/dev/null 2>&1 & WATCH=$!
 wait "$APP"; RC=$?
+[ -z "$BUSY" ] || kill $BUSY
 { pkill -P "$WATCH"; kill "$WATCH"; wait "$WATCH"; } >/dev/null 2>&1
 grep -E "^(PASS|FAIL|TIMED OUT|finished)" "$OUT/log.txt"
 if [ "$RC" != 0 ] && ! grep -q "^finished" "$OUT/log.txt"; then

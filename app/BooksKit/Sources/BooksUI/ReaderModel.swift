@@ -1434,6 +1434,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     var firstWords: String? { shownHref == currentHref ? shown?.words : nil }
 
+    /// The page that the last words on the screen are on: a wide screen holds more than one.
+    fileprivate var pageAtTheEnd: Int? {
+        guard let shown, shownHref == currentHref else { return nil }
+        return pages?.page(href: shownHref, offset: max(shown.from, shown.to - 1))
+    }
+
     // MARK: Page numbers
 
     /// Counted from the length of every chapter, once the book is open.
@@ -1486,6 +1492,15 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
         fileOfHref = files
     }
     @ObservationIgnored private var fileOfHref: [String: Int] = [:]
+
+    /// The character a link to a mark in a chapter leads to, if that is known by now.
+    private func markedPlace(_ link: ReadiumShared.Link) -> (href: String, offset: Int)? {
+        guard let publication, let hash = link.href.firstIndex(of: "#") else { return nil }
+        let mark = String(link.href[link.href.index(after: hash)...])
+        guard let file = fileOfHref[ChapterFile.plain(link.href)], publication.readingOrder.indices.contains(file),
+              let offset = marks[file]?[mark.removingPercentEncoding ?? mark] else { return nil }
+        return (publication.readingOrder[file].href, offset)
+    }
 
     /// The file on the screen, and the first character after the screen.
     private var here: (file: Int, until: Int)? {
@@ -2201,6 +2216,10 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
 
     private func travel(to link: ReadiumShared.Link) {
+        // Where a mark is in the text is known once the book has been read through. By its words a
+        // place is found for certain; by its mark the page could stay at the start of the file,
+        // which in a book with many chapters in one file is another chapter altogether.
+        if isReflowable, let place = markedPlace(link) { return land(href: place.href, offset: place.offset) }
         jumpTask?.cancel()
         jumpTask = Task { [weak self] in
             let place = await self?.publication?.locate(link)
@@ -2262,8 +2281,14 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                 try? await Task.sleep(for: .milliseconds(800))
                 guard !Task.isCancelled, let self, !self.isPDF, let navigator = self.navigator, let now = self.location else { return }
                 guard self.touched < made else { return }
+                // With a mark to go to, only the page can say whether it got there: it may well be in
+                // the right file and at the start of it.
+                if let mark, self.isIn(place.href.string), await self.isOnScreen(mark) {
+                    held += 1
+                    continue
+                }
                 let isBack = before.map { $0.href.string == now.href.string && $0.locations.progression == now.locations.progression } ?? false
-                guard isBack || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
+                guard isBack || mark != nil || (isFar && self.isStuckAtStart(now, short: want, of: place.href.string)) else {
                     if isFar, self.saysStart(now, short: want, of: place.href.string) {
                         // The page is there, but Readium did not hear it move and tells of the chapter's first.
                         undone += 1
@@ -2271,11 +2296,6 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
                         _ = await self.answer(to: Self.tellPlace)
                         continue
                     }
-                    held += 1
-                    continue
-                }
-                if let mark, await self.isOnScreen(mark) {
-                    self.trace("the mark is on the screen, the place not known")
                     held += 1
                     continue
                 }
@@ -2294,15 +2314,18 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
     }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
 
-    /// Whether a mark in the chapter is on the page shown. The page is made to say where
+    /// Whether a mark in the chapter is on the page shown (one that is not in the chapter at all
+    /// is not waited for). The page is made to say where
     /// it stands as well, in case it was not heard when it moved.
     private func isOnScreen(_ mark: String) async -> Bool {
         guard let data = try? JSONEncoder().encode(mark.removingPercentEncoding ?? mark), let id = String(data: data, encoding: .utf8) else { return false }
         return await answer(to: """
         (() => {
           window.dispatchEvent(new Event('scroll'));
-          const box = document.getElementById(\(id))?.getBoundingClientRect();
-          return !!box && box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
+          const element = document.getElementById(\(id));
+          if (!element) return true;
+          const box = element.getBoundingClientRect();
+          return box.left > -1 && box.left < innerWidth && box.top < innerHeight && box.bottom > -1;
         })()
         """) as? Bool == true
     }
@@ -2556,6 +2579,22 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     func toggleBookmark() {
         userTouchedControls = true
+        // Just after a jump the words at hand can still be those of the page before: they say
+        // which page the bookmark is on, so the page is asked first.
+        guard isReflowable, let place = location, shownFor != place else { return changeBookmark() }
+        Task { [weak self] in
+            let text = await self?.answer(to: "window.earmark ? earmark.here() : ''") as? String
+            guard let self else { return }
+            if let text, let found = try? JSONDecoder().decode(ShownText.self, from: Data(text.utf8)), self.location == place {
+                self.shown = found
+                self.shownHref = place.href.string
+                self.shownFor = place
+            }
+            self.changeBookmark()
+        }
+    }
+
+    private func changeBookmark() {
         if var existing = bookmarkHere {
             existing.deleted = true
             _ = saveAnnotation(existing)
@@ -3199,6 +3238,7 @@ public enum ReaderDebug {
     public static func pageNumber(of spot: BookSpot) -> Int? { current?.pageNumber(of: spot) }
     public static var page: Int? { current?.page }
     public static var pageCount: Int? { current?.pageCount }
+    public static var pageAtTheEnd: Int? { current?.pageAtTheEnd }
     public static func goToPage(_ number: Int) { current?.goToPage(number) }
     /// The page that "Back to page" offers, and going there.
     public static var wayBack: Int? { current?.wayBack?.page }

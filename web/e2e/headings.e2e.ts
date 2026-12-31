@@ -78,6 +78,12 @@ test("a book in one file with no contents gets chapters, each on a page of its o
   // It is at the top of its page (or column), not wherever the chapter before ran out.
   await expect.poll(async () => (await headingsShown(page)).find((each) => each.text === "Chapter 4")?.top ?? 999).toBeLessThan(150);
 
+  // What is left is counted to where the next chapter begins, not to the end of the file.
+  const foot = page.getByText(/^(\d+ pages? left in chapter|Last page of the chapter)$/);
+  await expect(foot).toBeVisible();
+  const total = Number(/of (\d+)/.exec(await page.getByText(/^Page \d+ of \d+$/).first().innerText())![1]);
+  expect(Number(/^\d+/.exec(await foot.innerText())?.[0] ?? 0)).toBeLessThan(total / 4);
+
   // On through the next chapters: no heading is left at the foot of a page without its text.
   const seen = new Set<string>();
   for (let turn = 0; turn < 24 && seen.size < 4; turn += 1) {

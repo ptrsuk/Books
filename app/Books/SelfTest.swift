@@ -253,8 +253,10 @@ enum SelfTest {
                     if await !wait("page 1", seconds: 45, until: { ReaderDebug.page == 1 }) { note("page 1: " + ReaderDebug.standing(goingTo: 1)) }
                     await pause(1)
                     let elsewhere = ReaderDebug.hasBookmarkHere
+                    let back = Date()
                     ReaderDebug.goToPage(wanted)
-                    _ = await wait("the bookmarked page", seconds: 10) { ReaderDebug.page == on && ReaderDebug.hasBookmarkHere }
+                    // As long as for any other jump: a slow machine takes many seconds to start a chapter's view.
+                    if await !wait("the bookmarked page", seconds: 45, until: { ReaderDebug.page == on && ReaderDebug.hasBookmarkHere }) { note("on the way: \(stages(since: back))") }
                     note("bookmark: made=\(made) on page \(on ?? 0), on page 1=\(elsewhere), back on page \(ReaderDebug.page ?? 0)=\(ReaderDebug.hasBookmarkHere)")
                     check("a bookmark marks its own page and no other", made && !elsewhere && ReaderDebug.hasBookmarkHere)
                     ReaderDebug.toggleBookmark()
@@ -338,8 +340,12 @@ enum SelfTest {
                 ReaderDebug.highlightHit(3, color: "yellow")
                 ReaderDebug.highlightHit(4, color: "blue", note: "A note written by the self-test.")
                 // An earlier run against the same server may have left its bookmark here.
+                let marked = Date(), words = ReaderDebug.shownRange
                 if !ReaderDebug.hasBookmarkHere { ReaderDebug.toggleBookmark() }
                 await pause(2)
+                if !ReaderDebug.hasBookmarkHere {
+                    note("the words were \(words.map { "\($0)" } ?? "?") and are \(ReaderDebug.shownRange.map { "\($0)" } ?? "?"); \(stages(since: marked))")
+                }
                 note("annotations: \(countBefore) before, \(ReaderDebug.annotationCount) now; bookmark on this page: \(ReaderDebug.hasBookmarkHere)")
                 check("highlights and a bookmark were added", ReaderDebug.annotationCount > countBefore && ReaderDebug.hasBookmarkHere)
                 ReaderDebug.clearSearch()
@@ -938,16 +944,25 @@ enum SelfTest {
                 _ = await wait("the book to reopen", seconds: 60) { ReaderDebug.isOpen && ReaderDebug.pageCount != nil }
             }
             // Now and then to the ends, where the chapters are short and many.
-            let page = turn % 4 == 0 ? 1 : turn % 9 == 1 ? pages : 1 + roll(pages)
+            var page = turn % 4 == 0 ? 1 : turn % 9 == 1 ? pages : 1 + roll(pages)
+            // And now and then by way of the contents, which goes to a mark in the chapter.
+            let entries = turn % 5 == 2 ? ReaderDebug.entryPages : []
+            let entry = entries.isEmpty ? nil : roll(entries.count)
+            let entryPage = entry.flatMap { entries[$0].page }
+            if let entryPage { page = entryPage }
             let began = Date()
-            ReaderDebug.goToPage(page)
-            while Date().timeIntervalSince(began) < 20, abs((ReaderDebug.page ?? -9) - page) > 1 { await pause(0.05) }
+            if let entry, entryPage != nil { ReaderDebug.goToContentsEntry(entry) } else { ReaderDebug.goToPage(page) }
+            func isThere() -> Bool {
+                guard let first = ReaderDebug.page else { return false }
+                return abs(first - page) <= 1 || first < page && page <= ReaderDebug.pageAtTheEnd ?? first
+            }
+            while Date().timeIntervalSince(began) < 45, !isThere() { await pause(0.05) }
             let took = Date().timeIntervalSince(began)
             times.append(took)
             if took > 4 {
                 slow += 1
-                note("jump \(turn) to page \(page) took \(String(format: "%.1f", took))s, \(ReaderDebug.webViewCount) web views: "
-                    + ReaderDebug.stages.suffix(16).map { "\(String(format: "%.1f", $0.at.timeIntervalSince(began))) \($0.what)" }.joined(separator: ", "))
+                note("jump \(turn) to page \(page)\(entryPage == nil ? "" : " (contents)") took \(String(format: "%.1f", took))s, \(ReaderDebug.webViewCount) web views: "
+                    + ReaderDebug.stages.filter { $0.at > began.addingTimeInterval(-2) }.suffix(50).map { "\(String(format: "%.1f", $0.at.timeIntervalSince(began))) \($0.what)" }.joined(separator: ", "))
                 let answer = Task { await ReaderDebug.whereabouts(goingTo: page) }
                 let limit = Task { await pause(3); answer.cancel() }
                 note("   " + ReaderDebug.standing(goingTo: page))
@@ -1025,12 +1040,14 @@ enum SelfTest {
             // The checks before this one jumped about too, and the way back is to where the first jump began.
             ReaderDebug.forgetWayBack()
             let words = ReaderDebug.shownRange
+            let gone = Date()
             ReaderDebug.goToContentsEntry(index)
             // With two pages beside each other the chapter may begin on the right one, and the place is the left one's.
             let aim = entries[index].page ?? 0
             let there = await wait("the chapter", seconds: 40) { (aim - 1...aim).contains(ReaderDebug.page ?? -1) && ReaderDebug.wayBack == start }
             await pause(2)
             note("went to \(entries[index].title), page \(entries[index].page ?? 0): on \(ReaderDebug.page ?? 0) in \(ReaderDebug.chapterNow ?? "?"), way back to \(ReaderDebug.wayBack ?? 0)")
+            if !there { note("on the way: \(stages(since: gone))") }
             check("the chapter on the screen is the one gone to", there && ReaderDebug.chapterNow == entries[index].title)
             shot("20-way-back")
             ReaderDebug.goBack()
@@ -1414,6 +1431,8 @@ enum SelfTest {
         ReaderDebug.go(fraction: start ? 0 : 0.5)
         _ = await wait("the place in the book", seconds: 60) { start ? ReaderDebug.percent < 0.02 : ReaderDebug.percent > 0.35 }
         await pause(3)
+        // Its button lies where the finger comes down, and would be pressed instead of the page moved.
+        ReaderDebug.forgetWayBack()
         ReaderDebug.setControls(true)
         // What the reader makes of each touch, for when one goes missing.
         note("ready for fingers")

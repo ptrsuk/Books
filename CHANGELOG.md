@@ -19,11 +19,13 @@ this file will say so.
   it took. Every answer says so too.
 - When Google's free plan is used up for the day, the message says that.
 
-### Chapters that share a file (app)
+### Chapters that share a file
 
 - In a book that keeps many chapters in one file, an entry of the contents
   could open the first of them instead of the one that was tapped. It now goes
-  to the chapter itself, and so do links in the text.
+  to the chapter itself, and so do links in the text. (App.)
+- "Pages left in chapter" and the time left count to where the next chapter
+  begins, not to the end of the file. (Web; the app did already.)
 
 ### A new name
 

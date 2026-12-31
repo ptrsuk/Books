@@ -1241,10 +1241,27 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     const target = book.positions[Math.min(total - 1, Math.max(0, number - 1))];
     if (target) goTo(target);
   };
-  const left = shown ? shown.screen.count - 1 - shown.screen.index : null;
+  /** Where the entries of the contents begin in the file on show. */
+  const starts = useMemo(() => {
+    const href = shown?.href;
+    return book.toc.flatMap((entry) => {
+      const [file, id] = splitFragment(entry.href);
+      return file !== href ? [] : [entry.offset ?? (id ? book.offsetOfId(file, id) : 0)];
+    });
+  }, [book, shown?.href]);
+  // Where chapters share a file, this one ends where the next begins.
+  const later = shown ? starts.filter((start) => start >= shown.to) : [];
+  const next = later.length > 0 ? Math.min(...later) : null;
+  const left = !shown
+    ? null
+    : next === null
+      ? shown.screen.count - 1 - shown.screen.index
+      : page && pages
+        ? Math.max(0, pageOf(shown.href, next)! - page - 1)
+        : null;
   const pageLabel = pages || fixedLayout ? `Page ${scrub ?? current} of ${last}` : "";
-  // Where chapters share a file, how far the file's end is says nothing about the chapter.
-  const sharing = book.toc.filter((entry) => entry.level === 0 && splitFragment(entry.href)[0] === currentHref).length > 1;
+  // Where chapters share a file and it is not known where they begin, nothing can be said about the chapter.
+  const sharing = starts.length > 1 && starts.every((start) => start === 0);
   const leftLabel = prefs.scroll || left === null || fixedLayout || sharing ? "" : left === 0 ? "Last page of the chapter" : `${left} ${left === 1 ? "page" : "pages"} left in chapter`;
 
   const ahead = useMemo(() => {
@@ -1262,7 +1279,7 @@ export function EpubReader({ work, edition, book, start, startAt, cameFrom }: Pr
     );
   }, [pages, book]);
   const toChapterEnd = shown && !fixedLayout ? Math.max(0, book.size(shown.href) - shown.from) : null;
-  const chapterTime = toChapterEnd === null || sharing ? "" : timeLeft(timeFor(pace, toChapterEnd), "chapter");
+  const chapterTime = toChapterEnd === null || sharing ? "" : timeLeft(timeFor(pace, next === null ? toChapterEnd : next - shown!.from), "chapter");
   const bookLeft = toChapterEnd === null || !ahead ? null : timeFor(pace, toChapterEnd + (ahead.get(shown!.href) ?? 0));
   const bookTime = bookLeft === null ? "" : timeLeft(bookLeft, "book");
   useEffect(() => {

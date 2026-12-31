@@ -3216,6 +3216,11 @@ public enum ReaderDebug {
     public static func pageNumber(of spot: BookSpot) -> Int? { current?.pageNumber(of: spot) }
     public static var page: Int? { current?.page }
     public static var pageCount: Int? { current?.pageCount }
+    /// The page that the last words on the screen are on: a wide screen holds more than one.
+    public static var pageAtTheEnd: Int? {
+        guard let c = current, let href = c.shownHref, href == c.currentHref, let shown = c.shown else { return nil }
+        return c.pages?.page(href: href, offset: max(shown.from, shown.to - 1))
+    }
     public static func goToPage(_ number: Int) { current?.goToPage(number) }
     /// The page that "Back to page" offers, and going there.
     public static var wayBack: Int? { current?.wayBack?.page }

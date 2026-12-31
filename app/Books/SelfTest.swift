@@ -948,7 +948,11 @@ enum SelfTest {
             if let entryPage { page = entryPage }
             let began = Date()
             if let entry, entryPage != nil { ReaderDebug.goToContentsEntry(entry) } else { ReaderDebug.goToPage(page) }
-            while Date().timeIntervalSince(began) < 45, abs((ReaderDebug.page ?? -9) - page) > 1 { await pause(0.05) }
+            func isThere() -> Bool {
+                guard let first = ReaderDebug.page else { return false }
+                return abs(first - page) <= 1 || first < page && page <= ReaderDebug.pageAtTheEnd ?? first
+            }
+            while Date().timeIntervalSince(began) < 45, !isThere() { await pause(0.05) }
             let took = Date().timeIntervalSince(began)
             times.append(took)
             if took > 4 {

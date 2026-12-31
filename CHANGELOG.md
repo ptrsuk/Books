@@ -11,7 +11,8 @@ this file will say so.
 
 - Earmark is now called Burrow, with a new icon: a rabbit behind an open book,
   lit by its pages. Your books, places and settings stay as they are, and so do
-  the Docker image and container, still called `books-server`.
+  the Docker image and container, still called `books-server`. The browser's tab
+  shows the new icon without its cache being cleared.
 
 ### Screens that lead into each other
 
@@ -26,8 +27,11 @@ this file will say so.
 - A tap on the page only shows or hides the menu, wherever it lands. Pages turn
   with a swipe, or with the arrow keys.
 - Swipe sideways to go between Home, Library, Notes and Stats. In the app a
-  note is now removed by holding a finger on it.
+  note is now removed by holding a finger on it. The swipe need not be straight,
+  and the last year in Stats always fits the screen instead of taking it.
 
+- In the app a page turned just after opening a book or jumping to a place is no
+  longer turned back again.
 - With pages that go down, or a chapter that scrolls, nothing moves sideways any
   more. In the app, pull on past the end of a scrolled chapter for the next one.
 

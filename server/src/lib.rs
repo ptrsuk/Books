@@ -325,16 +325,25 @@ pub fn build_app(state: AppState) -> Router {
         app = app.nest("/kosync", kosync::routes());
     }
     if let Some(web_dir) = &state.config.web_dir {
-        // Built assets have content hashes in their names, so only the page
-        // itself must be revalidated; that is what makes an upgrade show up.
+        // Built assets have content hashes in their names. The rest, the page
+        // and its icons, must be revalidated; that is what makes an upgrade
+        // show up.
         let page = SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-cache"),
         );
         let index = ServeFile::new(web_dir.join("index.html"));
+        let assets = ServeDir::new(web_dir.join("assets")).append_index_html_on_directories(false);
+        let rest = ServeDir::new(web_dir).append_index_html_on_directories(false);
         app = app
-            .route_service("/", tower::ServiceBuilder::new().layer(page).service(index))
-            .fallback_service(ServeDir::new(web_dir).append_index_html_on_directories(false));
+            .route_service(
+                "/",
+                tower::ServiceBuilder::new()
+                    .layer(page.clone())
+                    .service(index),
+            )
+            .nest_service("/assets", assets)
+            .fallback_service(tower::ServiceBuilder::new().layer(page).service(rest));
     }
     let app = app.with_state(state.clone());
 

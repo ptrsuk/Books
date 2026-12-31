@@ -1436,8 +1436,8 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     /// The page that the last words on the screen are on: a wide screen holds more than one.
     fileprivate var pageAtTheEnd: Int? {
-        guard let shown, let href = shownHref, href == currentHref else { return nil }
-        return pages?.page(href: href, offset: max(shown.from, shown.to - 1))
+        guard let shown, shownHref == currentHref else { return nil }
+        return pages?.page(href: shownHref, offset: max(shown.from, shown.to - 1))
     }
 
     // MARK: Page numbers

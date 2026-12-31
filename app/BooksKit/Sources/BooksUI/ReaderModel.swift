@@ -1434,6 +1434,12 @@ final class ReaderModel: NSObject, EPUBNavigatorDelegate, PDFNavigatorDelegate {
 
     var firstWords: String? { shownHref == currentHref ? shown?.words : nil }
 
+    /// The page that the last words on the screen are on: a wide screen holds more than one.
+    fileprivate var pageAtTheEnd: Int? {
+        guard let shown, let href = shownHref, href == currentHref else { return nil }
+        return pages?.page(href: href, offset: max(shown.from, shown.to - 1))
+    }
+
     // MARK: Page numbers
 
     /// Counted from the length of every chapter, once the book is open.
@@ -3216,11 +3222,7 @@ public enum ReaderDebug {
     public static func pageNumber(of spot: BookSpot) -> Int? { current?.pageNumber(of: spot) }
     public static var page: Int? { current?.page }
     public static var pageCount: Int? { current?.pageCount }
-    /// The page that the last words on the screen are on: a wide screen holds more than one.
-    public static var pageAtTheEnd: Int? {
-        guard let c = current, let href = c.shownHref, href == c.currentHref, let shown = c.shown else { return nil }
-        return c.pages?.page(href: href, offset: max(shown.from, shown.to - 1))
-    }
+    public static var pageAtTheEnd: Int? { current?.pageAtTheEnd }
     public static func goToPage(_ number: Int) { current?.goToPage(number) }
     /// The page that "Back to page" offers, and going there.
     public static var wayBack: Int? { current?.wayBack?.page }

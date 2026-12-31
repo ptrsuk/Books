@@ -102,11 +102,91 @@ struct Row {
     price_out: Option<f64>,
     month_limit: Option<f64>,
     everyone: bool,
+    plan: Option<String>,
+}
+
+/// How the service is paid for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Plan {
+    /// A free allowance: nothing is charged, and there are only so many
+    /// requests a day.
+    Free,
+    /// By use.
+    Paid,
+    /// A computer of one's own.
+    Home,
+    /// Nobody said, and the service does not tell.
+    Unknown,
+}
+
+impl Plan {
+    fn of(kind: Kind, said: Option<&str>, price: Option<(f64, f64)>) -> Self {
+        match (kind, said, price) {
+            (Kind::Ollama, ..) => Self::Home,
+            // No subscription of theirs covers this.
+            (Kind::Anthropic | Kind::OpenAi, ..) => Self::Paid,
+            (Kind::Google, Some("free"), _) => Self::Free,
+            (Kind::Google, Some("paid"), _) => Self::Paid,
+            (Kind::Google, ..) => Self::Unknown,
+            (_, _, Some((input, output))) if input == 0.0 && output == 0.0 => Self::Free,
+            (Kind::OpenRouter, ..) | (_, _, Some(_)) => Self::Paid,
+            (Kind::Custom, _, None) => Self::Unknown,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Paid => "paid",
+            Self::Home => "home",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    fn is_charged(self) -> bool {
+        matches!(self, Self::Paid | Self::Unknown)
+    }
+}
+
+/// What a question to the service is for.
+#[derive(Clone)]
+pub(crate) enum What {
+    /// Reading this edition ahead.
+    Book(String),
+    Question,
+    Test,
+}
+
+impl What {
+    fn id(&self) -> &'static str {
+        match self {
+            Self::Book(_) => "book",
+            Self::Question => "question",
+            Self::Test => "test",
+        }
+    }
+}
+
+/// An answer, and what it took.
+pub(crate) struct Said {
+    pub text: String,
+    took: Took,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct Took {
+    plan: Plan,
+    tokens_in: u64,
+    tokens_out: u64,
+    /// Dollars.
+    cost: f64,
 }
 
 #[derive(Clone)]
 pub struct Settings {
     pub provider: Provider,
+    plan: Plan,
     price: Option<(f64, f64)>,
     month_limit: Option<f64>,
     everyone: bool,
@@ -114,7 +194,7 @@ pub struct Settings {
 
 async fn row(state: &AppState) -> sqlx::Result<Option<Row>> {
     sqlx::query_as(
-        "SELECT provider, base_url, api_key, model, price_in, price_out, month_limit, everyone
+        "SELECT provider, base_url, api_key, model, price_in, price_out, month_limit, everyone, plan
          FROM ai_settings",
     )
     .fetch_optional(&state.db)
@@ -135,16 +215,19 @@ pub async fn settings(state: &AppState) -> sqlx::Result<Option<Settings>> {
         )
         .ok()
     });
+    let price = row.price_in.zip(row.price_out);
     Ok(provider.map(|provider| Settings {
+        plan: Plan::of(provider.kind, row.plan.as_deref(), price),
         provider,
-        price: row.price_in.zip(row.price_out),
+        price,
         month_limit: row.month_limit,
         everyone: row.everyone,
     }))
 }
 
 impl Settings {
-    fn cost(&self, used: Used) -> f64 {
+    /// What it comes to at the price of the model.
+    fn worth(&self, used: Used) -> f64 {
         used.charged.unwrap_or_else(|| {
             let (input, output) = self.price.unwrap_or_default();
             (used.input as f64 * input + used.output as f64 * output) / 1e6
@@ -167,24 +250,52 @@ fn month() -> String {
     stamp(now_ms(), false)[..7].to_string()
 }
 
-#[derive(Serialize, Default, sqlx::FromRow)]
-struct Spent {
-    month: String,
+fn today() -> String {
+    stamp(now_ms(), false)[..10].to_string()
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, sqlx::FromRow)]
+struct Sum {
+    requests: i64,
     tokens_in: i64,
     tokens_out: i64,
+    /// Dollars charged.
     cost: f64,
+    /// Dollars it would come to at the price of the model.
+    worth: f64,
+}
+
+impl Sum {
+    fn add(&mut self, other: &Self) {
+        self.requests += other.requests;
+        self.tokens_in += other.tokens_in;
+        self.tokens_out += other.tokens_out;
+        self.cost += other.cost;
+        self.worth += other.worth;
+    }
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Spent {
+    month: String,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    sum: Sum,
 }
 
 async fn spent(state: &AppState) -> sqlx::Result<Spent> {
-    let found =
-        sqlx::query_as("SELECT month, tokens_in, tokens_out, cost FROM ai_spend WHERE month = ?")
-            .bind(month())
-            .fetch_optional(&state.db)
-            .await?;
-    Ok(found.unwrap_or_else(|| Spent {
+    let sum = sqlx::query_as(
+        "SELECT COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(tokens_in), 0) AS tokens_in,
+                COALESCE(SUM(tokens_out), 0) AS tokens_out, TOTAL(cost) AS cost, TOTAL(worth) AS worth
+         FROM ai_use WHERE substr(day, 1, 7) = ?",
+    )
+    .bind(month())
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Spent {
         month: month(),
-        ..Spent::default()
-    }))
+        sum,
+    })
 }
 
 /// Ask the service something, within the month's limit, and write down what
@@ -194,11 +305,10 @@ pub(crate) async fn ask(
     state: &AppState,
     settings: &Settings,
     question: Ask,
-    book: Option<&str>,
-) -> Result<String, Trouble> {
+    what: What,
+) -> Result<Said, Trouble> {
     let (state, settings) = (state.clone(), settings.clone());
-    let book = book.map(str::to_string);
-    tokio::spawn(async move { ask_and_count(&state, &settings, question, book.as_deref()).await })
+    tokio::spawn(async move { ask_and_count(&state, &settings, question, what).await })
         .await
         .unwrap_or_else(|e| Err(Trouble::Passing(format!("the question broke off: {e}"))))
 }
@@ -207,11 +317,12 @@ async fn ask_and_count(
     state: &AppState,
     settings: &Settings,
     question: Ask,
-    book: Option<&str>,
-) -> Result<String, Trouble> {
+    what: What,
+) -> Result<Said, Trouble> {
     let trouble = |e: sqlx::Error| Trouble::Passing(format!("the database: {e}"));
     let mut _reserved = None;
-    if let Some(limit) = settings.month_limit {
+    // Where nothing is charged there is nothing to limit.
+    if let Some(limit) = settings.month_limit.filter(|_| settings.plan.is_charged()) {
         // Set aside first and looked at after, so that questions asked at
         // the same moment see each other.
         let guess = settings.guess(&question);
@@ -222,7 +333,7 @@ async fn ask_and_count(
             others
         };
         _reserved = Some(Reserved(&state.ai.pending, guess));
-        if spent(state).await.map_err(trouble)?.cost + others >= limit {
+        if spent(state).await.map_err(trouble)?.sum.cost + others >= limit {
             return Err(Trouble::Busy(
                 format!("this month's limit of ${limit:.2} is reached"),
                 std::time::Duration::from_secs(3600),
@@ -235,32 +346,68 @@ async fn ask_and_count(
         Err(Trouble::Useless(_, used)) => *used,
         Err(_) => Used::default(),
     };
+    let worth = settings.worth(used);
+    let cost = if settings.plan.is_charged() {
+        worth
+    } else {
+        0.0
+    };
     if used != Used::default() {
-        let cost = settings.cost(used);
         let written = async {
             sqlx::query(
-                "INSERT INTO ai_spend (month, tokens_in, tokens_out, cost) VALUES (?, ?, ?, ?)
-                 ON CONFLICT(month) DO UPDATE SET tokens_in = tokens_in + excluded.tokens_in,
-                    tokens_out = tokens_out + excluded.tokens_out, cost = cost + excluded.cost",
+                "INSERT INTO ai_use (day, provider, model, plan, what, requests, tokens_in,
+                                     tokens_out, cost, worth)
+                 VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                 ON CONFLICT(day, provider, model, plan, what) DO UPDATE SET
+                    requests = requests + 1, tokens_in = tokens_in + excluded.tokens_in,
+                    tokens_out = tokens_out + excluded.tokens_out, cost = cost + excluded.cost,
+                    worth = worth + excluded.worth",
             )
-            .bind(month())
+            .bind(today())
+            .bind(settings.provider.kind.id())
+            .bind(&settings.provider.model)
+            .bind(settings.plan.id())
+            .bind(what.id())
             .bind(used.input as i64)
             .bind(used.output as i64)
             .bind(cost)
+            .bind(worth)
             .execute(&state.db)
             .await?;
-            if let Some(book) = book {
-                sqlx::query("UPDATE ai_book SET cost = cost + ? WHERE edition_id = ?")
-                    .bind(cost)
-                    .bind(book)
-                    .execute(&state.db)
-                    .await?;
+            if let What::Book(book) = &what {
+                sqlx::query(
+                    "UPDATE ai_book SET requests = requests + 1, tokens_in = tokens_in + ?,
+                        tokens_out = tokens_out + ?, cost = cost + ?, plan = ? WHERE edition_id = ?",
+                )
+                .bind(used.input as i64)
+                .bind(used.output as i64)
+                .bind(cost)
+                .bind(settings.plan.id())
+                .bind(book)
+                .execute(&state.db)
+                .await?;
             }
             Ok::<_, sqlx::Error>(())
         };
         written.await.map_err(trouble)?;
     }
-    answer.map(|a| a.text)
+    // The service itself said which plan it is, where nobody had.
+    if matches!(answer, Err(Trouble::FreeSpent(..))) && !matches!(what, What::Test) {
+        sqlx::query("UPDATE ai_settings SET plan = 'free' WHERE provider = ? AND plan IS NULL")
+            .bind(settings.provider.kind.id())
+            .execute(&state.db)
+            .await
+            .map_err(trouble)?;
+    }
+    answer.map(|a| Said {
+        text: a.text,
+        took: Took {
+            plan: settings.plan,
+            tokens_in: used.input,
+            tokens_out: used.output,
+            cost,
+        },
+    })
 }
 
 impl From<Trouble> for ApiError {
@@ -280,6 +427,8 @@ struct About {
     /// Where the text goes: `openrouter.ai`.
     #[serde(skip_serializing_if = "Option::is_none")]
     host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<Plan>,
     /// Administrators only.
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<SettingsOut>,
@@ -325,6 +474,7 @@ async fn about(state: &AppState, user: &AuthUser) -> ApiResult<About> {
         allowed: set.as_ref().is_some_and(|s| s.everyone || user.is_admin),
         model: set.as_ref().map(|s| s.provider.model.clone()),
         host: set.as_ref().map(|s| s.provider.host()),
+        plan: set.as_ref().map(|s| s.plan),
         settings,
     })
 }
@@ -347,6 +497,9 @@ struct Draft {
     month_limit: Option<f64>,
     #[serde(default = "yes")]
     everyone: bool,
+    /// `free` or `paid`, for a service that has both. Left out, what was said
+    /// before stands, for the same key.
+    plan: Option<String>,
 }
 
 fn yes() -> bool {
@@ -403,6 +556,21 @@ async fn put_settings(
             ));
         }
     }
+    if draft
+        .plan
+        .as_deref()
+        .is_some_and(|p| !matches!(p, "free" | "paid"))
+    {
+        return Err(ApiError::bad_request("the plan is free or paid"));
+    }
+    let plan = match (&draft.plan, provider.kind) {
+        (_, kind) if kind != Kind::Google => None,
+        (Some(plan), _) => Some(plan.clone()),
+        (None, kind) => row(&state)
+            .await?
+            .filter(|row| row.provider == kind.id() && row.api_key == key)
+            .and_then(|row| row.plan),
+    };
     let priced = draft.price_in.is_some() && draft.price_out.is_some();
     if draft.month_limit.is_some() && !priced && provider.kind != Kind::OpenRouter {
         return Err(ApiError::bad_request(
@@ -411,12 +579,12 @@ async fn put_settings(
     }
     sqlx::query(
         "INSERT INTO ai_settings (id, provider, base_url, api_key, model, price_in, price_out,
-                                  month_limit, everyone, updated_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  month_limit, everyone, plan, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, base_url = excluded.base_url,
             api_key = excluded.api_key, model = excluded.model, price_in = excluded.price_in,
             price_out = excluded.price_out, month_limit = excluded.month_limit,
-            everyone = excluded.everyone, updated_at = excluded.updated_at",
+            everyone = excluded.everyone, plan = excluded.plan, updated_at = excluded.updated_at",
     )
     .bind(provider.kind.id())
     .bind(
@@ -432,6 +600,7 @@ async fn put_settings(
     .bind(draft.price_out)
     .bind(draft.month_limit)
     .bind(draft.everyone)
+    .bind(&plan)
     .bind(now_ms())
     .execute(&state.db)
     .await?;
@@ -465,9 +634,11 @@ async fn test(
     if provider.model.is_empty() {
         return Err(ApiError::bad_request("choose a model"));
     }
+    let price = draft.price_in.zip(draft.price_out);
     let settings = Settings {
+        plan: Plan::of(provider.kind, draft.plan.as_deref(), price),
         provider,
-        price: draft.price_in.zip(draft.price_out),
+        price,
         month_limit: None,
         everyone: false,
     };
@@ -479,8 +650,8 @@ async fn test(
         schema: Some(cast::part_schema()),
         room: 800,
     };
-    let answer = ask(&state, &settings, question, None).await?;
-    let (summary, names) = cast::read_part(&answer, &cast, TEXT, &cast::Guard::default())
+    let said = ask(&state, &settings, question, What::Test).await?;
+    let (summary, names) = cast::read_part(&said.text, &cast, TEXT, &cast::Guard::default())
         .filter(|(summary, names)| !summary.is_empty() && !names.is_empty())
         .ok_or_else(|| {
             ApiError::Unavailable(format!(
@@ -493,6 +664,85 @@ async fn test(
         "summary": summary,
         "names": names,
         "ms": began.elapsed().as_millis() as u64,
+        "used": said.took,
+    })))
+}
+
+#[derive(sqlx::FromRow)]
+struct UseRow {
+    day: String,
+    provider: String,
+    model: String,
+    plan: String,
+    what: String,
+    #[sqlx(flatten)]
+    sum: Sum,
+}
+
+fn gather<K: PartialEq>(list: &mut Vec<(K, Sum)>, key: K, sum: &Sum) {
+    match list.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, all)) => all.add(sum),
+        None => list.push((key, *sum)),
+    }
+}
+
+/// How much was used, when, and what for: as Burrow counted it, and as the
+/// service says, if it does.
+async fn usage(State(state): State<AppState>, _admin: AdminUser) -> ApiResult<Json<Value>> {
+    let rows: Vec<UseRow> = sqlx::query_as(
+        "SELECT day, provider, model, plan, what, requests, tokens_in, tokens_out, cost, worth
+         FROM ai_use WHERE substr(day, 1, 7) = ? ORDER BY day",
+    )
+    .bind(month())
+    .fetch_all(&state.db)
+    .await?;
+    let months: Vec<Spent> = sqlx::query_as(
+        "SELECT substr(day, 1, 7) AS month, SUM(requests) AS requests, SUM(tokens_in) AS tokens_in,
+                SUM(tokens_out) AS tokens_out, TOTAL(cost) AS cost, TOTAL(worth) AS worth
+         FROM ai_use GROUP BY 1 ORDER BY 1 DESC LIMIT 12",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let day = today();
+    let (mut now, mut all) = (Sum::default(), Sum::default());
+    let (mut whats, mut models) = (Vec::new(), Vec::new());
+    for row in &rows {
+        all.add(&row.sum);
+        if row.day == day {
+            now.add(&row.sum);
+        }
+        gather(&mut whats, &row.what, &row.sum);
+        if row.what != "before" {
+            gather(
+                &mut models,
+                (&row.provider, &row.model, &row.plan),
+                &row.sum,
+            );
+        }
+    }
+    let with = |sum: &Sum, key: Value| {
+        let mut value = json!(sum);
+        if let (Some(value), Value::Object(key)) = (value.as_object_mut(), key) {
+            value.extend(key);
+        }
+        value
+    };
+    let account = match settings(&state).await? {
+        Some(settings) => settings.provider.account(state.ai.http()?).await,
+        None => None,
+    };
+    Ok(Json(json!({
+        "today": now,
+        "month": all,
+        "by": whats.iter().map(|(what, sum)| with(sum, json!({ "what": what }))).collect::<Vec<_>>(),
+        "models": models
+            .iter()
+            .map(|((provider, model, plan), sum)| {
+                with(sum, json!({ "provider": provider, "model": model, "plan": plan }))
+            })
+            .collect::<Vec<_>>(),
+        "months": months,
+        "account": account,
     })))
 }
 
@@ -507,12 +757,18 @@ struct BookOut {
     problem: Option<String>,
     model: String,
     cost: f64,
+    requests: i64,
+    tokens_in: i64,
+    tokens_out: i64,
+    /// The plan it was read on, as far as it was counted.
+    plan: Option<String>,
     updated_at: i64,
 }
 
 async fn book_row(state: &AppState, edition: &str) -> sqlx::Result<Option<BookOut>> {
     sqlx::query_as(
-        "SELECT edition_id, state, done, total, problem, model, cost, updated_at
+        "SELECT edition_id, state, done, total, problem, model, cost, requests, tokens_in,
+                tokens_out, plan, updated_at
          FROM ai_book WHERE edition_id = ?",
     )
     .bind(edition)
@@ -522,6 +778,8 @@ async fn book_row(state: &AppState, edition: &str) -> sqlx::Result<Option<BookOu
 
 #[derive(Serialize)]
 struct Estimate {
+    /// A free plan allows only so many a day.
+    requests: u64,
     tokens_in: u64,
     tokens_out: u64,
     /// Dollars; missing when the price of the model is not known.
@@ -543,16 +801,20 @@ async fn book_about(state: &AppState, edition: &str) -> ApiResult<BookAbout> {
     let estimate = match (&book, settings(state).await?) {
         (None, Some(settings)) => {
             let text = source.text.clone();
-            let (tokens_in, tokens_out) =
+            let (requests, tokens_in, tokens_out) =
                 tokio::task::spawn_blocking(move || prepare::estimate(&text))
                     .await
                     .map_err(anyhow::Error::from)?;
+            let price = if settings.plan.is_charged() {
+                settings.price
+            } else {
+                Some((0.0, 0.0))
+            };
             Some(Estimate {
+                requests,
                 tokens_in,
                 tokens_out,
-                cost: settings
-                    .price
-                    .map(|(i, o)| (tokens_in as f64 * i + tokens_out as f64 * o) / 1e6),
+                cost: price.map(|(i, o)| (tokens_in as f64 * i + tokens_out as f64 * o) / 1e6),
             })
         }
         _ => None,
@@ -839,6 +1101,9 @@ struct AskOut {
     answer: String,
     /// The passages the answer points to, as `[1]`.
     places: Vec<PlaceOut>,
+    /// What it took; missing for an answer given before, which took nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    used: Option<Took>,
 }
 
 const NOT_YET: &str = "The pages you have read so far do not say.";
@@ -901,8 +1166,8 @@ async fn ask_book(
         (&settings.provider.model, &question.prompt).hash(&mut hasher);
         hasher.finish()
     };
-    let answer = match kept(&state.ai.answers, &key) {
-        Some(answer) => answer,
+    let (answer, used) = match kept(&state.ai.answers, &key) {
+        Some(answer) => (answer, None),
         None => {
             let asked = Ask {
                 system: question.system,
@@ -910,10 +1175,10 @@ async fn ask_book(
                 schema: None,
                 room: question.room,
             };
-            let answer = ask(&state, &settings, asked, None).await?;
-            let answer = guard.clean(&answer);
+            let said = ask(&state, &settings, asked, What::Question).await?;
+            let answer = guard.clean(&said.text);
             keep(&state.ai.answers, key, answer.clone(), ANSWERS);
-            answer
+            (answer, Some(said.took))
         }
     };
     let (answer, cited) = asking::cited(&answer, question.passages);
@@ -949,13 +1214,15 @@ async fn ask_book(
             answer
         },
         places,
+        used,
     }))
 }
 
 /// The books read ahead or waiting to be, for the settings page.
 async fn list_books(State(state): State<AppState>, _admin: AdminUser) -> ApiResult<Json<Value>> {
     let books: Vec<BookOut> = sqlx::query_as(
-        "SELECT edition_id, state, done, total, problem, model, cost, updated_at
+        "SELECT edition_id, state, done, total, problem, model, cost, requests, tokens_in,
+                tokens_out, plan, updated_at
          FROM ai_book ORDER BY updated_at DESC LIMIT 200",
     )
     .fetch_all(&state.db)
@@ -988,6 +1255,7 @@ pub fn routes() -> Router<AppState> {
         .route("/ai/models", post(list_models))
         .route("/ai/test", post(test))
         .route("/ai/books", get(list_books))
+        .route("/ai/usage", get(usage))
         .route(
             "/editions/{id}/ai",
             get(get_book).post(prepare_book).delete(forget_book),

@@ -327,6 +327,8 @@ public struct AiAnswer: Codable, Equatable, Sendable {
 
     public var answer: String
     public var places: [Place]
+    /// Missing for an answer given before, which took nothing.
+    public var used: AiUsed?
 
     public struct Piece: Equatable, Sendable {
         public var text: String
@@ -397,10 +399,6 @@ public enum Away {
 
 /// The AI service the server uses, if it has one.
 public struct AiAbout: Codable, Equatable, Sendable {
-    public struct Spent: Codable, Equatable, Sendable {
-        public var month: String
-        public var cost: Double
-    }
 
     /// Administrators only.
     public struct Settings: Codable, Equatable, Sendable {
@@ -413,7 +411,7 @@ public struct AiAbout: Codable, Equatable, Sendable {
         public var priceOut: Double?
         public var monthLimit: Double?
         public var everyone: Bool
-        public var spent: Spent
+        public var spent: AiSum
 
         enum CodingKeys: String, CodingKey {
             case provider, model, everyone, spent
@@ -428,14 +426,17 @@ public struct AiAbout: Codable, Equatable, Sendable {
     public var model: String?
     /// Where the text goes, such as openrouter.ai.
     public var host: String?
+    /// Missing from a server that does not know of plans.
+    public var plan: AiPlan?
     public var settings: Settings?
 
     public static let off = AiAbout(on: false, allowed: false)
-    public init(on: Bool, allowed: Bool, model: String? = nil, host: String? = nil, settings: Settings? = nil) {
+    public init(on: Bool, allowed: Bool, model: String? = nil, host: String? = nil, plan: AiPlan? = nil, settings: Settings? = nil) {
         self.on = on
         self.allowed = allowed
         self.model = model
         self.host = host
+        self.plan = plan
         self.settings = settings
     }
     public var canAsk: Bool { on && allowed }
@@ -459,7 +460,7 @@ public enum AiProvider: String, CaseIterable, Identifiable, Sendable {
 
     public var about: String {
         switch self {
-        case .google: "Has a free allowance, enough to start with. On the free one Google may use what is sent to improve its products."
+        case .google: "Has a free plan, enough to start with, and a paid one. On the free one Google may use what is sent to improve its products."
         case .openrouter: "One account with nearly every model on it. You put a few dollars on it and they are used up as you go."
         case .anthropic: "Paid by use. A Claude subscription does not include this; the key comes from the Console."
         case .openai: "Paid by use. A ChatGPT subscription does not include this; the key comes from the platform page."
@@ -478,6 +479,20 @@ public enum AiProvider: String, CaseIterable, Identifiable, Sendable {
         case .ollama, .custom: nil
         }
     }
+
+    /// Where the service shows its own count, its limits and the bill.
+    public var usagePage: URL? {
+        switch self {
+        case .google: URL(string: "https://aistudio.google.com/usage")
+        case .openrouter: URL(string: "https://openrouter.ai/activity")
+        case .anthropic: URL(string: "https://platform.claude.com/usage")
+        case .openai: URL(string: "https://platform.openai.com/usage")
+        case .ollama, .custom: nil
+        }
+    }
+
+    /// Has a free plan beside the paid one, and does not tell which a key is on.
+    public var hasPlans: Bool { self == .google }
 
     /// An example, for a service that has an address of one's own.
     public var address: String? {
@@ -504,11 +519,13 @@ public struct AiDraft: Encodable, Equatable, Sendable {
     public var priceOut: Double?
     public var monthLimit: Double?
     public var everyone = true
+    /// Free or paid, for a service that has both. Left out: as it was.
+    public var plan: AiPlan?
 
     public init(provider: AiProvider?) { self.provider = provider }
 
     enum CodingKeys: String, CodingKey {
-        case provider, model, everyone
+        case provider, model, everyone, plan
         case baseURL = "base_url", key = "api_key", priceIn = "price_in", priceOut = "price_out", monthLimit = "month_limit"
     }
 
@@ -523,6 +540,7 @@ public struct AiDraft: Encodable, Equatable, Sendable {
         try box.encode(priceOut, forKey: .priceOut)
         try box.encode(monthLimit, forKey: .monthLimit)
         try box.encode(everyone, forKey: .everyone)
+        try box.encodeIfPresent(plan, forKey: .plan)
     }
 }
 
@@ -543,6 +561,7 @@ public struct AiTest: Codable, Equatable, Sendable {
     public var summary: String
     public var names: [String]
     public var ms: Int
+    public var used: AiUsed?
 }
 
 /// How far the server is with reading a book ahead.
@@ -553,22 +572,235 @@ public struct AiBook: Codable, Equatable, Identifiable, Sendable {
     public var total: Int
     public var problem: String?
     public var cost: Double
+    /// These three are missing from an older server.
+    public var requests: Int?
+    public var tokensIn: Int?
+    public var tokensOut: Int?
+    public var plan: AiPlan?
     /// In the list of them all.
     public var title: String?
     public var id: String { editionID }
 
     enum CodingKeys: String, CodingKey {
-        case state, done, total, problem, cost, title
-        case editionID = "edition_id"
+        case state, done, total, problem, cost, title, requests, plan
+        case editionID = "edition_id", tokensIn = "tokens_in", tokensOut = "tokens_out"
+    }
+
+    /// What reading it took so far: "63 requests, 250k tokens, $0.05".
+    public var took: String? {
+        guard let requests, requests > 0 else { return cost > 0 ? dollarText(cost) : nil }
+        return "\(AiWords.amount(requests: requests, tokens: (tokensIn ?? 0) + (tokensOut ?? 0))), \(AiWords.charged(plan, cost))"
     }
 }
 
 public struct AiBookAbout: Codable, Equatable, Sendable {
     public struct Estimate: Codable, Equatable, Sendable {
+        public var requests: Int?
+        public var tokensIn: Int?
+        public var tokensOut: Int?
         public var cost: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case requests, cost
+            case tokensIn = "tokens_in", tokensOut = "tokens_out"
+        }
+
+        public init(requests: Int? = nil, tokensIn: Int? = nil, tokensOut: Int? = nil, cost: Double? = nil) {
+            self.requests = requests
+            self.tokensIn = tokensIn
+            self.tokensOut = tokensOut
+            self.cost = cost
+        }
     }
     public var book: AiBook?
     public var estimate: Estimate?
+}
+
+// MARK: The plan, and what was used
+
+/// How the service is paid for; unknown when nobody said and it does not tell.
+public enum AiPlan: String, Codable, Sendable {
+    case free, paid, home, unknown
+    /// A plan of a later server is one this app does not know.
+    public init(from decoder: Decoder) throws {
+        self = AiPlan(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+
+    public var title: String {
+        switch self {
+        case .free: "Free plan"
+        case .paid: "Paid by use"
+        case .home: "At home, free"
+        case .unknown: "Plan not known"
+        }
+    }
+
+    public func about(_ provider: AiProvider?) -> String {
+        switch self {
+        case .free:
+            provider == .google
+                ? "Google charges nothing, but allows only so many requests a day. When they are used up, Burrow waits and goes on by itself."
+                : "This model costs nothing. The service may allow only so many requests a day."
+        case .paid: "Every request is charged to your account with the service. There is no subscription, and none you have elsewhere covers it."
+        case .home: "It runs on a computer of your own, so nothing is charged."
+        case .unknown:
+            provider == .google
+                ? "Google has a free plan and a paid one, and does not say which a key is on. Press Change and choose it. Until then the dollars here are what it would cost on the paid one."
+                : "Burrow does not know the price of this model. Press Change and fill it in, or 0 if it is free."
+        }
+    }
+
+    /// Money may be spent on it, so that it can be limited.
+    public var isCharged: Bool { self == .paid || self == .unknown }
+}
+
+/// What one answer took.
+public struct AiUsed: Codable, Equatable, Sendable {
+    public var plan: AiPlan
+    public var tokensIn: Int
+    public var tokensOut: Int
+    public var cost: Double
+
+    enum CodingKeys: String, CodingKey {
+        case plan, cost
+        case tokensIn = "tokens_in", tokensOut = "tokens_out"
+    }
+
+    /// Under an answer: "Free plan · 1.1k tokens · nothing charged".
+    public var line: String {
+        let tokens = "\(AiWords.short(tokensIn + tokensOut)) tokens"
+        if plan == .home { return "At home · \(tokens) · free" }
+        return (plan == .free ? [plan.title] : []).appending(tokens, AiWords.charged(plan, cost)).joined(separator: " · ")
+    }
+}
+
+private extension [String] {
+    func appending(_ more: String...) -> [String] { self + more }
+}
+
+/// Use added up: of a day, of a month, or of one kind.
+public struct AiSum: Codable, Equatable, Sendable {
+    /// Where it is the sum of a month: 2026-12.
+    public var month: String?
+    /// Where it is of one kind: book, question, test, or before.
+    public var what: String?
+    /// Missing from an older server.
+    public var requests: Int?
+    public var tokensIn: Int
+    public var tokensOut: Int
+    /// Dollars charged.
+    public var cost: Double
+    /// Dollars it would come to at the price of the model.
+    public var worth: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case month, what, requests, cost, worth
+        case tokensIn = "tokens_in", tokensOut = "tokens_out"
+    }
+
+    public var amount: String { AiWords.amount(requests: requests ?? 0, tokens: tokensIn + tokensOut) }
+
+    public var title: String {
+        switch what {
+        case "book": "Preparing books"
+        case "question": "Questions and summaries"
+        case "test": "Tests in these settings"
+        default: "Before Burrow kept count by kind"
+        }
+    }
+
+    /// What a month's use came to: "$0.21 of $5.00".
+    public func line(plan: AiPlan, limit: Double?) -> String {
+        let most: String? = plan.isCharged ? limit.map { String(format: " of $%.2f", $0) } : nil
+        if cost > 0, !plan.isCharged { return "\(dollarText(cost)), all of it from before this plan" }
+        if cost > 0 || most != nil {
+            return (plan == .unknown ? "Up to " : "") + (cost > 0 ? dollarText(cost) : "$0.00") + (most ?? "")
+        }
+        switch plan {
+        case .unknown: return "Price not known"
+        case .paid: return "$0.00"
+        case .home: return "Nothing charged"
+        case .free:
+            guard let worth, worth > 0 else { return "Nothing charged" }
+            return "Nothing charged. On a paid plan it would be \(dollarText(worth))"
+        }
+    }
+}
+
+public struct AiUsage: Codable, Equatable, Sendable {
+    /// What the service itself says of the key, where it does. Dollars.
+    public struct Account: Codable, Equatable, Sendable {
+        public var usedToday: Double
+        public var usedMonth: Double
+        public var limit: Double?
+        public var left: Double?
+        public var freeUsed: Int?
+        public var freeLimit: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case limit, left
+            case usedToday = "used_today", usedMonth = "used_month", freeUsed = "free_used", freeLimit = "free_limit"
+        }
+
+        public func line(_ plan: AiPlan) -> String {
+            func money(_ amount: Double) -> String { String(format: "$%.2f", amount) }
+            var text = "OpenRouter says of this key: \(money(usedMonth)) this month, \(money(usedToday)) today"
+            if let left, let limit { text += ", \(money(left)) left of its limit of \(money(limit))." } else { text += ", and no limit of its own." }
+            if plan == .free, let freeLimit { text += " Free requests today: \(freeUsed ?? 0) of \(freeLimit)." }
+            return text
+        }
+    }
+
+    public var today: AiSum
+    public var month: AiSum
+    public var by: [AiSum]
+    /// The latest first.
+    public var months: [AiSum]
+    public var account: Account?
+}
+
+/// How amounts are put into words, the same as in the web reader.
+public enum AiWords {
+    /// 950, 12.3k, 1.2M.
+    public static func short(_ count: Int) -> String {
+        if count < 1000 { return String(count) }
+        let isMillions = count >= 999_500
+        let size: Double = Double(count) / (isMillions ? 1_000_000 : 1000)
+        let text: String = size < 99.95 ? String(format: "%.1f", size) : String(format: "%.0f", size)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + (isMillions ? "M" : "k")
+    }
+
+    /// "63 requests, 250k tokens".
+    public static func amount(requests: Int, tokens: Int) -> String {
+        // From before requests were counted there are only tokens.
+        if requests == 0, tokens > 0 { return "\(short(tokens)) tokens" }
+        return "\(requests) request\(requests == 1 ? "" : "s"), \(short(tokens)) tokens"
+    }
+
+    public static func charged(_ plan: AiPlan?, _ cost: Double) -> String {
+        if cost > 0 { return (plan == .unknown ? "up to " : "") + dollarText(cost) }
+        switch plan {
+        case .unknown, nil: return "price not known"
+        case .paid: return "$0.00"
+        case .free, .home: return "nothing charged"
+        }
+    }
+
+    /// What reading a book ahead will take.
+    public static func estimate(_ plan: AiPlan?, _ found: AiBookAbout.Estimate) -> String {
+        let tokens = (found.tokensIn ?? 0) + (found.tokensOut ?? 0)
+        if plan == .home { return "It runs on your own computer and costs nothing." }
+        if plan == .free {
+            return "It takes about \(amount(requests: found.requests ?? 0, tokens: tokens).replacingOccurrences(of: ", ", with: " and ")) of the free plan, and nothing is charged."
+        }
+        guard let cost = found.cost, cost > 0 else {
+            return plan == nil ? "" : "It takes about \(short(tokens)) tokens; the price of the model is not set."
+        }
+        if plan == .unknown {
+            return "This costs up to \(dollarText(cost).replacingOccurrences(of: "less than ", with: "")), once, or nothing if the key is on the free plan."
+        }
+        return "This costs \(cost < 0.01 ? "" : "about ")\(dollarText(cost)), once."
+    }
 }
 
 /// An amount of money, small ones too.

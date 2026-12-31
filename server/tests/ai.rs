@@ -311,6 +311,99 @@ async fn a_book_is_read_ahead_and_nothing_is_given_away() {
     assert_eq!(none.status, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn it_tells_the_plan_and_what_was_used_for_what() {
+    let (_, address) = pretend().await;
+    let (server, token, edition) = with_book().await;
+    let about = put(&server, &token, draft(&address)).await.json();
+    assert_eq!(about["plan"], "paid");
+    tokio::spawn(prepare::background_loop(server.state.clone()));
+    let path = format!("/api/editions/{edition}/ai");
+    let estimate = server.get(&path, &token).await.json()["estimate"].clone();
+    assert_eq!(estimate["requests"], 3, "{estimate}");
+    server.post(&path, Some(&token), json!({})).await;
+    let book = until(&server, &token, &edition, "done").await;
+    assert_eq!(
+        (&book["requests"], &book["tokens_in"], &book["plan"]),
+        (&json!(3), &json!(3000), &json!("paid"))
+    );
+    let ask = format!("{path}/ask");
+    let question =
+        json!({ "kind": "question", "text": "Who hid the key?", "at": { "percent": 0.5 } });
+    let answer = server
+        .post(&ask, Some(&token), question.clone())
+        .await
+        .json();
+    assert_eq!(answer["used"]["tokens_in"], 1000, "{answer}");
+    assert!((answer["used"]["cost"].as_f64().unwrap() - 0.002).abs() < 1e-9);
+    // Given before, it takes nothing.
+    let again = server.post(&ask, Some(&token), question).await.json();
+    assert!(again.get("used").is_none());
+
+    let usage = server.get("/api/ai/usage", &token).await.json();
+    let of = |list: &Value, key: &str, name: &str| {
+        let list = list.as_array().unwrap();
+        list.iter().find(|e| e[key] == name).cloned().unwrap()
+    };
+    assert_eq!(usage["month"]["requests"], 4, "{usage}");
+    assert_eq!(usage["today"], usage["month"]);
+    assert_eq!(of(&usage["by"], "what", "book")["requests"], 3);
+    assert_eq!(of(&usage["by"], "what", "question")["tokens_out"], 100);
+    assert_eq!(of(&usage["models"], "model", "small-1")["plan"], "paid");
+    assert_eq!(usage["months"][0]["requests"], 4);
+    assert_eq!(usage["account"], Value::Null);
+}
+
+#[tokio::test]
+async fn nothing_is_charged_or_limited_on_a_free_plan() {
+    let (_, address) = pretend().await;
+    let (server, token, edition) = with_book().await;
+    let ask = format!("/api/editions/{edition}/ai/ask");
+    let question =
+        |text: &str| json!({ "kind": "question", "text": text, "at": { "percent": 0.5 } });
+    // The month's money is spent, and then the model is a free one.
+    let mut tight = draft(&address);
+    tight["month_limit"] = json!(0.001);
+    put(&server, &token, tight.clone()).await;
+    server.post(&ask, Some(&token), question("Who?")).await;
+    let refused = server.post(&ask, Some(&token), question("Where?")).await;
+    assert_eq!(refused.status, StatusCode::BAD_GATEWAY);
+    tight["price_in"] = json!(0);
+    tight["price_out"] = json!(0);
+    assert_eq!(put(&server, &token, tight).await.json()["plan"], "free");
+    let answer = server
+        .post(&ask, Some(&token), question("Where?"))
+        .await
+        .json();
+    assert_eq!(
+        (&answer["used"]["plan"], &answer["used"]["cost"]),
+        (&json!("free"), &json!(0.0))
+    );
+    assert!((cost(&server, &token).await - 0.002).abs() < 1e-9);
+
+    // Google has both, and its key does not tell which.
+    let mut google = json!({ "provider": "google", "api_key": "sk-hush", "model": "gemini-3.1-flash-lite",
+                             "price_in": 0.25, "price_out": 1.5 });
+    let about = put(&server, &token, google.clone()).await.json();
+    assert_eq!(about["plan"], "unknown");
+    google["plan"] = json!("free");
+    let about = put(&server, &token, google.clone()).await.json();
+    assert_eq!(about["plan"], "free");
+    let path = format!("/api/editions/{edition}/ai");
+    let estimate = server.get(&path, &token).await.json()["estimate"].clone();
+    assert_eq!(estimate["cost"], 0.0);
+    // An app from before this was asked does not undo it; another key does.
+    google.as_object_mut().unwrap().remove("plan");
+    let about = put(&server, &token, google.clone()).await.json();
+    assert_eq!(about["plan"], "free");
+    google["api_key"] = json!("sk-other");
+    let about = put(&server, &token, google.clone()).await.json();
+    assert_eq!(about["plan"], "unknown");
+    google["plan"] = json!("gold");
+    let refused = put(&server, &token, google).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+}
+
 async fn cost(server: &TestServer, token: &str) -> f64 {
     let about = server.get("/api/ai", token).await.json();
     about["settings"]["spent"]["cost"].as_f64().unwrap()

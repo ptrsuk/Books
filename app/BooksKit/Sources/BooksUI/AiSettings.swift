@@ -9,6 +9,7 @@ struct AiSettingsView: View {
     @State private var books: [AiBook] = []
     @State private var setting = false
     @State private var turningOff = false
+    @State private var usage: AiUsage?
 
     var body: some View {
         BookForm {
@@ -17,7 +18,6 @@ struct AiSettingsView: View {
                     if let set = about.settings {
                         LabeledContent("Service", value: AiProvider(rawValue: set.provider)?.title ?? set.provider)
                         LabeledContent("Model", value: set.model)
-                        LabeledContent("This month", value: dollarText(set.spent.cost) + (set.monthLimit.map { String(format: " of $%.2f", $0) } ?? ""))
                         Button("Change") { setting = true }
                         Button("Turn off", role: .destructive) { turningOff = true }
                     } else {
@@ -28,7 +28,13 @@ struct AiSettingsView: View {
                          ? "Select a name to see who it is, get a reminder of the story so far, and ask questions, without spoilers. It needs an AI service: one online, with a key of your own, or one at home."
                          : "The text of a book goes to \(about.host ?? "the service") when it is prepared, or when somebody asks about it.")
                 }
-                if about.settings != nil {
+                if let set = about.settings {
+                    let provider = AiProvider(rawValue: set.provider)
+                    let plan = about.plan ?? .unknown
+                    Section {
+                        LabeledContent("Plan", value: plan.title)
+                    } footer: { Text(plan.about(provider)) }
+                    used(set, plan, provider)
                     Section("Books") {
                         if books.isEmpty {
                             Text("No book has been prepared yet. Open a book in the library and press Prepare. The server reads it once, and everybody has the people and the story.")
@@ -59,13 +65,15 @@ struct AiSettingsView: View {
             guard about?.settings != nil, let api = model.api else { return }
             repeat {
                 if let found = try? await api.aiBooks() { books = found }
+                if let found = try? await api.aiUsage() { usage = found }
                 guard books.contains(where: \.state.isWorking) else { return }
                 try? await Task.sleep(for: .seconds(5))
             } while !Task.isCancelled
         }
         .sheet(isPresented: $setting) {
-            AiSetUpSheet(set: about?.settings) { found in
+            AiSetUpSheet(set: about?.settings, plan: about?.plan) { found in
                 about = found
+                Task { if let api = model.api, let used = try? await api.aiUsage() { usage = used } }
                 model.learnAi(found)
             }
             .bookSheet(model.bookInHand)
@@ -78,9 +86,53 @@ struct AiSettingsView: View {
         }
     }
 
+    /// How much of it was used, when and what for.
+    @ViewBuilder private func used(_ set: AiAbout.Settings, _ plan: AiPlan, _ provider: AiProvider?) -> some View {
+        let month = usage?.month ?? set.spent
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(month.amount)
+                Text(month.line(plan: plan, limit: set.monthLimit)).font(.footnote).foregroundStyle(.secondary)
+                if plan.isCharged, let limit = set.monthLimit, limit > 0 {
+                    ProgressView(value: min(month.cost, limit), total: limit).accessibilityLabel("Spent of the month's limit")
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let usage {
+                row("Today", usage.today)
+                ForEach(usage.by, id: \.title) { row($0.title, $0) }
+                let earlier = usage.months.filter { $0.month != set.spent.month }
+                if !earlier.isEmpty {
+                    DisclosureGroup("Earlier months") {
+                        ForEach(earlier, id: \.month) { row(Self.name(ofMonth: $0.month ?? ""), $0) }
+                    }
+                }
+                if let account = usage.account { Text(account.line(plan)).font(.footnote).foregroundStyle(.secondary) }
+            }
+            if let page = provider?.usagePage { Link("The bill and the limits, at the service", destination: page) }
+        } header: { Text("Used this month") } footer: {
+            Text("Counted by Burrow, for what it asked itself. Anything else that uses the same key is not in it. A day begins at midnight UTC.")
+        }
+    }
+
+    private func row(_ title: String, _ sum: AiSum) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(sum.amount + (sum.cost > 0 ? ", \(dollarText(sum.cost))" : "")).font(.footnote).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "2026-12" as "December 2026".
+    private static func name(ofMonth month: String) -> String {
+        let parts = month.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 2, let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: parts[0], month: parts[1], day: 15)) else { return month }
+        return date.formatted(.dateTime.month(.wide).year())
+    }
+
     private func line(_ book: AiBook) -> String {
         switch book.state {
-        case .done: return "Ready" + (book.cost > 0 ? ", cost \(dollarText(book.cost))" : "")
+        case .done: return "Ready" + (book.took.map { ". \($0)" } ?? "")
         case .failed: return "Stopped: \(book.problem ?? "something went wrong")"
         case .queued, .running:
             if let problem = book.problem { return "Waiting: \(problem)" }
@@ -131,13 +183,14 @@ private struct AiSetUpSheet: View {
     @State private var priceOut: String
     @State private var limit: String
     @State private var everyone: Bool
+    @State private var plan: AiPlan?
     @State private var busy: Work?
     @State private var problem: String?
     @State private var tested: AiTest?
 
     private enum Work { case test, save }
 
-    init(set: AiAbout.Settings?, saved: @escaping (AiAbout) -> Void) {
+    init(set: AiAbout.Settings?, plan: AiPlan?, saved: @escaping (AiAbout) -> Void) {
         self.set = set
         self.saved = saved
         _provider = State(initialValue: set.flatMap { AiProvider(rawValue: $0.provider) } ?? .google)
@@ -147,6 +200,7 @@ private struct AiSetUpSheet: View {
         _priceOut = State(initialValue: Self.text(set?.priceOut))
         _limit = State(initialValue: Self.text(set?.monthLimit))
         _everyone = State(initialValue: set?.everyone ?? true)
+        _plan = State(initialValue: plan == .free || plan == .paid ? plan : nil)
     }
 
     private static func text(_ number: Double?) -> String { number.map { $0.formatted(.number.grouping(.never).precision(.fractionLength(0...4)).locale(Locale(identifier: "en_US_POSIX"))) } ?? "" }
@@ -165,6 +219,9 @@ private struct AiSetUpSheet: View {
     private var isReady: Bool { provider.address != nil ? !Self.trimmed(address).isEmpty : !Self.trimmed(key).isEmpty || hasKey }
     private var hasPrices: Bool { Self.number(priceIn) != nil && Self.number(priceOut) != nil }
 
+    /// Nothing is charged, so there is nothing to price or to limit.
+    private var isFree: Bool { provider.isHome || provider.hasPlans && plan == .free }
+
     private var draft: AiDraft {
         var draft = AiDraft(provider: provider)
         draft.baseURL = provider.address == nil ? nil : Self.trimmed(address)
@@ -173,8 +230,9 @@ private struct AiSetUpSheet: View {
         draft.model = Self.trimmed(chosen)
         draft.priceIn = provider.isHome ? 0 : Self.number(priceIn)
         draft.priceOut = provider.isHome ? 0 : Self.number(priceOut)
-        draft.monthLimit = provider.isHome ? nil : Self.number(limit)
+        draft.monthLimit = isFree ? nil : Self.number(limit)
         draft.everyone = everyone
+        draft.plan = provider.hasPlans ? plan : nil
         return draft
     }
 
@@ -202,6 +260,17 @@ private struct AiSetUpSheet: View {
                         if let page = provider.keys { Link("Get a key", destination: page) }
                     } header: { Text("Key") } footer: { Text("Kept on your server and never shown again.") }
                 }
+                if provider.hasPlans {
+                    Section {
+                        Picker("Plan the key is on", selection: $plan) {
+                            Text("Choose").tag(AiPlan?.none)
+                            Text("Free").tag(AiPlan?.some(.free))
+                            Text("Paid").tag(AiPlan?.some(.paid))
+                        }
+                    } footer: {
+                        Text("Google does not tell Burrow which it is. If you never set up billing there, it is the free one.")
+                    }
+                }
                 Section {
                     if models.isEmpty {
                         TextField(looking ? "Looking…" : "Shows once the rest is filled in", text: $chosen).autocorrectionDisabled()
@@ -217,7 +286,7 @@ private struct AiSetUpSheet: View {
                         .pickerStyle(.navigationLink)
                     }
                 } header: { Text("Model") }
-                if !provider.isHome {
+                if !isFree {
                     Section {
                         if provider != .openrouter {
                             amount("$ per million tokens in", $priceIn)
@@ -242,7 +311,7 @@ private struct AiSetUpSheet: View {
                     }
                     .disabled(!isReady || chosen.isEmpty || busy != nil)
                     if let tested {
-                        Label("It works: \(tested.summary) (\(tested.names.joined(separator: ", ")))", systemImage: "checkmark.circle").foregroundStyle(.green)
+                        Label("It works: \(tested.summary) (\(tested.names.joined(separator: ", "))\(tested.used.map { "; \($0.line)" } ?? ""))", systemImage: "checkmark.circle").foregroundStyle(.green)
                     }
                     if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                 }
@@ -259,6 +328,7 @@ private struct AiSetUpSheet: View {
             .onChange(of: provider) { _, next in
                 let was = next.rawValue == set?.provider ? set : nil
                 key = ""
+                plan = nil
                 address = was?.baseURL ?? ""
                 chosen = was?.model ?? ""
                 priceIn = Self.text(was?.priceIn)
@@ -320,6 +390,10 @@ private struct AiSetUpSheet: View {
         // What cannot be read must not quietly turn into "no limit".
         if !provider.isHome, [priceIn, priceOut, limit].contains(where: { !Self.trimmed($0).isEmpty && Self.number($0) == nil }) {
             problem = "Write prices and the limit as plain numbers, such as 5 or 0.25."
+            return
+        }
+        if work == .save, provider.hasPlans, plan == nil {
+            problem = "Choose the plan the key is on, so that what is shown as spent is right."
             return
         }
         busy = work

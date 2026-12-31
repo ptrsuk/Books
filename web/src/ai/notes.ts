@@ -4,6 +4,7 @@
 // here first.
 
 import type { NameMark } from "../reader/names";
+import type { AiPlan } from "./types";
 
 /** A section of the book and the characters into it; for an audiobook 0 and milliseconds. */
 export type Spot = [number, number];
@@ -45,6 +46,11 @@ export interface AiBook {
   problem: string | null;
   model: string;
   cost: number;
+  /** Missing from an older server. */
+  requests?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  plan?: AiPlan | null;
   updated_at: number;
 }
 

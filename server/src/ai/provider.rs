@@ -164,6 +164,10 @@ pub enum Trouble {
     /// Too many questions for now: try again after this long.
     #[error("{0}")]
     Busy(String, Duration),
+    /// The same, where the service says the key is on its free plan and that
+    /// plan allows no more.
+    #[error("{0}")]
+    FreeSpent(String, Duration),
     /// It may well work the next time.
     #[error("{0}")]
     Passing(String),
@@ -173,6 +177,72 @@ pub enum Trouble {
     /// The model answered, but not with anything of use. Tokens were spent.
     #[error("{0}")]
     Useless(String, Used),
+}
+
+/// What the service itself says of a key, where it can be asked. Dollars.
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub struct Account {
+    pub used_today: f64,
+    pub used_month: f64,
+    /// The most this key may use, and what is left of that.
+    pub limit: Option<f64>,
+    pub left: Option<f64>,
+    /// Requests to free models today, and how many a day are allowed.
+    pub free_used: Option<u64>,
+    pub free_limit: Option<u64>,
+}
+
+/// A refusal because a free plan is used up, as Google words it.
+#[derive(Debug, PartialEq)]
+struct FreeQuota {
+    of_the_day: bool,
+    allowed: Option<u64>,
+}
+
+fn free_quota(body: &Value) -> Option<FreeQuota> {
+    let error = body.get(0).unwrap_or(body).get("error")?;
+    let is_free = |text: &str| text.contains("FreeTier") || text.contains("free_tier");
+    let violations = error["details"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|detail| detail["violations"].as_array())
+        .flatten();
+    // Of several, the day's is the one that matters: the minute's is soon over.
+    let mut found: Option<FreeQuota> = None;
+    for each in violations {
+        let id = each["quotaId"].as_str().unwrap_or_default();
+        if !is_free(id) && !is_free(each["quotaMetric"].as_str().unwrap_or_default()) {
+            continue;
+        }
+        let of_the_day = id.contains("PerDay");
+        if found.is_none() || of_the_day {
+            found = Some(FreeQuota {
+                of_the_day,
+                // Tokens are counted as well, and are not what people think of.
+                allowed: each["quotaValue"]
+                    .as_str()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|_| id.contains("Requests")),
+            });
+        }
+    }
+    found.or_else(|| {
+        is_free(error["message"].as_str()?).then_some(FreeQuota {
+            of_the_day: false,
+            allowed: None,
+        })
+    })
+}
+
+/// How long Google asks to wait: `{"retryDelay": "28s"}` among the details.
+fn retry_delay(body: &Value) -> Option<u64> {
+    let error = body.get(0).unwrap_or(body).get("error")?;
+    let delay = error["details"]
+        .as_array()?
+        .iter()
+        .find_map(|d| d["retryDelay"].as_str())?;
+    Some(delay.trim_end_matches('s').parse::<f64>().ok()?.ceil() as u64)
 }
 
 /// How much is asked of the service beyond the bare question. Models differ
@@ -312,6 +382,25 @@ impl Provider {
             .and_then(|e| e.as_str().or_else(|| e.get("message")?.as_str()))
             .map(|m| self.tidy(m));
         let name = self.kind.title();
+        let wait = wait.or_else(|| retry_delay(value.as_ref()?));
+        if let (429, Some(quota)) = (status, value.as_ref().and_then(free_quota)) {
+            let trouble = if quota.of_the_day {
+                let allowed = quota
+                    .allowed
+                    .map(|n| format!(" ({n} requests a day for this model)"))
+                    .unwrap_or_default();
+                Trouble::FreeSpent(
+                    format!("the free plan of {name} is used up for today{allowed}; it starts again at midnight in California"),
+                    Duration::from_secs(3600),
+                )
+            } else {
+                Trouble::FreeSpent(
+                    format!("the free plan of {name} allows no more questions for now"),
+                    Duration::from_secs(wait.unwrap_or(30).clamp(1, 3600)),
+                )
+            };
+            return Err((status, trouble));
+        }
         let trouble = match status {
             401 | 403 => Trouble::Lasting(format!(
                 "{name} did not accept the key{}",
@@ -396,6 +485,19 @@ impl Provider {
             models[best].recommended = true;
         }
         Ok(models)
+    }
+
+    /// What the service says was used with this key. Only OpenRouter tells
+    /// that to the key itself.
+    pub async fn account(&self, http: &reqwest::Client) -> Option<Account> {
+        if self.kind != Kind::OpenRouter {
+            return None;
+        }
+        let request = http
+            .get(format!("{}/key", self.base))
+            .timeout(Duration::from_secs(10));
+        let found = self.send(request).await.ok()?;
+        read_account(&found)
     }
 
     fn request(&self, ask: &Ask, manner: Manner) -> (String, Value) {
@@ -549,6 +651,19 @@ impl Provider {
     }
 }
 
+fn read_account(found: &Value) -> Option<Account> {
+    let data = found.get("data")?;
+    let free = &data["free_model_daily_requests"];
+    Some(Account {
+        used_today: data["usage_daily"].as_f64()?,
+        used_month: data["usage_monthly"].as_f64()?,
+        limit: data["limit"].as_f64(),
+        left: data["limit_remaining"].as_f64(),
+        free_used: free["used"].as_u64(),
+        free_limit: free["limit"].as_u64(),
+    })
+}
+
 /// Whether a model writes text, as far as its entry tells: the lists hold
 /// models for pictures, speech and embeddings too.
 fn writes(id: &str, row: &Value) -> bool {
@@ -628,6 +743,46 @@ mod tests {
             "prompt_eval_count": 5, "eval_count": 9
         });
         assert_eq!(at(Kind::Ollama).read(&ollama).unwrap().text, "Hi");
+    }
+
+    #[test]
+    fn a_free_plan_that_is_used_up_is_told_apart() {
+        let said = |id: &str| {
+            json!([{ "error": { "code": 429, "message": "You exceeded your current quota", "details": [
+                { "violations": [
+                    { "quotaId": "GenerateContentInputTokensPerModelPerMinute-FreeTier", "quotaValue": "250000" },
+                    { "quotaId": id, "quotaValue": "20" },
+                ] },
+                { "retryDelay": "28.4s" },
+            ] } }])
+        };
+        let day = said("GenerateRequestsPerDayPerProjectPerModel-FreeTier");
+        assert_eq!(
+            free_quota(&day),
+            Some(FreeQuota {
+                of_the_day: true,
+                allowed: Some(20)
+            })
+        );
+        assert_eq!(retry_delay(&day), Some(29));
+        let minute = json!({ "error": { "message": "Quota exceeded for metric: generate_content_free_tier_requests, limit: 5" } });
+        assert_eq!(free_quota(&minute).map(|q| q.of_the_day), Some(false));
+        let paid = json!({ "error": { "message": "slow down", "details": [
+            { "violations": [{ "quotaId": "GenerateRequestsPerMinutePerProjectPerModel-PaidTier1" }] }
+        ] } });
+        assert_eq!(free_quota(&paid), None);
+    }
+
+    #[test]
+    fn what_openrouter_says_of_a_key() {
+        let found = json!({ "data": { "usage": 3.0, "usage_daily": 0.25, "usage_monthly": 1.5, "limit": 10,
+            "limit_remaining": 8.5, "free_model_daily_requests": { "used": 3, "limit": 50, "remaining": 47 } } });
+        let account = read_account(&found).unwrap();
+        assert_eq!((account.used_month, account.left), (1.5, Some(8.5)));
+        assert_eq!((account.free_used, account.free_limit), (Some(3), Some(50)));
+        let unlimited = json!({ "data": { "usage_daily": 0, "usage_monthly": 0, "limit": null } });
+        assert_eq!(read_account(&unlimited), Some(Account::default()));
+        assert_eq!(read_account(&json!({ "error": "no" })), None);
     }
 
     #[test]

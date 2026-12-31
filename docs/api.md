@@ -1208,14 +1208,27 @@ Optional, and off until an administrator sets a service up: see
 
 ### `GET /api/ai`
 
-`{ "on": true, "allowed": true, "model": "…", "host": "openrouter.ai" }`.
+`{ "on": true, "allowed": true, "model": "…", "host": "openrouter.ai", "plan": "paid" }`.
+`plan` is `free`, `paid` (by use), `home` (Ollama) or `unknown`: Google has
+both and does not tell, or the price of the model is not known.
 `allowed` says whether this user may have books prepared and ask questions.
 Administrators also get `settings`: the service, whether it has a key (never
 the key), prices, the limit and what was spent this month.
 
+### `GET /api/ai/usage` (administrators)
+
+What was used, as sums of `requests`, `tokens_in`, `tokens_out`, `cost`
+(dollars charged) and `worth` (dollars at the price of the model, on a free
+plan too): `today`, `month`, `by` what it was for (`what`: `book`,
+`question`, `test`, or `before` for what was used before this was kept),
+`models`, and the last twelve `months`. Days are UTC. `account` is what the
+service itself says of the key, or `null`; only OpenRouter does:
+`{ "used_today", "used_month", "limit", "left", "free_used", "free_limit" }`.
+
 ### `PUT /api/ai` (administrators)
 
-`{ "provider": "google" | "openrouter" | "anthropic" | "openai" | "ollama" | "custom", "base_url": …, "api_key": …, "model": …, "price_in": …, "price_out": …, "month_limit": …, "everyone": true }`.
+`{ "provider": "google" | "openrouter" | "anthropic" | "openai" | "ollama" | "custom", "base_url": …, "api_key": …, "model": …, "price_in": …, "price_out": …, "month_limit": …, "everyone": true, "plan": "free" | "paid" }`.
+`plan` is for Google only; left out, the one said before stands.
 Prices are dollars for a million tokens. Leave `api_key` out to keep the
 stored one. `{ "provider": null }` turns it off and forgets the key.
 `POST /api/ai/models` and `POST /api/ai/test` take the same body and list
@@ -1226,7 +1239,7 @@ the books read ahead.
 
 How far reading a book ahead is (`book`: `state` is `queued`, `running`,
 `done` or `failed`, with `done` of `total` parts) or, when nobody asked for
-it, an `estimate` of the tokens and the cost. `POST` starts it or goes on
+it, an `estimate` of the requests, the tokens and the cost. `POST` starts it or goes on
 after a failure; `DELETE` stops it and forgets what was found.
 
 ### `GET /api/editions/{id}/ai/notes`
@@ -1257,7 +1270,8 @@ up with its book.
 `at` is the end of the page the reader is on: `href` with `offset` (or
 `progression`), or `audio_ms`. `from` is where the chapter begins. `text` is
 the name or the question. Nothing after `at` is used. The answer is
-`{ "answer": "… [1].", "places": [{ "number": 1, "text": …, "href": …, "offset": …, "progression": …, "percent": …, "audio_ms": … }] }`.
+`{ "answer": "… [1].", "places": [{ "number": 1, "text": …, "href": …, "offset": …, "progression": …, "percent": …, "audio_ms": … }], "used": { "plan": …, "tokens_in": …, "tokens_out": …, "cost": … } }`.
+`used` is missing when the same was asked before, which takes nothing.
 503 when the service is in trouble or the month's limit is reached; the
 message says which.
 

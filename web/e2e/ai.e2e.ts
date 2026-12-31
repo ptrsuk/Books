@@ -92,6 +92,19 @@ test("an administrator sets a service up, tests it and turns it off", async ({ p
   await card.getByRole("button", { name: "Save" }).click();
   await expect(card.getByText("Another service · pretend-1")).toBeVisible();
   await expect(card.getByText(/of \$2\.00/)).toBeVisible();
+  // Which plan it is, and what was used for what.
+  await expect(card.getByRole("group", { name: "Plan" })).toContainText("Paid by use");
+  const used = card.getByRole("group", { name: "Used this month" });
+  await expect(used).toContainText(/This month: \d+ requests? · /);
+  await expect(used.getByText("Tests in these settings")).toBeVisible();
+  // Google has a free plan beside the paid one, and has to be told apart by hand.
+  await card.getByRole("button", { name: "Change" }).click();
+  await card.getByLabel("Service").selectOption({ label: "Google Gemini" });
+  await card.getByLabel("Plan the key is on").selectOption({ label: "Free plan" });
+  await expect(card.getByLabel("Most to spend")).toHaveCount(0);
+  await card.getByLabel("Plan the key is on").selectOption({ label: "Paid plan, with billing set up" });
+  await expect(card.getByLabel("Most to spend")).toBeVisible();
+  await card.getByRole("button", { name: "Cancel" }).click();
   // The key is not handed out again.
   await card.getByRole("button", { name: "Change" }).click();
   await expect(card.getByLabel("Key")).toHaveValue("");
@@ -138,6 +151,7 @@ test("a book is prepared, and shows who has been met and nothing of what comes",
   asked = [];
   await panel.getByRole("button", { name: "What just happened?" }).click();
   await expect(panel.getByText(/The ferryman waits/)).toBeVisible();
+  await expect(panel.getByText("2.1k tokens · less than $0.01")).toBeVisible();
   // The page asked from is the last the service is given.
   expect(asked).toHaveLength(1);
   expect(asked[0]).not.toContain("Chapter 6. Sea");

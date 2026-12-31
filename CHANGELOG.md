@@ -7,6 +7,18 @@ this file will say so.
 
 ## Unreleased
 
+### Which AI plan, and how much of it (web and app)
+
+- Settings, AI says which plan the key is on: free, paid by use, or at home.
+  Google does not tell, so you choose it there. On a free plan nothing is
+  counted as money any more.
+- It shows what was used today and this month, in requests, tokens and
+  dollars, and what for: preparing books, questions, or tests. OpenRouter's
+  own count and what is left of the key's limit show beside it.
+- Preparing a book says beforehand how much it takes, and afterwards how much
+  it took. Every answer says so too.
+- When Google's free plan is used up for the day, the message says that.
+
 ### A new name
 
 - Earmark is now called Burrow, with a new icon: a rabbit behind an open book,

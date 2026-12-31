@@ -574,6 +574,8 @@ public final class AppModel {
     #if DEBUG
     /// Lets the self-test open the stats screen.
     public var debugShowStats = false
+    /// The page about the AI service, over everything.
+    public var debugShowAi = false
     /// Typed into the library's search, to look inside the books.
     public var debugSearch: String?
     #endif

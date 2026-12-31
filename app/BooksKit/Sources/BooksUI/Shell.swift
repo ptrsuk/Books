@@ -300,6 +300,7 @@ struct Shell: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         #if DEBUG
         .onChange(of: model.debugShowStats) { _, wanted in window.tab = wanted ? .stats : .settings }
+        .sheet(isPresented: Binding(get: { model.debugShowAi }, set: { model.debugShowAi = $0 })) { NavigationStack { AiSettingsView() }.environment(model) }
         .onReceive(NotificationCenter.default.publisher(for: ShellDebug.swiped)) { note in
             guard let way = note.object as? Int, neighbour(way) != nil else { return }
             slide.follow(CGFloat(-way) * slide.width * 0.4, to: neighbour(way))

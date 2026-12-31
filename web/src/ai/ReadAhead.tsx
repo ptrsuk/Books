@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { getApi, getSession } from "../session";
 import { showToast } from "../ui/toasts";
-import { dollars, messageOf } from "./data";
+import { messageOf } from "./data";
 import type { AiAbout, AiBookAbout } from "./types";
+import { amount, charged, estimateLine } from "./usage";
 import "./ai.css";
 
 /** Has the server read a book ahead, for who is who and the story so far; and how far it is. */
@@ -64,7 +65,6 @@ export function ReadAhead({ editionId, ai, onChange }: { editionId: string; ai: 
       );
   };
 
-  const cost = found.estimate?.cost;
   return (
     <section className="read-ahead" aria-label="People and story">
       {!book && (
@@ -73,7 +73,7 @@ export function ReadAhead({ editionId, ai, onChange }: { editionId: string; ai: 
             <b>People and story</b>
             <small>
               {ai.model} can read this book ahead and note who is who and what happens. You only ever see what you have read up to.
-              {cost ? ` This costs ${cost < 0.01 ? "" : "about "}${dollars(cost)}, once.` : ""} The book's text is sent to {ai.host}.
+              {found.estimate ? ` ${estimateLine(ai.plan, found.estimate)}` : ""} The book's text is sent to {ai.host}.
             </small>
           </p>
           <button className="button small primary" disabled={busy} onClick={prepare}>
@@ -114,7 +114,9 @@ export function ReadAhead({ editionId, ai, onChange }: { editionId: string; ai: 
         <>
           <p>
             <b>People and story</b>
-            <small>Ready. In the book, use the people button, or select a name and choose “Who's this?”.</small>
+            <small>Ready. In the book, use the people button, or select a name and choose “Who's this?”.
+              {book.requests ? ` It took ${amount({ requests: book.requests, tokens_in: book.tokens_in ?? 0, tokens_out: book.tokens_out ?? 0 })} · ${charged(book.plan, book.cost)}.` : ""}
+            </small>
           </p>
           {getSession()?.user.is_admin && (
             <button className="button small" onClick={forget}>

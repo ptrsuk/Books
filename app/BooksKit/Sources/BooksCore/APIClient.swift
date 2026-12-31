@@ -369,6 +369,9 @@ public final class APIClient: Sendable {
         return try decode(Found.self, await send("GET", "/ai/books")).books
     }
 
+    /// What was used, and what for. The service itself may be asked too.
+    public func aiUsage() async throws -> AiUsage { try decode(AiUsage.self, await send("GET", "/ai/usage", patience: 30)) }
+
     public func aiBook(_ edition: String) async throws -> AiBookAbout {
         try decode(AiBookAbout.self, await send("GET", "/editions/\(edition)/ai", patience: 60))
     }

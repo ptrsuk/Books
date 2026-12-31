@@ -150,3 +150,46 @@ private func page(_ from: Int, _ to: Int, _ href: String = "text/two.xhtml") -> 
     #expect(!sent.contains("api_key"))
     #expect(sent.contains(#""month_limit":null"#))
 }
+
+/// The same words as the web reader's `ai/usage.test.ts`, with commas for its dots.
+@Test func whatWasUsedIsPutIntoWords() throws {
+    #expect([0, 950, 1000, 12_340, 99_960, 250_400, 999_600, 1_240_000].map(AiWords.short) == ["0", "950", "1k", "12.3k", "100k", "250k", "1M", "1.2M"])
+    #expect(AiWords.amount(requests: 63, tokens: 250_400) == "63 requests, 250k tokens")
+    #expect(AiWords.amount(requests: 1, tokens: 950) == "1 request, 950 tokens")
+    let answer = #"{"answer":"Yes.","places":[],"used":{"plan":"free","tokens_in":1000,"tokens_out":100,"cost":0.0}}"#
+    let used = try JSONDecoder().decode(AiAnswer.self, from: Data(answer.utf8)).used
+    #expect(used?.line == "Free plan · 1.1k tokens · nothing charged")
+    let old = try JSONDecoder().decode(AiAnswer.self, from: Data(#"{"answer":"Yes.","places":[]}"#.utf8))
+    #expect(old.used == nil)
+}
+
+@Test func usageOfAMonthNeverShowsMoneyThatIsNotCharged() throws {
+    let sum = #""requests":63,"tokens_in":240000,"tokens_out":10400,"cost":0.21,"worth":0.21"#
+    let text = """
+    {"today":{\(sum)},"month":{\(sum)},"by":[{"what":"book",\(sum)}],"models":[],"months":[{"month":"2026-12",\(sum)}],
+     "account":{"used_today":0.25,"used_month":1.5,"limit":10.0,"left":8.5,"free_used":3,"free_limit":50}}
+    """
+    let usage = try JSONDecoder().decode(AiUsage.self, from: Data(text.utf8))
+    #expect(usage.by.first?.title == "Preparing books")
+    #expect(usage.month.line(plan: .paid, limit: 5) == "$0.21 of $5.00")
+    #expect(usage.month.line(plan: .unknown, limit: nil) == "Up to $0.21")
+    #expect(usage.account?.line(.paid) == "OpenRouter says of this key: $1.50 this month, $0.25 today, $8.50 left of its limit of $10.00.")
+    #expect(usage.month.line(plan: .free, limit: nil) == "$0.21, all of it from before this plan")
+    var free = usage.month
+    free.cost = 0
+    #expect(free.line(plan: .free, limit: 5) == "Nothing charged. On a paid plan it would be $0.21")
+    #expect(free.line(plan: .unknown, limit: nil) == "Price not known")
+}
+
+@Test func thePlanIsKnownOrSaidToBeUnknown() throws {
+    let about = { (plan: String) in try JSONDecoder().decode(AiAbout.self, from: Data(#"{"on":true,"allowed":true\#(plan)}"#.utf8)).plan }
+    #expect(try about(#","plan":"home""#) == .home)
+    #expect(try about(#","plan":"family""#) == .unknown)
+    #expect(try about("") == nil)
+    var draft = AiDraft(provider: .google)
+    draft.plan = .free
+    #expect(String(decoding: try JSONEncoder().encode(draft), as: UTF8.self).contains(#""plan":"free""#))
+    let found = AiBookAbout.Estimate(requests: 66, tokensIn: 240_000, tokensOut: 10_000, cost: 0)
+    #expect(AiWords.estimate(.free, found) == "It takes about 66 requests and 250k tokens of the free plan, and nothing is charged.")
+    #expect(AiWords.estimate(nil, .init(cost: 0.05)) == "This costs about $0.05, once.")
+}

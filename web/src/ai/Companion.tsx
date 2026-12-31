@@ -4,6 +4,7 @@ import { useBookPart } from "../look";
 import { useDialogFocus } from "../ui/dialog";
 import { BackIcon, CloseIcon, PersonIcon } from "../ui/icons";
 import { messageOf } from "./data";
+import { PLANS, usedLine } from "./usage";
 import { answerPieces, latelyAt, onPage, peopleAt, storyAt, type At, type BookNotes, type Person, type Spotted } from "./notes";
 import { ReadAhead } from "./ReadAhead";
 import type { AiAbout, AiAnswer, AiAsk, AskKind } from "./types";
@@ -102,7 +103,7 @@ function About(props: Props) {
       {tab === "ask" && <Questions {...props} />}
       {ai.on && ai.allowed && (
         <p className="ai-note">
-          Written by {ai.model}, from the pages up to where you are. It can be wrong.
+          Written by {ai.model}{ai.plan ? ` (${PLANS[ai.plan].toLowerCase()})` : ""}, from the pages up to where you are. It can be wrong.
         </p>
       )}
     </>
@@ -353,6 +354,7 @@ function Answer({ answer, label, onGo }: Going & { answer: AiAnswer }) {
           )}
         </p>
       ))}
+      {answer.used && <p className="ai-note">{usedLine(answer.used)}</p>}
     </div>
   );
 }

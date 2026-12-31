@@ -1260,6 +1260,14 @@ enum SelfTest {
         await pause(1.5)
         model.libraryPath = []
         await model.debugForgetNotes(book)
+        let usage = await model.debugAiUsage()
+        note("AI used: \(usage?.month.amount ?? "unknown"), \(usage?.by.map { "\($0.title): \($0.amount)" } ?? []), plan \(model.ai.plan?.rawValue ?? "none")")
+        check("the plan and what was used are known", model.ai.plan == .paid && (usage?.month.requests ?? 0) > 1 && usage?.by.contains { $0.what == "question" } == true)
+        model.debugShowAi = true
+        await pause(3)
+        shot("31d-ai-settings")
+        model.debugShowAi = false
+        await pause(1)
         check("the AI service is turned off", await model.debugSetAi(nil) == nil && !model.ai.on)
     }
 

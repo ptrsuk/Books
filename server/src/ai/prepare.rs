@@ -9,7 +9,7 @@ use anyhow::Context;
 use super::{
     cast::{self, Cast, Found, Guard, Span},
     provider::{Ask, Trouble},
-    settings, Settings,
+    settings, Settings, What,
 };
 use crate::{
     booktext::{self, BookText, Spot},
@@ -73,8 +73,8 @@ pub fn cast_of(parts: &[PartRow]) -> Cast {
     cast
 }
 
-/// Tokens in and out that reading a book ahead takes, about.
-pub fn estimate(book: &BookText) -> (u64, u64) {
+/// Requests, and tokens in and out, that reading a book ahead takes, about.
+pub fn estimate(book: &BookText) -> (u64, u64, u64) {
     let parts = cast::spans(book).len() as f64;
     // Four letters to a token in English, fewer in other scripts.
     let text: f64 = book
@@ -87,6 +87,7 @@ pub fn estimate(book: &BookText) -> (u64, u64) {
         .sum();
     let digests = parts / DIGEST as f64;
     (
+        (parts + digests) as u64,
         (text + parts * 1500.0 + digests * 1800.0) as u64,
         (parts * 700.0 + digests * 700.0) as u64,
     )
@@ -230,7 +231,9 @@ async fn run(state: &AppState, edition: &str) -> anyhow::Result<()> {
             Ok(row) => row,
             Err(trouble) => {
                 let (why, ms) = match trouble {
-                    Trouble::Busy(why, after) => (why, after.as_millis() as i64),
+                    Trouble::Busy(why, after) | Trouble::FreeSpent(why, after) => {
+                        (why, after.as_millis() as i64)
+                    }
                     Trouble::Passing(why) => (why, 20_000),
                     Trouble::Lasting(why) => {
                         fail(state, edition, &why).await;
@@ -337,9 +340,9 @@ async fn one(
                 schema: Some(cast::part_schema()),
                 room: ROOM,
             };
-            match super::ask(state, settings, ask, Some(edition)).await {
-                Ok(answer) => {
-                    if let Some(found) = cast::read_part(&answer, people, &text, &guard) {
+            match super::ask(state, settings, ask, What::Book(edition.into())).await {
+                Ok(said) => {
+                    if let Some(found) = cast::read_part(&said.text, people, &text, &guard) {
                         (summary, names) = found;
                         break;
                     }
@@ -382,8 +385,8 @@ async fn one(
             schema: None,
             room: 900,
         };
-        match super::ask(state, settings, ask, Some(edition)).await {
-            Ok(answer) => Some(guard.clean(&answer)),
+        match super::ask(state, settings, ask, What::Book(edition.into())).await {
+            Ok(said) => Some(guard.clean(&said.text)),
             Err(Trouble::Useless(..)) => None,
             Err(other) => return Err(other),
         }

@@ -21,7 +21,7 @@ extension AppModel {
 
     func learnAi(_ found: AiAbout) {
         // The settings are for the settings page; they are not kept.
-        let kept = AiAbout(on: found.on, allowed: found.allowed, model: found.model, host: found.host)
+        let kept = AiAbout(on: found.on, allowed: found.allowed, model: found.model, host: found.host, plan: found.plan)
         if ai != kept { ai = kept }
         UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: Self.aiKey)
     }
@@ -240,7 +240,7 @@ private struct WrittenBy: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         if model.ai.canAsk {
-            Text("Written by \(model.ai.model ?? "a model"), from the pages up to where you are. It can be wrong.")
+            Text("Written by \(model.ai.model ?? "a model")\(model.ai.plan.map { " (\($0.title.lowercased()))" } ?? ""), from the pages up to where you are. It can be wrong.")
         }
     }
 }
@@ -500,6 +500,7 @@ private struct AnswerText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(answer.lines.enumerated()), id: \.offset) { _, line in Text(styled(line)) }
+            if let used = answer.used { Text(used.line).font(.caption).foregroundStyle(.secondary) }
         }
         .textSelection(.enabled)
         .environment(\.openURL, OpenURLAction { url in
@@ -739,7 +740,7 @@ struct ReadAhead: View {
                     words("Reading ahead stopped", found.book?.problem ?? "Something went wrong.")
                     Button("Try again", action: prepare).buttonStyle(.accent).disabled(busy)
                 case .done:
-                    words("People and story", "Ready. In the book, use the people button, tap a name with a dotted line, or select a name and choose “Who's this?”.")
+                    words("People and story", "Ready. In the book, use the people button, tap a name with a dotted line, or select a name and choose “Who's this?”." + took(found.book))
                     if model.canEditLibrary { Button("Remove") { confirming = true }.buttonStyle(.glass) }
                 }
             } else if let problem {
@@ -770,8 +771,16 @@ struct ReadAhead: View {
 
     private func offer(_ found: AiBookAbout) -> String {
         var text = "\(model.ai.model ?? "The AI service") can read this book ahead and note who is who and what happens. You only ever see what you have read up to."
-        if let cost = found.estimate?.cost, cost > 0 { text += " This costs \(cost < 0.01 ? "" : "about ")\(dollarText(cost)), once." }
+        if let estimate = found.estimate {
+            let line = AiWords.estimate(model.ai.plan, estimate)
+            if !line.isEmpty { text += " " + line }
+        }
         return text + " The book's text is sent to \(model.ai.host ?? "it")."
+    }
+
+    private func took(_ book: AiBook?) -> String {
+        guard let book, (book.requests ?? 0) > 0, let took = book.took else { return "" }
+        return " It took \(took)."
     }
 
     private func progressLine(_ book: AiBook) -> String {
@@ -841,6 +850,8 @@ extension AppModel {
             return error.localizedDescription
         }
     }
+
+    public func debugAiUsage() async -> AiUsage? { try? await api?.aiUsage() }
 
     /// Has a book read ahead and waits for it.
     public func debugReadAhead(_ edition: Edition) async -> BookNotes? {

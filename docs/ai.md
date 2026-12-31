@@ -33,10 +33,14 @@ It works for EPUBs, for PDFs with text in them, and for audiobooks that are
 1. Sign in as the administrator and open **Settings**, then **AI**.
 2. Choose a service (below) and paste its key, or its address for one at
    home. The models show by themselves; the ones that suit are at the top.
-3. Press **Test**. It asks the model something small of the kind it will be
+3. For Google Gemini, choose the plan your key is on, free or paid. Google
+   does not tell Burrow. If you never set up billing there, it is the free
+   one; [your projects at Google](https://aistudio.google.com/projects) say
+   which.
+4. Press **Test**. It asks the model something small of the kind it will be
    asked, so what does not work shows here and not halfway through a book.
-4. Press **Save**.
-5. Open a book in the library and press **Prepare**. You see the price
+5. Press **Save**.
+6. Open a book in the library and press **Prepare**. You see the price
    first. The server reads the book once, in the background; everybody who
    uses the server then has the people and the story, and nobody pays twice.
 
@@ -47,7 +51,7 @@ better, and works offline once the book has been downloaded.
 
 | | Costs | Where the text goes |
 | --- | --- | --- |
-| **Google Gemini** | A free allowance, then by use | Google. On the free allowance Google may use what it is sent to improve its products |
+| **Google Gemini** | A free plan, or by use once billing is set up | Google. On the free plan Google may use what it is sent to improve its products |
 | **OpenRouter** | By use, from credit you put on it | OpenRouter, and whoever runs the model you choose |
 | **Anthropic Claude** | By use | Anthropic |
 | **OpenAI** | By use | OpenAI |
@@ -76,8 +80,17 @@ card can run Burrow, but is too slow for the model itself.
   reached, questions are refused and books wait until the next month. It is
   counted by Burrow from the price of the model, so set a limit at the
   service as well if it has one.
-- What was spent this month is shown in Settings, and what a book cost beside
-  the book.
+- **Settings, AI** shows the plan, and what was used today and this month:
+  requests, tokens and dollars, split into preparing books, questions and
+  tests. Each book there shows what it took, and so does every answer.
+- **On a free plan** nothing is charged, so no dollars are counted and the
+  limit does not apply. What runs out is the number of requests a day.
+  Preparing a novel takes a few dozen or more; the number shows before you
+  start. When the day's are used up the book waits and goes on by itself.
+- With **OpenRouter**, the service's own count for the key shows as well, with
+  what is left of the key's limit.
+- Burrow counts what it asked itself. If you use the same key elsewhere, only
+  the service's own page has it all; Settings links to it.
 - You can keep the whole thing to administrators.
 
 ## What is sent
@@ -106,8 +119,9 @@ the book, and follow the page links when it matters.
 
 ## When something is wrong
 
-- **It says the service is busy.** The free allowances have limits per
-  minute and per day. The book waits and goes on by itself.
+- **It says the service is busy, or the free plan is used up.** Free plans
+  have limits per minute and per day, and Google's day begins at midnight in
+  California. The book waits and goes on by itself.
 - **Test says it answered, but not in a way that can be used.** The model is
   too small or not meant for this. Choose one from the top of the list.
 - **A name is not found.** It has not come up in the part that was read

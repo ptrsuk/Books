@@ -1,4 +1,4 @@
-import type { AiAbout, AiAnswer, AiAsk, AiBookAbout, AiDraft, AiModel, AiTest } from "../ai/types";
+import type { AiAbout, AiAnswer, AiAsk, AiBookAbout, AiDraft, AiModel, AiTest, AiUsage } from "../ai/types";
 import type { AiBook, BookNotes } from "../ai/notes";
 import type {
   AlignmentJobs,
@@ -316,6 +316,7 @@ export class Api {
   /** A model at home may have to be loaded first, which takes minutes. */
   testAi = (draft: AiDraft) => this.request<AiTest>("POST", "/ai/test", draft, { timeoutMs: 300_000 });
   aiBooks = () => this.request<{ books: (AiBook & { work_id?: string; title?: string })[] }>("GET", "/ai/books");
+  aiUsage = () => this.request<AiUsage>("GET", "/ai/usage", undefined, { timeoutMs: 30_000 });
   aiBook = (editionId: string) => this.request<AiBookAbout>("GET", `/editions/${editionId}/ai`, undefined, { timeoutMs: 60_000 });
   prepareBook = (editionId: string) => this.request<AiBookAbout>("POST", `/editions/${editionId}/ai`, undefined, { timeoutMs: 60_000 });
   forgetBook = (editionId: string) => this.request<void>("DELETE", `/editions/${editionId}/ai`);
